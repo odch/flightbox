@@ -10,6 +10,7 @@ import Button from '../Button';
 import PprStatusBadge from '../PprStatusBadge';
 import PprRequestGroups from '../PprRequestGroups';
 import dates from '../../util/dates';
+import { runwayLabel } from '../../modules/ppr/runways';
 
 const Content = styled.div`
   padding: 2em;
@@ -133,6 +134,7 @@ const PprStatusList = (props: any) => {
                 <span>{dates.formatDate(req.plannedDate)}</span>
                 <span>{req.plannedTime}</span>
                 <span>{t(`flightTypes.${req.flightType}`)}</span>
+                {req.runwayType && <span data-cy="ppr-runway">{runwayLabel(t, req.runwayType)}</span>}
               </DetailRow>
               <DetailRow>
                 <span>{req.firstname} {req.lastname}</span>

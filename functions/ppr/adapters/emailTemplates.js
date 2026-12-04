@@ -3,6 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const { flightTypeLabel } = require('./flightTypeLabels')
+const { runwayLabel } = require('./runwayLabels')
 const { AUTOMATIC_REVIEWER, Status } = require('../domain/pprRequest')
 const { sanitizeThemeColor } = require('../../email/themeColor')
 
@@ -51,7 +52,9 @@ function isAutomatic(pprRequest) {
 
 // Every builder takes the aerodrome's branding as its context (pprBranding()
 // in deployConfig.js): { aerodromeName, themeColor }. An unknown name is left
-// out, an unknown or invalid colour becomes the default.
+// out, an unknown or invalid colour becomes the default. The context's
+// runwayChoices (pprRunwayChoice().choices) name the runways of the runway
+// the pilot chose.
 function branding(context) {
   const { aerodromeName, themeColor } = context || {}
   return {
@@ -112,6 +115,24 @@ function answerLine(pprRequest) {
 }
 
 const NO_FRAGMENT = Object.freeze({ html: '', text: '' })
+
+// The runway the pilot chose, where the aerodrome offers a choice, as a row
+// of the details below the time, or the flight type in the aerodrome's
+// email: e.g. 'Piste: Gras (05R/23L)'. Requests without runway have none, so
+// their emails stay as they were.
+function runwayRow(pprRequest, context, english) {
+  const { runwayType } = pprRequest
+  if (typeof runwayType !== 'string' || runwayType === '') {
+    return NO_FRAGMENT
+  }
+  const label = english ? 'Runway' : 'Piste'
+  const value = runwayLabel(runwayType, (context || {}).runwayChoices, english)
+  return {
+    html: `\n        <tr><td style="padding: 8px 0; color: #666;">${label}</td>` +
+      `<td style="padding: 8px 0; font-weight: 600;">${escapeHtml(value)}</td></tr>`,
+    text: `\n${label}: ${value}`
+  }
+}
 
 // The links come from adminLinks.js. Only https URLs of printable ASCII are
 // linked: in the text emails a link is a line of its own, which no space or
@@ -205,6 +226,7 @@ function getPprSubmittedEmail(pprRequest, context = {}) {
   const link = reviewLink(pprRequest, reviewUrl, brand.themeColor)
   const withoutLogin = withoutLoginNote(pprRequest)
   const answer = answerLine(pprRequest)
+  const runway = runwayRow(pprRequest, context, false)
 
   const replacements = {
     ...header.html,
@@ -213,6 +235,7 @@ function getPprSubmittedEmail(pprRequest, context = {}) {
     plannedDate: escapeHtml(displayDate(pprRequest.plannedDate)),
     plannedTime: escapeHtml(pprRequest.plannedTime),
     flightType: escapeHtml(flightTypeLabel(pprRequest.flightType)),
+    runwayHtml: runway.html,
     answer: escapeHtml(answer),
     withoutLoginHtml: withoutLogin.html,
     reviewLinkHtml: link.html
@@ -225,6 +248,7 @@ function getPprSubmittedEmail(pprRequest, context = {}) {
     plannedDate: displayDate(pprRequest.plannedDate),
     plannedTime: pprRequest.plannedTime,
     flightType: flightTypeLabel(pprRequest.flightType),
+    runwayText: runway.text,
     answer,
     withoutLoginText: withoutLogin.text,
     reviewLinkText: link.text
@@ -279,6 +303,7 @@ function getPprReceivedEmail(pprRequest, context = {}) {
   const english = isEnglish(pprRequest)
   const { statusUrl } = context || {}
   const link = statusLink(statusUrl, brand.themeColor, english)
+  const runway = runwayRow(pprRequest, context, english)
   const note = link.text ? withdrawNote(english) : NO_FRAGMENT
 
   const replacements = {
@@ -286,6 +311,7 @@ function getPprReceivedEmail(pprRequest, context = {}) {
     immatriculation: escapeHtml(pprRequest.immatriculation),
     plannedDate: escapeHtml(displayDate(pprRequest.plannedDate)),
     plannedTime: escapeHtml(pprRequest.plannedTime),
+    runwayHtml: runway.html,
     statusLinkHtml: link.html + note.html
   }
 
@@ -294,6 +320,7 @@ function getPprReceivedEmail(pprRequest, context = {}) {
     immatriculation: pprRequest.immatriculation,
     plannedDate: displayDate(pprRequest.plannedDate),
     plannedTime: pprRequest.plannedTime,
+    runwayText: runway.text,
     statusLinkText: link.text + note.text
   }
 
@@ -314,6 +341,7 @@ function getPprApprovedEmail(pprRequest, context = {}) {
   const remarks = approvalRemarks(pprRequest)
   const { statusUrl } = context || {}
   const link = statusLink(statusUrl, brand.themeColor, isEnglish(pprRequest))
+  const runway = runwayRow(pprRequest, context, isEnglish(pprRequest))
   const note = ignoreNote(pprRequest)
 
   const replacements = {
@@ -321,6 +349,7 @@ function getPprApprovedEmail(pprRequest, context = {}) {
     immatriculation: escapeHtml(pprRequest.immatriculation),
     plannedDate: escapeHtml(displayDate(pprRequest.plannedDate)),
     plannedTime: escapeHtml(pprRequest.plannedTime),
+    runwayHtml: runway.html,
     remarksHtml: remarks.html,
     statusLinkHtml: link.html + note.html
   }
@@ -330,6 +359,7 @@ function getPprApprovedEmail(pprRequest, context = {}) {
     immatriculation: pprRequest.immatriculation,
     plannedDate: displayDate(pprRequest.plannedDate),
     plannedTime: pprRequest.plannedTime,
+    runwayText: runway.text,
     remarksText: remarks.text,
     statusLinkText: link.text + note.text
   }
@@ -351,6 +381,7 @@ function getPprRejectedEmail(pprRequest, context = {}) {
   const remarks = pprRequest.reviewRemarks || '-'
   const { statusUrl } = context || {}
   const link = statusLink(statusUrl, brand.themeColor, isEnglish(pprRequest))
+  const runway = runwayRow(pprRequest, context, isEnglish(pprRequest))
   const note = ignoreNote(pprRequest)
 
   const replacements = {
@@ -358,6 +389,7 @@ function getPprRejectedEmail(pprRequest, context = {}) {
     immatriculation: escapeHtml(pprRequest.immatriculation),
     plannedDate: escapeHtml(displayDate(pprRequest.plannedDate)),
     plannedTime: escapeHtml(pprRequest.plannedTime),
+    runwayHtml: runway.html,
     reviewRemarks: escapeHtml(remarks),
     statusLinkHtml: link.html + note.html
   }
@@ -367,6 +399,7 @@ function getPprRejectedEmail(pprRequest, context = {}) {
     immatriculation: pprRequest.immatriculation,
     plannedDate: displayDate(pprRequest.plannedDate),
     plannedTime: pprRequest.plannedTime,
+    runwayText: runway.text,
     reviewRemarks: remarks,
     statusLinkText: link.text + note.text
   }
@@ -388,12 +421,14 @@ function getPprRevokedEmail(pprRequest, context = {}) {
   const remarks = pprRequest.reviewRemarks || '-'
   const { statusUrl } = context || {}
   const link = statusLink(statusUrl, brand.themeColor, isEnglish(pprRequest))
+  const runway = runwayRow(pprRequest, context, isEnglish(pprRequest))
 
   const replacements = {
     ...header.html,
     immatriculation: escapeHtml(pprRequest.immatriculation),
     plannedDate: escapeHtml(displayDate(pprRequest.plannedDate)),
     plannedTime: escapeHtml(pprRequest.plannedTime),
+    runwayHtml: runway.html,
     reviewRemarks: escapeHtml(remarks),
     statusLinkHtml: link.html
   }
@@ -403,6 +438,7 @@ function getPprRevokedEmail(pprRequest, context = {}) {
     immatriculation: pprRequest.immatriculation,
     plannedDate: displayDate(pprRequest.plannedDate),
     plannedTime: pprRequest.plannedTime,
+    runwayText: runway.text,
     reviewRemarks: remarks,
     statusLinkText: link.text
   }

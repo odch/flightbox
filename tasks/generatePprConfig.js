@@ -6,14 +6,16 @@ const projects = require('../projects');
 // as it is in the PPR emails.
 const { SAFE_COLOR_REGEX } = require('../functions/email/themeColor');
 const { httpsOrigin } = require('../functions/ppr/httpsOrigin');
+// What the app's request form offers, so the functions accept the same
+const getRunwayChoices = require('../src/util/runwayChoices');
 
 // Builds functions/ppr-config.generated.js, which the Cloud Functions read at
 // deploy and at run time (functions/ppr/deployConfig.js): whether PPR and
-// requests without login are on, the Firebase project the file is for, and
-// the aerodrome's name, theme colour and app URL for the PPR emails. The
-// values are resolved exactly like the client's `__CONF__` in
-// webpack.config.js, so the PPR routes and cleanup job are deployed where the
-// PPR pages are built.
+// requests without login are on, the Firebase project the file is for, the
+// aerodrome's name, theme colour and app URL for the PPR emails, and the
+// runways a request lets the pilot choose from. The values are resolved
+// exactly like the client's `__CONF__` in webpack.config.js, so the PPR
+// routes and cleanup job are deployed where the PPR pages are built.
 
 const ENVS = ['test', 'production'];
 
@@ -87,6 +89,44 @@ function readGuestRequests(project, env, { pprGuestRequests }, pprEnabled) {
   return pprEnabled && pprGuestRequests;
 }
 
+const isNonEmptyString = value => typeof value === 'string' && value !== '';
+
+// The client reads runways as `objectToArray(packinize(runways))`: by their
+// indexes sorted as strings ("10" before "2"), as
+// tasks/generateServerConfig.js does too.
+const clientOrder = array => Object.keys(array).sort().map(key => array[key]);
+
+// Where the aerodrome has runways of more than one type, the request lets
+// the pilot choose the runway (src/util/runwayChoices.js): `runwayChoices`,
+// and `noRunwayIfHelicopter` when helicopters choose none, as when recording
+// a movement. Elsewhere neither is set. Runways the functions could not
+// tell apart fail, as their types and names go to the validation and the
+// emails.
+function readRunwayChoices(project, env, { aerodrome }) {
+  if (!isPlainObject(aerodrome) || !isSet(aerodrome.runways)) {
+    return {};
+  }
+  const { runways, noRunwayIfHelicopter } = aerodrome;
+  if (!Array.isArray(runways)) {
+    throw configError(project, env, 'aerodrome.runways', `must be an array: ${JSON.stringify(runways)}`);
+  }
+  runways.forEach(runway => {
+    if (!isPlainObject(runway) || !isNonEmptyString(runway.name) || !isNonEmptyString(runway.type)) {
+      throw configError(project, env, 'aerodrome.runways',
+        `must hold runways with a name and a type: ${JSON.stringify(runway)}`);
+    }
+  });
+  const runwayChoices = getRunwayChoices(clientOrder(runways));
+  if (runwayChoices.length === 0) {
+    return {};
+  }
+  if (isSet(noRunwayIfHelicopter) && typeof noRunwayIfHelicopter !== 'boolean') {
+    throw configError(project, env, 'aerodrome.noRunwayIfHelicopter',
+      `must be a boolean: ${JSON.stringify(noRunwayIfHelicopter)}`);
+  }
+  return noRunwayIfHelicopter === true ? { runwayChoices, noRunwayIfHelicopter } : { runwayChoices };
+}
+
 // The app's address, the base of links in the PPR emails
 function readAppUrl(project, env, { appUrl }) {
   if (!isSet(appUrl)) {
@@ -131,7 +171,8 @@ function buildPprConfig(project, conf, env, firebaseProjectId) {
     firebaseProjectId,
     aerodromeName: readAerodromeName(project, env, merged),
     themeColor: readThemeColor(project, env, merged),
-    appUrl
+    appUrl,
+    ...readRunwayChoices(project, env, merged)
   };
 }
 

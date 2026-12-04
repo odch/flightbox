@@ -13,19 +13,21 @@ jest.mock('../../email/smtp', () => ({
 }))
 jest.mock('../deployConfig', () => ({
   pprBranding: jest.fn(),
-  pprAppOrigin: jest.fn()
+  pprAppOrigin: jest.fn(),
+  pprRunwayChoice: jest.fn()
 }))
 
 const mockSendMail = jest.fn().mockResolvedValue({ messageId: 'msg-1' })
 
 const { loadSmtpSettings, createTransporter } = require('../../email/smtp')
-const { pprBranding, pprAppOrigin } = require('../deployConfig')
+const { pprBranding, pprAppOrigin, pprRunwayChoice } = require('../deployConfig')
 
 createTransporter.mockReturnValue({ sendMail: mockSendMail })
 
 const { notifyRequestSubmitted, notifyRequestReceived, notifyRequestReviewed } = require('./emailNotifier')
 
-const configReadsAtLoad = pprBranding.mock.calls.length + pprAppOrigin.mock.calls.length
+const configReadsAtLoad = pprBranding.mock.calls.length + pprAppOrigin.mock.calls.length +
+  pprRunwayChoice.mock.calls.length
 
 const basePprRequest = {
   key: 'req-123',
@@ -39,6 +41,12 @@ const basePprRequest = {
 }
 
 const UNBRANDED = { aerodromeName: '', themeColor: '#000000' }
+const NO_RUNWAY_CHOICE = { choices: [], noRunwayIfHelicopter: false }
+// Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L
+const LSPL_RUNWAYS = {
+  choices: [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }],
+  noRunwayIfHelicopter: true
+}
 const BRANDING = { aerodromeName: 'Langenthal', themeColor: '#027ABB' }
 
 const TOKEN = 'T'.repeat(43)
@@ -50,6 +58,7 @@ describe('emailNotifier', () => {
     createTransporter.mockReturnValue({ sendMail: mockSendMail })
     pprBranding.mockReturnValue(UNBRANDED)
     pprAppOrigin.mockReturnValue(null)
+    pprRunwayChoice.mockReturnValue(NO_RUNWAY_CHOICE)
   })
 
   describe('notifyRequestSubmitted', () => {
@@ -150,6 +159,42 @@ describe('emailNotifier', () => {
       expect(pprBranding).toHaveBeenCalledTimes(2)
       expect(mockSendMail.mock.calls[0][0].subject).toBe('PPR genehmigt: HB-ABC am 15.04.2026 – Langenthal')
       expect(mockSendMail.mock.calls[1][0].subject).toBe('PPR genehmigt: HB-ABC am 15.04.2026')
+    })
+  })
+
+  describe('runway the pilot chose', () => {
+    const withRunway = { ...basePprRequest, runwayType: 'G' }
+
+    beforeEach(() => {
+      pprRunwayChoice.mockReturnValue(LSPL_RUNWAYS)
+    })
+
+    it('is named with its runways in the admin email', async () => {
+      await notifyRequestSubmitted({ ...withRunway, status: 'pending' }, 'admin@aero.ch')
+
+      const mailArgs = mockSendMail.mock.calls[0][0]
+      expect(mailArgs.text).toContain('Flugart: Privat\nPiste: Gras (05R/23L)\n')
+      expect(mailArgs.html).toContain('>Gras (05R/23L)</td>')
+    })
+
+    it('is named with its runways in the pilot emails, in their language', async () => {
+      await notifyRequestReceived({ ...withRunway, status: 'pending' }, TOKEN)
+      await notifyRequestReviewed({ ...withRunway, status: 'approved', language: 'en' }, TOKEN)
+
+      expect(mockSendMail.mock.calls[0][0].text).toContain('Zeit: 10:30\nPiste: Gras (05R/23L)')
+      expect(mockSendMail.mock.calls[1][0].text).toContain('Time: 10:30\nRunway: Grass (05R/23L)')
+    })
+
+    it('reads the runways for each email', async () => {
+      expect(configReadsAtLoad).toBe(0)
+
+      await notifyRequestReviewed({ ...withRunway, status: 'approved' }, TOKEN)
+      pprRunwayChoice.mockReturnValue(NO_RUNWAY_CHOICE)
+      await notifyRequestReviewed({ ...withRunway, status: 'approved' }, TOKEN)
+
+      expect(pprRunwayChoice).toHaveBeenCalledTimes(2)
+      expect(mockSendMail.mock.calls[0][0].text).toContain('Piste: Gras (05R/23L)')
+      expect(mockSendMail.mock.calls[1][0].text).toContain('Piste: Gras\n')
     })
   })
 

@@ -100,6 +100,19 @@ describe('pprStatusLink', () => {
       })
     })
 
+    it('shows the runway the pilot chose, where the aerodrome offers a choice', () => {
+      expect(toPublicStatus({ ...storedRequest, runwayType: 'G' })).toStrictEqual({
+        status: 'pending',
+        immatriculation: 'HB-ABC',
+        plannedDate: '2026-11-20',
+        plannedTime: '10:30',
+        flightType: 'private',
+        runwayType: 'G',
+        automatic: false,
+        canWithdraw: true
+      })
+    })
+
     it('shows the aerodrome\'s answer, but not who gave it', () => {
       const answered = { ...storedRequest, status: 'rejected', reviewedBy: 'admin@aero.ch', reviewedAt: NOW, reviewRemarks: 'Runway works' }
       expect(toPublicStatus(answered)).toStrictEqual({

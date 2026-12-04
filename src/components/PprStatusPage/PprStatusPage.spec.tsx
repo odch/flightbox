@@ -133,6 +133,25 @@ describe('PprStatusPage', () => {
     expect(request.getByText('ppr.statusPage.pendingHint')).toBeTruthy();
   });
 
+  it('shows the runway the pilot chose, where the aerodrome offers a choice', () => {
+    (global as any).__CONF__ = {
+      aerodrome: {
+        name: 'Langenthal',
+        runways: { 0: { name: '05', type: 'A' }, 1: { name: '23', type: 'A' }, 2: { name: '05R', type: 'G' }, 3: { name: '23L', type: 'G' } },
+      },
+    };
+    const { container } = renderPage({ request: { ...pending, runwayType: 'G' } });
+
+    const runway = container.querySelector('[data-cy="ppr-status-runway"]')!;
+    expect(runway.textContent).toBe('ppr.runwayTypes.G (05R/23L)');
+    expect(runway.previousElementSibling!.textContent).toBe('ppr.runway');
+  });
+
+  it('shows no runway for a request without one', () => {
+    const { container } = renderPage({ request: pending });
+    expect(container.querySelector('[data-cy="ppr-status-runway"]')).toBeNull();
+  });
+
   it('shows the answer of an approval, with the hint to check before the flight', () => {
     renderPage({
       request: { ...pending, status: 'approved', reviewRemarks: 'Runway 05/23', automatic: true, canWithdraw: false },

@@ -6,7 +6,7 @@ Unfortunately, your PPR approval has been revoked.
 
 Aircraft: {{immatriculation}}
 Date: {{plannedDate}}
-Time: {{plannedTime}}
+Time: {{plannedTime}}{{runwayText}}
 
 Reason: {{reviewRemarks}}{{statusLinkText}}
 

@@ -12,6 +12,7 @@ import PprStatusBadge from '../PprStatusBadge';
 import PprAnswer from '../PprAnswer';
 import dates from '../../util/dates';
 import type { PprRequestStatus } from '../../modules/ppr/actions';
+import { runwayLabel } from '../../modules/ppr/runways';
 import type { PprStatusNotice } from '../../modules/ppr/reducer';
 
 const Content = styled.div`
@@ -151,6 +152,10 @@ const PprStatusPage = (props: PprStatusPageProps) => {
         <dd>{req.plannedTime}</dd>
         <dt>{t('movement.details.flightType')}</dt>
         <dd>{t(`flightTypes.${req.flightType}`)}</dd>
+        {req.runwayType && (<>
+          <dt>{t('ppr.runway')}</dt>
+          <dd data-cy="ppr-status-runway">{runwayLabel(t, req.runwayType)}</dd>
+        </>)}
         <dt>{t('common.status')}</dt>
         <dd><PprStatusBadge status={req.status}/></dd>
       </DetailList>

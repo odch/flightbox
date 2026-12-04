@@ -6,7 +6,7 @@ Ihre PPR-Anfrage wurde leider abgelehnt.
 
 Luftfahrzeug: {{immatriculation}}
 Datum: {{plannedDate}}
-Zeit: {{plannedTime}}
+Zeit: {{plannedTime}}{{runwayText}}
 
 Bemerkung: {{reviewRemarks}}{{statusLinkText}}
 

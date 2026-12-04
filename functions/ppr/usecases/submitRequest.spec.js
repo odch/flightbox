@@ -22,7 +22,16 @@ const validInput = {
   createdBy: 'max@example.com'
 }
 
-function createMockDeps({ adminEmail = 'admin@aero.ch', answerSettings = {}, aerodromeStatus = null } = {}) {
+// Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L
+const LSPL_RUNWAYS = {
+  choices: [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }],
+  noRunwayIfHelicopter: true
+}
+const NO_RUNWAY_CHOICE = { choices: [], noRunwayIfHelicopter: false }
+
+function createMockDeps({
+  adminEmail = 'admin@aero.ch', answerSettings = {}, aerodromeStatus = null, runwayChoice = NO_RUNWAY_CHOICE
+} = {}) {
   return {
     repository: {
       save: jest.fn().mockResolvedValue({ key: 'req-123' })
@@ -43,6 +52,9 @@ function createMockDeps({ adminEmail = 'admin@aero.ch', answerSettings = {}, aer
     },
     statusTokens: {
       create: jest.fn(() => ({ token: TOKEN, hash: HASH }))
+    },
+    runways: {
+      getRunwayChoice: jest.fn(() => runwayChoice)
     }
   }
 }
@@ -314,6 +326,41 @@ describe('submitRequest', () => {
 
     await expect(submitRequest(deps, badInput, NOW)).rejects.toThrow('Invalid email format')
     expect(deps.repository.save).not.toHaveBeenCalled()
+  })
+
+  describe('runway', () => {
+    it('saves the runway the pilot chose where the aerodrome offers a choice, and announces it', async () => {
+      const deps = createMockDeps({ runwayChoice: LSPL_RUNWAYS })
+      await submitRequest(deps, { ...validInput, runwayType: 'G' }, NOW)
+
+      expect(deps.repository.save.mock.calls[0][0].runwayType).toBe('G')
+      expect(deps.notifier.notifyRequestSubmitted.mock.calls[0][0].runwayType).toBe('G')
+      expect(deps.notifier.notifyRequestReceived.mock.calls[0][0].runwayType).toBe('G')
+    })
+
+    it('refuses a request without runway there, before saving or sending anything', async () => {
+      const deps = createMockDeps({ runwayChoice: LSPL_RUNWAYS })
+
+      await expect(submitRequest(deps, validInput, NOW)).rejects.toThrow('Missing required fields: runwayType')
+      expect(deps.statusTokens.create).not.toHaveBeenCalled()
+      expect(deps.repository.save).not.toHaveBeenCalled()
+      expect(deps.notifier.notifyRequestSubmitted).not.toHaveBeenCalled()
+    })
+
+    it('takes a helicopter without runway where helicopters choose none', async () => {
+      const deps = createMockDeps({ runwayChoice: LSPL_RUNWAYS })
+      await submitRequest(deps, { ...validInput, aircraftCategory: 'Hubschrauber' }, NOW)
+
+      expect(deps.repository.save.mock.calls[0][0]).not.toHaveProperty('runwayType')
+    })
+
+    it('saves no runway where the aerodrome offers no choice', async () => {
+      const deps = createMockDeps()
+      await submitRequest(deps, validInput, NOW)
+
+      expect(deps.runways.getRunwayChoice).toHaveBeenCalledTimes(1)
+      expect(deps.repository.save.mock.calls[0][0]).not.toHaveProperty('runwayType')
+    })
   })
 
   it('propagates repository errors, without emails', async () => {

@@ -86,6 +86,8 @@ export interface PprRequestStatus {
   plannedDate: string;
   plannedTime: string;
   flightType: string;
+  // The runway the pilot chose, where the aerodrome offers a choice
+  runwayType?: string;
   reviewRemarks?: string;
   // Answered automatically, not by an admin
   automatic: boolean;

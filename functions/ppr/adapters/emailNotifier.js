@@ -1,9 +1,10 @@
 'use strict'
 
 const { loadSmtpSettings, createTransporter } = require('../../email/smtp')
-// The aerodrome's name and theme colour for every email and the app's
-// address for links, read when an email is built rather than at module load
-const { pprBranding, pprAppOrigin } = require('../deployConfig')
+// The aerodrome's name and theme colour for every email, its runways and the
+// app's address for links, read when an email is built rather than at module
+// load
+const { pprBranding, pprAppOrigin, pprRunwayChoice } = require('../deployConfig')
 const { pprRequestAdminUrl, pprRequestStatusUrl } = require('./adminLinks')
 const {
   getPprSubmittedEmail,
@@ -32,18 +33,24 @@ async function sendEmail(to, emailContent) {
   })
 }
 
-// The context of the pilot's emails: the branding and the link to the
-// request's status with the token issued for this email
+// The context of every email: the branding, and the runway choices that
+// name the runways of the runway the pilot chose
+function emailContext() {
+  return { ...pprBranding(), runwayChoices: pprRunwayChoice().choices }
+}
+
+// The context of the pilot's emails: the context of every email and the link
+// to the request's status with the token issued for this email
 function pilotContext(pprRequest, statusToken) {
   const statusUrl = pprRequestStatusUrl(pprAppOrigin(), pprRequest.key, statusToken)
-  return { ...pprBranding(), statusUrl }
+  return { ...emailContext(), statusUrl }
 }
 
 // A pending request gets a link that opens it in the admin area (the
 // template leaves it out for answered requests)
 async function notifyRequestSubmitted(pprRequest, adminEmail) {
   const reviewUrl = pprRequestAdminUrl(pprAppOrigin(), pprRequest.key)
-  const emailContent = getPprSubmittedEmail(pprRequest, { ...pprBranding(), reviewUrl })
+  const emailContent = getPprSubmittedEmail(pprRequest, { ...emailContext(), reviewUrl })
   await sendEmail(adminEmail, emailContent)
 }
 

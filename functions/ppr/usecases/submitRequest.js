@@ -49,14 +49,15 @@ function sendSafely(send, failure, key) {
  * whether that email went out: without login its link is the pilot's only
  * way back to the request.
  *
- * @param {Object} deps - { repository, notifier, settings, aerodromeStatus, statusTokens }
+ * @param {Object} deps - { repository, notifier, settings, aerodromeStatus, statusTokens, runways }
  * @param {Object} input - The route's input for createPprRequest
  * @param {number} [now] - Current timestamp (for testing)
  * @returns {Promise<{key: string, status: string, reviewRemarks?: string, statusToken: string,
  *   emailSent: boolean}>}
  */
-async function submitRequest({ repository, notifier, settings, aerodromeStatus, statusTokens }, input, now = Date.now()) {
-  const pprRequest = createPprRequest(input, now)
+async function submitRequest({ repository, notifier, settings, aerodromeStatus, statusTokens, runways }, input, now = Date.now()) {
+  // The runway the pilot chose, where the aerodrome offers a choice
+  const pprRequest = createPprRequest(input, now, runways.getRunwayChoice())
 
   const [adminEmail, answerSettings, currentStatus] = await Promise.all([
     settings.getAdminEmail(),
