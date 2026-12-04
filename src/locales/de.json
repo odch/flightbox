@@ -721,6 +721,7 @@
     "revokeReason": "Grund für den Widerruf (wird per E-Mail mitgeteilt)",
     "revokeFailed": "Die Genehmigung konnte nicht widerrufen werden.",
     "adminRemarks": "Bemerkungen (Admin)",
+    "remarksLength": "{{length}} von {{max}} Zeichen",
     "noRequests": "Keine PPR-Anfragen vorhanden.",
     "loadFailed": "Die PPR-Anfragen konnten nicht geladen werden.",
     "linkedRequestMissing": "Die PPR-Anfrage aus dem Link gibt es nicht mehr. Der Pilot hat sie gelöscht, oder sie wurde nach Ablauf der Aufbewahrungsdauer entfernt.",

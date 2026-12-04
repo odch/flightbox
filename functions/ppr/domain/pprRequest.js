@@ -27,7 +27,9 @@ const MAX_LENGTHS = {
   aircraftType: 50,
   flightType: 50,
   remarks: 500,
-  reviewRemarks: 500
+  // The answer's remarks: the information for pilots of an approval (up to
+  // 1000 characters, see pprSettings.js) with room for what an admin adds
+  reviewRemarks: 1500
 }
 
 // As in the movement form, the aircraft's type, MTOW and category too: the

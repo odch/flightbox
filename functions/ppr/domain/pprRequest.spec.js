@@ -18,6 +18,7 @@ const {
   addDays,
   MAX_DAYS_AHEAD
 } = require('./pprRequest')
+const { MAX_PILOT_INFO_LENGTH } = require('./pprSettings')
 
 const NOW = new Date('2026-04-01T12:00:00Z').getTime()
 
@@ -465,10 +466,19 @@ describe('pprRequest', () => {
 
   describe('sanitizeReviewRemarks', () => {
     it('keeps the remarks as entered and limits the length', () => {
-      const remarks = 'Nur Flugzeuge < 2t, Ankunft > 14:00 LT ' + 'X'.repeat(600)
+      const remarks = 'Nur Flugzeuge < 2t, Ankunft > 14:00 LT ' + 'X'.repeat(1600)
       const result = sanitizeReviewRemarks(remarks)
       expect(result.startsWith('Nur Flugzeuge < 2t, Ankunft > 14:00 LT')).toBe(true)
       expect(result.length).toBe(MAX_LENGTHS.reviewRemarks)
+    })
+
+    // The information for pilots goes into approvals as their remarks
+    it('keeps the longest information for pilots, with room for what an admin adds', () => {
+      const pilotInfo = 'P'.repeat(MAX_PILOT_INFO_LENGTH)
+      const added = `${pilotInfo}\n\nBitte Piste 23L benutzen.`
+      expect(sanitizeReviewRemarks(pilotInfo)).toBe(pilotInfo)
+      expect(sanitizeReviewRemarks(added)).toBe(added)
+      expect(MAX_LENGTHS.reviewRemarks).toBe(1500)
     })
   })
 
