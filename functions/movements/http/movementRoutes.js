@@ -1,6 +1,5 @@
 'use strict';
 
-const express = require('express');
 const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
@@ -8,7 +7,8 @@ const { requestId } = require('../../api/http/requestId');
 const { appAuth, requireScope } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
-const { ApiError, validationError, sendError } = require('../../api/http/errors');
+const { ApiError, validationError } = require('../../api/http/errors');
+const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
 const { buildMovementPolicy } = require('../domain');
 const { saveMovement, OUTCOMES } = require('../application/saveMovement');
 const { listMovements } = require('../application/listMovements');
@@ -69,19 +69,7 @@ function movementKeyOf(req) {
   return key;
 }
 
-const invalidBody = message => new ApiError('invalid-argument', message, { reason: 'invalid-body' });
-
 const isObject = value => value !== null && typeof value === 'object';
-
-// Only what JSON.parse makes: not a Buffer (Cloud Functions parses any
-// content type) nor another class instance.
-function isJsonObject(value) {
-  if (!isObject(value) || Array.isArray(value)) {
-    return false;
-  }
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 
 // Walks level by level, without recursion, so a deeply nested body cannot
 // exhaust the stack here either.
@@ -117,27 +105,6 @@ function toApiError(result) {
     return validationError(result.validationErrors);
   }
   return new ApiError(result.code, MESSAGES[result.code], { reason: result.reason });
-}
-
-// Under Cloud Functions the body arrives parsed (any content type, up to
-// 1 GB; req.rawBody holds the bytes) and the parser below does nothing, so
-// the content type and size are checked first. Elsewhere the parser reads
-// the body and enforces the limit itself. Errors go into the envelope.
-function jsonBody() {
-  const parse = express.json({ limit: BODY_LIMIT_BYTES });
-  return (req, res, next) => {
-    if (!req.is('application/json')) {
-      sendError(req, res, invalidBody('The body must be a JSON object'));
-      return;
-    }
-    if (req.rawBody && req.rawBody.length > BODY_LIMIT_BYTES) {
-      sendError(req, res, new ApiError('invalid-argument', 'Malformed request body', {
-        reason: 'body-too-large',
-      }));
-      return;
-    }
-    parse(req, res, error => (error ? sendError(req, res, error) : next()));
-  };
 }
 
 // Built on first use: a config without the policy fields must not break
@@ -323,13 +290,14 @@ function registerMovementRoutes(app, config, {
 } = {}) {
   const policy = lazyPolicy(config);
   const authenticate = appAuth({ auth, db, loginTokens });
-  const write = [requestId, authenticate, requireScope('movements:write'), jsonBody()];
+  const body = jsonBody({ limit: BODY_LIMIT_BYTES });
+  const write = [requestId, authenticate, requireScope('movements:write'), body];
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
   app.get(LIST_PATHS, requestId, authenticate, requireScope('movements:read'), listHandler({ repository, policy }));
   const payment = paymentHandlers({ repository, policy });
   app.get(PAYMENT_PATHS, requestId, authenticate, requireScope('movements:write'), payment.get);
-  app.post(PAYMENT_PATHS, requestId, authenticate, requireScope('movements:write'), jsonBody(), payment.post);
+  app.post(PAYMENT_PATHS, requestId, authenticate, requireScope('movements:write'), body, payment.post);
 }
 
 module.exports = { registerMovementRoutes, CREATE_PATHS, UPDATE_PATHS, LIST_PATHS, PAYMENT_PATHS };
