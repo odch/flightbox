@@ -325,6 +325,10 @@
         ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
         ".validate": "newData.isBoolean()"
       },
+      "helpText": {
+        ".read": false,
+        ".write": false
+      },
       "$other": {
         ".validate": false
       }

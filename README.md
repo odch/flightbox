@@ -179,6 +179,8 @@ with it. All routes answer CORS requests from any origin.
 | `POST` | `/api/customs/prepopulated-forms` | user, not guest or kiosk | [Customs](#customs) form for a movement |
 | `GET` | `/api/customs/availability` | user | Whether [customs](#customs) is configured |
 | `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
+| `GET` | `/api/settings/help-text` | user | The [help text](#help-text) at the top of the help page |
+| `PUT` | `/api/settings/help-text` | admin | Sets or removes the [help text](#help-text) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 
@@ -194,7 +196,7 @@ with it. All routes answer CORS requests from any origin.
   unrevoked token the answer is `401 Unauthorized`. Routes for admins answer `403 Forbidden: Admins only` to
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
-  [movement writes](#movement-writes) answer in their JSON error format instead.
+  [movement writes](#movement-writes) and the [help text](#help-text) answer in their JSON error format instead.
 
 #### Aerodrome status ####
 
@@ -339,3 +341,19 @@ ignored. The function writes as the caller, so the database rules apply to the w
 `GET /api/users/me/invoice-recipients` (user): the names of the invoice recipients (`/settings/invoiceRecipients`)
 whose e-mail addresses include the user's, as a JSON array, e.g. `["Motorfluggruppe"]`; `[]` for a login without
 e-mail address, such as guest and kiosk. `500` with an `error` message when the lookup fails.
+
+#### Help text ####
+
+The text admins show at the top of the help page, e.g. whom to contact while the app is new. Plain text: the app
+keeps its line breaks and links e-mail addresses and phone numbers. It is stored in `/settings/helpText`, which
+the database rules lock for clients: the app reads and changes it here.
+
+* `GET /api/settings/help-text` (user, also guest and kiosk): `200 {"text": "..."}`, `{"text": null}` without a
+  text.
+* `PUT /api/settings/help-text` (admin) with `{"text": "..."}`: stores the text, trimmed, at most 2000
+  characters; `null` or an empty text removes it. `200` with the stored text, as `GET` answers it.
+
+Errors are JSON as for the [movement writes](#movement-writes): `400 invalid-argument` (`details.validationErrors`
+with the reason `required`, `not-a-string` or `too-long` for the field `text`, or `details.reason`
+`invalid-body`, `malformed-body` or `body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason
+`admin-required`) and `500 internal`.

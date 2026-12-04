@@ -10,6 +10,7 @@ const {fbAuth, fbAdminAuth, fbAuthExcludingShared} = require('./fbAuth')
 const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
 const {isPprEnabled} = require('../ppr/enabled')
+const {registerSettingsRoutes} = require('../settings')
 
 const api = express()
 
@@ -125,6 +126,10 @@ api.get(['/users/me/invoice-recipients', '/api/users/me/invoice-recipients'], fb
     res.status(500).send({ error: 'Failed to get user invoice recipients' })
   }
 })
+
+// Settings the web app reads and admins change through the API, so far
+// the help text (functions/settings).
+registerSettingsRoutes(api)
 
 // API features are enabled per tenant (e.g. reportApiEnabled in
 // projects/<name>.json, see functions/projectConfig.js). External programs

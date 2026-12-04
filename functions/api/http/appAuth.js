@@ -110,6 +110,19 @@ function requireScope(scope) {
   };
 }
 
+/**
+ * Middleware after appAuth: only admins (/admins/<uid> === true, never a
+ * token of the central login), otherwise 403 (reason admin-required).
+ */
+function requireAdmin(req, res, next) {
+  if (!req.actor || req.actor.isAdmin !== true) {
+    return sendError(req, res, new ApiError('permission-denied', 'Admins only', {
+      reason: 'admin-required',
+    }));
+  }
+  return next();
+}
+
 function rejectUnauthenticated(req, res, message) {
   res.set('WWW-Authenticate', 'Bearer');
   sendError(req, res, new ApiError('unauthenticated', message));
@@ -191,6 +204,7 @@ function appAuth({ auth = getAuth, db = getDatabase, loginTokens = null } = {}) 
 module.exports = {
   appAuth,
   requireScope,
+  requireAdmin,
   resolveActor,
   loginActor,
   bearerToken,
