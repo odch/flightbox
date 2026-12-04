@@ -21,7 +21,8 @@ const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const KEY = '-Nabc123_XYZ-def4567';
 const NEGATIVE_TIMESTAMP = -Date.parse(DATE_TIME);
 
-// Tokens are "token-<uid>"; these uids have an e-mail address.
+// Tokens are "token-<uid>"; these uids have an e-mail address, verified
+// (signed in with an e-mail code).
 const EMAILS = {
   'pilot-uid': 'pilot@example.com',
   'other-uid': 'other@example.com',
@@ -38,7 +39,7 @@ function fakeAuth() {
         throw error;
       }
       const uid = token.slice('token-'.length);
-      return EMAILS[uid] ? { uid, email: EMAILS[uid] } : { uid };
+      return EMAILS[uid] ? { uid, email: EMAILS[uid], email_verified: true } : { uid };
     }),
   };
 }
@@ -61,7 +62,9 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
     })),
     createMovement: jest.fn(async () => 'new-key'),
     updateMovement: jest.fn(async () => undefined),
-    loadReaderFacts: jest.fn(async actor => ({ appUid: actor.uid, admin: actor.isAdmin === true, allMovements: false })),
+    loadReaderFacts: jest.fn(async actor => ({
+      appUid: actor.uid, admin: actor.isAdmin === true, onReadAccessList: actor.uid === 'other-uid',
+    })),
     listMovements: jest.fn(async () => listed),
     loadPaymentFacts: jest.fn(async () => ({ invoiceRecipientNames: [], isHomeBase: false })),
     createCardPayment: jest.fn(async () => '-Npay1'),
@@ -84,6 +87,7 @@ function nested(depth) {
 const actor = (uid, isAdmin = false) => ({
   uid,
   email: EMAILS[uid] || null,
+  emailVerified: Boolean(EMAILS[uid]),
   isAdmin,
   isGuest: uid === 'guest',
   isKiosk: uid === 'kiosk',
@@ -561,7 +565,22 @@ describe('functions', () => {
         expect(repository.listMovements).toHaveBeenCalledTimes(1);
         expect(repository.listMovements).toHaveBeenCalledWith('departure', {
           fromMs: Date.parse(FROM), toMs: Date.parse(TO), owner: 'pilot@example.com', limit: 201,
-        }, { uid: 'pilot-uid', email: 'pilot@example.com' });
+        }, { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+      });
+
+      it('lists all movements of the period to a login with read access', async () => {
+        listed = [['k1', { dateTime: '2026-11-20T09:00:00.000Z', negativeTimestamp: -Date.parse('2026-11-20T09:00:00.000Z'), createdBy: 'pilot@example.com', firstname: 'Hans' }]];
+
+        const response = await list({ from: FROM, to: TO, type: 'departure' }, 'other-uid');
+
+        expect(response.status).toBe(200);
+        expect((await response.json()).movements).toEqual([
+          { type: 'departure', key: 'k1', own: false, dateTime: '2026-11-20T09:00:00.000Z' },
+        ]);
+        expect(repository.loadReaderFacts).toHaveBeenCalledWith(actor('other-uid'));
+        expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: null }), {
+          uid: 'other-uid', email: 'other@example.com', emailVerified: true,
+        });
       });
 
       it('answers 400 for a missing, malformed or too long period', async () => {
@@ -771,7 +790,7 @@ describe('functions', () => {
       );
 
       const loginActorOf = (email = 'pilot@example.com', scopes = ['movements:write']) => ({
-        uid: `login:${SUB}`, email, isAdmin: false, isGuest: false, isKiosk: false, scopes,
+        uid: `login:${SUB}`, email, emailVerified: true, isAdmin: false, isGuest: false, isKiosk: false, scopes,
       });
 
       beforeAll(async () => {

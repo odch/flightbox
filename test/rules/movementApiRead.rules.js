@@ -7,9 +7,11 @@
  * The API reads as the caller (REST API with auth_variable_override), so the
  * rules decide as for the web client. This checks, with the real RTDB adapter:
  *  - pilots get their own movements, also with a token of the central login;
- *  - admins and allMovements operators get all, those of others without
- *    personal data; a caller of the central login with the rights of the app
- *    user of the same verified e-mail;
+ *  - admins and the logins with read access (a verified e-mail on the list
+ *    of /settings/readAccess) get all, those of others without personal
+ *    data; a caller of the central login with the admin rights of the app
+ *    user of the same verified e-mail; a listed address that is not
+ *    verified, or the former allMovements flag, give no more than the own;
  *  - queries the API would never make for a pilot (unbounded, another
  *    pilot's index), sent straight through the adapter, are denied by the
  *    rules.
@@ -44,7 +46,11 @@ const EMAILS = {
   'other-uid': 'other@example.com',
   'admin-uid': 'admin@example.com',
   'op-uid': 'op@example.com',
+  'unverified-uid': 'unverified@example.com',
+  'flagged-uid': 'flagged@example.com',
 };
+// Signed in otherwise than with an e-mail code: the address is not verified.
+const UNVERIFIED = new Set(['unverified-uid']);
 // The app's Firebase users by e-mail (the lookup for callers of the central login).
 const APP_USERS = {
   'pilot@example.com': { uid: 'pilot-uid', emailVerified: true },
@@ -55,7 +61,7 @@ const APP_USERS = {
 const fakeAuth = () => ({
   verifyIdToken: async token => {
     const uid = token.replace(/^token-/, '');
-    return EMAILS[uid] ? { uid, email: EMAILS[uid] } : { uid };
+    return EMAILS[uid] ? { uid, email: EMAILS[uid], email_verified: !UNVERIFIED.has(uid) } : { uid };
   },
   getUserByEmail: async email => {
     if (!APP_USERS[email]) {
@@ -123,7 +129,13 @@ async function main() {
   };
   await db.ref().set(null);
   await db.ref('admins').set({ 'admin-uid': true });
-  await db.ref('logins/op-uid').set({ allMovements: true });
+  // Keyed as functions/settings/domain/emailKey.js does
+  await db.ref('settings/readAccess').set({
+    'op@example%2Ecom': true,
+    'unverified@example%2Ecom': true,
+    'flugleiter@example%2Ecom': true,
+  });
+  await db.ref('logins/flagged-uid').set({ allMovements: true });
   await db.ref('departures').set({
     pilotDep: movement('departure', 'pilot@example.com', '2026-11-20T14:30:00.000Z'),
     otherDep: movement('departure', 'other@example.com', '2026-11-20T11:00:00.000Z'),
@@ -174,8 +186,31 @@ async function main() {
     assert.ok(movements.every(m => !m.own && m.immatriculation));
   });
 
-  await check('so does an allMovements operator', async () => {
-    assert.deepStrictEqual(keys(await get('op-uid')), ['pilotArr', 'otherDep', 'pilotDep']);
+  await check('so does a login with read access', async () => {
+    const movements = await get('op-uid');
+    assert.deepStrictEqual(keys(movements), ['pilotArr', 'otherDep', 'pilotDep']);
+    assert.ok(!JSON.stringify(movements).includes('Erika'));
+  });
+
+  await check('so does a caller of the central login with read access, without an app user', async () => {
+    assert.deepStrictEqual(keys(await listFor(login('sub-5', 'flugleiter@example.com'))), ['pilotArr', 'otherDep', 'pilotDep']);
+  });
+
+  await check('a listed address that is not verified gets only its own', async () => {
+    assert.deepStrictEqual(keys(await get('unverified-uid')), []);
+  });
+
+  await check('the former allMovements flag gives only the own', async () => {
+    assert.deepStrictEqual(keys(await get('flagged-uid')), []);
+  });
+
+  await check('the rules deny all to a listed address that is not verified, and to the guest session', async () => {
+    const rest = createDatabaseRestClient({ app: () => app });
+    const all = { orderBy: 'negativeTimestamp', startAt: -Date.parse(TO), endAt: -Date.parse(FROM) };
+    await rejectedByRules(rest.read('departures', all,
+      { uid: 'unverified-uid', token: { email: 'unverified@example.com', email_verified: false } }));
+    await rejectedByRules(rest.read('departures', all,
+      { uid: 'guest', token: { email: 'op@example.com', email_verified: true } }));
   });
 
   await check('a caller of the central login has the rights of the app user of the e-mail', async () => {

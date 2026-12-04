@@ -386,9 +386,10 @@ pilot sees and edits the same movements either way. The uid is `login:<account i
 never admins, guests or kiosks.
 
 Listing (`GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival]`, at most 31 days and 200 movements
-per type, `truncated` when there are more): the caller gets what the app shows them. For a token of the login these
-are the rights of the app's Firebase user with the same verified e-mail: pilots get their own movements, admins
-(`/admins`) and allMovements operators (`/logins/<uid>/allMovements`) all of them. Movements of others come
+per type, `truncated` when there are more): the caller gets what the app shows them. Pilots get their own movements;
+admins (`/admins`; for a token of the login the app's Firebase user with the same verified e-mail) and the logins
+with read access (a verified e-mail on the list of `/settings/readAccess`, see «Read access» in the README) all of
+them. Movements of others come
 without personal data, only their operational fields (`functions/movements/domain/readView.js`: aircraft, time,
 location, route, runway, counts, fees, payment method and status; not the pilot's name, e-mail, phone, member
 number, remarks, route description, customs form or invoice recipient). The API reads as the caller

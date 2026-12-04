@@ -4,6 +4,7 @@ const { getDatabase } = require('firebase-admin/database');
 const { createDatabaseRestClient } = require('./databaseRest');
 const { toOrderKey } = require('../domain/orderKey');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
+const { hasReadAccess } = require('../../settings/adapters/rtdbReadAccessStore');
 
 // Realtime Database implementation of the movement repository port (see
 // functions/movements/application/saveMovement.js).
@@ -26,10 +27,13 @@ function pathOf(type) {
 /**
  * The `auth` the database rules see for the caller, as the client SDK would
  * present it: the uid (admins are recognised by /admins/<uid>, guest and
- * kiosk by their fixed uids) and the token's e-mail, if any.
+ * kiosk by their fixed uids) and the token's e-mail, if any, with whether
+ * it is verified (the read access list counts only verified addresses).
  */
 function authOverrideFor(actor) {
-  const token = typeof actor.email === 'string' && actor.email !== '' ? { email: actor.email } : {};
+  const token = typeof actor.email === 'string' && actor.email !== ''
+    ? { email: actor.email, email_verified: actor.emailVerified === true }
+    : {};
   return { uid: actor.uid, token };
 }
 
@@ -128,29 +132,31 @@ function createRtdbMovementRepository({
 
     /**
      * What decides which movements the actor may list (domain/readAccess.js):
-     * {appUid, admin, allMovements}. appUid: the actor's Firebase uid; for a
-     * caller of the central login the app user with the same verified
-     * e-mail, or null. admin, allMovements: that user's /admins/<uid> and
-     * /logins/<uid>/allMovements entries (the rules' CAN_SEE_ALL_MOVEMENTS).
+     * {appUid, admin, onReadAccessList}. appUid: the actor's Firebase uid;
+     * for a caller of the central login the app user with the same verified
+     * e-mail, or null. admin: that user's /admins/<uid> entry.
+     * onReadAccessList: whether the actor's e-mail is on the list of the
+     * logins with read access (/settings/readAccess); whether it counts is
+     * the domain's decision. Both as the rules' CAN_SEE_ALL_MOVEMENTS.
      */
     async loadReaderFacts(actor) {
-      const appUid = actor.uid.startsWith(LOGIN_UID_PREFIX) ? await appUserUid(auth(), actor.email) : actor.uid;
-      if (!appUid || INVALID_KEY_CHARS.test(appUid)) {
-        return { appUid: null, admin: false, allMovements: false };
-      }
       const database = db();
-      const [admin, allMovements] = await Promise.all([
-        readValue(database, `admins/${appUid}`),
-        readValue(database, `logins/${appUid}/allMovements`),
+      const [appUid, onReadAccessList] = await Promise.all([
+        actor.uid.startsWith(LOGIN_UID_PREFIX) ? appUserUid(auth(), actor.email) : actor.uid,
+        hasReadAccess(database, actor.email),
       ]);
-      return { appUid, admin: admin === true, allMovements: allMovements === true };
+      if (!appUid || INVALID_KEY_CHARS.test(appUid)) {
+        return { appUid: null, admin: false, onReadAccessList };
+      }
+      const admin = await readValue(database, `admins/${appUid}`);
+      return { appUid, admin: admin === true, onReadAccessList };
     },
 
     /**
      * Movements of `type` with dateTime in [fromMs, toMs], newest first, at
      * most `limit`; only those created by `owner` unless owner is null.
-     * Read as `caller` ({uid, email}, as authOverrideFor presents it to the
-     * rules); resolves with [[key, movement]].
+     * Read as `caller` ({uid, email, emailVerified}, as authOverrideFor
+     * presents it to the rules); resolves with [[key, movement]].
      */
     async listMovements(type, { fromMs, toMs, owner, limit }, caller) {
       const query = owner

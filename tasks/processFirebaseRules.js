@@ -1,5 +1,6 @@
 const through = require('gulp-through');
 const aircraftCategoriesData = require('../src/util/aircraftCategoriesData');
+const { EMAIL_KEY_REPLACEMENTS } = require('../functions/settings/domain/emailKey');
 
 const processors = {
   "runway": processRunway,
@@ -85,6 +86,7 @@ const readProcessors = {
   movementListRead: processMovementListRead,
   movementItemRead: processMovementItemRead,
   cardPaymentRead: processCardPaymentRead,
+  readAccessEntryRead: processReadAccessEntryRead,
 };
 
 const writeProcessors = {
@@ -119,11 +121,42 @@ function processCardPaymentWrite(config) {
     " || (data.exists() && data.child('owner').val() === auth.uid && data.child('status').val() === 'pending' && newData.child('status').val() === 'cancelled'))";
 }
 
+// The key of the caller's e-mail in /settings/readAccess, as
+// functions/settings/domain/emailKey.js builds it: lower-cased, with the
+// characters keys cannot hold percent-encoded ('%' first). replace() in the
+// rules replaces every occurrence of the text.
+const EMAIL_KEY_OF_TOKEN = EMAIL_KEY_REPLACEMENTS.reduce(
+  (key, [from, to]) => key + ".replace('" + from + "', '" + to + "')",
+  "auth.token.email.toLowerCase()"
+);
+
+// A login whose address may count for the read access list: a verified one
+// (a sign-in with an e-mail code proves it; an address set otherwise, e.g.
+// on an account registered with a password through the public API key, may
+// be anybody's), never the shared guest and kiosk sessions. Checked before
+// the key is built, which needs the e-mail.
+const IS_VERIFIED_PERSONAL_LOGIN = "auth.token.email_verified === true && auth.token.email !== null" +
+  " && auth.uid !== 'guest' && auth.uid !== 'kiosk'";
+
+// A login with read access: its verified address is on the list the admins
+// keep under /settings/readAccess (written by the functions only).
+const HAS_READ_ACCESS = "(" + IS_VERIFIED_PERSONAL_LOGIN +
+  " && root.child('settings/readAccess/' + " + EMAIL_KEY_OF_TOKEN + ").val() === true)";
+
 // Who may read every movement — must mirror the client's canSeeAllMovements
-// (admin || allMovements). `admin` is kept in sync with /admins; `allMovements`
-// is an operator flag stored only under /logins/$uid.
-const CAN_SEE_ALL_MOVEMENTS =
-  IS_ADMIN + " || root.child('logins/' + auth.uid + '/allMovements').val() === true";
+// (admin || readAccess) and the movement API
+// (functions/movements/domain/readAccess.js).
+const CAN_SEE_ALL_MOVEMENTS = IS_ADMIN + " || " + HAS_READ_ACCESS;
+
+// The app reads the entry of its own verified address to know whether its
+// login has read access; the list itself stays closed. Only where logins are
+// personal: elsewhere everyone sees all movements anyway.
+function processReadAccessEntryRead(config) {
+  if (config.loginForm !== 'email') {
+    return "false";
+  }
+  return "auth !== null && " + IS_VERIFIED_PERSONAL_LOGIN + " && $email === " + EMAIL_KEY_OF_TOKEN;
+}
 
 function processMovementListRead(config) {
   if (config.loginForm !== 'email') {

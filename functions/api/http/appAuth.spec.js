@@ -31,9 +31,10 @@ function fakeAuth({ error } = {}) {
         throw authError('auth/argument-error');
       }
       const uid = token.slice('token-'.length);
-      return uid.startsWith('anon')
-        ? { uid }
-        : { uid, email: `${uid}@example.ch` };
+      if (uid.startsWith('anon')) {
+        return { uid };
+      }
+      return { uid, email: `${uid}@example.ch`, email_verified: true };
     }),
   };
 }
@@ -78,15 +79,26 @@ describe('functions', () => {
         const db = fakeDb();
 
         expect(
-          await resolveActor({ uid: 'u1', email: 'pilot@example.ch' }, db)
+          await resolveActor({ uid: 'u1', email: 'pilot@example.ch', email_verified: true }, db)
         ).toEqual({
           uid: 'u1',
           email: 'pilot@example.ch',
+          emailVerified: true,
           isAdmin: false,
           isGuest: false,
           isKiosk: false,
         });
         expect(db.ref).toHaveBeenCalledWith('/admins/u1');
+      });
+
+      it('takes the address as verified only when the token says so', async () => {
+        const verified = async token => (await resolveActor({ uid: 'u1', email: 'pilot@example.ch', ...token }, fakeDb()))
+          .emailVerified;
+
+        expect(await verified({ email_verified: true })).toBe(true);
+        expect(await verified({ email_verified: false })).toBe(false);
+        expect(await verified({ email_verified: 'true' })).toBe(false);
+        expect(await verified({})).toBe(false);
       });
 
       it('marks admins only for /admins/<uid> === true', async () => {
@@ -104,6 +116,7 @@ describe('functions', () => {
         expect(await resolveActor({ uid }, fakeDb())).toEqual({
           uid,
           email: null,
+          emailVerified: false,
           isAdmin: false,
           ...flags,
         });
@@ -173,6 +186,7 @@ describe('functions', () => {
         expect(await response.json()).toEqual({
           uid: 'admin1',
           email: 'admin1@example.ch',
+          emailVerified: true,
           isAdmin: true,
           isGuest: false,
           isKiosk: false,
@@ -342,6 +356,7 @@ describe('functions', () => {
         expect(await response.json()).toEqual({
           uid: 'login:sub-1',
           email: 'pilot@example.ch',
+          emailVerified: true,
           isAdmin: false,
           isGuest: false,
           isKiosk: false,
@@ -386,7 +401,13 @@ describe('functions', () => {
 
       it('builds the actor with the login uid prefix', () => {
         expect(loginActor({ sub: 'abc', email: 'a@b.ch', scopes: ['movements:read'] })).toEqual({
-          uid: 'login:abc', email: 'a@b.ch', isAdmin: false, isGuest: false, isKiosk: false, scopes: ['movements:read'],
+          uid: 'login:abc',
+          email: 'a@b.ch',
+          emailVerified: true,
+          isAdmin: false,
+          isGuest: false,
+          isKiosk: false,
+          scopes: ['movements:read'],
         });
       });
     });

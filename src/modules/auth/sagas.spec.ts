@@ -1,4 +1,4 @@
-import {call, put, select} from 'redux-saga/effects';
+import {all, call, put, select} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
@@ -124,13 +124,16 @@ describe('modules', () => {
             email: 'admin@example.com'
           }));
 
-          expect(generator.next().value).toEqual(call(sagas.getLoginData, 'myadminuser'));
-          expect(generator.next({
+          expect(generator.next().value).toEqual(all([
+            call(sagas.getLoginData, 'myadminuser'),
+            call(sagas.loadReadAccess, 'myadminuser', 'admin@example.com', undefined),
+          ]));
+          expect(generator.next([{
             admin: true,
             links: false
-          }).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: true,
-            allMovements: false,
+            readAccess: false,
             links: false,
             hintsDismissable: true,
             expiration: 1000,
@@ -153,13 +156,16 @@ describe('modules', () => {
             email: 'terminal@example.com'
           }));
 
-          expect(generator.next().value).toEqual(call(sagas.getLoginData, 'terminaluser'));
-          expect(generator.next({
+          expect(generator.next().value).toEqual(all([
+            call(sagas.getLoginData, 'terminaluser'),
+            call(sagas.loadReadAccess, 'terminaluser', 'terminal@example.com', undefined),
+          ]));
+          expect(generator.next([{
             links: false,
             hintsDismissable: false
-          }).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: false,
-            allMovements: false,
+            readAccess: false,
             links: false,
             hintsDismissable: false,
             expiration: 1000,
@@ -182,12 +188,15 @@ describe('modules', () => {
             email: 'testuser@example.com'
           }));
 
-          expect(generator.next().value).toEqual(call(sagas.getLoginData, 'testuser'));
-          expect(generator.next({
+          expect(generator.next().value).toEqual(all([
+            call(sagas.getLoginData, 'testuser'),
+            call(sagas.loadReadAccess, 'testuser', 'testuser@example.com', undefined),
+          ]));
+          expect(generator.next([{
             admin: false
-          }).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: false,
-            allMovements: false,
+            readAccess: false,
             links: true,
             hintsDismissable: true,
             expiration: 1000,
@@ -202,21 +211,26 @@ describe('modules', () => {
           expectDoneWithoutReturn(generator);
         });
 
-        it('should put firebaseAuthenticationEvent with allMovements flag for non-admin allMovements user', () => {
+        it('should put firebaseAuthenticationEvent with readAccess for a login with read access', () => {
           const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
             uid: 'vieweruser',
             expires: 1,
             token: 'validtoken',
-            email: 'viewer@example.com'
+            email: 'viewer@example.com',
+            emailVerified: true
           }));
 
-          expect(generator.next().value).toEqual(call(sagas.getLoginData, 'vieweruser'));
-          expect(generator.next({
+          expect(generator.next().value).toEqual(all([
+            call(sagas.getLoginData, 'vieweruser'),
+            call(sagas.loadReadAccess, 'vieweruser', 'viewer@example.com', true),
+          ]));
+          // The former flag under /logins counts no more
+          expect(generator.next([{
             admin: false,
             allMovements: true
-          }).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          }, true]).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: false,
-            allMovements: true,
+            readAccess: true,
             links: true,
             hintsDismissable: true,
             expiration: 1000,
@@ -390,6 +404,56 @@ describe('modules', () => {
 
           const result = await sagas.getLoginData('uid123');
           expect(result).toBeNull();
+        });
+      });
+
+      describe('loadReadAccess', () => {
+        const entry = (value: unknown) => ({ val: () => value });
+
+        beforeEach(() => {
+          jest.clearAllMocks();
+          global.__CONF__ = { loginForm: 'email' };
+          (firebase as jest.Mock).mockImplementation(path => ({ path }));
+        });
+
+        it('resolves true for the entry of the verified address, keyed lower-cased', async () => {
+          (get as jest.Mock).mockResolvedValue(entry(true));
+
+          expect(await sagas.loadReadAccess('u1', 'Max.Muster@LSPL.ch', true)).toBe(true);
+          expect(firebase).toHaveBeenCalledWith('/settings/readAccess/max%2Emuster@lspl%2Ech');
+          expect(get).toHaveBeenCalledWith({ path: '/settings/readAccess/max%2Emuster@lspl%2Ech' });
+        });
+
+        it('resolves false without an entry, or one that is not true', async () => {
+          (get as jest.Mock).mockResolvedValueOnce(entry(null)).mockResolvedValueOnce(entry('true'));
+
+          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
+          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
+        });
+
+        it('resolves false when the rules deny the read', async () => {
+          (get as jest.Mock).mockRejectedValue(new Error('permission denied'));
+
+          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
+        });
+
+        it.each([
+          ['an address that is not verified', 'u1', 'pilot@example.com', false],
+          ['an unknown verification', 'u1', 'pilot@example.com', undefined],
+          ['no address', 'u1', null, true],
+          ['an empty address', 'u1', '', true],
+          ['the guest session', 'guest', 'pilot@example.com', true],
+          ['the kiosk session', 'kiosk', 'pilot@example.com', true],
+        ])('resolves false without reading for %s', async (_, uid, email, emailVerified) => {
+          expect(await sagas.loadReadAccess(uid, email, emailVerified)).toBe(false);
+          expect(get).not.toHaveBeenCalled();
+        });
+
+        it('resolves false without reading where logins are shared', async () => {
+          global.__CONF__ = { loginForm: 'username' };
+
+          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
+          expect(get).not.toHaveBeenCalled();
         });
       });
 
