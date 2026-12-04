@@ -15,6 +15,7 @@ import AdminInvoiceRecipientsPage from './subpages/AdminInvoiceRecipientsPage';
 import AdminCustomsSelfDeclarationPage from './subpages/AdminCustomsSelfDeclarationPage';
 import AdminGuestAccessPage from './subpages/AdminGuestAccessPage';
 import AdminKioskAccessPage from './subpages/AdminKioskAccessPage';
+import AdminReadAccessPage from './subpages/AdminReadAccessPage';
 import AdminPrivacySettingsPage from './subpages/AdminPrivacySettingsPage';
 import AdminApiAccessPage from './subpages/AdminApiAccessPage';
 import AdminPprPage from './subpages/AdminPprPage';
@@ -56,6 +57,7 @@ const SUBPAGES: Record<string, React.ComponentType> = {
   'customs-self-declaration': AdminCustomsSelfDeclarationPage,
   'guest-access': AdminGuestAccessPage,
   'kiosk-access': AdminKioskAccessPage,
+  'read-access': AdminReadAccessPage,
   'privacy': AdminPrivacySettingsPage,
   'api-access': AdminApiAccessPage,
   'ppr': AdminPprPage,
@@ -120,6 +122,10 @@ const AdminPage = ({
   }
   if (!kioskAccessEnabled) {
     hiddenTabs.push('kiosk-access');
+  }
+  // Only where pilots see their own movements: elsewhere all logins see all
+  if (__CONF__.loginForm !== 'email') {
+    hiddenTabs.push('read-access');
   }
   // The privacy tab holds the privacy settings and the PPR retention
   if (__CONF__.privacySettings !== true && __CONF__.ppr !== true) {

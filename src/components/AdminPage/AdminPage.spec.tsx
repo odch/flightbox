@@ -22,6 +22,7 @@ jest.mock('./subpages/AdminInvoiceRecipientsPage', () => mockSubpage('invoice-re
 jest.mock('./subpages/AdminCustomsSelfDeclarationPage', () => mockSubpage('customs-self-declaration'));
 jest.mock('./subpages/AdminGuestAccessPage', () => mockSubpage('guest-access'));
 jest.mock('./subpages/AdminKioskAccessPage', () => mockSubpage('kiosk-access'));
+jest.mock('./subpages/AdminReadAccessPage', () => mockSubpage('read-access'));
 jest.mock('./subpages/AdminPrivacySettingsPage', () => mockSubpage('privacy'));
 jest.mock('./subpages/AdminApiAccessPage', () => mockSubpage('api-access'));
 jest.mock('./subpages/AdminPprPage', () => mockSubpage('ppr'));
@@ -61,6 +62,28 @@ describe('AdminPage', () => {
 
     expect(screen.getByRole('button', {name: /Hilfe-Seite/})).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('subpage-help-text')).toBeInTheDocument();
+  });
+
+  it('shows the read access tab where pilots see their own movements, also from the URL', () => {
+    (global as any).__CONF__ = {paymentMethods: {}, loginForm: 'email'};
+    visit('/admin?tab=read-access');
+    renderAdminPage();
+
+    expect(screen.getByRole('button', {name: /Leserechte/})).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('subpage-read-access')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['not set', {}],
+    ['username', {loginForm: 'username'}],
+  ])('hides the read access tab where the login form is %s (all see all movements)', (_, conf) => {
+    (global as any).__CONF__ = {paymentMethods: {}, ...conf};
+    visit('/admin?tab=read-access');
+    renderAdminPage();
+
+    expect(screen.queryByRole('button', {name: /Leserechte/})).toBeNull();
+    expect(screen.queryByTestId('subpage-read-access')).toBeNull();
+    expect(screen.getByTestId('subpage-export')).toBeInTheDocument();
   });
 
   it.each([

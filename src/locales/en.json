@@ -87,6 +87,7 @@
     "invoiceRecipients": "Invoice recipients",
     "kioskAccess": "Kiosk login",
     "guestAccess": "Guest login",
+    "readAccess": "Read access",
     "import": "Import",
     "privacy": "Privacy",
     "apiAccess": "API access",
@@ -434,6 +435,18 @@
     "duplicateEmail": "This email address has already been added.",
     "saveFailed": "The change could not be saved. Please try again.",
     "empty": "No persons have been added yet."
+  },
+  "adminReadAccess": {
+    "title": "Read access",
+    "description": "The logins recorded here see all movements, as admins do, but change only their own. Record the email address the person logs in with. Read access applies only once the address is verified, at the latest after the next login with an email code; it never applies to guest and kiosk logins. A change takes effect when the person reloads the app or logs in again.",
+    "emailPlaceholder": "Login (email)",
+    "invalidEmail": "Please enter a valid email address.",
+    "duplicateEmail": "This email address has already been added.",
+    "tooManyEntries": "At most 100 logins can have read access.",
+    "saveFailed": "The change could not be saved. Please try again.",
+    "loadFailed": "The list could not be loaded. Please reload the page.",
+    "saving": "Saving ...",
+    "empty": "No logins with read access have been added yet."
   },
   "customsSyncStatus": {
     "ok": "Last synchronised with the customs declaration app: {{dateTime}}",

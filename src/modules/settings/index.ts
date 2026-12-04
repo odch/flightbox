@@ -14,6 +14,7 @@ import messageRetentionDays, {sagas as messageRetentionDaysSagas} from './messag
 import customsSelfDeclaration, {sagas as customsSelfDeclarationSagas} from './customsSelfDeclaration';
 import customsSyncStatus, {sagas as customsSyncStatusSagas} from './customsSyncStatus';
 import helpText, {sagas as helpTextSagas} from './helpText';
+import readAccess, {sagas as readAccessSagas} from './readAccess';
 
 const reducer = combineReducers({
   aerodromeStatus,
@@ -29,6 +30,7 @@ const reducer = combineReducers({
   customsSelfDeclaration,
   customsSyncStatus,
   helpText,
+  readAccess,
 });
 
 export function* sagas() {
@@ -46,6 +48,7 @@ export function* sagas() {
     fork(customsSelfDeclarationSagas),
     fork(customsSyncStatusSagas),
     fork(helpTextSagas),
+    fork(readAccessSagas),
   ])
 }
 
