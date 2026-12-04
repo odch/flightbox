@@ -87,7 +87,7 @@ describe('submitRequest', () => {
       expect(request.firstname).toBe('Max')
       expect(adminEmail).toBe('admin@aero.ch')
       expect(deps.notifier.notifyRequestReceived).toHaveBeenCalledWith(
-        expect.objectContaining({ key: 'req-123', status: 'pending', email: 'max@example.com' }), TOKEN
+        expect.objectContaining({ key: 'req-123', status: 'pending', email: 'max@example.com' }), TOKEN, null
       )
       expect(deps.notifier.notifyRequestReviewed).not.toHaveBeenCalled()
     })
@@ -152,7 +152,7 @@ describe('submitRequest', () => {
       await submitRequest(deps, withoutLogin, NOW)
 
       expect(deps.notifier.notifyRequestReceived).toHaveBeenCalledWith(
-        expect.objectContaining({ email: 'max@example.com', withoutLogin: true }), TOKEN
+        expect.objectContaining({ email: 'max@example.com', withoutLogin: true }), TOKEN, null
       )
       expect(deps.notifier.notifyRequestSubmitted).toHaveBeenCalledWith(
         expect.objectContaining({ withoutLogin: true }), 'admin@aero.ch'
@@ -288,6 +288,57 @@ describe('submitRequest', () => {
 
       expect(warn).toHaveBeenCalledWith('No PPR notification address is set, request not announced:', 'req-123')
       warn.mockRestore()
+    })
+  })
+
+  describe('information for the receipt', () => {
+    const receiptInfo = 'Bitte kontaktieren Sie den Flugplatzchef unter +41 79 000 00 00.'
+    const helicopter = { ...validInput, aircraftType: 'R44', aircraftCategory: 'Hubschrauber', mtow: 1134 }
+
+    it('goes with the receipt of a pending request and back to the form, not into the request', async () => {
+      const deps = createMockDeps({ answerSettings: { receiptInfo } })
+      const result = await submitRequest(deps, validInput, NOW)
+
+      expect(result).toEqual({ key: 'req-123', status: 'pending', receiptInfo, statusToken: TOKEN, emailSent: true })
+      expect(deps.notifier.notifyRequestReceived).toHaveBeenCalledWith(
+        expect.objectContaining({ key: 'req-123', status: 'pending' }), TOKEN, receiptInfo
+      )
+      expect(JSON.stringify(deps.repository.save.mock.calls[0][0])).not.toContain('Flugplatzchef')
+      expect(JSON.stringify(deps.notifier.notifyRequestSubmitted.mock.calls[0])).not.toContain('Flugplatzchef')
+    })
+
+    it('goes with a request automatic answers leave to an admin', async () => {
+      const deps = createMockDeps({
+        answerSettings: { answerMode: 'automatic', pilotInfo: 'Runway 05/23', manualAnswers: { helicopters: true }, receiptInfo }
+      })
+      const result = await submitRequest(deps, helicopter, NOW)
+
+      expect(result.receiptInfo).toBe(receiptInfo)
+      expect(deps.notifier.notifyRequestReceived.mock.calls[0][2]).toBe(receiptInfo)
+    })
+
+    it.each([
+      ['an automatic approval', { answerMode: 'automatic', pilotInfo: 'Runway 05/23' }],
+      ['a rejection for a closure', { closures: [{ from: '2026-04-15', to: '2026-04-15', reason: 'Air show' }] }]
+    ])('does not go with %s', async (name, answerSettings) => {
+      const deps = createMockDeps({ answerSettings: { ...answerSettings, receiptInfo } })
+      const result = await submitRequest(deps, validInput, NOW)
+
+      expect(result).not.toHaveProperty('receiptInfo')
+      expect(deps.notifier.notifyRequestReceived).not.toHaveBeenCalled()
+      expect(deps.notifier.notifyRequestReviewed).toHaveBeenCalledWith(expect.anything(), TOKEN)
+    })
+
+    it.each([
+      ['  Call 079 000 00 00\n', 'Call 079 000 00 00'],
+      ['  ', null],
+      [42, null]
+    ])('is %p as stored, trimmed, and none while blank or invalid', async (stored, expected) => {
+      const deps = createMockDeps({ answerSettings: { receiptInfo: stored } })
+      const result = await submitRequest(deps, validInput, NOW)
+
+      expect(deps.notifier.notifyRequestReceived.mock.calls[0][2]).toBe(expected)
+      expect(result.receiptInfo).toBe(expected === null ? undefined : expected)
     })
   })
 

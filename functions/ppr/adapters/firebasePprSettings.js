@@ -22,8 +22,9 @@ async function getRetentionDays() {
 }
 
 // How new requests are answered: answer mode, information for pilots,
-// closures and the requests an admin always answers, as stored (validated by
-// the callers). One read for a submission.
+// closures, the requests an admin always answers and the information their
+// receipts carry, as stored (validated by the callers). One read for a
+// submission.
 async function getAnswerSettings() {
   const snapshot = await getDatabase().ref('/settings/ppr').once('value')
   const stored = snapshot.val() || {}
@@ -31,7 +32,8 @@ async function getAnswerSettings() {
     answerMode: stored.answerMode === undefined ? null : stored.answerMode,
     pilotInfo: stored.pilotInfo === undefined ? null : stored.pilotInfo,
     closures: stored.closures === undefined ? null : stored.closures,
-    manualAnswers: stored.manualAnswers === undefined ? null : stored.manualAnswers
+    manualAnswers: stored.manualAnswers === undefined ? null : stored.manualAnswers,
+    receiptInfo: stored.receiptInfo === undefined ? null : stored.receiptInfo
   }
 }
 
@@ -44,6 +46,7 @@ const STORED = {
   // 'manual' is the default, so it is stored as nothing
   answerMode: answerMode => answerMode === 'automatic' ? answerMode : null,
   pilotInfo: pilotInfo => pilotInfo || null,
+  receiptInfo: receiptInfo => receiptInfo || null,
   closures: closures => closures && closures.length > 0 ? closures : null,
   // { helicopters, mtowFrom, runwayTypes? }; nothing while all are off
   manualAnswers: manualAnswers => {

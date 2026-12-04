@@ -764,6 +764,8 @@
       "manualMtowInvalid": "Geben Sie eine ganze Zahl von 1 bis {{max}} ein.",
       "manualAnswersHelp": "Diese Anfragen bleiben offen, bis ein Admin sie beantwortet. Massgebend sind die Kategorie und das MTOW, die in der Anfrage angegeben sind.",
       "manualAnswersHelpRunway": "Diese Anfragen bleiben offen, bis ein Admin sie beantwortet. Massgebend sind die Kategorie, die Piste und das MTOW, die in der Anfrage angegeben sind.",
+      "receiptInfo": "Hinweise in der Eingangsbestätigung",
+      "receiptInfoHelp": "Steht in der Eingangsbestätigung jeder Anfrage, die offen bleibt, bis ein Admin sie beantwortet, z. B. wen der Pilot anrufen soll.",
       "tooLong": "Höchstens {{max}} Zeichen.",
       "closures": "Gesperrte Tage",
       "closuresHelp": "Sperren Sie Tage, an denen Sie keine PPR-Anfragen genehmigen, z. B. wegen Pistenarbeiten, eines Anlasses oder weil niemand vor Ort ist. Das Anfrageformular zeigt diese Tage mit dem Grund im Kalender, und neue Anfragen für sie werden mit dem Grund abgelehnt, auch bei manueller Beantwortung. Gesperrte Tage ändern den Flugplatz-Status nicht. Solange er «Geschlossen» ist, werden auch Anfragen für heute abgelehnt. Bereits gestellte Anfragen bleiben, wie sie sind: Ausstehende lehnen Sie unten in der Liste «PPR-Anfragen» ab, Genehmigungen widerrufen Sie dort.",

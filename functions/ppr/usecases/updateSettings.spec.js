@@ -4,13 +4,24 @@ const updateSettings = require('./updateSettings')
 
 function createSettings(stored = {}) {
   const values = {
-    adminEmail: null, retentionDays: null, answerMode: null, pilotInfo: null, closures: null, manualAnswers: null, ...stored
+    adminEmail: null,
+    retentionDays: null,
+    answerMode: null,
+    pilotInfo: null,
+    closures: null,
+    manualAnswers: null,
+    receiptInfo: null,
+    ...stored
   }
   return {
     getAdminEmail: jest.fn(async () => values.adminEmail),
     getRetentionDays: jest.fn(async () => values.retentionDays),
     getAnswerSettings: jest.fn(async () => ({
-      answerMode: values.answerMode, pilotInfo: values.pilotInfo, closures: values.closures, manualAnswers: values.manualAnswers
+      answerMode: values.answerMode,
+      pilotInfo: values.pilotInfo,
+      closures: values.closures,
+      manualAnswers: values.manualAnswers,
+      receiptInfo: values.receiptInfo
     })),
     saveSettings: jest.fn(async changes => { Object.assign(values, changes) })
   }
@@ -34,7 +45,11 @@ const LSPL_RUNWAYS = {
 }
 
 const DEFAULT_ANSWERS = {
-  answerMode: 'manual', pilotInfo: null, closures: [], manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] }
+  answerMode: 'manual',
+  pilotInfo: null,
+  closures: [],
+  manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
+  receiptInfo: null
 }
 
 describe('updateSettings', () => {
@@ -113,6 +128,29 @@ describe('updateSettings', () => {
 
     expect(saved(settings)).toEqual({ answerMode: 'manual', pilotInfo: null, closures: [] })
     expect(result).toEqual(expect.objectContaining(DEFAULT_ANSWERS))
+  })
+
+  it('saves the receipt\'s information trimmed and returns it, and removes it for an empty value', async () => {
+    const settings = createSettings()
+
+    const result = await updateSettings({ settings, runways: NO_RUNWAYS }, { receiptInfo: ' Call 079 123 45 67\n' })
+
+    expect(saved(settings)).toEqual({ receiptInfo: 'Call 079 123 45 67' })
+    expect(result.receiptInfo).toBe('Call 079 123 45 67')
+
+    await updateSettings({ settings, runways: NO_RUNWAYS }, { receiptInfo: '  ' })
+    expect(settings.saveSettings).toHaveBeenLastCalledWith({ receiptInfo: null })
+  })
+
+  it.each([
+    [42, 'Invalid receiptInfo'],
+    ['x'.repeat(1001), 'receiptInfo must be at most 1000 characters']
+  ])('refuses the receipt\'s information %p without saving', async (receiptInfo, message) => {
+    const settings = createSettings()
+
+    await expect(updateSettings({ settings, runways: NO_RUNWAYS }, { answerMode: 'manual', receiptInfo }))
+      .rejects.toThrow(message)
+    expect(settings.saveSettings).not.toHaveBeenCalled()
   })
 
   it('writes nothing when a closure is invalid', async () => {

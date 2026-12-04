@@ -459,7 +459,10 @@ Flugplatzleitung beantworten" (`/settings/ppr/manualAnswers`, `{ helicopters, mt
 requests for helicopters, for aircraft from an MTOW (kg, the limit included) and, where the request form asks for the
 runway, for a runway type to an admin, e.g. all helicopters and other aircraft from 2250 kg, or all helicopters and
 the grass runway. The category and the MTOW the pilot declares in the request decide; like the aircraft type, they are
-required, as when recording a movement. The aerodrome's e-mail and the request list say why such a request waits. Either way, new requests for a blocked
+required, as when recording a movement. The aerodrome's e-mail and the request list say why such a request waits.
+The receipt of a request that waits for an admin (every request with manual answers) carries the text set under
+"Hinweise in der Eingangsbestätigung" (`/settings/ppr/receiptInfo`), e.g. whom to call; the request form shows it too
+after sending. With manual and automatic answers alike, new requests for a blocked
 day ("Gesperrte Tage" in the tab, stored at `/settings/ppr/closures`: days without PPR visitors, e.g. events, camps,
 runway works or nobody on site, often while the aerodrome is open, so blocking days does not change the aerodrome
 status) are rejected with its reason, and requests for today are rejected while the aerodrome status is "closed"; the

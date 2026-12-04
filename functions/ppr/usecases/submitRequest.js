@@ -12,6 +12,7 @@ const {
   AnswerMode,
   answerModeFromStore,
   pilotInfoFromStore,
+  receiptInfoFromStore,
   closuresFromStore,
   manualAnswersFromStore
 } = require('../domain/pprSettings')
@@ -44,16 +45,17 @@ function sendSafely(send, failure, key) {
  * It is answered right away when the aerodrome is closed on the planned date
  * or answers automatically (see pprAnswer.js); otherwise it waits for an
  * admin, with the reason where automatic answers left it to one
- * (manualAnswer). The pilot gets the answer or, while it waits, a receipt; both link
- * to the request's status with the token returned here. `emailSent` tells
- * whether that email went out: without login its link is the pilot's only
- * way back to the request.
+ * (manualAnswer). The pilot gets the answer or, while it waits, a receipt
+ * with the information the aerodrome gives for such requests (receiptInfo,
+ * also returned here for the form); both link to the request's status with
+ * the token returned here. `emailSent` tells whether that email went out:
+ * without login its link is the pilot's only way back to the request.
  *
  * @param {Object} deps - { repository, notifier, settings, aerodromeStatus, statusTokens, runways }
  * @param {Object} input - The route's input for createPprRequest
  * @param {number} [now] - Current timestamp (for testing)
- * @returns {Promise<{key: string, status: string, reviewRemarks?: string, statusToken: string,
- *   emailSent: boolean}>}
+ * @returns {Promise<{key: string, status: string, reviewRemarks?: string, receiptInfo?: string,
+ *   statusToken: string, emailSent: boolean}>}
  */
 async function submitRequest({ repository, notifier, settings, aerodromeStatus, statusTokens, runways }, input, now = Date.now()) {
   // The runway the pilot chose, where the aerodrome offers a choice
@@ -102,6 +104,9 @@ async function submitRequest({ repository, notifier, settings, aerodromeStatus, 
 
   const { key } = await repository.save(toSave)
   const saved = { ...toSave, key }
+  // For a request that waits for an admin only: not saved with it, so the
+  // status page doesn't show it
+  const receiptInfo = answer ? null : receiptInfoFromStore(answerSettings.receiptInfo)
 
   // Sent side by side: the pilot waits for the answer in the form
   const notifications = []
@@ -115,13 +120,16 @@ async function submitRequest({ repository, notifier, settings, aerodromeStatus, 
   const pilotEmail = answer
     ? sendSafely(() => notifier.notifyRequestReviewed(saved, token),
       'Failed to send the automatic PPR answer for request', key)
-    : sendSafely(() => notifier.notifyRequestReceived(saved, token),
+    : sendSafely(() => notifier.notifyRequestReceived(saved, token, receiptInfo),
       'Failed to send the PPR receipt for request', key)
   const [emailSent] = await Promise.all([pilotEmail, ...notifications])
 
   const result = { key, status: saved.status }
   if (saved.reviewRemarks) {
     result.reviewRemarks = saved.reviewRemarks
+  }
+  if (receiptInfo) {
+    result.receiptInfo = receiptInfo
   }
   result.statusToken = token
   result.emailSent = emailSent

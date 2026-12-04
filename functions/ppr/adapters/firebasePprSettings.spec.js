@@ -36,15 +36,18 @@ describe('firebasePprSettings', () => {
   })
 
   describe('answer settings', () => {
-    it('reads answer mode, information for pilots, closures and manual answers with one read of /settings/ppr', async () => {
+    it('reads answer mode, information for pilots, closures, manual answers and the receipt\'s information with one read of /settings/ppr', async () => {
       const closures = [{ from: '2026-11-19', to: '2026-11-21', reason: 'Runway works' }]
       const manualAnswers = { helicopters: true, mtowFrom: 2250 }
+      const receiptInfo = 'Call 079 123 45 67'
       mockOnce.mockResolvedValue({
-        val: () => ({ adminEmail: 'ppr@aerodrome.ch', answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures, manualAnswers })
+        val: () => ({
+          adminEmail: 'ppr@aerodrome.ch', answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures, manualAnswers, receiptInfo
+        })
       })
 
       expect(await settings.getAnswerSettings())
-        .toEqual({ answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures, manualAnswers })
+        .toEqual({ answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures, manualAnswers, receiptInfo })
       expect(mockRef).toHaveBeenCalledTimes(1)
       expect(mockRef).toHaveBeenCalledWith('/settings/ppr')
     })
@@ -52,7 +55,8 @@ describe('firebasePprSettings', () => {
     it('reads nulls when nothing is set', async () => {
       mockOnce.mockResolvedValue({ val: () => null })
 
-      expect(await settings.getAnswerSettings()).toEqual({ answerMode: null, pilotInfo: null, closures: null, manualAnswers: null })
+      expect(await settings.getAnswerSettings())
+        .toEqual({ answerMode: null, pilotInfo: null, closures: null, manualAnswers: null, receiptInfo: null })
     })
   })
 
@@ -66,7 +70,8 @@ describe('firebasePprSettings', () => {
         answerMode: 'automatic',
         pilotInfo: 'Runway 05/23',
         closures,
-        manualAnswers: { helicopters: true, mtowFrom: 2250 }
+        manualAnswers: { helicopters: true, mtowFrom: 2250 },
+        receiptInfo: 'Call 079 123 45 67'
       })
 
       expect(mockRef).toHaveBeenCalledTimes(1)
@@ -78,7 +83,8 @@ describe('firebasePprSettings', () => {
         answerMode: 'automatic',
         pilotInfo: 'Runway 05/23',
         closures,
-        manualAnswers: { helicopters: true, mtowFrom: 2250 }
+        manualAnswers: { helicopters: true, mtowFrom: 2250 },
+        receiptInfo: 'Call 079 123 45 67'
       })
     })
 
@@ -89,11 +95,18 @@ describe('firebasePprSettings', () => {
         answerMode: 'manual',
         pilotInfo: null,
         closures: [],
-        manualAnswers: { helicopters: false, mtowFrom: null }
+        manualAnswers: { helicopters: false, mtowFrom: null },
+        receiptInfo: null
       })
 
       expect(mockUpdate).toHaveBeenCalledWith({
-        adminEmail: null, retentionDays: null, answerMode: null, pilotInfo: null, closures: null, manualAnswers: null
+        adminEmail: null,
+        retentionDays: null,
+        answerMode: null,
+        pilotInfo: null,
+        closures: null,
+        manualAnswers: null,
+        receiptInfo: null
       })
     })
 

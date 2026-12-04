@@ -141,7 +141,7 @@ async function submitWithoutLogin(req, res) {
     if (waitMs !== null) {
       return tooManyRequests(res, waitMs)
     }
-    // { key, status, reviewRemarks?, statusToken, emailSent }
+    // { key, status, reviewRemarks?, receiptInfo?, statusToken, emailSent }
     const result = await submitRequest(deps, { ...pilotInput(body), email, withoutLogin: true })
     res.status(201).json(result)
   } catch (e) {

@@ -280,6 +280,16 @@ describe('emailNotifier', () => {
       expect(mailArgs.html).toContain(`<a href="${STATUS_URL}"`)
     })
 
+    it('carries the aerodrome\'s information for requests that wait, where it is set', async () => {
+      await notifyRequestReceived(pending, TOKEN, 'Call 079 000 00 00')
+      await notifyRequestReceived(pending, TOKEN, null)
+      await notifyRequestReceived(pending, TOKEN)
+
+      expect(mockSendMail.mock.calls[0][0].text).toContain('Hinweise für Piloten:\nCall 079 000 00 00\n')
+      expect(mockSendMail.mock.calls[1][0].text).not.toContain('Hinweise für Piloten')
+      expect(mockSendMail.mock.calls[2][0].text).not.toContain('Hinweise für Piloten')
+    })
+
     it('sends it in the pilot\'s language', async () => {
       await notifyRequestReceived({ ...pending, language: 'en' }, TOKEN)
 

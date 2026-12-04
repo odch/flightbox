@@ -43,8 +43,8 @@ router.post('/requests', fbAuthExcludingShared, requireEmail, async (req, res) =
     if (!slotReserved) {
       return res.status(429).json({ error: 'Too many requests' })
     }
-    // { key, status, reviewRemarks?, statusToken }: requests can be answered
-    // right away
+    // { key, status, reviewRemarks?, receiptInfo?, statusToken, emailSent }:
+    // requests can be answered right away
     const result = await submitRequest(deps, {
       ...pilotInput(req.body),
       email: req.fbUserEmail,

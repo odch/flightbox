@@ -11,6 +11,7 @@ const AnswerMode = {
   AUTOMATIC: 'automatic'
 }
 const MAX_PILOT_INFO_LENGTH = 1000
+const MAX_RECEIPT_INFO_LENGTH = 1000
 const MAX_CLOSURES = 50
 const MAX_CLOSURE_REASON_LENGTH = 300
 // The largest MTOW limit (kg) of the manual answers
@@ -72,28 +73,47 @@ function answerModeFromStore(stored) {
   return stored === AnswerMode.AUTOMATIC ? AnswerMode.AUTOMATIC : AnswerMode.MANUAL
 }
 
-// The information automatic approvals carry; an empty value removes it
-function normalizePilotInfo(value) {
+// A text for pilots, trimmed; an empty value removes it
+function normalizeText(value, name, maxLength) {
   if (value === undefined || value === null) {
     return null
   }
   if (typeof value !== 'string') {
-    throw invalid('Invalid pilotInfo')
+    throw invalid(`Invalid ${name}`)
   }
   const text = value.trim()
   if (text === '') {
     return null
   }
-  if (text.length > MAX_PILOT_INFO_LENGTH) {
-    throw invalid(`pilotInfo must be at most ${MAX_PILOT_INFO_LENGTH} characters`)
+  if (text.length > maxLength) {
+    throw invalid(`${name} must be at most ${maxLength} characters`)
   }
   return text
 }
 
-function pilotInfoFromStore(stored) {
+function textFromStore(stored, maxLength) {
   return typeof stored === 'string' && stored.trim() !== ''
-    ? stored.trim().slice(0, MAX_PILOT_INFO_LENGTH)
+    ? stored.trim().slice(0, maxLength)
     : null
+}
+
+// The information automatic approvals carry
+function normalizePilotInfo(value) {
+  return normalizeText(value, 'pilotInfo', MAX_PILOT_INFO_LENGTH)
+}
+
+function pilotInfoFromStore(stored) {
+  return textFromStore(stored, MAX_PILOT_INFO_LENGTH)
+}
+
+// The information the receipt of a request that waits for an admin carries,
+// e.g. whom to call
+function normalizeReceiptInfo(value) {
+  return normalizeText(value, 'receiptInfo', MAX_RECEIPT_INFO_LENGTH)
+}
+
+function receiptInfoFromStore(stored) {
+  return textFromStore(stored, MAX_RECEIPT_INFO_LENGTH)
 }
 
 function normalizeClosure(closure) {
@@ -219,6 +239,7 @@ module.exports = {
   MAX_RETENTION_DAYS,
   AnswerMode,
   MAX_PILOT_INFO_LENGTH,
+  MAX_RECEIPT_INFO_LENGTH,
   MAX_CLOSURES,
   MAX_CLOSURE_REASON_LENGTH,
   normalizeAdminEmail,
@@ -228,6 +249,8 @@ module.exports = {
   answerModeFromStore,
   normalizePilotInfo,
   pilotInfoFromStore,
+  normalizeReceiptInfo,
+  receiptInfoFromStore,
   normalizeClosures,
   closuresFromStore,
   MAX_MANUAL_MTOW,

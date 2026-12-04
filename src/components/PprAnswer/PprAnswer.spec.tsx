@@ -34,6 +34,14 @@ describe('PprAnswer', () => {
     expect(box).toHaveStyle('border-left: 3px solid #dc3545');
   });
 
+  it('shows the information for a request that waits for an admin, in the main colour', () => {
+    renderWithTheme(<PprAnswer status="pending" remarks="Call 079 000 00 00"/>);
+
+    const box = screen.getByText('Call 079 000 00 00', { exact: false });
+    expect(box).toHaveTextContent('ppr.pilotInfoCall 079 000 00 00');
+    expect(box).toHaveStyle('border-left: 3px solid #003863');
+  });
+
   it('keeps the line breaks of the answer', () => {
     renderWithTheme(<PprAnswer status="approved" remarks={'Runway 05/23\nFee CHF 20'}/>);
     expect(screen.getByText('Runway 05/23', { exact: false })).toHaveStyle('white-space: pre-line');

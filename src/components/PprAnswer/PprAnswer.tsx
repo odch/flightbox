@@ -2,11 +2,20 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 
-const Box = styled.div<{ $approved: boolean }>`
+// Green for an approval, red for a rejection or a revocation, the main
+// colour for a request that waits
+const edgeColor = (props: { $status: string; theme: any }) => {
+  if (props.$status === 'approved') {
+    return '#28a745';
+  }
+  return props.$status === 'pending' ? props.theme.colors.main : '#dc3545';
+};
+
+const Box = styled.div<{ $status: string }>`
   margin-bottom: 1em;
   padding: 0.5em 0.75em;
   background-color: #f8f9fa;
-  border-left: 3px solid ${props => props.$approved ? '#28a745' : '#dc3545'};
+  border-left: 3px solid ${edgeColor};
   text-align: left;
   line-height: 1.4;
   white-space: pre-line;
@@ -29,16 +38,18 @@ interface PprAnswerProps {
 
 // The aerodrome's answer to a pilot: the information for pilots of an
 // automatic approval or the remark of an admin's, or the reason of a
-// rejection or a revocation. Labelled as in the emails.
+// rejection or a revocation. Labelled as in the emails. For a request that
+// waits for an admin (status 'pending'): the information of its receipt.
 const PprAnswer = ({ status, remarks, automatic = true, dataCy }: PprAnswerProps) => {
   const { t } = useTranslation();
-  const approved = status === 'approved';
   let label = 'ppr.reason';
-  if (approved) {
+  if (status === 'approved') {
     label = automatic ? 'ppr.pilotInfo' : 'ppr.approvalRemarks';
+  } else if (status === 'pending') {
+    label = 'ppr.pilotInfo';
   }
   return (
-    <Box $approved={approved} data-cy={dataCy}>
+    <Box $status={status} data-cy={dataCy}>
       <Label>{t(label)}</Label>
       {remarks}
     </Box>

@@ -54,9 +54,11 @@ async function notifyRequestSubmitted(pprRequest, adminEmail) {
   await sendEmail(adminEmail, emailContent)
 }
 
-// The receipt for a pending request
-async function notifyRequestReceived(pprRequest, statusToken) {
-  await sendEmail(pprRequest.email, getPprReceivedEmail(pprRequest, pilotContext(pprRequest, statusToken)))
+// The receipt for a pending request, with the aerodrome's information for
+// such requests
+async function notifyRequestReceived(pprRequest, statusToken, receiptInfo = null) {
+  const context = { ...pilotContext(pprRequest, statusToken), receiptInfo }
+  await sendEmail(pprRequest.email, getPprReceivedEmail(pprRequest, context))
 }
 
 // The answer to the pilot: approved, rejected or a revoked approval

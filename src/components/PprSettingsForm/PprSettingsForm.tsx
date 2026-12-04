@@ -68,7 +68,7 @@ const AnswerModeField = ({ items, labelledBy }: { items: { value: string; label:
 
 // A text of several lines: its own row at full width, in the size of the
 // closures, with its help right below
-const PilotInfo = styled.div`
+const InfoText = styled.div`
   & > div {
     width: 100%;
     margin-right: 0;
@@ -78,6 +78,11 @@ const PilotInfo = styled.div`
   & textarea {
     font-size: 1.1em;
     line-height: 1.4;
+  }
+
+  /* Below the manual answers as far from them as they are from above */
+  fieldset + & {
+    margin-top: 1.5em;
   }
 `;
 
@@ -123,6 +128,7 @@ const Buttons = styled.div`
 // pprSettings.js)
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_PILOT_INFO_LENGTH = 1000;
+const MAX_RECEIPT_INFO_LENGTH = 1000;
 
 interface FormValues {
   answerMode: 'manual' | 'automatic';
@@ -133,11 +139,20 @@ interface FormValues {
   manualRunwayTypes: string[];
   manualMtow: boolean;
   manualMtowFrom: string;
+  receiptInfo: string;
   adminEmail: string;
   closures: ClosureValue[];
 }
 
 const trimmedOrNull = (value?: string | null) => (value || '').trim() || null;
+
+// Whether requests wait for an admin with the values of the form, so their
+// receipts carry the information for them: all with manual answers, those
+// of the exceptions ticked with automatic ones (from an MTOW as soon as the
+// limit is on)
+const leavesRequestsWaiting = (values: FormValues) =>
+  values.answerMode !== 'automatic' || !!values.manualHelicopters || !!values.manualMtow
+  || (values.manualRunwayTypes || []).length > 0;
 
 const validateClosure = (closure: ClosureValue, t: (key: string, options?: any) => string) => {
   const error: ClosureError = {};
@@ -250,11 +265,15 @@ const PprSettingsForm = (props: any) => {
       manualRunwayTypes: manualAnswers.runwayTypes || [],
       manualMtow: manualAnswers.mtowFrom !== null,
       manualMtowFrom: manualAnswers.mtowFrom !== null ? String(manualAnswers.mtowFrom) : '',
+      receiptInfo: settings.receiptInfo || '',
       adminEmail: settings.adminEmail || '',
       closures: upcomingClosures<ClosureValue>(settings.closures, dates.localDate())
         .map(closure => ({ from: closure.from, to: closure.to, reason: closure.reason })),
     };
-  }, [settings.answerMode, settings.pilotInfo, settings.manualAnswers, settings.adminEmail, settings.closures]);
+  }, [
+    settings.answerMode, settings.pilotInfo, settings.manualAnswers, settings.receiptInfo, settings.adminEmail,
+    settings.closures,
+  ]);
 
   const answerModes = [
     {
@@ -277,6 +296,9 @@ const PprSettingsForm = (props: any) => {
     }
     if ((values.pilotInfo || '').trim().length > MAX_PILOT_INFO_LENGTH) {
       errors.pilotInfo = t('ppr.settings.tooLong', { max: MAX_PILOT_INFO_LENGTH });
+    }
+    if ((values.receiptInfo || '').trim().length > MAX_RECEIPT_INFO_LENGTH) {
+      errors.receiptInfo = t('ppr.settings.tooLong', { max: MAX_RECEIPT_INFO_LENGTH });
     }
     // Where it is shown: with manual answers an invalid limit is not saved
     if (values.answerMode === 'automatic' && values.manualMtow && parseMtowLimit(values.manualMtowFrom) === null) {
@@ -308,6 +330,8 @@ const PprSettingsForm = (props: any) => {
       // Kept while answering manually, for a later return to automatic
       pilotInfo: trimmedOrNull(values.pilotInfo),
       ...manualAnswersToSave(values),
+      // Kept while no request waits for an admin, for when some do again
+      receiptInfo: trimmedOrNull(values.receiptInfo),
       adminEmail: trimmedOrNull(values.adminEmail),
       closures: (values.closures || []).map(closure => ({
         from: closure.from,
@@ -385,7 +409,7 @@ const PprSettingsForm = (props: any) => {
                   <AnswerModeField items={answerModes} labelledBy={answerTitleId}/>
                 </FieldSet>
                 {values.answerMode === 'automatic' && (
-                  <PilotInfo>
+                  <InfoText>
                     <Field
                       name="pilotInfo"
                       component={renderTextArea}
@@ -394,9 +418,21 @@ const PprSettingsForm = (props: any) => {
                       label={t('ppr.settings.pilotInfo')}
                     />
                     <HelpText>{t('ppr.settings.pilotInfoHelp')}</HelpText>
-                  </PilotInfo>
+                  </InfoText>
                 )}
                 {values.answerMode === 'automatic' && <ManualAnswersFields/>}
+                {leavesRequestsWaiting(values) && (
+                  <InfoText>
+                    <Field
+                      name="receiptInfo"
+                      component={renderTextArea}
+                      rows={3}
+                      maxLength={MAX_RECEIPT_INFO_LENGTH}
+                      label={t('ppr.settings.receiptInfo')}
+                    />
+                    <HelpText>{t('ppr.settings.receiptInfoHelp')}</HelpText>
+                  </InfoText>
+                )}
               </Section>
 
               <Section>

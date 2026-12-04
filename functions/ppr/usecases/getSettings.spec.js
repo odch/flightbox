@@ -2,7 +2,7 @@
 
 const getSettings = require('./getSettings')
 
-const NO_ANSWER_SETTINGS = { answerMode: null, pilotInfo: null, closures: null, manualAnswers: null }
+const NO_ANSWER_SETTINGS = { answerMode: null, pilotInfo: null, closures: null, manualAnswers: null, receiptInfo: null }
 
 // The runway choices of the request form (the runways port): none, and
 // those of Langenthal, with the asphalt runway 05/23 and the grass runway
@@ -28,7 +28,7 @@ describe('getSettings', () => {
     const closures = [{ from: '2026-11-19', to: '2026-11-21', reason: 'Runway works' }]
     const manualAnswers = { helicopters: true, mtowFrom: 2250, runwayTypes: [] }
     const settings = createSettings('ppr@aerodrome.ch', 60, {
-      answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures, manualAnswers
+      answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures, manualAnswers, receiptInfo: 'Call 079 123 45 67'
     })
 
     expect(await getSettings({ runways: NO_RUNWAYS, settings })).toEqual({
@@ -37,7 +37,8 @@ describe('getSettings', () => {
       answerMode: 'automatic',
       pilotInfo: 'Runway 05/23',
       closures,
-      manualAnswers
+      manualAnswers,
+      receiptInfo: 'Call 079 123 45 67'
     })
   })
 
@@ -48,7 +49,8 @@ describe('getSettings', () => {
       answerMode: 'manual',
       pilotInfo: null,
       closures: [],
-      manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] }
+      manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
+      receiptInfo: null
     })
   })
 
@@ -56,11 +58,19 @@ describe('getSettings', () => {
     const result = await getSettings({
       runways: NO_RUNWAYS,
       settings: createSettings(null, null, {
-        answerMode: 'yes', pilotInfo: 42, closures: { 0: { from: 'x' } }, manualAnswers: { helicopters: 'yes', mtowFrom: -1 }
+        answerMode: 'yes',
+        pilotInfo: 42,
+        closures: { 0: { from: 'x' } },
+        manualAnswers: { helicopters: 'yes', mtowFrom: -1 },
+        receiptInfo: ['Call me']
       })
     })
     expect(result).toEqual(expect.objectContaining({
-      answerMode: 'manual', pilotInfo: null, closures: [], manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] }
+      answerMode: 'manual',
+      pilotInfo: null,
+      closures: [],
+      manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
+      receiptInfo: null
     }))
   })
 
@@ -73,6 +83,14 @@ describe('getSettings', () => {
       .toEqual({ helicopters: true, mtowFrom: null, runwayTypes: ['G'] })
     expect((await getSettings({ settings, runways: NO_RUNWAYS })).manualAnswers)
       .toEqual({ helicopters: true, mtowFrom: null, runwayTypes: [] })
+  })
+
+  it('returns the receipt\'s information trimmed, and blank as none', async () => {
+    const settings = text => createSettings(null, null, { ...NO_ANSWER_SETTINGS, receiptInfo: text })
+
+    expect((await getSettings({ runways: NO_RUNWAYS, settings: settings('  Call 079 123 45 67\n') })).receiptInfo)
+      .toBe('Call 079 123 45 67')
+    expect((await getSettings({ runways: NO_RUNWAYS, settings: settings(' \n ') })).receiptInfo).toBeNull()
   })
 
   it.each([999999999, '30', 0])('reports the invalid stored retention %p as null (the default applies)', async stored => {

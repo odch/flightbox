@@ -62,6 +62,8 @@ export interface PprSettings {
   pilotInfo: string | null;
   closures: PprClosure[];
   manualAnswers: PprManualAnswers;
+  // What the receipt of a request that waits for an admin tells the pilot
+  receiptInfo: string | null;
 }
 
 // What the server answers to a submission: requests can be answered right away
@@ -69,6 +71,9 @@ export interface PprSubmitResult {
   key: string;
   status: string;
   reviewRemarks?: string;
+  // The aerodrome's information for a request that waits for an admin, as
+  // in its receipt
+  receiptInfo?: string;
   // Of the status link (#/ppr/status/<key>/<token>)
   statusToken?: string;
   // Whether the pilot's email (the receipt or the answer) went out; older

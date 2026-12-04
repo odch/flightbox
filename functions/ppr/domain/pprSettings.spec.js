@@ -8,6 +8,8 @@ const {
   answerModeFromStore,
   normalizePilotInfo,
   pilotInfoFromStore,
+  normalizeReceiptInfo,
+  receiptInfoFromStore,
   normalizeClosures,
   closuresFromStore,
   normalizeManualAnswers,
@@ -15,6 +17,7 @@ const {
   MAX_MANUAL_MTOW,
   MAX_RETENTION_DAYS,
   MAX_PILOT_INFO_LENGTH,
+  MAX_RECEIPT_INFO_LENGTH,
   MAX_CLOSURES,
   MAX_CLOSURE_REASON_LENGTH
 } = require('./pprSettings')
@@ -108,6 +111,31 @@ describe('pprSettings', () => {
       expect(pilotInfoFromStore(' Hi ')).toBe('Hi')
       expect(pilotInfoFromStore('')).toBeNull()
       expect(pilotInfoFromStore(42)).toBeNull()
+    })
+  })
+
+  describe('information for the receipt', () => {
+    it('keeps the text, trimmed, up to its limit', () => {
+      expect(normalizeReceiptInfo('  Bitte rufen Sie an:\n+41 79 000 00 00  ')).toBe('Bitte rufen Sie an:\n+41 79 000 00 00')
+      expect(normalizeReceiptInfo('x'.repeat(MAX_RECEIPT_INFO_LENGTH))).toHaveLength(1000)
+    })
+
+    it.each([undefined, null, '', '   '])('removes it for %p', value => {
+      expect(normalizeReceiptInfo(value)).toBeNull()
+    })
+
+    it('rejects a text that is too long or not a text, naming it', () => {
+      expect(() => normalizeReceiptInfo('x'.repeat(MAX_RECEIPT_INFO_LENGTH + 1)))
+        .toThrow(expect.objectContaining({ code: 'INVALID_INPUT', message: 'receiptInfo must be at most 1000 characters' }))
+      expect(() => normalizeReceiptInfo(['x']))
+        .toThrow(expect.objectContaining({ code: 'INVALID_INPUT', message: 'Invalid receiptInfo' }))
+    })
+
+    it('reads a stored text, or null', () => {
+      expect(receiptInfoFromStore(' Hi ')).toBe('Hi')
+      expect(receiptInfoFromStore(' \n ')).toBeNull()
+      expect(receiptInfoFromStore({ text: 'Hi' })).toBeNull()
+      expect(receiptInfoFromStore('x'.repeat(MAX_RECEIPT_INFO_LENGTH + 5))).toHaveLength(MAX_RECEIPT_INFO_LENGTH)
     })
   })
 

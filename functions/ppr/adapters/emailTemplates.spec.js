@@ -594,6 +594,48 @@ describe('PPR emailTemplates', () => {
       expect(html).toContain('>&lt;B&gt;&amp;</td>')
       expect(text).toContain('Luftfahrzeug: <B>&')
     })
+
+    describe('with the aerodrome\'s information for requests that wait', () => {
+      const receiptInfo = 'Bitte kontaktieren Sie den Flugplatzchef\nunter +41 79 000 00 00.'
+
+      it('shows it below the flight, before the link to the status', () => {
+        const { html, text } = getPprReceivedEmail(pending, { ...context, receiptInfo })
+        expect(text).toContain('Zeit: 10:30\n\nHinweise für Piloten:\n' +
+          'Bitte kontaktieren Sie den Flugplatzchef\nunter +41 79 000 00 00.\n\n' +
+          `Status anzeigen: ${statusUrl}`)
+        expect(html).toContain('</table>\n      <div style="margin-top: 20px; padding: 15px; background-color: #f8f9fa; ' +
+          'border-left: 4px solid #027ABB; border-radius: 4px;">\n' +
+          '        <p style="margin: 0 0 5px 0; font-size: 14px; color: #666;">Hinweise für Piloten:</p>\n' +
+          '        <p style="margin: 0; font-size: 15px; white-space: pre-line;">' +
+          'Bitte kontaktieren Sie den Flugplatzchef\nunter +41 79 000 00 00.</p>\n      </div>')
+        expect(html.indexOf('Hinweise für Piloten')).toBeLessThan(html.indexOf('Status anzeigen'))
+      })
+
+      it('labels it in English for English requests', () => {
+        const { html, text } = getPprReceivedEmail({ ...pending, language: 'en' }, { ...context, receiptInfo: 'Call us.' })
+        expect(text).toContain('Time: 10:30\n\nInformation for pilots:\nCall us.\n\nShow status:')
+        expect(html).toContain('>Information for pilots:</p>')
+      })
+
+      it('shows it also without the link to the status', () => {
+        const { text } = getPprReceivedEmail(pending, { ...context, statusUrl: undefined, receiptInfo: 'Call us.' })
+        expect(text).toContain('Zeit: 10:30\n\nHinweise für Piloten:\nCall us.\n\n---')
+      })
+
+      it('escapes it in HTML', () => {
+        const { html, text } = getPprReceivedEmail(pending, { ...context, receiptInfo: '<a href="x">Call</a> & go' })
+        expect(html).toContain('&lt;a href=&quot;x&quot;&gt;Call&lt;/a&gt; &amp; go</p>')
+        expect(html).not.toContain('<a href="x">')
+        expect(text).toContain('<a href="x">Call</a> & go')
+      })
+
+      it.each([undefined, null, '', '  \n ', 42])('leaves the block out for %p', receiptInfo => {
+        const { html, text } = getPprReceivedEmail(pending, { ...context, receiptInfo })
+        expect(text).not.toContain('Hinweise')
+        expect(html).not.toContain('Hinweise')
+        expect(text).toContain(`Zeit: 10:30\n\nStatus anzeigen: ${statusUrl}`)
+      })
+    })
   })
 
   describe('link to the status of the request', () => {

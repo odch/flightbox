@@ -5,6 +5,7 @@ const {
   normalizeRetentionDays,
   normalizeAnswerMode,
   normalizePilotInfo,
+  normalizeReceiptInfo,
   normalizeClosures,
   normalizeManualAnswers
 } = require('../domain/pprSettings')
@@ -21,10 +22,13 @@ const getSettings = require('./getSettings')
  * - manualAnswers: { helicopters, mtowFrom, runwayTypes }, the requests an
  *   admin answers also with automatic answers (empty switches them off);
  *   runwayTypes of the runways the request form offers
+ * - receiptInfo: the text the receipt of a request that waits for an admin
+ *   carries (empty removes it)
  * Everything is validated, then written at once.
  *
  * @param {Object} deps - { settings, runways }
- * @param {Object} input - { adminEmail?, retentionDays?, answerMode?, pilotInfo?, closures?, manualAnswers? }
+ * @param {Object} input - { adminEmail?, retentionDays?, answerMode?, pilotInfo?, closures?, manualAnswers?,
+ *   receiptInfo? }
  * @returns {Promise<Object>} all settings, as getSettings returns them
  */
 async function updateSettings({ settings, runways }, input) {
@@ -48,6 +52,10 @@ async function updateSettings({ settings, runways }, input) {
 
   if ('closures' in input) {
     changes.closures = normalizeClosures(input.closures)
+  }
+
+  if ('receiptInfo' in input) {
+    changes.receiptInfo = normalizeReceiptInfo(input.receiptInfo)
   }
 
   if ('manualAnswers' in input) {
