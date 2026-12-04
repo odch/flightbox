@@ -364,7 +364,8 @@ with the reason `required`, `not-a-string` or `too-long` for the field `text`, o
 #### Read access ####
 
 The logins that see every movement, as admins do, but change only their own («Leserechte» in the admin area), by
-e-mail address; for projects where pilots see only their own movements (`loginForm` `email`). The list is stored in
+e-mail address; for projects where pilots see only their own movements (`loginForm` `email`). Where PPR is on, they
+also see all PPR requests, without answering them («Alle PPR-Anfragen» on the start page). The list is stored in
 `/settings/readAccess` as `<key>: true`, the key being the address with `% . # $ [ ] /` replaced by their percent
 codes (`functions/settings/domain/emailKey.js`). The database rules lock the node for clients: admins change it
 here.
@@ -379,6 +380,10 @@ which tells the app whether to show all movements; it takes a change at its next
 On the movements of others the app offers no change, as the rules (`MOVEMENT_OWNERSHIP`) refuse them
 (`mayChangeMovement` in `src/util/movements.ts`): no edit, delete or customs action, no recording of the associated
 movement, and the form opens them read-only.
+
+The PPR requests come from `GET /api/ppr/requests/all`, which admits admins and these logins with the same check
+(`fbAdminOrReadAccessAuth` in `functions/api/fbAuth.js`); answering, revoking and the PPR settings stay with the
+admins.
 
 * `GET /api/settings/read-access` (admin): `200 {"emails": ["flugleiter@example.com", ...]}`, sorted.
 * `PUT /api/settings/read-access/<email>` (admin): grants read access to the address, URL-encoded in the path and

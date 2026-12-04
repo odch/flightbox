@@ -88,6 +88,10 @@ jest.mock(
   '../../containers/PprStatusPageContainer',
   () => ({ __esModule: true, default: () => <div>ppr-status-page</div> })
 );
+jest.mock(
+  '../PprAllRequestsPage',
+  () => ({ __esModule: true, default: () => <div>ppr-all-requests-page</div> })
+);
 
 import App from './App';
 
@@ -338,6 +342,42 @@ describe('<App>', () => {
       it('keeps the request of a login with an email address', () => {
         expect(pageAt(MEMBER, '/ppr/new')).toEqual({ page: 'ppr-request-page', path: '/ppr/new' });
         expect(pageAt(MEMBER, '/ppr')).toEqual({ page: 'ppr-status-list', path: '/ppr' });
+      });
+    });
+
+    describe('all requests, read only', () => {
+      const READER = { ...MEMBER, data: { ...MEMBER.data, readAccess: true } };
+      const ADMIN = { ...MEMBER, data: { ...MEMBER.data, admin: true } };
+
+      beforeEach(() => {
+        (global as any).__CONF__ = { profileEnabled: false, ppr: true };
+      });
+
+      it('shows them to the logins with read access', () => {
+        expect(pageAt(READER, '/ppr/all')).toEqual({ page: 'ppr-all-requests-page', path: '/ppr/all' });
+      });
+
+      it('takes admins to the requests of the administration', () => {
+        const { container, history } = renderApp(ADMIN, ['/ppr/all']);
+        expect(container.textContent).toBe('admin-page');
+        expect(history.location.pathname + history.location.search).toBe('/admin?tab=ppr');
+      });
+
+      it.each([
+        ['pilots', MEMBER],
+        ['guest sessions', GUEST_SESSION],
+        ['the kiosk', KIOSK],
+      ])('takes %s to the start page', (_, auth) => {
+        expect(pageAt(auth, '/ppr/all')).toEqual({ page: 'start-page', path: '/' });
+      });
+
+      it('shows visitors the login', () => {
+        expect(pageAt(VISITOR, '/ppr/all')).toEqual({ page: 'login-page', path: '/ppr/all' });
+      });
+
+      it('takes logins with read access to the start page without PPR', () => {
+        (global as any).__CONF__ = { profileEnabled: false, ppr: false };
+        expect(pageAt(READER, '/ppr/all')).toEqual({ page: 'start-page', path: '/' });
       });
     });
 

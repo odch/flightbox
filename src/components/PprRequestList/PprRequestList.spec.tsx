@@ -473,6 +473,44 @@ describe('PprRequestList (admin)', () => {
     });
   });
 
+  describe('read only (the logins with read access)', () => {
+    const readOnlyProps = {
+      data: [],
+      loading: false,
+      loaded: true,
+      settingsReady: true,
+      readOnly: true,
+      loadPprRequests: jest.fn(),
+    };
+
+    it('shows the details of a request, but no answer', () => {
+      const reviewed = { ...pendingRequest, phone: '079 123 45 67', remarks: 'Rundflug' };
+      renderWithTheme(<PprRequestList {...readOnlyProps} data={[reviewed]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
+
+      expect(screen.getByText('max@example.com')).toBeTruthy();
+      expect(screen.getByText('079 123 45 67')).toBeTruthy();
+      expect(screen.getByText('Rundflug')).toBeTruthy();
+      expect(screen.queryByText('ppr.approve')).toBeNull();
+      expect(screen.queryByText('ppr.reject')).toBeNull();
+    });
+
+    it('shows an approval with what the pilot got, but no revocation', () => {
+      const approved = { ...approvedRequest, reviewRemarks: 'Piste 05/23' };
+      renderWithTheme(<PprRequestList {...readOnlyProps} data={[approved]}/>);
+      fireEvent.click(screen.getByText('HB-XYZ'));
+
+      expect(screen.getByText('Piste 05/23')).toBeTruthy();
+      expect(screen.queryByText('ppr.revoke')).toBeNull();
+      expect(screen.queryByLabelText('ppr.revokeReason')).toBeNull();
+    });
+
+    it('loads the requests', () => {
+      renderWithTheme(<PprRequestList {...readOnlyProps}/>);
+      expect(readOnlyProps.loadPprRequests).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('revoking an approval', () => {
     it('needs a reason', () => {
       renderWithTheme(<PprRequestList {...defaultProps} data={[approvedRequest]}/>);

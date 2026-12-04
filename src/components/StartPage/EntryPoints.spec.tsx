@@ -132,4 +132,30 @@ describe('EntryPoints', () => {
       expect(entriesIn(container, 'secondary')).toEqual(['new-ppr', 'ppr-list']);
     });
   });
+
+  describe('all PPR requests, read only', () => {
+    it('offers them to the logins with read access, after their own', () => {
+      (global as any).__CONF__ = { ppr: true };
+      const { container } = renderWithTheme(<EntryPoints email="flugleiter@example.com" readAccess/>);
+
+      expect(entriesIn(container, 'secondary')).toEqual(['new-ppr', 'ppr-list', 'ppr-all']);
+      expect(screen.getByRole('link', { name: 'nav.pprAllRequests' })).toHaveAttribute('href', '/ppr/all');
+    });
+
+    it('does not offer them to admins, who answer them in the administration', () => {
+      (global as any).__CONF__ = { ppr: true };
+      const { container } = renderWithTheme(<EntryPoints admin email="admin@example.com" readAccess/>);
+      expect(entriesIn(container, 'secondary')).toEqual(['new-ppr', 'ppr-list', 'admin']);
+    });
+
+    it('does not offer them to pilots, or without PPR', () => {
+      (global as any).__CONF__ = { ppr: true };
+      const { container } = renderWithTheme(<EntryPoints email="pilot@example.com"/>);
+      expect(entriesIn(container, 'secondary')).toEqual(['new-ppr', 'ppr-list']);
+
+      (global as any).__CONF__ = { ppr: false };
+      const { container: withoutPpr } = renderWithTheme(<EntryPoints email="flugleiter@example.com" readAccess/>);
+      expect(tier(withoutPpr, 'secondary')).toBeNull();
+    });
+  });
 });

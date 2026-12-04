@@ -192,7 +192,9 @@ const manualAnswerText = (
 
 const PprRequestList = (props: any) => {
   const { t } = useTranslation();
-  const { linkedKey, loading, loaded, loadFailed, settingsReady, data } = props;
+  // readOnly: for the logins with read access («Alle PPR-Anfragen»), who see
+  // the requests but do not answer them
+  const { linkedKey, loading, loaded, loadFailed, settingsReady, data, readOnly } = props;
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   // The answer being written to the open request, with its remarks
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -442,7 +444,7 @@ const PprRequestList = (props: any) => {
                   {/* In two steps: the answer first, then what the pilot
                       gets with it. The second click of a double click
                       doesn't send what the first one opened. */}
-                  {req.status === 'pending' && (
+                  {!readOnly && req.status === 'pending' && (
                     <ReviewSection ref={reviewSection}>
                       {answer === null ? (
                         <ReviewButtons>
@@ -508,7 +510,7 @@ const PprRequestList = (props: any) => {
                     </ReviewSection>
                   )}
 
-                  {req.status === 'approved' && (
+                  {!readOnly && req.status === 'approved' && (
                     <ReviewSection>
                       <RemarksField
                         label={t('ppr.revokeReason')}

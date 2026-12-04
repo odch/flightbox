@@ -628,6 +628,35 @@ describe('PprRequestListContainer', () => {
   });
 });
 
+describe('PprReadOnlyRequestListContainer', () => {
+  it('passes all requests read only, without the settings of the admins, and loads all requests', () => {
+    const Container = require('./PprReadOnlyRequestListContainer').default;
+    const Component = require('../components/PprRequestList').default;
+    const ppr = {
+      data: [{ key: 'r1', status: 'pending' }],
+      loading: false,
+      loadFailed: false,
+      scope: 'all',
+      settings: { loaded: false, loadFailed: false },
+      form: { reviewFailed: false, revokeFailed: false },
+    };
+    const store = makeStore({ ppr });
+    render(wrap(store, <Container/>));
+    const props = lastPropsOf(Component);
+
+    expect(props.data).toEqual([{ key: 'r1', status: 'pending' }]);
+    expect(props.loaded).toBe(true);
+    expect(props.readOnly).toBe(true);
+    // Nothing waits for the settings, which only admins may load
+    expect(props.settingsReady).toBe(true);
+    expect(props.reviewPprRequest).toBeUndefined();
+    expect(props.revokePprApproval).toBeUndefined();
+
+    props.loadPprRequests();
+    expect(store.actions).toEqual([{ type: 'LOAD_PPR_REQUESTS', payload: { scope: 'all' } }]);
+  });
+});
+
 describe('PPR request containers', () => {
   const pprState = {
     form: {

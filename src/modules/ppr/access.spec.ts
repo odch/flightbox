@@ -1,4 +1,4 @@
-import { getPprAccess, pprEnabled, pprGuestRequestsEnabled } from './access';
+import { canSeeAllPprRequests, getPprAccess, pprEnabled, pprGuestRequestsEnabled } from './access';
 
 const VISITOR = { authenticated: false };
 const MEMBER = { authenticated: true, data: { uid: 'u1', email: 'pilot@example.com', guest: false, kiosk: false } };
@@ -99,6 +99,35 @@ describe('modules', () => {
         it.each([VISITOR, MEMBER, GUEST_SESSION, KIOSK])('gives no access without PPR (%j)', auth => {
           (global as any).__CONF__ = { ppr: false, pprGuestRequests: true };
           expect(getPprAccess(auth)).toBe('none');
+        });
+      });
+
+      describe('canSeeAllPprRequests', () => {
+        const READER = { authenticated: true, data: { ...MEMBER.data, readAccess: true } };
+
+        beforeEach(() => {
+          (global as any).__CONF__ = { ppr: true };
+        });
+
+        it('lets the logins with read access see all requests', () => {
+          expect(canSeeAllPprRequests(READER)).toBe(true);
+        });
+
+        it.each([
+          ['visitors', VISITOR],
+          ['pilots', MEMBER],
+          // They answer the requests in the admin area
+          ['admins', { authenticated: true, data: { ...READER.data, admin: true } }],
+          ['the guest session', { authenticated: true, data: { ...GUEST_SESSION.data, readAccess: true } }],
+          ['the kiosk', { authenticated: true, data: { ...KIOSK.data, readAccess: true } }],
+          ['a value other than true', { authenticated: true, data: { ...MEMBER.data, readAccess: 'true' } }],
+        ])('does not for %s', (_, auth) => {
+          expect(canSeeAllPprRequests(auth)).toBe(false);
+        });
+
+        it('does not without PPR', () => {
+          (global as any).__CONF__ = { ppr: false };
+          expect(canSeeAllPprRequests(READER)).toBe(false);
         });
       });
     });

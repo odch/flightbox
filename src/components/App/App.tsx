@@ -19,7 +19,8 @@ import PprRequestPage from '../../containers/PprRequestPageContainer';
 import PprStatusList from '../../containers/PprStatusListContainer';
 import PprGuestRequestPage from '../../containers/PprGuestRequestPageContainer';
 import PprStatusPage from '../../containers/PprStatusPageContainer';
-import {getPprAccess, pprEnabled} from '../../modules/ppr/access';
+import PprAllRequestsPage from '../PprAllRequestsPage';
+import {canSeeAllPprRequests, getPprAccess, pprEnabled} from '../../modules/ppr/access';
 import type {PprAccess} from '../../modules/ppr/access';
 
 // The pages visitors see without a login. Matched like the routes below
@@ -56,6 +57,16 @@ const pprListPage = (access: PprAccess) => {
     return <PprStatusList/>;
   }
   return <Navigate to={access === 'guest' ? '/ppr/new' : '/'} replace/>;
+};
+
+// «Alle PPR-Anfragen», read only, for the logins with read access; admins
+// find the requests in the admin area, where they answer them
+const pprAllRequestsPage = (auth: any) => {
+  if (canSeeAllPprRequests(auth)) {
+    return <PprAllRequestsPage/>;
+  }
+  const admin = !!auth && !!auth.data && auth.data.admin === true;
+  return <Navigate to={admin ? '/admin?tab=ppr' : '/'} replace/>;
 };
 
 const App = (props: any) => {
@@ -101,6 +112,7 @@ const App = (props: any) => {
       {(typeof __CONF__ === 'undefined' || __CONF__.profileEnabled !== false) && <Route path="/profile" element={<ProfilePage/>}/>}
       {pprEnabled() && <Route path="/ppr/new" element={pprRequestPage(pprAccess)}/>}
       {pprEnabled() && <Route path="/ppr" element={pprListPage(pprAccess)}/>}
+      {pprEnabled() && <Route path="/ppr/all" element={pprAllRequestsPage(props.auth)}/>}
       {pprEnabled() && (
         <Route
           path="/ppr/status/:key/:token"
