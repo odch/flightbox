@@ -145,6 +145,7 @@ const AdminNavigation = ({ activeTab, hiddenTabs, onTabChange, counts = {} }: an
     { key: 'customs-self-declaration', label: t('admin.customsSelfDeclaration'), icon: 'verified_user' },
     { key: 'kiosk-access', label: t('admin.kioskAccess'), icon: 'person_add' },
     { key: 'guest-access', label: t('admin.guestAccess'), icon: 'person_add' },
+    { key: 'read-access', label: t('admin.readAccess'), icon: 'visibility' },
     { key: 'ppr', label: t('admin.ppr'), icon: 'assignment' },
     { key: 'privacy', label: t('admin.privacy'), icon: 'security' },
     { key: 'api-access', label: t('admin.apiAccess'), icon: 'vpn_key' },

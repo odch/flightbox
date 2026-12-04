@@ -26,6 +26,22 @@ describe('AdminNavigation', () => {
     expect(onTabChange).toHaveBeenCalledWith('customs-self-declaration');
   });
 
+  it('shows the read access tab when it is not hidden', () => {
+    const onTabChange = jest.fn();
+    renderWithTheme(<AdminNavigation activeTab="export" hiddenTabs={[]} onTabChange={onTabChange}/>);
+
+    const tab = screen.getByRole('button', {name: /Leserechte/});
+    expect(tab).toHaveAttribute('data-cy', 'read-access');
+
+    fireEvent.click(tab);
+    expect(onTabChange).toHaveBeenCalledWith('read-access');
+  });
+
+  it('hides the read access tab', () => {
+    renderWithTheme(<AdminNavigation activeTab="export" hiddenTabs={['read-access']} onTabChange={jest.fn()}/>);
+    expect(screen.queryByRole('button', {name: /Leserechte/})).toBeNull();
+  });
+
   it('hides the customs self-declaration tab', () => {
     renderWithTheme(<AdminNavigation activeTab="export" hiddenTabs={['customs-self-declaration']} onTabChange={jest.fn()}/>);
     expect(screen.queryByRole('button', {name: /Zoll-Selbstdeklaration/})).toBeNull();

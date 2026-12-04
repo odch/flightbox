@@ -87,6 +87,7 @@
     "invoiceRecipients": "Rechnungsempfänger",
     "kioskAccess": "Kiosk-Login",
     "guestAccess": "Gast-Login",
+    "readAccess": "Leserechte",
     "import": "Import",
     "privacy": "Datenschutz",
     "apiAccess": "API-Zugriff",
@@ -434,6 +435,18 @@
     "duplicateEmail": "Diese E-Mail-Adresse ist bereits erfasst.",
     "saveFailed": "Die Änderung konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
     "empty": "Es sind noch keine Personen erfasst."
+  },
+  "adminReadAccess": {
+    "title": "Leserechte",
+    "description": "Die hier erfassten Logins sehen alle Bewegungen, wie Administratoren, ändern aber nur ihre eigenen. Erfasst wird die E-Mail-Adresse, mit der sich die Person anmeldet. Die Leserechte gelten erst, wenn die Adresse bestätigt ist, spätestens nach der nächsten Anmeldung mit einem E-Mail-Code; für Gast- und Kiosk-Logins gelten sie nie. Eine Änderung wirkt, sobald die Person die App neu lädt oder sich neu anmeldet.",
+    "emailPlaceholder": "Login (E-Mail)",
+    "invalidEmail": "Bitte geben Sie eine gültige E-Mail-Adresse ein.",
+    "duplicateEmail": "Diese E-Mail-Adresse ist bereits erfasst.",
+    "tooManyEntries": "Es können höchstens 100 Logins Leserechte haben.",
+    "saveFailed": "Die Änderung konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
+    "loadFailed": "Die Liste konnte nicht geladen werden. Bitte laden Sie die Seite neu.",
+    "saving": "Wird gespeichert ...",
+    "empty": "Es sind noch keine Logins mit Leserechten erfasst."
   },
   "customsSyncStatus": {
     "ok": "Zuletzt mit der Zollanmeldungs-App synchronisiert: {{dateTime}}",

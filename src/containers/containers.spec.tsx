@@ -187,6 +187,14 @@ jest.mock('../components/HelpPage', () => {
   };
 });
 
+jest.mock('../components/ReadAccessEmailList', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'read-access-email-list'})),
+  };
+});
+
 jest.mock('../components/HelpTextForm', () => {
   const React = require('react');
   return {
@@ -447,6 +455,26 @@ describe('customs containers', () => {
     expect(store.actions).toEqual([
       { type: 'ADD_CUSTOMS_SELF_DECLARATION_EMAIL', payload: { email: 'b@example.ch' } },
       { type: 'REMOVE_CUSTOMS_SELF_DECLARATION_EMAIL', payload: { email: 'a@example.ch' } },
+    ]);
+  });
+
+  it('ReadAccessEmailListContainer passes the list state, and loads and changes the list', () => {
+    const Container = require('./ReadAccessEmailListContainer').default;
+    const Component = require('../components/ReadAccessEmailList').default;
+    const readAccess = { emails: ['a@example.ch'], loaded: true, loadFailed: false, pending: 0, changeFailure: null };
+    const store = makeStore({ settings: { readAccess } });
+    render(wrap(store, <Container />));
+
+    const props = lastPropsOf(Component);
+    expect(props.readAccess).toEqual(readAccess);
+
+    props.loadReadAccess();
+    props.grantReadAccess('b@example.ch');
+    props.revokeReadAccess('a@example.ch');
+    expect(store.actions).toEqual([
+      { type: 'LOAD_READ_ACCESS' },
+      { type: 'GRANT_READ_ACCESS', payload: { email: 'b@example.ch' } },
+      { type: 'REVOKE_READ_ACCESS', payload: { email: 'a@example.ch' } },
     ]);
   });
 
