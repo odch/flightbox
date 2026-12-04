@@ -110,7 +110,11 @@ exports.verifyWebauthnAuthentication = onRequest({ region: 'europe-west1' }, (re
         lastUsedAt: Date.now(),
       });
 
-      const email = challengeRecord.email || await resolveUserEmail(uid);
+      // The account's own address, never the one typed for the challenge:
+      // for an address without an account the challenge has no uid, and the
+      // passkey, found by its owner index, belongs to another account. The
+      // e-mail claim decides what the database rules let the session see.
+      const email = await resolveUserEmail(uid);
 
       const customToken = await getAuth().createCustomToken(uid, email ? { email } : {});
       res.status(200).json({ token: customToken });
