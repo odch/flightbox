@@ -179,6 +179,22 @@ jest.mock('../components/wizards/ArrivalWizard/Finish', () => ({
   FinishLoading: () => <div data-testid="arrival-finish-loading" />,
 }));
 
+jest.mock('../components/HelpPage', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'help-page'})),
+  };
+});
+
+jest.mock('../components/HelpTextForm', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'help-text-form'})),
+  };
+});
+
 jest.mock('../components/wizards/MovementWizard', () => ({
   HeadingType: { ARRIVAL: 'arrival', DEPARTURE: 'departure' },
 }));
@@ -611,6 +627,37 @@ describe('PPR request containers', () => {
     props.onSubmit({ email: 'max@example.com' });
     expect(store.actions).toEqual([
       { type: 'SUBMIT_PPR_GUEST_REQUEST', payload: { values: { email: 'max@example.com' } } },
+    ]);
+  });
+
+  it('HelpPageContainer passes the help text and loads it', () => {
+    const Container = require('./HelpPageContainer').default;
+    const Component = require('../components/HelpPage').default;
+    const store = makeStore({ settings: { helpText: { text: 'Tel. 079 123 45 67', loaded: true } } });
+    render(wrap(store, <Container />));
+
+    const props = lastPropsOf(Component);
+    expect(props.helpText).toBe('Tel. 079 123 45 67');
+
+    props.loadHelpText();
+    expect(store.actions).toEqual([{ type: 'LOAD_HELP_TEXT' }]);
+  });
+
+  it('HelpTextFormContainer passes the help text state, and loads and saves the text', () => {
+    const Container = require('./HelpTextFormContainer').default;
+    const Component = require('../components/HelpTextForm').default;
+    const helpText = { text: 'Tel. 079 123 45 67', loaded: true, saving: false };
+    const store = makeStore({ settings: { helpText } });
+    render(wrap(store, <Container />));
+
+    const props = lastPropsOf(Component);
+    expect(props.helpText).toEqual(helpText);
+
+    props.loadHelpText();
+    props.saveHelpText(null);
+    expect(store.actions).toEqual([
+      { type: 'LOAD_HELP_TEXT' },
+      { type: 'SAVE_HELP_TEXT', payload: { text: null } },
     ]);
   });
 

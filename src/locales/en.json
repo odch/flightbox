@@ -81,6 +81,7 @@
     "export": "Export",
     "lockMovements": "Lock movements",
     "aerodromeStatus": "Aerodrome status",
+    "helpText": "Help page",
     "messages": "Messages",
     "aircraft": "Aircraft",
     "invoiceRecipients": "Invoice recipients",
@@ -623,7 +624,19 @@
     "q9": "I have another question that is not covered on this page. Who can I contact?",
     "a9pre": "Contact the duty flight operations manager or send us a message via the",
     "a9feedback": "feedback form",
-    "a9post": "."
+    "a9post": ".",
+    "a9noticePre": "See the",
+    "a9notice": "notes from the aerodrome",
+    "a9noticePost": "at the top of this page.",
+    "noticeTitle": "Notes from the aerodrome"
+  },
+  "helpText": {
+    "title": "Notes on the help page",
+    "text": "Text",
+    "textHelp": "Shown at the top of the help page under \"Notes from the aerodrome\", e.g. a contact for questions about the app. Line breaks are kept, e-mail addresses and phone numbers are shown as links. Leave empty to show no notes.",
+    "tooLong": "At most {{max}} characters.",
+    "loadFailed": "The notes could not be loaded. Please reload the page.",
+    "saveFailed": "The notes could not be saved. Please try again."
   },
   "months": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
   "flightTypes": {

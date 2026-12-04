@@ -15,6 +15,7 @@ function mockSubpage(name: string) {
 jest.mock('./subpages/AdminExportPage', () => mockSubpage('export'));
 jest.mock('./subpages/AdminLockMovementsPage', () => mockSubpage('lock-movements'));
 jest.mock('./subpages/AdminAerodromeStatusPage', () => mockSubpage('aerodrome-status'));
+jest.mock('./subpages/AdminHelpTextPage', () => mockSubpage('help-text'));
 jest.mock('./subpages/AdminMessagesPage', () => mockSubpage('messages'));
 jest.mock('./subpages/AdminAircraftPage', () => mockSubpage('aircraft'));
 jest.mock('./subpages/AdminInvoiceRecipientsPage', () => mockSubpage('invoice-recipients'));
@@ -51,6 +52,15 @@ describe('AdminPage', () => {
     renderAdminPage();
     expect(screen.queryByRole('button', {name: /API-Zugriff/})).toBeNull();
     expect(screen.getByRole('button', {name: /Export/})).toBeInTheDocument();
+  });
+
+  it('shows the help page tab on every aerodrome, also from the URL', () => {
+    (global as any).__CONF__ = {paymentMethods: {}};
+    visit('/admin?tab=help-text');
+    renderAdminPage();
+
+    expect(screen.getByRole('button', {name: /Hilfe-Seite/})).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('subpage-help-text')).toBeInTheDocument();
   });
 
   it.each([
