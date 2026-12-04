@@ -856,6 +856,8 @@
     "colFirstname": "Vorname",
     "colLastname": "Nachname",
     "colFlightType": "Flugtyp",
+    "colReferenceNumber": "Referenznummer",
+    "colReferenceNumberShort": "Ref.-Nr.",
     "colSubtotal": "Subtotal",
     "colVat": "MwSt.",
     "colRounding": "Rundung",
