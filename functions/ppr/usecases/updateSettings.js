@@ -17,7 +17,8 @@ const getSettings = require('./getSettings')
  * - retentionDays: days after the planned date until requests are deleted
  *   (empty removes it, so nothing is deleted)
  * - answerMode: 'manual' or 'automatic' (empty goes back to manual)
- * - pilotInfo: the text automatic approvals carry (empty removes it)
+ * - pilotInfo: the information for pilots every approval carries, as it is
+ *   or as an admin's starting point (empty removes it)
  * - closures: [{ from, to, reason }], the days requests are rejected for
  * - manualAnswers: { helicopters, mtowFrom, runwayTypes }, the requests an
  *   admin answers also with automatic answers (empty switches them off);

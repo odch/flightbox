@@ -97,7 +97,8 @@ function textFromStore(stored, maxLength) {
     : null
 }
 
-// The information automatic approvals carry
+// The information for pilots every approval carries: automatic ones as it
+// is, an admin's starts from it in the app
 function normalizePilotInfo(value) {
   return normalizeText(value, 'pilotInfo', MAX_PILOT_INFO_LENGTH)
 }
