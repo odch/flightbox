@@ -105,7 +105,7 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
   - Required fields: firstname, lastname, email, immatriculation, plannedDate, plannedTime, flightType
   - Phone is optional
   - Language (`de`/`en`, default `de`): the app language at submission, used for the pilot's emails
-  - Text is stored as entered (every output escapes it), trimmed, with max lengths (name: 100, immatriculation: 10, remarks: 500); non-text values are rejected
+  - Text is stored as entered (every output escapes it), trimmed, with max lengths (name: 100, immatriculation: 10, remarks: 500, the remarks of an answer: 1500, so the longest information for pilots fits with what an admin adds); non-text values are rejected
   - Validate formats: email, date (YYYY-MM-DD), time (HH:MM)
   - plannedDate must be a real calendar date from today (Zurich time) up to 365 days ahead
   - Validation errors carry `code: 'INVALID_INPUT'` (400); routes map error codes, not messages

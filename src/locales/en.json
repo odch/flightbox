@@ -721,6 +721,7 @@
     "revokeReason": "Reason for revoking (sent by email)",
     "revokeFailed": "The approval could not be revoked.",
     "adminRemarks": "Remarks (admin)",
+    "remarksLength": "{{length}} of {{max}} characters",
     "noRequests": "There are no PPR requests.",
     "loadFailed": "The PPR requests could not be loaded.",
     "linkedRequestMissing": "The PPR request from the link no longer exists. The pilot deleted it, or it was removed after the retention period.",

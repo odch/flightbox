@@ -7,6 +7,7 @@ import PprStatusBadge from '../PprStatusBadge';
 import PprRequestGroups from '../PprRequestGroups';
 import dates from '../../util/dates';
 import { runwayLabel } from '../../modules/ppr/runways';
+import RemarksField from './RemarksField';
 
 // Rows like the other admin lists (messages): the box has no padding, rows
 // are separated by lines and highlighted when hovered or opened.
@@ -101,20 +102,6 @@ const ReviewSection = styled.div`
   margin-top: 1em;
   padding-top: 1em;
   border-top: 1px solid #ddd;
-`;
-
-const RemarksInput = styled.textarea`
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 60px;
-  padding: 0.5em;
-  margin-bottom: 0.5em;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-family: inherit;
-  font-size: 0.9em;
-  resize: vertical;
 `;
 
 const ReviewButtons = styled.div`
@@ -413,12 +400,11 @@ const PprRequestList = (props: any) => {
 
                   {req.status === 'pending' && (
                     <ReviewSection>
-                      <RemarksInput
-                        placeholder={t('ppr.adminRemarks')}
-                        aria-label={t('ppr.adminRemarks')}
+                      <RemarksField
+                        label={t('ppr.adminRemarks')}
                         value={reviewRemarks}
-                        onChange={e => setReviewRemarks(e.target.value)}
-                        data-cy="ppr-review-remarks"
+                        onChange={setReviewRemarks}
+                        dataCy="ppr-review-remarks"
                       />
                       <ReviewButtons>
                         <Button
@@ -443,12 +429,11 @@ const PprRequestList = (props: any) => {
 
                   {req.status === 'approved' && (
                     <ReviewSection>
-                      <RemarksInput
-                        placeholder={t('ppr.revokeReason')}
-                        aria-label={t('ppr.revokeReason')}
+                      <RemarksField
+                        label={t('ppr.revokeReason')}
                         value={reviewRemarks}
-                        onChange={e => setReviewRemarks(e.target.value)}
-                        data-cy="ppr-revoke-reason"
+                        onChange={setReviewRemarks}
+                        dataCy="ppr-revoke-reason"
                       />
                       <ReviewButtons>
                         <Button

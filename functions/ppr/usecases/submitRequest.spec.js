@@ -1,6 +1,7 @@
 'use strict'
 
 const submitRequest = require('./submitRequest')
+const { MAX_PILOT_INFO_LENGTH } = require('../domain/pprSettings')
 
 // 14:00 in Zurich
 const NOW = new Date('2026-04-01T12:00:00Z').getTime()
@@ -184,6 +185,16 @@ describe('submitRequest', () => {
         reviewRemarks: 'Runway 05/23, landing fee CHF 20',
         statusTokens: { [HASH]: NOW }
       }))
+    })
+
+    it('keeps the longest information for pilots whole', async () => {
+      const pilotInfo = `Piste 05/23, Volte Süd\n${'X'.repeat(MAX_PILOT_INFO_LENGTH - 23)}`
+      const deps = createMockDeps({ answerSettings: { answerMode: 'automatic', pilotInfo } })
+      const result = await submitRequest(deps, validInput, NOW)
+
+      expect(pilotInfo).toHaveLength(MAX_PILOT_INFO_LENGTH)
+      expect(result.reviewRemarks).toBe(pilotInfo)
+      expect(deps.repository.save.mock.calls[0][0].reviewRemarks).toBe(pilotInfo)
     })
 
     it('sends the pilot the approval with the status token instead of a receipt, and the admin the request', async () => {
