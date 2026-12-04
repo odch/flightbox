@@ -181,6 +181,8 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
 | `GET` | `/api/settings/help-text` | user | The [help text](#help-text) at the top of the help page |
 | `PUT` | `/api/settings/help-text` | admin | Sets or removes the [help text](#help-text) |
+| `GET` | `/api/settings/read-access` | admin | The logins with [read access](#read-access) |
+| `PUT`, `DELETE` | `/api/settings/read-access/<email>` | admin | Grants or revokes [read access](#read-access) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 
@@ -196,7 +198,8 @@ with it. All routes answer CORS requests from any origin.
   unrevoked token the answer is `401 Unauthorized`. Routes for admins answer `403 Forbidden: Admins only` to
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
-  [movement writes](#movement-writes) and the [help text](#help-text) answer in their JSON error format instead.
+  [movement writes](#movement-writes), the [help text](#help-text) and the [read access](#read-access) answer in
+  their JSON error format instead.
 
 #### Aerodrome status ####
 
@@ -357,3 +360,22 @@ Errors are JSON as for the [movement writes](#movement-writes): `400 invalid-arg
 with the reason `required`, `not-a-string` or `too-long` for the field `text`, or `details.reason`
 `invalid-body`, `malformed-body` or `body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason
 `admin-required`) and `500 internal`.
+
+#### Read access ####
+
+The logins that see every movement, as admins do, but change only their own («Leserechte» in the admin area), by
+e-mail address; for projects where pilots see only their own movements (`loginForm` `email`). The list is stored in
+`/settings/readAccess` as `<key>: true`, the key being the address with `% . # $ [ ] /` replaced by their percent
+codes (`functions/settings/domain/emailKey.js`). The database rules lock the node for clients: admins change it
+here.
+
+* `GET /api/settings/read-access` (admin): `200 {"emails": ["flugleiter@example.com", ...]}`, sorted.
+* `PUT /api/settings/read-access/<email>` (admin): grants read access to the address, URL-encoded in the path and
+  normalized as at the sign-in (trimmed, lower-cased); at most 100 addresses. `200` with the list, as `GET`
+  answers it.
+* `DELETE /api/settings/read-access/<email>` (admin): revokes it. `200` with the list.
+
+Both changes may be repeated. Errors as for the [help text](#help-text): `400 invalid-argument`
+(`details.validationErrors` with the reason `invalid` for the field `email`), `401 unauthenticated`,
+`403 permission-denied` (reason `admin-required`), `409 failed-precondition` (reason `too-many-entries`) and
+`500 internal`.

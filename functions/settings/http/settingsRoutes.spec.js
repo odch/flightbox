@@ -55,7 +55,7 @@ describe('functions', () => {
       registerSettingsRoutes(app, {
         auth: fakeAuth,
         db: fakeDb,
-        store: new Proxy({}, { get: (_, method) => store[method] }),
+        helpTextStore: new Proxy({}, { get: (_, method) => store[method] }),
       });
       server = await listen(app);
     });
