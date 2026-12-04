@@ -53,16 +53,18 @@ function mockRes() {
   return res
 }
 
-function authenticateAs(uid, email) {
-  mockVerifyIdToken.mockResolvedValue({ uid, email })
+function authenticateAs(uid, email, emailVerified) {
+  mockVerifyIdToken.mockResolvedValue({ uid, email, email_verified: emailVerified })
 }
 
-function setupAdminDbRef(adminUid, pprAdminEmail) {
+// readAccessKeys: entries of the list of logins with read access
+function setupAdminDbRef(adminUid, pprAdminEmail, readAccessKeys = []) {
   mockAdminDbRef.mockImplementation(path => ({
     once: jest.fn().mockResolvedValue({
       val: () => {
         if (path === `/admins/${adminUid}`) return true
         if (path === '/settings/ppr/adminEmail') return pprAdminEmail || 'admin@aero.ch'
+        if (readAccessKeys.some(key => path === `/settings/readAccess/${key}`)) return true
         return null
       }
     })
@@ -393,6 +395,64 @@ describe('PPR routes', () => {
 
       expect(res.statusCode).toBe(403)
       expect(mockListRequests).not.toHaveBeenCalled()
+    })
+
+    it('lists all requests for logins with read access, as for admins', async () => {
+      authenticateAs('uid-1', 'flugleiter@lspl.ch', true)
+      setupAdminDbRef('uid-other', null, ['flugleiter@lspl%2Ech'])
+      mockListRequests.mockResolvedValue([{ key: 'req-1' }])
+
+      const req = mockReq({ headers: { authorization: 'Bearer valid-token' } })
+      const res = mockRes()
+
+      await runMiddlewareChain(handlers, req, res)
+
+      expect(res.statusCode).toBe(200)
+      expect(res.body).toEqual([{ key: 'req-1' }])
+      expect(mockListRequests.mock.calls[0][1]).toEqual({ isAdmin: true })
+    })
+
+    it('refuses a listed address that is not verified', async () => {
+      authenticateAs('uid-1', 'flugleiter@lspl.ch', false)
+      setupAdminDbRef('uid-other', null, ['flugleiter@lspl%2Ech'])
+
+      const req = mockReq({ headers: { authorization: 'Bearer valid-token' } })
+      const res = mockRes()
+
+      await runMiddlewareChain(handlers, req, res)
+
+      expect(res.statusCode).toBe(403)
+      expect(mockListRequests).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('answers stay with the admins', () => {
+    beforeEach(() => {
+      authenticateAs('uid-1', 'flugleiter@lspl.ch', true)
+      setupAdminDbRef('uid-other', null, ['flugleiter@lspl%2Ech'])
+    })
+
+    it.each([
+      ['post', '/requests/:key/review', { status: 'approved' }],
+      ['post', '/requests/:key/revoke', { remarks: 'Piste gesperrt' }],
+      ['get', '/settings', {}],
+      ['patch', '/settings', {}],
+    ])('%s %s refuses logins with read access', async (method, path, body) => {
+      const req = mockReq({
+        method: method.toUpperCase(),
+        headers: { authorization: 'Bearer valid-token' },
+        params: { key: '-Nabc123' },
+        body
+      })
+      const res = mockRes()
+
+      await runMiddlewareChain(findHandler(method, path), req, res)
+
+      expect(res.statusCode).toBe(403)
+      expect(mockReviewRequest).not.toHaveBeenCalled()
+      expect(mockRevokeApproval).not.toHaveBeenCalled()
+      expect(mockGetSettings).not.toHaveBeenCalled()
+      expect(mockUpdateSettings).not.toHaveBeenCalled()
     })
   })
 

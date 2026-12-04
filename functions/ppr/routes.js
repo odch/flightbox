@@ -1,7 +1,7 @@
 'use strict'
 
 const express = require('express')
-const { fbAuthExcludingShared, fbAdminAuth } = require('../api/fbAuth')
+const { fbAuthExcludingShared, fbAdminAuth, fbAdminOrReadAccessAuth } = require('../api/fbAuth')
 const submitRequest = require('./usecases/submitRequest')
 const reviewRequest = require('./usecases/reviewRequest')
 const revokeApproval = require('./usecases/revokeApproval')
@@ -77,8 +77,9 @@ router.get('/requests', fbAuthExcludingShared, requireEmail, async (req, res) =>
   }
 })
 
-// GET /requests/all — all requests, for the admin list
-router.get('/requests/all', fbAdminAuth, async (req, res) => {
+// GET /requests/all — all requests, for the admin list and for the logins
+// with read access (in the app read only: answering stays with the admins)
+router.get('/requests/all', fbAdminOrReadAccessAuth, async (req, res) => {
   try {
     res.json(await listRequests(deps, { isAdmin: true }))
   } catch (e) {
