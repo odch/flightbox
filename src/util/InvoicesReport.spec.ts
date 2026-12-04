@@ -182,6 +182,30 @@ describe('util', () => {
         ]);
         expect(report.filterArrivals(snapshot)).toHaveLength(2);
       });
+
+      it('keeps the key of each arrival, which its reference number is made from', () => {
+        const report = makeReport(2023, 6);
+        const snapshot = makeArrivalsSnapshot([
+          {
+            key: '-KG7OujLL5ti7yrhmwr7',
+            date: '2023-06-01', time: '10:00',
+            paymentMethod: {method: 'cash', status: 'paid'},
+          },
+        ]);
+        const [arrival] = report.filterArrivals(snapshot);
+        expect(arrival.key).toBe('-KG7OujLL5ti7yrhmwr7');
+        expect(report.referenceNumber(arrival)).toBe('MWR7');
+      });
+    });
+
+    describe('referenceNumber', () => {
+      it('is the one the pilot got, from the last characters of the key', () => {
+        expect(makeReport().referenceNumber({key: '-KG7OujLL5ti7yrhmwr7'})).toBe('MWR7');
+      });
+
+      it('is empty without a key', () => {
+        expect(makeReport().referenceNumber({})).toBe('');
+      });
     });
 
     describe('groupArrivalsByRecipient', () => {
@@ -324,7 +348,7 @@ describe('util', () => {
         expect(content[1].table.body).toHaveLength(3);
       });
 
-      it('table has 12 columns (header row)', () => {
+      it('table has 13 columns (header row)', () => {
         const report = makeReport(2023, 6);
         const content: any[] = [];
         const arrivals = [{
@@ -336,7 +360,31 @@ describe('util', () => {
         }];
         report.addLandingFeesTable('Test', arrivals, content);
         const headerRow = content[1].table.body[0];
-        expect(headerRow).toHaveLength(12);
+        expect(headerRow).toHaveLength(13);
+      });
+
+      it('shows the reference number between the flight type and the amounts', () => {
+        const report = makeReport(2023, 6);
+        const content: any[] = [];
+        const arrivals = [{
+          key: '-KG7OujLL5ti7yrhmwr7',
+          date: '2023-06-01', time: '10:00',
+          immatriculation: 'HB-KOF', mtow: 750,
+          firstname: 'Max', lastname: 'Muster', email: 'max@example.com',
+          flightType: 'private',
+          feeTotalNet: 10, feeVat: 1, feeRoundingDifference: 0, feeTotalGross: 11,
+        }];
+        report.addLandingFeesTable('Test', arrivals, content);
+        const [headerRow, dataRow, sumRow] = content[1].table.body;
+
+        expect(headerRow.slice(7, 10).map(cell => cell.text)).toEqual(['Flugtyp', 'Ref.-Nr.', 'Subtotal']);
+        expect(headerRow[8].noWrap).toBe(true);
+        expect(dataRow[8]).toBe('MWR7');
+        expect(dataRow[9].text).toBe('10.00');
+        // The sums stay below the amounts
+        expect(sumRow).toHaveLength(13);
+        expect(sumRow[0].colSpan).toBe(9);
+        expect(sumRow[9].text).toBe('10.00');
       });
 
       it('accumulates sums from multiple arrivals', () => {
@@ -364,7 +412,7 @@ describe('util', () => {
         expect(table).toHaveLength(4);
         // Sum row total gross = 11 + 22 = 33
         const sumRow = table[3];
-        expect(sumRow[11].text).toBe('33.00');
+        expect(sumRow[12].text).toBe('33.00');
       });
     });
 
@@ -557,6 +605,21 @@ describe('util', () => {
         expect(content).toHaveLength(1);
         // The item is whatever i18n.t returns (string or translated object)
         expect(content[0]).toBeDefined();
+      });
+
+      it('shows the reference number of each arrival, from its key', () => {
+        const report = makeReport(2023, 6);
+        const arrivalsSnapshot = makeArrivalsSnapshot([
+          {
+            key: '-KG7OujLL5ti7yrhmwr7',
+            date: '2023-06-01', time: '10:00',
+            feeTotalNet: 10, feeVat: 1, feeRoundingDifference: 0, feeTotalGross: 11,
+            paymentMethod: {method: 'cash', status: 'paid'},
+          },
+        ]);
+        const content = report.buildContent(arrivalsSnapshot, [], []);
+        const table = content.find(item => item && item.table);
+        expect(table.table.body[1][8]).toBe('MWR7');
       });
 
       it('creates a section header for each recipient', () => {

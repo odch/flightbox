@@ -203,6 +203,7 @@ class InvoicesExcelReport extends InvoicesReportData {
       {header: t('invoicesReport.colLastname'), width: 16},
       {header: t('invoicesReport.colEmail'), width: 30},
       {header: t('invoicesReport.colFlightType'), width: 18},
+      {header: t('invoicesReport.colReferenceNumber'), width: 16},
       {header: t('invoicesReport.colSubtotal'), width: 12, numFmt: MONEY_FORMAT, total: true},
       {header: t('invoicesReport.colVat'), width: 12, numFmt: MONEY_FORMAT, total: true},
       {header: t('invoicesReport.colRounding'), width: 12, numFmt: MONEY_FORMAT, total: true},
@@ -268,6 +269,7 @@ class InvoicesExcelReport extends InvoicesReportData {
         lastname,
         email,
         getFlightTypeLabel(flightType),
+        this.referenceNumber(arrival),
         ...amounts
       ];
     });

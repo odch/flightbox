@@ -856,6 +856,8 @@
     "colFirstname": "First name",
     "colLastname": "Last name",
     "colFlightType": "Flight type",
+    "colReferenceNumber": "Reference number",
+    "colReferenceNumberShort": "Ref. no.",
     "colSubtotal": "Subtotal",
     "colVat": "VAT",
     "colRounding": "Rounding",

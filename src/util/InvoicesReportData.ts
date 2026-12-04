@@ -1,6 +1,7 @@
 import firebase, {getIdToken} from './firebase';
 import {get, query, orderByChild, startAt, endAt} from 'firebase/database';
 import {firebaseToLocal} from './movements';
+import {getFromItemKey} from './reference-number';
 import dates from '../util/dates';
 import i18n from '../i18n';
 
@@ -114,11 +115,21 @@ class InvoicesReportData {
     arrivals.forEach(record => {
       const arrival = firebaseToLocal(record.val());
       if (arrival.paymentMethod && arrival.paymentMethod.status !== 'pending') {
-        filtered.push(arrival)
+        // With its key, which its reference number is made from
+        filtered.push({...arrival, key: record.key})
       }
     });
 
     return filtered
+  }
+
+  /**
+   * The reference number of an arrival, as the pilot got it when recording it
+   * (e.g. to mark the envelope of a cash payment) and as its online payment
+   * carries it. Empty without a key.
+   */
+  referenceNumber(arrival) {
+    return arrival.key ? getFromItemKey(arrival.key) : ''
   }
 
   groupArrivalsByRecipient(arrivals) {
