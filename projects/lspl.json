@@ -91,6 +91,7 @@
     "glider_instruction_aerotow",
     "glider_instruction_self"
   ],
+  "confirmPassengerCountAbove": 10,
   "maskContactInformation": false,
   "privacySettings": true,
   "scopeCardPaymentsToOwner": true,

@@ -353,6 +353,14 @@
     "useAnyway": "Eingegebenen Flugplatz verwenden",
     "change": "Eingabe ändern"
   },
+  "passengerCountDialog": {
+    "heading": "Anzahl Passagiere prüfen",
+    "message_one": "Sie haben {{count}} Passagier eingegeben.",
+    "message_other": "Sie haben {{count}} Passagiere eingegeben.",
+    "question": "Stimmt das?",
+    "confirm": "Ja, stimmt",
+    "change": "Eingabe ändern"
+  },
   "aerodromeStatus": {
     "open": "Offen",
     "restricted": "Eingeschränkt",

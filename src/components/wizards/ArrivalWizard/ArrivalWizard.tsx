@@ -10,7 +10,9 @@ import DepartureArrivalPage from './pages/DepartureArrivalPage';
 import FlightPage from '../../../containers/ArrivalFlightPageContainer';
 import Finish from '../../../containers/ArrivalFinishContainer';
 import LocationConfirmationDialog from '../../LocationConfirmationDialog';
+import PassengerCountConfirmationDialog from '../../PassengerCountConfirmationDialog';
 import {exists as aerodromeExists} from '../../../util/aerodromes';
+import {needsPassengerCountConfirmation} from '../../../util/passengerCount';
 
 const ArrivalWizard = props => {
   const { t } = useTranslation();
@@ -27,6 +29,11 @@ const ArrivalWizard = props => {
     {
       component: PassengerPage,
       label: t('movement.details.passengers'),
+      dialog: {
+        predicate: data => Promise.resolve(needsPassengerCountConfirmation(data.passengerCount)),
+        name: 'PASSENGER_COUNT_CONFIRMATION',
+        component: PassengerCountConfirmationDialog,
+      }
     },
     {
       component: DepartureArrivalPage,

@@ -353,6 +353,14 @@
     "useAnyway": "Use entered aerodrome",
     "change": "Change entry"
   },
+  "passengerCountDialog": {
+    "heading": "Check the number of passengers",
+    "message_one": "You entered {{count}} passenger.",
+    "message_other": "You entered {{count}} passengers.",
+    "question": "Is that correct?",
+    "confirm": "Yes, that's correct",
+    "change": "Change entry"
+  },
   "aerodromeStatus": {
     "open": "Open",
     "restricted": "Restricted",
