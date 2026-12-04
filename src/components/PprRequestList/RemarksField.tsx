@@ -10,6 +10,17 @@ export const MAX_REVIEW_REMARKS_LENGTH = 1500;
 // The count shows from here on, before the limit stops the typing
 const SHOW_LENGTH_FROM = MAX_REVIEW_REMARKS_LENGTH - 300;
 
+// Room for its lines and one more, e.g. for the information for pilots an
+// approval starts with: from 3 to 12 rows, then it scrolls
+const rowsFor = (value: string) => Math.min(Math.max(value.split('\n').length, 2), 11) + 1;
+
+const Label = styled.label`
+  display: block;
+  margin-bottom: 0.25em;
+  color: #666;
+  font-size: 0.9em;
+`;
+
 const Input = styled.textarea`
   display: block;
   box-sizing: border-box;
@@ -34,8 +45,10 @@ const Length = styled.div`
 interface RemarksFieldProps {
   value: string;
   onChange: (value: string) => void;
-  // Its placeholder and accessible name
+  // Shown above it, also when it is filled in
   label: string;
+  // Focused when it appears, on the admin's click that opens it
+  autoFocus?: boolean;
   dataCy: string;
 }
 
@@ -43,15 +56,18 @@ interface RemarksFieldProps {
  * The remarks of an answer or a revocation, which the pilot gets by email.
  * As long as the server takes them; how long they are shows near the limit.
  */
-const RemarksField = ({ value, onChange, label, dataCy }: RemarksFieldProps) => {
+const RemarksField = ({ value, onChange, label, autoFocus, dataCy }: RemarksFieldProps) => {
   const { t } = useTranslation();
+  const inputId = useId();
   const lengthId = useId();
   const showLength = value.length >= SHOW_LENGTH_FROM;
   return (
     <>
+      <Label htmlFor={inputId}>{label}</Label>
       <Input
-        placeholder={label}
-        aria-label={label}
+        id={inputId}
+        rows={rowsFor(value)}
+        autoFocus={autoFocus}
         aria-describedby={showLength ? lengthId : undefined}
         value={value}
         maxLength={MAX_REVIEW_REMARKS_LENGTH}

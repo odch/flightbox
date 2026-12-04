@@ -534,7 +534,7 @@ describe('PprSettingsForm', () => {
       fireEvent.click(screen.getByText('common.edit'), { detail: 1 });
       fireEvent.click(byCy(container, 'answerMode-automatic'), { detail: 2 });
 
-      expect(byCy(container, 'pilotInfo')).toBeNull();
+      expect(byCy(container, 'ppr-manual-answers')).toBeNull();
       expect(saveButton(container)).toBeDisabled();
     });
 
@@ -549,13 +549,28 @@ describe('PprSettingsForm', () => {
       expect(group.querySelector('label')).toBeNull();
     });
 
-    it('shows the information for pilots only when answering automatically', () => {
-      const { container } = renderForm();
-      expect(byCy(container, 'pilotInfo')).toBeNull();
+    // Automatic approvals carry it, an admin's start from it
+    it('asks for the information for pilots in both modes, with its help', () => {
+      const { container } = renderForm({ pilotInfo: 'Runway 05/23' });
+      expect(byCy(container, 'pilotInfo')).toHaveValue('Runway 05/23');
+      expect(screen.getByText('ppr.settings.pilotInfo')).toBeTruthy();
+      expect(screen.getByText('ppr.settings.pilotInfoHelp')).toBeTruthy();
 
       fireEvent.click(byCy(container, 'answerMode-automatic'));
 
-      expect(byCy(container, 'pilotInfo')).not.toBeNull();
+      expect(byCy(container, 'pilotInfo')).toHaveValue('Runway 05/23');
+    });
+
+    it('saves manual answers with the information for pilots, trimmed', () => {
+      const { container, props } = renderForm();
+
+      change(container, 'pilotInfo', ' Runway 05/23\nLanding fee CHF 20 ');
+      save();
+
+      expect(savedSettings(props)).toEqual(expect.objectContaining({
+        answerMode: 'manual',
+        pilotInfo: 'Runway 05/23\nLanding fee CHF 20',
+      }));
     });
 
     it('saves automatic answers with the information for pilots, trimmed', () => {
@@ -575,10 +590,26 @@ describe('PprSettingsForm', () => {
       const { container, props } = renderForm({ answerMode: 'automatic', pilotInfo: 'Runway 05/23' });
 
       fireEvent.click(byCy(container, 'answerMode-manual'));
-      expect(byCy(container, 'pilotInfo')).toBeNull();
+      expect(byCy(container, 'pilotInfo')).toHaveValue('Runway 05/23');
       save();
 
       expect(savedSettings(props)).toEqual(expect.objectContaining({ answerMode: 'manual', pilotInfo: 'Runway 05/23' }));
+    });
+
+    it('refuses information for pilots that is too long', () => {
+      const { container, props } = renderForm();
+
+      change(container, 'pilotInfo', 'x'.repeat(1001));
+      save();
+
+      expect(props.savePprSettings).not.toHaveBeenCalled();
+      expect(byCy(container, 'ppr-settings-form')).toHaveTextContent('ppr.settings.tooLong');
+    });
+
+    it('asks for the information for pilots above that for the receipt', () => {
+      const { container } = renderForm();
+      expect(byCy(container, 'pilotInfo').compareDocumentPosition(byCy(container, 'receiptInfo'))
+        & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it('saves emptied information for pilots as none', () => {

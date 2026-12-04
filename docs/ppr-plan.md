@@ -156,7 +156,7 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 - [x] Extract shared SMTP utils from `functions/auth/sendSignInEmail.js` into `functions/email/smtp.js`
 - [x] Create `functions/ppr/adapters/emailTemplates.js`
   - Request submitted → admin: pilot name, aircraft, date/time, flight type (German label, ported from `de.json` with a parity test)
-  - Request approved → pilot: confirmation, with the admin's remarks when given
+  - Request approved → pilot: confirmation, with the admin's remarks as «Hinweise für Piloten» when given
   - Request rejected → pilot: with admin remarks
   - Pilot emails in the pilot's language (`*_en` templates for English, as for sign-in); the admin email stays German
   - HTML-escape all user-supplied values; include text/plain alternative
@@ -262,7 +262,7 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 ### Phase 10: Automatic Answers
 - [x] Settings in the PPR admin tab ("Einstellungen"), stored at `/settings/ppr` like the address
   - `answerMode`: `manual` (default) or `automatic`
-  - `pilotInfo`: the information automatic approvals carry (runway, circuit, landing fee, phone; at most 1000 characters)
+  - `pilotInfo` ("Hinweise bei Genehmigung", with both answer modes): the information for pilots every approval carries, automatic ones as it is, an admin's starting from it (runway, circuit, radio frequency, landing fee, phone; at most 1000 characters)
   - `closures` ("Gesperrte Tage" / blocked days in the app: days without PPR visitors, often while the aerodrome is open): `[{ from, to, reason }]`, at most 50; the form shows those that have not ended, so the next save removes the others; blocking a day leaves the requests made before as they are (admins reject or revoke them in the list)
 - [x] `functions/ppr/domain/pprAnswer.js` decides on submission, in this order:
   - planned date on a blocked day → rejected with its reason (also with manual answers)
@@ -273,6 +273,8 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 - [x] Automatic approval emails ask the pilot to check the aerodrome status and the NOTAMs before the flight
 - [x] The form shows the answer after sending; the admin list marks automatic answers
 - [x] Admins revoke an approval with a reason (e.g. a day blocked later); the pilot gets it by email (`ppr-revoked` templates)
+- [x] Admins answer a pending request in two steps: «Genehmigen» opens the field «Hinweise für Piloten», filled in with `pilotInfo`, to send as it is or changed with «Genehmigung senden»; «Ablehnen» opens an empty field «Grund» and «Ablehnung senden»; «Abbrechen» goes back to both buttons. «Genehmigen» waits for the settings, so the field always starts from the saved text; the field grows with its lines (3 to 12 rows); the second click of a double click does nothing
+- [x] An approval's remarks are «Hinweise für Piloten» wherever they show, automatic or not: the pilot's email, the status page and the admin list; a rejection's and a revocation's are «Grund» in the app, «Bemerkung» and «Grund» in the emails
 - [x] The settings box shows a summary (answer mode, up to three upcoming blocked periods, the address or the missing-address warning) until "Bearbeiten"; "Abbrechen" discards the changes; a successful save closes the form and shows "Gespeichert!" (the shared SuccessMessage) for 5 s, announced by a live region that stays on the page while the summary and the form take turns; a failed save keeps the form open with the error; the second click of a double click does nothing to what moves under the pointer: the options of the form opening on "Bearbeiten", and the request list moving up when the form closes (no request is answered or closed)
 - [x] With `ppr` on, the "Flugplatz-Status" tab notes that the status «Geschlossen» rejects PPR requests for today
 - [x] The admin list and the pilot's list show the requests in groups: «Offen» (pending, planned for today or later, the next first), «Bevorstehend» (answered, today or later) and «Vergangen» (planned before today, the most recent first; the 10 most recent, the others with «Ältere anzeigen», a linked one always); the admin tab counts the open ones

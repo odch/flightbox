@@ -453,13 +453,14 @@ while none is set, requests are accepted but not sent to anyone, and the tab sho
 answered manually.
 
 In the same tab admins choose how requests are answered (`/settings/ppr/answerMode`): manually by an admin (the
-default) or automatically, i.e. approved right away with the information for pilots set there
-(`/settings/ppr/pilotInfo`, e.g. runway, circuit, landing fee, phone number). With automatic answers, "Immer von der
-Flugplatzleitung beantworten" (`/settings/ppr/manualAnswers`, `{ helicopters, mtowFrom, runwayTypes }`) leaves the
-requests for helicopters, for aircraft from an MTOW (kg, the limit included) and, where the request form asks for the
-runway, for a runway type to an admin, e.g. all helicopters and other aircraft from 2250 kg, or all helicopters and
-the grass runway. The category and the MTOW the pilot declares in the request decide; like the aircraft type, they are
-required, as when recording a movement. The aerodrome's e-mail and the request list say why such a request waits.
+default) or automatically, i.e. approved right away with the information for pilots set there under "Hinweise bei
+Genehmigung" (`/settings/ppr/pilotInfo`, e.g. runway, circuit, radio frequency, landing fee, phone number). An admin
+approving a request by hand starts from the same text and sends it as it is or changed. With automatic answers, "Immer
+von der Flugplatzleitung beantworten" (`/settings/ppr/manualAnswers`, `{ helicopters, mtowFrom, runwayTypes }`) leaves
+the requests for helicopters, for aircraft from an MTOW (kg, the limit included) and, where the request form asks for
+the runway, for a runway type to an admin, e.g. all helicopters and other aircraft from 2250 kg, or all helicopters
+and the grass runway. The category and the MTOW the pilot declares in the request decide; like the aircraft type, they
+are required, as when recording a movement. The aerodrome's e-mail and the request list say why such a request waits.
 The receipt of a request that waits for an admin (every request with manual answers) carries the text set under
 "Hinweise in der Eingangsbestätigung" (`/settings/ppr/receiptInfo`), e.g. whom to call; the request form shows it too
 after sending. With manual and automatic answers alike, new requests for a blocked

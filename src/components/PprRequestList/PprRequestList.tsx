@@ -157,6 +157,10 @@ const firstClickOnly = (action: () => void) => (event: React.MouseEvent) => {
   }
 };
 
+// The answer an admin writes to a pending request: an approval with the
+// information for pilots, or a rejection with a reason
+type Answer = 'approved' | 'rejected';
+
 // What the link found, captured when it was handled: the admin's own
 // answer afterwards doesn't make the request "already answered"
 interface LinkResult {
@@ -190,7 +194,12 @@ const PprRequestList = (props: any) => {
   const { t } = useTranslation();
   const { linkedKey, loading, loaded, loadFailed, settingsReady, data } = props;
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  // The answer being written to the open request, with its remarks
+  const [answer, setAnswer] = useState<Answer | null>(null);
   const [reviewRemarks, setReviewRemarks] = useState('');
+  const reviewSection = useRef<HTMLDivElement>(null);
+  // The button that opened an answer, focused again when it is cancelled
+  const focusAfterCancel = useRef<string | null>(null);
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null);
   // Whether a load has started since the list was opened: until one has
   // succeeded, the store can hold the requests of an earlier visit
@@ -226,7 +235,8 @@ const PprRequestList = (props: any) => {
     const request = (data || []).find((req: any) => req && req.key === linkedKey);
     if (request) {
       setExpandedKey(request.key);
-      // Remarks belong to the request they were typed for
+      // Answers belong to the request they were written for
+      setAnswer(null);
       setReviewRemarks('');
     }
     setLinkResult({
@@ -257,14 +267,39 @@ const PprRequestList = (props: any) => {
     }
   }, [linkResult]);
 
+  useEffect(() => {
+    if (answer === null && focusAfterCancel.current) {
+      reviewSection.current?.querySelector<HTMLElement>(`[data-cy="${focusAfterCancel.current}"]`)?.focus();
+      focusAfterCancel.current = null;
+    }
+  }, [answer]);
+
   const toggleExpanded = (key: string) => {
     setExpandedKey(expandedKey === key ? null : key);
-    // Remarks belong to the request they were typed for
+    // Answers belong to the request they were written for
+    setAnswer(null);
     setReviewRemarks('');
   };
 
-  const handleReview = (key: string, status: string) => {
-    props.reviewPprRequest(key, status, reviewRemarks || undefined);
+  // An approval starts from the information for pilots of the settings,
+  // which the admin may change or add to; a rejection from nothing
+  const startAnswer = (status: Answer) => {
+    setAnswer(status);
+    setReviewRemarks(status === 'approved' ? (props.pilotInfo || '') : '');
+  };
+
+  const cancelAnswer = () => {
+    focusAfterCancel.current = answer === 'approved' ? 'ppr-approve' : 'ppr-reject';
+    setAnswer(null);
+    setReviewRemarks('');
+  };
+
+  const handleReview = (key: string) => {
+    if (!answer) {
+      return;
+    }
+    props.reviewPprRequest(key, answer, reviewRemarks.trim() || undefined);
+    setAnswer(null);
     setReviewRemarks('');
     setExpandedKey(null);
   };
@@ -397,38 +432,79 @@ const PprRequestList = (props: any) => {
                       <dt>{t('ppr.manualAnswer.label')}</dt>
                       <dd data-cy="ppr-manual-answer">{manualReason}</dd>
                     </>)}
+                    {/* As the pilot gets them */}
                     {req.reviewRemarks && (<>
-                      <dt>{t(automatic && req.status === 'approved' ? 'ppr.pilotInfo' : 'ppr.adminRemarks')}</dt>
+                      <dt>{t(req.status === 'approved' ? 'ppr.pilotInfo' : 'ppr.reason')}</dt>
                       <dd>{req.reviewRemarks}</dd>
                     </>)}
                   </DetailList>
 
+                  {/* In two steps: the answer first, then what the pilot
+                      gets with it. The second click of a double click
+                      doesn't send what the first one opened. */}
                   {req.status === 'pending' && (
-                    <ReviewSection>
-                      <RemarksField
-                        label={t('ppr.adminRemarks')}
-                        value={reviewRemarks}
-                        onChange={setReviewRemarks}
-                        dataCy="ppr-review-remarks"
-                      />
-                      <ReviewButtons>
-                        <Button
-                          type="button"
-                          icon="close"
-                          label={t('ppr.reject')}
-                          onClick={firstClickOnly(() => handleReview(req.key, 'rejected'))}
-                          danger
-                          dataCy="ppr-reject"
-                        />
-                        <Button
-                          type="button"
-                          icon="check"
-                          label={t('ppr.approve')}
-                          onClick={firstClickOnly(() => handleReview(req.key, 'approved'))}
-                          primary
-                          dataCy="ppr-approve"
-                        />
-                      </ReviewButtons>
+                    <ReviewSection ref={reviewSection}>
+                      {answer === null ? (
+                        <ReviewButtons>
+                          <Button
+                            type="button"
+                            icon="close"
+                            label={t('ppr.reject')}
+                            onClick={firstClickOnly(() => startAnswer('rejected'))}
+                            danger
+                            dataCy="ppr-reject"
+                          />
+                          {/* Once the settings are loaded, with the
+                              information for pilots to start from */}
+                          <Button
+                            type="button"
+                            icon="check"
+                            label={t('ppr.approve')}
+                            onClick={firstClickOnly(() => startAnswer('approved'))}
+                            disabled={!settingsReady}
+                            primary
+                            dataCy="ppr-approve"
+                          />
+                        </ReviewButtons>
+                      ) : (
+                        <>
+                          <RemarksField
+                            label={t(answer === 'approved' ? 'ppr.pilotInfo' : 'ppr.reason')}
+                            value={reviewRemarks}
+                            onChange={setReviewRemarks}
+                            autoFocus
+                            dataCy="ppr-review-remarks"
+                          />
+                          <ReviewButtons>
+                            <Button
+                              type="button"
+                              label={t('common.cancel')}
+                              onClick={firstClickOnly(cancelAnswer)}
+                              flat
+                              dataCy="ppr-answer-cancel"
+                            />
+                            {answer === 'approved' ? (
+                              <Button
+                                type="button"
+                                icon="check"
+                                label={t('ppr.sendApproval')}
+                                onClick={firstClickOnly(() => handleReview(req.key))}
+                                primary
+                                dataCy="ppr-send-approval"
+                              />
+                            ) : (
+                              <Button
+                                type="button"
+                                icon="close"
+                                label={t('ppr.sendRejection')}
+                                onClick={firstClickOnly(() => handleReview(req.key))}
+                                danger
+                                dataCy="ppr-send-rejection"
+                              />
+                            )}
+                          </ReviewButtons>
+                        </>
+                      )}
                     </ReviewSection>
                   )}
 

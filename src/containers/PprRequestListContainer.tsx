@@ -12,6 +12,8 @@ const mapStateToProps = (state: RootState) => ({
   loadFailed: state.ppr.loadFailed,
   // The settings above the list are shown, at their final height
   settingsReady: state.ppr.settings.loaded || state.ppr.settings.loadFailed,
+  // An admin's approval starts from it
+  pilotInfo: state.ppr.settings.pilotInfo,
   reviewFailed: state.ppr.form.reviewFailed,
   revokeFailed: state.ppr.form.revokeFailed,
 });

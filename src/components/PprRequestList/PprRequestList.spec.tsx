@@ -60,12 +60,17 @@ describe('PprRequestList (admin)', () => {
   const defaultProps = {
     data: [],
     loading: false,
+    settingsReady: true,
+    pilotInfo: null,
     reviewFailed: false,
     revokeFailed: false,
     loadPprRequests: jest.fn(),
     reviewPprRequest: jest.fn(),
     revokePprApproval: jest.fn(),
   };
+
+  // The field of the answer being written, labelled above it
+  const remarksField = () => screen.getByLabelText(/^ppr\.(pilotInfo|reason)$/) as HTMLTextAreaElement;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -135,37 +140,117 @@ describe('PprRequestList (admin)', () => {
     expect(screen.queryByText('ppr.reject')).toBeNull();
   });
 
-  it('calls reviewPprRequest with approved status', () => {
-    renderWithTheme(
-      <PprRequestList {...defaultProps} data={[pendingRequest]} />
-    );
-    fireEvent.click(screen.getByText('HB-ABC'));
-    fireEvent.click(screen.getByText('ppr.approve'));
-    expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-1', 'approved', undefined);
-  });
+  describe('answering in two steps', () => {
+    const pilotInfo = 'Piste 05/23, Volte Süd\nLandetaxe CHF 20';
 
-  it('calls reviewPprRequest with rejected status and remarks', () => {
-    renderWithTheme(
-      <PprRequestList {...defaultProps} data={[pendingRequest]} />
-    );
-    fireEvent.click(screen.getByText('HB-ABC'));
-    const textarea = screen.getByPlaceholderText('ppr.adminRemarks');
-    fireEvent.change(textarea, { target: { value: 'Bad weather' } });
-    fireEvent.click(screen.getByText('ppr.reject'));
-    expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-1', 'rejected', 'Bad weather');
-  });
+    it('approves with the information for pilots of the settings, as the admin leaves or changes it', () => {
+      renderWithTheme(<PprRequestList {...defaultProps} pilotInfo={pilotInfo} data={[pendingRequest]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
 
-  it('does not carry remarks over to another request', () => {
-    const otherPending = { ...pendingRequest, key: 'req-3', immatriculation: 'HB-DEF' };
-    renderWithTheme(<PprRequestList {...defaultProps} data={[pendingRequest, otherPending]}/>);
+      fireEvent.click(screen.getByText('ppr.approve'));
+      expect(defaultProps.reviewPprRequest).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('ppr.pilotInfo')).toHaveValue(pilotInfo);
+      expect(screen.getByLabelText('ppr.pilotInfo')).toHaveFocus();
+      expect(screen.queryByText('ppr.approve')).toBeNull();
+      expect(screen.queryByText('ppr.reject')).toBeNull();
 
-    fireEvent.click(screen.getByText('HB-ABC'));
-    fireEvent.change(screen.getByPlaceholderText('ppr.adminRemarks'), { target: { value: 'Runway closed for you' } });
-    fireEvent.click(screen.getByText('HB-DEF'));
+      fireEvent.change(remarksField(), { target: { value: `${pilotInfo}\nBitte Tankwagen bestellen. ` } });
+      fireEvent.click(screen.getByText('ppr.sendApproval'));
 
-    expect((screen.getByPlaceholderText('ppr.adminRemarks') as HTMLTextAreaElement).value).toBe('');
-    fireEvent.click(screen.getByText('ppr.reject'));
-    expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-3', 'rejected', undefined);
+      expect(defaultProps.reviewPprRequest)
+        .toHaveBeenCalledWith('req-1', 'approved', `${pilotInfo}\nBitte Tankwagen bestellen.`);
+      expect(screen.queryByText('max@example.com')).toBeNull();
+    });
+
+    it('approves without remarks when there is no information for pilots, or the admin removes it', () => {
+      renderWithTheme(<PprRequestList {...defaultProps} data={[pendingRequest]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
+      fireEvent.click(screen.getByText('ppr.approve'));
+      expect(remarksField()).toHaveValue('');
+      fireEvent.click(screen.getByText('ppr.sendApproval'));
+      expect(defaultProps.reviewPprRequest).toHaveBeenLastCalledWith('req-1', 'approved', undefined);
+    });
+
+    it('rejects with a reason typed into an empty field, not with the information for pilots', () => {
+      renderWithTheme(<PprRequestList {...defaultProps} pilotInfo={pilotInfo} data={[pendingRequest]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
+
+      fireEvent.click(screen.getByText('ppr.reject'));
+      expect(screen.getByLabelText('ppr.reason')).toHaveValue('');
+      expect(screen.getByLabelText('ppr.reason')).toHaveFocus();
+      fireEvent.change(remarksField(), { target: { value: ' Bad weather ' } });
+      fireEvent.click(screen.getByText('ppr.sendRejection'));
+
+      expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-1', 'rejected', 'Bad weather');
+    });
+
+    it('rejects without a reason, as before', () => {
+      renderWithTheme(<PprRequestList {...defaultProps} data={[pendingRequest]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
+      fireEvent.click(screen.getByText('ppr.reject'));
+      fireEvent.click(screen.getByText('ppr.sendRejection'));
+      expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-1', 'rejected', undefined);
+    });
+
+    it('goes back to both answers when cancelled, with the focus on the one chosen', () => {
+      renderWithTheme(<PprRequestList {...defaultProps} pilotInfo={pilotInfo} data={[pendingRequest]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
+      fireEvent.click(screen.getByText('ppr.reject'));
+      fireEvent.change(remarksField(), { target: { value: 'Bad weather' } });
+
+      fireEvent.click(screen.getByText('common.cancel'));
+
+      expect(screen.getByText('ppr.reject').closest('button')).toHaveFocus();
+      fireEvent.click(screen.getByText('ppr.approve'));
+      expect(remarksField()).toHaveValue(pilotInfo);
+      fireEvent.click(screen.getByText('common.cancel'));
+      expect(screen.getByText('ppr.approve').closest('button')).toHaveFocus();
+      expect(defaultProps.reviewPprRequest).not.toHaveBeenCalled();
+    });
+
+    it('waits for the settings before approving, to start from their information for pilots', () => {
+      const { rerender } = renderWithTheme(
+        <PprRequestList {...defaultProps} settingsReady={false} data={[pendingRequest]}/>
+      );
+      fireEvent.click(screen.getByText('HB-ABC'));
+      expect(screen.getByText('ppr.approve').closest('button')).toBeDisabled();
+      expect(screen.getByText('ppr.reject').closest('button')).toBeEnabled();
+
+      rerender(withTheme(<PprRequestList {...defaultProps} pilotInfo={pilotInfo} data={[pendingRequest]}/>));
+      fireEvent.click(screen.getByText('ppr.approve'));
+      expect(remarksField()).toHaveValue(pilotInfo);
+    });
+
+    it('does not carry an answer over to another request', () => {
+      const otherPending = { ...pendingRequest, key: 'req-3', immatriculation: 'HB-DEF' };
+      renderWithTheme(<PprRequestList {...defaultProps} data={[pendingRequest, otherPending]}/>);
+
+      fireEvent.click(screen.getByText('HB-ABC'));
+      fireEvent.click(screen.getByText('ppr.reject'));
+      fireEvent.change(remarksField(), { target: { value: 'Runway closed for you' } });
+      fireEvent.click(screen.getByText('HB-DEF'));
+
+      expect(screen.queryByText('ppr.sendRejection')).toBeNull();
+      fireEvent.click(screen.getByText('ppr.reject'));
+      expect(remarksField()).toHaveValue('');
+      fireEvent.click(screen.getByText('ppr.sendRejection'));
+      expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-3', 'rejected', undefined);
+    });
+
+    it('does not send what a double click opened', () => {
+      renderWithTheme(<PprRequestList {...defaultProps} pilotInfo={pilotInfo} data={[pendingRequest]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
+
+      // Where "Genehmigen" was, "Genehmigung senden" is now
+      fireEvent.click(screen.getByText('ppr.approve'), { detail: 1 });
+      fireEvent.click(screen.getByText('ppr.sendApproval'), { detail: 2 });
+      fireEvent.click(screen.getByText('common.cancel'), { detail: 1 });
+      fireEvent.click(screen.getByText('ppr.reject'), { detail: 1 });
+      fireEvent.click(screen.getByText('ppr.sendRejection'), { detail: 2 });
+
+      expect(defaultProps.reviewPprRequest).not.toHaveBeenCalled();
+      expect(screen.getByText('ppr.sendRejection')).toBeTruthy();
+    });
   });
 
   it('shows the planned date in the date format of the app', () => {
@@ -202,7 +287,7 @@ describe('PprRequestList (admin)', () => {
     it('revoke no approval', () => {
       renderWithTheme(<PprRequestList {...defaultProps} data={[approvedRequest]}/>);
       fireEvent.click(screen.getByText('HB-XYZ'));
-      fireEvent.change(screen.getByPlaceholderText('ppr.revokeReason'), { target: { value: 'Runway works' } });
+      fireEvent.change(screen.getByLabelText('ppr.revokeReason'), { target: { value: 'Runway works' } });
 
       fireEvent.click(screen.getByText('ppr.revoke'), { detail: 2 });
 
@@ -213,12 +298,13 @@ describe('PprRequestList (admin)', () => {
       renderWithTheme(<PprRequestList {...defaultProps} data={[pendingRequest]}/>);
       const toggle = screen.getByRole('button', { name: /HB-ABC/ });
       fireEvent.click(toggle, { detail: 1 });
-      fireEvent.change(screen.getByPlaceholderText('ppr.adminRemarks'), { target: { value: 'Bad weather' } });
+      fireEvent.click(screen.getByText('ppr.reject'), { detail: 1 });
+      fireEvent.change(remarksField(), { target: { value: 'Bad weather' } });
 
       fireEvent.click(toggle, { detail: 2 });
 
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
-      expect((screen.getByPlaceholderText('ppr.adminRemarks') as HTMLTextAreaElement).value).toBe('Bad weather');
+      expect(remarksField()).toHaveValue('Bad weather');
     });
 
     it('leave single clicks as they are', () => {
@@ -226,10 +312,11 @@ describe('PprRequestList (admin)', () => {
 
       fireEvent.click(screen.getByText('HB-ABC'), { detail: 1 });
       fireEvent.click(screen.getByText('ppr.reject'), { detail: 1 });
+      fireEvent.click(screen.getByText('ppr.sendRejection'), { detail: 1 });
       expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-1', 'rejected', undefined);
 
       fireEvent.click(screen.getByText('HB-XYZ'), { detail: 1 });
-      fireEvent.change(screen.getByPlaceholderText('ppr.revokeReason'), { target: { value: 'Runway works' } });
+      fireEvent.change(screen.getByLabelText('ppr.revokeReason'), { target: { value: 'Runway works' } });
       fireEvent.click(screen.getByText('ppr.revoke'), { detail: 1 });
       expect(defaultProps.revokePprApproval).toHaveBeenCalledWith('req-2', 'Runway works');
     });
@@ -277,12 +364,19 @@ describe('PprRequestList (admin)', () => {
       expect(screen.getByText('Runway 05/23, landing fee CHF 20')).toBeTruthy();
     });
 
-    it('does not label requests answered by an admin', () => {
+    it('does not mark requests answered by an admin, and labels their approval alike', () => {
       renderWithTheme(<PprRequestList {...defaultProps} data={[{ ...approvedRequest, reviewRemarks: 'Welcome' }]}/>);
       fireEvent.click(screen.getByText('HB-XYZ'));
 
       expect(screen.queryByText('ppr.answeredAutomatically')).toBeNull();
-      expect(screen.getByText('ppr.adminRemarks')).toBeTruthy();
+      expect(screen.getByText('Welcome').previousElementSibling!.textContent).toBe('ppr.pilotInfo');
+    });
+
+    it.each(['rejected', 'revoked'])('labels the remarks of a %s request as its reason', status => {
+      renderWithTheme(<PprRequestList {...defaultProps} data={[{ ...approvedRequest, status, reviewRemarks: 'Runway works' }]}/>);
+      fireEvent.click(screen.getByText('HB-XYZ'));
+
+      expect(screen.getByText('Runway works').previousElementSibling!.textContent).toBe('ppr.reason');
     });
   });
 
@@ -387,7 +481,7 @@ describe('PprRequestList (admin)', () => {
       const revoke = screen.getByText('ppr.revoke').closest('button')!;
       expect(revoke.hasAttribute('disabled')).toBe(true);
 
-      fireEvent.change(screen.getByPlaceholderText('ppr.revokeReason'), { target: { value: '   ' } });
+      fireEvent.change(screen.getByLabelText('ppr.revokeReason'), { target: { value: '   ' } });
       expect(revoke.hasAttribute('disabled')).toBe(true);
     });
 
@@ -395,7 +489,7 @@ describe('PprRequestList (admin)', () => {
       renderWithTheme(<PprRequestList {...defaultProps} data={[approvedRequest]}/>);
       fireEvent.click(screen.getByText('HB-XYZ'));
 
-      fireEvent.change(screen.getByPlaceholderText('ppr.revokeReason'), { target: { value: ' Runway works ' } });
+      fireEvent.change(screen.getByLabelText('ppr.revokeReason'), { target: { value: ' Runway works ' } });
       fireEvent.click(screen.getByText('ppr.revoke'));
 
       expect(defaultProps.revokePprApproval).toHaveBeenCalledWith('req-2', 'Runway works');
@@ -558,17 +652,19 @@ describe('PprRequestList (admin)', () => {
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
     });
 
-    it('opens the request without the remarks typed for another one', () => {
+    it('opens the request without the answer written for another one', () => {
       const { update } = renderList('req-1', ready);
       fireEvent.click(screen.getByText('HB-DEF'));
-      fireEvent.change(screen.getByPlaceholderText('ppr.adminRemarks'), { target: { value: 'Runway closed for you' } });
+      fireEvent.click(screen.getByText('ppr.reject'));
+      fireEvent.change(remarksField(), { target: { value: 'Runway closed for you' } });
 
       update({ ...ready, loading: true });
       update(ready);
       expect(isOpen('HB-ABC')).toBe(true);
-      expect((screen.getByPlaceholderText('ppr.adminRemarks') as HTMLTextAreaElement).value).toBe('');
+      expect(screen.queryByText('ppr.sendRejection')).toBeNull();
 
       fireEvent.click(screen.getByText('ppr.approve'));
+      fireEvent.click(screen.getByText('ppr.sendApproval'));
       expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-1', 'approved', undefined);
     });
 
@@ -597,6 +693,7 @@ describe('PprRequestList (admin)', () => {
     it('does not call the request already answered after the admin answers it', () => {
       const { update } = openList('req-1');
       fireEvent.click(screen.getByText('ppr.approve'));
+      fireEvent.click(screen.getByText('ppr.sendApproval'));
       expect(defaultProps.reviewPprRequest).toHaveBeenCalledWith('req-1', 'approved', undefined);
 
       // The list is reloaded after the review

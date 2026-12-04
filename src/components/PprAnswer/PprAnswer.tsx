@@ -31,23 +31,16 @@ const Label = styled.div`
 interface PprAnswerProps {
   status: string;
   remarks: string;
-  // Answered automatically, as on submission; else by an admin
-  automatic?: boolean;
   dataCy?: string;
 }
 
 // The aerodrome's answer to a pilot: the information for pilots of an
-// automatic approval or the remark of an admin's, or the reason of a
-// rejection or a revocation. Labelled as in the emails. For a request that
-// waits for an admin (status 'pending'): the information of its receipt.
-const PprAnswer = ({ status, remarks, automatic = true, dataCy }: PprAnswerProps) => {
+// approval, automatic or by an admin, or the reason of a rejection or a
+// revocation. Labelled as in the emails. For a request that waits for an
+// admin (status 'pending'): the information of its receipt.
+const PprAnswer = ({ status, remarks, dataCy }: PprAnswerProps) => {
   const { t } = useTranslation();
-  let label = 'ppr.reason';
-  if (status === 'approved') {
-    label = automatic ? 'ppr.pilotInfo' : 'ppr.approvalRemarks';
-  } else if (status === 'pending') {
-    label = 'ppr.pilotInfo';
-  }
+  const label = status === 'approved' || status === 'pending' ? 'ppr.pilotInfo' : 'ppr.reason';
   return (
     <Box $status={status} data-cy={dataCy}>
       <Label>{t(label)}</Label>
