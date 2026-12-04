@@ -10,6 +10,8 @@ const { validationError } = require('../../api/http/errors');
 const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
 const { helpTextOf, helpTextFromStore } = require('../domain/helpText');
 const { createRtdbHelpTextStore } = require('../adapters/rtdbHelpTextStore');
+const { createRtdbReadAccessStore } = require('../adapters/rtdbReadAccessStore');
+const { registerReadAccessRoutes } = require('./readAccessRoutes');
 
 const HELP_TEXT_PATHS = ['/settings/help-text', '/api/settings/help-text'];
 
@@ -49,18 +51,21 @@ function putHelpText(store) {
  * page, {text: string|null}, for every signed-in user, guest and kiosk
  * sessions included. PUT /settings/help-text with {text}: admins set the
  * text (at most 2000 characters, trimmed) or remove it (null or an empty
- * text); the answer is the stored text, as GET gives it. Firebase ID tokens
+ * text); the answer is the stored text, as GET gives it. Also the list of
+ * the logins with read access (readAccessRoutes.js). Firebase ID tokens
  * only. Errors in the envelope of functions/api/http/errors.js.
  */
 function registerSettingsRoutes(app, {
   auth = getAuth,
   db = getDatabase,
-  store = createRtdbHelpTextStore({ db }),
+  helpTextStore = createRtdbHelpTextStore({ db }),
+  readAccessStore = createRtdbReadAccessStore({ db }),
 } = {}) {
   const authenticate = appAuth({ auth, db });
-  app.get(HELP_TEXT_PATHS, requestId, authenticate, getHelpText(store));
+  app.get(HELP_TEXT_PATHS, requestId, authenticate, getHelpText(helpTextStore));
   app.put(HELP_TEXT_PATHS, requestId, authenticate, requireAdmin,
-    jsonBody({ limit: BODY_LIMIT_BYTES }), putHelpText(store));
+    jsonBody({ limit: BODY_LIMIT_BYTES }), putHelpText(helpTextStore));
+  registerReadAccessRoutes(app, { authenticate, requestId, store: readAccessStore });
 }
 
 module.exports = { registerSettingsRoutes, HELP_TEXT_PATHS };

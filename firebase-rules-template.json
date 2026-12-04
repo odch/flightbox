@@ -329,6 +329,10 @@
         ".read": false,
         ".write": false
       },
+      "readAccess": {
+        ".read": false,
+        ".write": false
+      },
       "$other": {
         ".validate": false
       }

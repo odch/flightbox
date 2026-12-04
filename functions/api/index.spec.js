@@ -176,6 +176,20 @@ describe('functions', () => {
       expect(layers.map(layer => layer.route.stack.length)).toEqual([3, 5]);
     });
 
+    it('lets admins manage the logins with read access', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path.startsWith('/api/settings/read-access')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/settings/read-access', '/api/settings/read-access']],
+        [['put'], ['/settings/read-access/:email', '/api/settings/read-access/:email']],
+        [['delete'], ['/settings/read-access/:email', '/api/settings/read-access/:email']],
+      ]);
+      // requestId, appAuth, requireAdmin, handler
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([4, 4, 4]);
+    });
+
     it('lets admins manage API keys when the tenant has an API feature', () => {
       const { api, fbAdminAuth } = loadApi({ reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } });
 
