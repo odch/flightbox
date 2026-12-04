@@ -8,6 +8,7 @@ jest.mock('./fbAuth', () => ({
   fbAuth: jest.fn(),
   fbAdminAuth: jest.fn((req, res, next) => next()),
   fbAuthExcludingShared: jest.fn(),
+  fbAdminOrReadAccessAuth: jest.fn(),
 }));
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 jest.mock('../ppr/enabled', () => ({
