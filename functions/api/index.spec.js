@@ -162,6 +162,20 @@ describe('functions', () => {
       ]));
     });
 
+    it('serves the help text to users and lets admins change it', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).includes('/api/settings/help-text'));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/settings/help-text', '/api/settings/help-text']],
+        [['put'], ['/settings/help-text', '/api/settings/help-text']],
+      ]);
+      // GET: requestId, appAuth, handler; PUT: requestId, appAuth,
+      // requireAdmin, JSON body, handler.
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([3, 5]);
+    });
+
     it('lets admins manage API keys when the tenant has an API feature', () => {
       const { api, fbAdminAuth } = loadApi({ reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } });
 

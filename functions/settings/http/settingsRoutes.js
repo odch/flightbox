@@ -1,0 +1,66 @@
+'use strict';
+
+const { getAuth } = require('firebase-admin/auth');
+const { getDatabase } = require('firebase-admin/database');
+const logger = require('firebase-functions/logger');
+const { requestId } = require('../../api/http/requestId');
+const { appAuth, requireAdmin } = require('../../api/http/appAuth');
+const { asyncRoute } = require('../../api/http/asyncRoute');
+const { validationError } = require('../../api/http/errors');
+const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
+const { helpTextOf, helpTextFromStore } = require('../domain/helpText');
+const { createRtdbHelpTextStore } = require('../adapters/rtdbHelpTextStore');
+
+const HELP_TEXT_PATHS = ['/settings/help-text', '/api/settings/help-text'];
+
+// The text has at most 2000 characters: a few KB, even with every character
+// escaped in JSON.
+const BODY_LIMIT_BYTES = 16 * 1024;
+
+function getHelpText(store) {
+  return asyncRoute(async (req, res) => {
+    const text = helpTextFromStore(await store.loadHelpText());
+    res.set('Cache-Control', 'no-store');
+    res.status(200).json({ text });
+  });
+}
+
+function putHelpText(store) {
+  return asyncRoute(async (req, res) => {
+    if (!isJsonObject(req.body)) {
+      throw invalidBody('The body must be a JSON object');
+    }
+    const { text, validationErrors } = helpTextOf(req.body);
+    if (validationErrors) {
+      throw validationError(validationErrors);
+    }
+    await store.saveHelpText(text);
+    logger.info(text === null ? 'Help text removed' : 'Help text saved', {
+      requestId: req.requestId,
+      uid: req.actor.uid,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.status(200).json({ text });
+  });
+}
+
+/**
+ * GET /settings/help-text (also under /api): the text at the top of the help
+ * page, {text: string|null}, for every signed-in user, guest and kiosk
+ * sessions included. PUT /settings/help-text with {text}: admins set the
+ * text (at most 2000 characters, trimmed) or remove it (null or an empty
+ * text); the answer is the stored text, as GET gives it. Firebase ID tokens
+ * only. Errors in the envelope of functions/api/http/errors.js.
+ */
+function registerSettingsRoutes(app, {
+  auth = getAuth,
+  db = getDatabase,
+  store = createRtdbHelpTextStore({ db }),
+} = {}) {
+  const authenticate = appAuth({ auth, db });
+  app.get(HELP_TEXT_PATHS, requestId, authenticate, getHelpText(store));
+  app.put(HELP_TEXT_PATHS, requestId, authenticate, requireAdmin,
+    jsonBody({ limit: BODY_LIMIT_BYTES }), putHelpText(store));
+}
+
+module.exports = { registerSettingsRoutes, HELP_TEXT_PATHS };

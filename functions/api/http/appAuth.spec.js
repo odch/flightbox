@@ -9,7 +9,7 @@ const express = require('express');
 const logger = require('firebase-functions/logger');
 const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
-const { appAuth, resolveActor, loginActor, bearerToken, requireScope } = require('./appAuth');
+const { appAuth, resolveActor, loginActor, bearerToken, requireScope, requireAdmin } = require('./appAuth');
 const { LoginTokenRejected } = require('./loginTokens');
 const { requestId } = require('./requestId');
 const { listen } = require('./testing/listen');
@@ -411,6 +411,36 @@ describe('functions', () => {
         expect(res.status).toHaveBeenCalledWith(403);
         expect(res.json).toHaveBeenCalledWith({
           error: { code: 'permission-denied', message: 'The token does not allow movements:read', details: { reason: 'insufficient-scope' } },
+        });
+      });
+    });
+
+    describe('requireAdmin', () => {
+      const run = (actor) => {
+        const req = { actor, requestId: 'r1', get: () => undefined };
+        const res = { status: jest.fn(() => res), json: jest.fn(() => res), set: jest.fn(() => res) };
+        const next = jest.fn();
+        requireAdmin(req, res, next);
+        return { res, next };
+      };
+
+      it('lets admins through', () => {
+        expect(run({ uid: 'u1', isAdmin: true }).next).toHaveBeenCalled();
+      });
+
+      it('answers 403 admin-required for everybody else', () => {
+        [
+          { uid: 'u1', isAdmin: false },
+          { uid: 'guest', isAdmin: false, isGuest: true },
+          loginActor({ sub: 'a', email: 'a@b.ch', scopes: ['movements:write'] }),
+          undefined,
+        ].forEach(actor => {
+          const { res, next } = run(actor);
+          expect(next).not.toHaveBeenCalled();
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.json).toHaveBeenCalledWith({
+            error: { code: 'permission-denied', message: 'Admins only', details: { reason: 'admin-required' } },
+          });
         });
       });
     });
