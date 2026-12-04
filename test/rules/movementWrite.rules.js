@@ -107,7 +107,14 @@ async function testPersonalAccess() {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.database();
     await set(ref(db, 'admins/admin-uid'), true);
-    await set(ref(db, 'logins/operator-uid/allMovements'), true);
+    // The logins with read access, keyed as functions/settings/domain/emailKey.js
+    // does (written by the functions only).
+    await set(ref(db, 'settings/readAccess/operator@example%2Ecom'), true);
+    await set(ref(db, 'settings/readAccess/flug%2Eleiter@example%2Ecom'), true);
+    await set(ref(db, 'settings/readAccess/unverified@example%2Ecom'), true);
+    await set(ref(db, 'settings/readAccess/shared@example%2Ecom'), true);
+    // The operator flag of before grants nothing any more.
+    await set(ref(db, 'logins/flagged-uid/allMovements'), true);
     await set(ref(db, 'departures/alice_edit'), validDeparture(config, 'alice@example.com'));
     await set(ref(db, 'departures/alice_delete'), validDeparture(config, 'alice@example.com'));
     await set(ref(db, 'departures/ownerless_edit'), validDeparture(config));
@@ -125,7 +132,15 @@ async function testPersonalAccess() {
   const guest = env.authenticatedContext('guest').database();
   const kiosk = env.authenticatedContext('kiosk').database();
   const admin = env.authenticatedContext('admin-uid').database();
-  const operator = env.authenticatedContext('operator-uid', { email: 'operator@example.com' }).database();
+  const operator = env.authenticatedContext('operator-uid', { email: 'operator@example.com', email_verified: true }).database();
+  // As the token may carry it; the key is built lower-cased
+  const flugleiter = env.authenticatedContext('flugleiter-uid', { email: 'Flug.Leiter@Example.com', email_verified: true }).database();
+  const unverified = env.authenticatedContext('unverified-uid', { email: 'unverified@example.com', email_verified: false }).database();
+  const flagged = env.authenticatedContext('flagged-uid', { email: 'flagged@example.com', email_verified: true }).database();
+  const carol = env.authenticatedContext('carol-uid', { email: 'carol@example.com', email_verified: true }).database();
+  // The shared sessions never count, whatever address their account has
+  const listedGuest = env.authenticatedContext('guest', { email: 'shared@example.com', email_verified: true }).database();
+  const listedKiosk = env.authenticatedContext('kiosk', { email: 'shared@example.com', email_verified: true }).database();
   const staleAdmin = env.authenticatedContext('stale-admin-uid').database();
   const anon = env.unauthenticatedContext().database();
 
@@ -172,8 +187,32 @@ async function testPersonalAccess() {
   await expect('admin reads an admin-only settings node', true, get(ref(admin, 'settings/invoiceRecipients')));
   await expect('disabled (false) admin cannot read all movements', false, get(unboundedQuery(staleAdmin, 'departures')));
   await expect('disabled (false) admin cannot read an admin-only settings node', false, get(ref(staleAdmin, 'settings/invoiceRecipients')));
-  await expect('allMovements operator reads all (unbounded query)', true, get(unboundedQuery(operator, 'departures')));
-  await expect('allMovements operator reads any movement by key', true, get(ref(operator, 'departures/bob_read')));
+  await expect('login with read access reads all (unbounded query)', true, get(unboundedQuery(operator, 'departures')));
+  await expect('login with read access reads any movement by key', true, get(ref(operator, 'departures/bob_read')));
+  await expect('login with read access, address written otherwise, reads all', true, get(unboundedQuery(flugleiter, 'departures')));
+  await expect('login with read access still reads its own movements (bounded query)', true, get(ownQuery(operator, 'departures', 'operator@example.com')));
+  await expect('listed address that is not verified cannot read all', false, get(unboundedQuery(unverified, 'departures')));
+  await expect('listed address that is not verified cannot read another movement by key', false, get(ref(unverified, 'departures/bob_read')));
+  await expect('the former allMovements flag grants nothing', false, get(unboundedQuery(flagged, 'departures')));
+  await expect('verified login that is not listed cannot read all', false, get(unboundedQuery(carol, 'departures')));
+  await expect('guest session with a listed address cannot read all', false, get(unboundedQuery(listedGuest, 'departures')));
+  await expect('kiosk session with a listed address cannot read a movement by key', false, get(ref(listedKiosk, 'departures/bob_read')));
+  // Read access is read access only
+  await expect('login with read access cannot edit another pilot movement', false, update(ref(operator, 'departures/alice_edit'), { remarks: 'nope' }));
+  await expect('login with read access cannot delete another pilot movement', false, remove(ref(operator, 'departures/alice_edit')));
+  await expect('login with read access cannot create as someone else', false, set(ref(operator, 'departures/new_operator'), validDeparture(config, 'alice@example.com')));
+
+  // the list of the logins with read access
+  await expect('login reads the entry of its verified address', true, get(ref(operator, 'settings/readAccess/operator@example%2Ecom')));
+  await expect('login reads the entry of its address, written otherwise', true, get(ref(flugleiter, 'settings/readAccess/flug%2Eleiter@example%2Ecom')));
+  await expect('login reads the missing entry of its address', true, get(ref(carol, 'settings/readAccess/carol@example%2Ecom')));
+  await expect('login cannot read the entry of another address', false, get(ref(carol, 'settings/readAccess/operator@example%2Ecom')));
+  await expect('login cannot read the list', false, get(ref(operator, 'settings/readAccess')));
+  await expect('admin cannot read the list (only through the functions)', false, get(ref(admin, 'settings/readAccess')));
+  await expect('unverified login cannot read the entry of its address', false, get(ref(unverified, 'settings/readAccess/unverified@example%2Ecom')));
+  await expect('guest session cannot read the entry of its address', false, get(ref(listedGuest, 'settings/readAccess/shared@example%2Ecom')));
+  await expect('login cannot put itself on the list', false, set(ref(carol, 'settings/readAccess/carol@example%2Ecom'), true));
+  await expect('admin cannot write the list (only through the functions)', false, set(ref(admin, 'settings/readAccess/carol@example%2Ecom'), true));
   await expect('unauthenticated cannot read movements', false, get(ownQuery(anon, 'departures', 'alice@example.com')));
 
   await env.cleanup();
@@ -203,6 +242,8 @@ async function testSharedAccess() {
   await expect('any authed user reads all movements (unbounded query)', true, get(unboundedQuery(bob, 'departures')));
   await expect('any authed user reads any movement by key', true, get(ref(bob, 'departures/shared_read')));
   await expect('unauthenticated cannot read movements', false, get(unboundedQuery(anon, 'departures')));
+  const verifiedBob = env.authenticatedContext('bob-uid', { email: 'bob@example.com', email_verified: true }).database();
+  await expect('no read access entry to read where everyone sees all', false, get(ref(verifiedBob, 'settings/readAccess/bob@example%2Ecom')));
 
   await env.cleanup();
 }

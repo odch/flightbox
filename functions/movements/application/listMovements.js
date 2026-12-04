@@ -8,13 +8,14 @@ const { readAccess } = require('../domain/readAccess');
 // database directly.
 //
 // Repository port (functions/movements/adapters/rtdbMovementRepository.js):
-//   loadReaderFacts(actor)                        -> {appUid, admin, allMovements}
-//   listMovements(type, {fromMs, toMs, owner, limit}, caller {uid, email})
-//                                                 -> [[key, movement]], newest first
+//   loadReaderFacts(actor)    -> {appUid, admin, onReadAccessList}
+//   listMovements(type, {fromMs, toMs, owner, limit},
+//                 caller {uid, email, emailVerified})
+//                             -> [[key, movement]], newest first
 //
-// As in the app: pilots get their own movements; admins and allMovements
-// operators (and everyone where access is shared) all of them, those of
-// others without personal data (domain/readView.js).
+// As in the app: pilots get their own movements; admins and the logins
+// with read access (and everyone where access is shared) all of them, those
+// of others without personal data (domain/readView.js).
 
 const MAX_PER_TYPE = 200;
 const TYPES = Object.freeze(['departure', 'arrival']);
@@ -33,7 +34,7 @@ async function listMovements({ repository, policy, actor, fromMs, toMs, types = 
     return { movements: [], truncated: false };
   }
   const owner = reader.all ? null : actor.email;
-  const caller = { uid: reader.uid, email: actor.email };
+  const caller = { uid: reader.uid, email: actor.email, emailVerified: actor.emailVerified === true };
 
   let truncated = false;
   const lists = await Promise.all(types.map(async (type) => {

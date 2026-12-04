@@ -331,7 +331,10 @@
       },
       "readAccess": {
         ".read": false,
-        ".write": false
+        ".write": false,
+        "$email": {
+          ".read": "{readAccessEntryRead}"
+        }
       },
       "$other": {
         ".validate": false

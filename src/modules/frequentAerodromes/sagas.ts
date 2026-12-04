@@ -19,7 +19,7 @@ function toMovements(result: any): any[] {
 }
 
 /**
- * Only admins / `allMovements` operators need this fetch: their movement list is
+ * Only admins / logins with read access need this fetch: their movement list is
  * club-wide, so their own movements may not be in the loaded window (the "row 51"
  * problem). Regular users already have their own movements in `state.movements`
  * and derive favourites client-side without any request.

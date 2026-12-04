@@ -19,6 +19,7 @@ import {
 import {error as logError} from '../../util/log';
 import {getKioskAuthQueryToken} from '../../util/getAuthQueryToken'
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams'
+import {emailKey} from '../../util/emailKey'
 import i18n from '../../i18n'
 
 export function getLoginData(uid: string) {
@@ -30,6 +31,24 @@ export function getLoginData(uid: string) {
       return null;
     })
     .catch(() => null);
+}
+
+/**
+ * Whether the login has read access: its verified address is on the list the
+ * admins keep (/settings/readAccess), so the database rules let it read all
+ * movements. Only where logins are personal; never for the shared guest and
+ * kiosk sessions or an address that is not verified, whose entry the rules do
+ * not let them read. A failure counts as no read access.
+ */
+export function loadReadAccess(uid: string, email: unknown, emailVerified: unknown): Promise<boolean> {
+  const personalLogins = typeof __CONF__ !== 'undefined' && __CONF__.loginForm === 'email';
+  if (!personalLogins || uid === 'guest' || uid === 'kiosk' || emailVerified !== true
+    || typeof email !== 'string' || email === '') {
+    return Promise.resolve(false);
+  }
+  return get(firebase('/settings/readAccess/' + emailKey(email.toLowerCase())))
+    .then(snapshot => snapshot.val() === true)
+    .catch(() => false);
 }
 
 export function* doUsernamePasswordAuthentication(action: any) {
@@ -217,9 +236,12 @@ export function* doListenFirebaseAuthentication(action: any) {
   let authData: any = null;
 
   if (authenticated) {
-    const { uid, expires, token, email } = action.payload.authData;
+    const { uid, expires, token, email, emailVerified } = action.payload.authData;
 
-    const loginData = yield call(getLoginData, uid)
+    const [loginData, readAccess] = yield all([
+      call(getLoginData, uid),
+      call(loadReadAccess, uid, email, emailVerified),
+    ])
     const guest = uid === 'guest'
     const kiosk = uid === 'kiosk'
     const local = guest || kiosk || window.localStorage.getItem('isLocalSignIn') === 'true'
@@ -228,7 +250,7 @@ export function* doListenFirebaseAuthentication(action: any) {
       expiration: expires * 1000,
       token,
       admin: loginData && loginData.admin === true,
-      allMovements: loginData && loginData.allMovements === true,
+      readAccess,
       guest,
       kiosk,
       local,

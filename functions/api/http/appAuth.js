@@ -71,6 +71,11 @@ async function resolveActor(decodedToken, db) {
   return {
     uid,
     email: typeof decodedToken.email === 'string' ? decodedToken.email : null,
+    // Whether Firebase knows the address as proven (a sign-in with an
+    // e-mail code proves it). The read access list counts only proven
+    // ones: an address set otherwise, e.g. on an account registered with
+    // a password through the public API key, may be anybody's.
+    emailVerified: decodedToken.email_verified === true,
     isAdmin: await isAdmin(db, uid),
     isGuest: uid === GUEST_UID,
     isKiosk: uid === KIOSK_UID,
@@ -87,6 +92,8 @@ function loginActor({ sub, email, scopes = [] }) {
   return {
     uid: `${LOGIN_UID_PREFIX}${sub}`,
     email,
+    // loginTokens.js accepts only tokens with a verified address
+    emailVerified: true,
     isAdmin: false,
     isGuest: false,
     isKiosk: false,
@@ -161,8 +168,8 @@ async function authenticateLoginToken(req, res, next, loginTokens, token) {
  * Middleware for routes the web app calls with the user's Firebase ID token
  * (`Authorization: Bearer <idToken>`). Revoked tokens and disabled users are
  * rejected (checkRevoked). On success req.actor is
- * {uid, email|null, isAdmin, isGuest, isKiosk}. A missing or rejected
- * token is answered 401 in the error envelope; infrastructure faults
+ * {uid, email|null, emailVerified, isAdmin, isGuest, isKiosk}. A missing or
+ * rejected token is answered 401 in the error envelope; infrastructure faults
  * (signing keys or revocation lookup unavailable, failed admin lookup) are
  * logged and answered 500, so an outage does not look like a sign-out.
  *

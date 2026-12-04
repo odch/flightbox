@@ -495,7 +495,7 @@ describe('modules', () => {
           expect(next.done).toEqual(true);
         });
 
-        it('should not filter by email for non-admin allMovements users', () => {
+        it('should not filter by email for logins with read access', () => {
           const state = {
             loading: false,
             data: new ImmutableItemsArray()
@@ -508,7 +508,7 @@ describe('modules', () => {
 
           const auth = {
             admin: false,
-            allMovements: true,
+            readAccess: true,
             email: 'viewer@example.com'
           }
 
@@ -1414,7 +1414,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: false, email: 'pilot@example.com' };
+          const auth = { admin: false, readAccess: false, email: 'pilot@example.com' };
           expect(generator.next(auth).value).toEqual(
             call(remote.loadLimited, '/departures', start, null, end, 'pilot@example.com')
           );
@@ -1464,7 +1464,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: false };
+          const auth = { admin: false, readAccess: false };
           expect(generator.next(auth).value).toEqual(
             call(remote.loadLimited, '/departures', start, null, end, undefined)
           );
@@ -1632,7 +1632,7 @@ describe('modules', () => {
           expect(generator.next().done).toEqual(true);
         });
 
-        it('should include other users movements for non-admin allMovements users', () => {
+        it('should include other users movements for logins with read access', () => {
           const channel = { put: jest.fn() };
 
           const departuresSnapshot = new FakeFirebaseSnapshot(null, [
@@ -1660,7 +1660,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: true, email: 'viewer@example.com' };
+          const auth = { admin: false, readAccess: true, email: 'viewer@example.com' };
           expect(generator.next(auth).value).toEqual(
             call(sagas.monitorAssociations, expect.anything(), existingMovements, channel)
           );
@@ -1860,7 +1860,7 @@ describe('modules', () => {
           expect(channel.put).not.toHaveBeenCalled();
         });
 
-        it('should add other users movement for non-admin allMovements users', () => {
+        it('should add other users movement for logins with read access', () => {
           const channel = { put: jest.fn() };
           const existingData = new ImmutableItemsArray([]);
           const snapshot = new FakeFirebaseSnapshot('dep1', {
@@ -1876,7 +1876,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: true, email: 'viewer@example.com' };
+          const auth = { admin: false, readAccess: true, email: 'viewer@example.com' };
           expect(generator.next(auth).value).toEqual(
             call(sagas.monitorAssociation, expect.anything(), channel)
           );

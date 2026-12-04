@@ -14,15 +14,21 @@ function fakeDb(data) {
   };
 }
 
-const PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', isAdmin: false };
+// Signed in with an e-mail code
+const PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false };
+const PILOT_AUTH = { uid: 'pilot-uid', token: { email: 'pilot@example.com', email_verified: true } };
 
 describe('functions', () => {
   describe('movements/adapters/rtdbMovementRepository', () => {
     describe('authOverrideFor', () => {
       it.each([
-        ['a pilot', PILOT, { uid: 'pilot-uid', token: { email: 'pilot@example.com' } }],
-        ['an admin', { uid: 'admin-uid', email: 'admin@example.com', isAdmin: true },
-          { uid: 'admin-uid', token: { email: 'admin@example.com' } }],
+        ['a pilot', PILOT, PILOT_AUTH],
+        ['an admin', { uid: 'admin-uid', email: 'admin@example.com', emailVerified: true, isAdmin: true },
+          { uid: 'admin-uid', token: { email: 'admin@example.com', email_verified: true } }],
+        ['a user with an unverified e-mail', { uid: 'u', email: 'u@example.com', emailVerified: false },
+          { uid: 'u', token: { email: 'u@example.com', email_verified: false } }],
+        ['a user without the flag', { uid: 'u', email: 'u@example.com' },
+          { uid: 'u', token: { email: 'u@example.com', email_verified: false } }],
         ['the guest session', { uid: 'guest', email: null, isGuest: true }, { uid: 'guest', token: {} }],
         ['the kiosk session', { uid: 'kiosk', email: null, isKiosk: true }, { uid: 'kiosk', token: {} }],
         ['a user with an empty e-mail', { uid: 'u', email: '' }, { uid: 'u', token: {} }],
@@ -68,8 +74,7 @@ describe('functions', () => {
         const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
 
         expect(await repository.createMovement('arrival', { a: 1 }, PILOT)).toBe('-Nnew');
-        expect(rest.write).toHaveBeenCalledWith(
-          'POST', 'arrivals', { a: 1 }, { uid: 'pilot-uid', token: { email: 'pilot@example.com' } });
+        expect(rest.write).toHaveBeenCalledWith('POST', 'arrivals', { a: 1 }, PILOT_AUTH);
       });
 
       it('fails when the push answer has no key', async () => {
@@ -99,8 +104,12 @@ describe('functions', () => {
     });
 
     describe('movement lists', () => {
-      const LOGIN_PILOT = { uid: 'login:sub-1', email: 'pilot@example.com', isAdmin: false, scopes: ['movements:read'] };
-      const LOGIN_ADMIN = { uid: 'login:sub-2', email: 'admin@example.com', isAdmin: false, scopes: ['movements:read'] };
+      const loginCaller = (sub, email) => ({
+        uid: `login:${sub}`, email, emailVerified: true, isAdmin: false, scopes: ['movements:read'],
+      });
+      const LOGIN_PILOT = loginCaller('sub-1', 'pilot@example.com');
+      const LOGIN_ADMIN = loginCaller('sub-2', 'admin@example.com');
+      const LOGIN_FLUGLEITER = loginCaller('sub-3', 'flugleiter@lspl.ch');
 
       // Firebase users of the app by e-mail.
       function fakeAuth(users) {
@@ -120,14 +129,27 @@ describe('functions', () => {
         db: () => fakeDb(data), auth: () => fakeAuth(users), rest: {},
       });
 
-      it('loads the /admins and allMovements entries of a Firebase actor', async () => {
-        const repository = reader({ 'admins/admin-uid': true, 'logins/op-uid/allMovements': true });
+      it('loads the /admins entry and the read access list entry of a Firebase actor', async () => {
+        const repository = reader({
+          'admins/admin-uid': true,
+          '/settings/readAccess/safety%2Eofficer@example%2Ecom': true,
+        });
+        const officer = { uid: 'officer-uid', email: 'Safety.Officer@example.com', emailVerified: true };
 
         expect(await repository.loadReaderFacts({ uid: 'admin-uid', email: 'admin@example.com', isAdmin: true }))
-          .toEqual({ appUid: 'admin-uid', admin: true, allMovements: false });
-        expect(await repository.loadReaderFacts({ uid: 'op-uid', email: null }))
-          .toEqual({ appUid: 'op-uid', admin: false, allMovements: true });
-        expect(await repository.loadReaderFacts(PILOT)).toEqual({ appUid: 'pilot-uid', admin: false, allMovements: false });
+          .toEqual({ appUid: 'admin-uid', admin: true, onReadAccessList: false });
+        expect(await repository.loadReaderFacts(officer))
+          .toEqual({ appUid: 'officer-uid', admin: false, onReadAccessList: true });
+        expect(await repository.loadReaderFacts(PILOT)).toEqual({ appUid: 'pilot-uid', admin: false, onReadAccessList: false });
+        expect(await repository.loadReaderFacts({ uid: 'phone-uid', email: null }))
+          .toEqual({ appUid: 'phone-uid', admin: false, onReadAccessList: false });
+      });
+
+      it('reports the list entry as it is; whether it counts is for the domain', async () => {
+        const repository = reader({ '/settings/readAccess/pilot@example%2Ecom': true });
+
+        expect(await repository.loadReaderFacts({ ...PILOT, emailVerified: false }))
+          .toEqual({ appUid: 'pilot-uid', admin: false, onReadAccessList: true });
       });
 
       it('takes the app user with the same verified e-mail for a login caller', async () => {
@@ -136,8 +158,15 @@ describe('functions', () => {
           'pilot@example.com': { uid: 'pilot-uid' },
         });
 
-        expect(await repository.loadReaderFacts(LOGIN_ADMIN)).toEqual({ appUid: 'admin-uid', admin: true, allMovements: false });
-        expect(await repository.loadReaderFacts(LOGIN_PILOT)).toEqual({ appUid: 'pilot-uid', admin: false, allMovements: false });
+        expect(await repository.loadReaderFacts(LOGIN_ADMIN)).toEqual({ appUid: 'admin-uid', admin: true, onReadAccessList: false });
+        expect(await repository.loadReaderFacts(LOGIN_PILOT)).toEqual({ appUid: 'pilot-uid', admin: false, onReadAccessList: false });
+      });
+
+      it('finds a login caller on the read access list without an app user', async () => {
+        const repository = reader({ '/settings/readAccess/flugleiter@lspl%2Ech': true });
+
+        expect(await repository.loadReaderFacts(LOGIN_FLUGLEITER))
+          .toEqual({ appUid: null, admin: false, onReadAccessList: true });
       });
 
       it.each([
@@ -147,7 +176,7 @@ describe('functions', () => {
       ])('finds no app user for a login caller with %s', async (_, users) => {
         const repository = reader({ 'admins/admin-uid': true }, users);
 
-        expect(await repository.loadReaderFacts(LOGIN_ADMIN)).toEqual({ appUid: null, admin: false, allMovements: false });
+        expect(await repository.loadReaderFacts(LOGIN_ADMIN)).toEqual({ appUid: null, admin: false, onReadAccessList: false });
       });
 
       it('passes other failures of the user lookup on', async () => {
@@ -159,6 +188,15 @@ describe('functions', () => {
         await expect(repository.loadReaderFacts(LOGIN_ADMIN)).rejects.toBe(failure);
       });
 
+      it('passes failures of the read access lookup on', async () => {
+        const failure = new Error('database down');
+        const repository = createRtdbMovementRepository({
+          db: () => ({ ref: () => ({ once: async () => { throw failure; } }) }), rest: {},
+        });
+
+        await expect(repository.loadReaderFacts(PILOT)).rejects.toBe(failure);
+      });
+
       it('queries the owner\'s index or the timestamp, as the caller, newest first', async () => {
         const rest = {
           read: jest.fn(async () => ({
@@ -168,8 +206,8 @@ describe('functions', () => {
           })),
         };
         const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
-        const caller = { uid: 'login:sub-1', email: 'pilot@example.com' };
-        const override = { uid: 'login:sub-1', token: { email: 'pilot@example.com' } };
+        const caller = { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true };
+        const override = { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } };
 
         const own = await repository.listMovements('arrival', { fromMs: 1000, toMs: 5000, owner: 'pilot@example.com', limit: 11 }, caller);
         await repository.listMovements('departure', { fromMs: 1000, toMs: 5000, owner: null, limit: 11 }, caller);
@@ -215,7 +253,7 @@ describe('functions', () => {
         const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
 
         expect(await repository.createCardPayment({ amount: 3000 }, PILOT)).toBe('-Npay1');
-        expect(rest.write).toHaveBeenCalledWith('POST', 'card-payments', { amount: 3000 }, { uid: 'pilot-uid', token: { email: 'pilot@example.com' } });
+        expect(rest.write).toHaveBeenCalledWith('POST', 'card-payments', { amount: 3000 }, PILOT_AUTH);
       });
 
       it('waits for the checkout URL or a failure of the payment service', async () => {

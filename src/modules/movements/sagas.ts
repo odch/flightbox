@@ -24,7 +24,9 @@ export const wizardFormValuesSelector = (state: any) => state.ui.wizard.values;
 
 export const authSelector = (state: any) => state.auth.data;
 
-export const canSeeAllMovements = (auth: any) => !!(auth && (auth.admin || auth.allMovements));
+// Admins and the logins with read access (auth/sagas.ts loadReadAccess); the
+// database rules' CAN_SEE_ALL_MOVEMENTS.
+export const canSeeAllMovements = (auth: any) => !!(auth && (auth.admin || auth.readAccess));
 
 export const privacyPolicyUrlSelector = (state: any) => state.settings.privacyPolicyUrl.url;
 

@@ -8,10 +8,12 @@ const at = iso => ({ dateTime: iso, negativeTimestamp: -Date.parse(iso) });
 const FROM = Date.parse('2026-11-20T00:00:00.000Z');
 const TO = Date.parse('2026-11-20T23:59:59.999Z');
 
-function repositoryWith({ all = false, departures = [], arrivals = [] } = {}) {
+// all: the reader is an admin; listed: the reader's address is on the read
+// access list.
+function repositoryWith({ all = false, listed = false, departures = [], arrivals = [] } = {}) {
   const lists = { departure: departures, arrival: arrivals };
   return {
-    loadReaderFacts: jest.fn(async () => ({ appUid: all ? 'reader' : null, admin: all, allMovements: false })),
+    loadReaderFacts: jest.fn(async () => ({ appUid: all ? 'reader' : null, admin: all, onReadAccessList: listed })),
     listMovements: jest.fn(async (type, query) => lists[type].slice(0, query.limit)),
   };
 }
@@ -19,8 +21,10 @@ function repositoryWith({ all = false, departures = [], arrivals = [] } = {}) {
 describe('functions', () => {
   describe('movements/application/listMovements', () => {
     const { policy } = loadVariant('lsze');
+    // Signed in with an e-mail code
+    const PILOT = { ...ACTORS.pilot, emailVerified: true, isGuest: false, isKiosk: false };
     const list = (repository, props = {}) =>
-      listMovements({ repository, policy, actor: ACTORS.pilot, fromMs: FROM, toMs: TO, ...props });
+      listMovements({ repository, policy, actor: PILOT, fromMs: FROM, toMs: TO, ...props });
 
     it('lists a pilot\'s own movements of both types, sorted by time', async () => {
       const repository = repositoryWith({
@@ -36,7 +40,8 @@ describe('functions', () => {
         ['departure', 'd1', true, 'Hans'],
       ]);
       expect(repository.listMovements).toHaveBeenCalledWith(
-        'departure', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 }, { uid: 'pilot-uid', email: 'pilot@example.com' });
+        'departure', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 },
+        { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
     });
 
     it('asks for all movements for a reader who may see them, others without personal data', async () => {
@@ -51,11 +56,34 @@ describe('functions', () => {
       const { movements } = await list(repository, { types: ['arrival'] });
 
       expect(repository.listMovements).toHaveBeenCalledWith(
-        'arrival', expect.objectContaining({ owner: null }), { uid: 'reader', email: 'pilot@example.com' });
+        'arrival', expect.objectContaining({ owner: null }), { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
       expect(movements).toEqual([
         { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF' },
         expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' }),
       ]);
+    });
+
+    it('asks for all movements for a login with read access, as itself', async () => {
+      const repository = repositoryWith({
+        listed: true,
+        arrivals: [['a1', { ...at('2026-11-20T09:15:00.000Z'), createdBy: 'other@example.com', firstname: 'Erika' }]],
+      });
+
+      const { movements } = await list(repository, { types: ['arrival'] });
+
+      expect(repository.listMovements).toHaveBeenCalledWith(
+        'arrival', expect.objectContaining({ owner: null }), { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+      expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z' }]);
+    });
+
+    it('gives a listed address that is not verified only its own movements', async () => {
+      const repository = repositoryWith({ listed: true });
+
+      await list(repository, { actor: { ...PILOT, emailVerified: false }, types: ['arrival'] });
+
+      expect(repository.listMovements).toHaveBeenCalledWith(
+        'arrival', expect.objectContaining({ owner: 'pilot@example.com' }),
+        { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: false });
     });
 
     it('drops what the query should not have returned (defence in depth)', async () => {
