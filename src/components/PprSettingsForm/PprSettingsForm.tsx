@@ -19,7 +19,7 @@ import PprWebsiteLinks from './PprWebsiteLinks';
 import { getPprRunwayChoices } from '../../modules/ppr/runways';
 import LabeledBox from '../LabeledBox';
 import useMinWidth from './useMinWidth';
-import useSavedHint from './useSavedHint';
+import useSavedHint from '../SuccessMessage/useSavedHint';
 
 const Section = styled.div`
   margin-bottom: 1.5em;
