@@ -4,6 +4,7 @@ import { Field, useField } from 'react-final-form';
 import styled from 'styled-components';
 import Input from '../Input';
 import ValidationMessage from '../LabeledComponent/ValidationMessage';
+import { getPprRunwayChoices, runwaySurface } from '../../modules/ppr/runways';
 
 const Fieldset = styled.fieldset`
   border: none;
@@ -68,16 +69,25 @@ const HelpText = styled.p`
   margin: 0.25em 0 0 0;
 `;
 
+// The same types in any order: ticking a runway and unticking it again
+// changes nothing
+const sameTypes = (a?: string[], b?: string[]) =>
+  (a || []).length === (b || []).length && (a || []).every(type => (b || []).includes(type));
+
 /**
  * The requests an admin answers also with automatic answers: those for
- * helicopters, and for aircraft from an MTOW. Fields manualHelicopters,
- * manualMtow (the limit is on) and manualMtowFrom (the limit as typed).
+ * helicopters, for a runway of a type, where the request form asks for the
+ * runway, and for aircraft from an MTOW. Fields manualHelicopters,
+ * manualRunwayTypes (the types ticked), manualMtow (the limit is on) and
+ * manualMtowFrom (the limit as typed).
  */
 const ManualAnswersFields = () => {
   const { t } = useTranslation();
   const limitOn = useField('manualMtow', { type: 'checkbox', subscription: { value: true } }).input.checked;
   const helicoptersId = useId();
+  const runwayId = useId();
   const mtowId = useId();
+  const runwayChoices = getPprRunwayChoices();
   return (
     <Fieldset data-cy="ppr-manual-answers">
       <Legend>{t('ppr.settings.manualAnswers')}</Legend>
@@ -87,6 +97,23 @@ const ManualAnswersFields = () => {
         </Field>
         <label htmlFor={helicoptersId}>{t('ppr.settings.manualHelicopters')}</label>
       </Option>
+      {runwayChoices.map(choice => (
+        <Option key={choice.type}>
+          <Field name="manualRunwayTypes" type="checkbox" value={choice.type} isEqual={sameTypes}>
+            {({ input }) => (
+              <input
+                {...input}
+                id={`${runwayId}-${choice.type}`}
+                type="checkbox"
+                data-cy={`ppr-manual-runway-${choice.type}`}
+              />
+            )}
+          </Field>
+          <label htmlFor={`${runwayId}-${choice.type}`}>
+            {t('ppr.settings.manualRunway', { surface: runwaySurface(t, choice.type), runways: choice.runways.join('/') })}
+          </label>
+        </Option>
+      ))}
       <Field name="manualMtowFrom">
         {({ input: limit, meta }) => (
           <>
@@ -116,7 +143,9 @@ const ManualAnswersFields = () => {
           </>
         )}
       </Field>
-      <HelpText>{t('ppr.settings.manualAnswersHelp')}</HelpText>
+      <HelpText>
+        {t(runwayChoices.length > 0 ? 'ppr.settings.manualAnswersHelpRunway' : 'ppr.settings.manualAnswersHelp')}
+      </HelpText>
     </Fieldset>
   );
 };

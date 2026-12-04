@@ -5,7 +5,7 @@ import Button from '../Button';
 import SuccessMessage from '../SuccessMessage';
 import dates from '../../util/dates';
 import { ClosureValue, upcomingClosures } from './ClosuresEditor';
-import { leavesRequestsToAdmins, NO_MANUAL_ANSWERS } from './manualAnswers';
+import { answerModeText, leavesRequestsToAdmins, NO_MANUAL_ANSWERS } from './manualAnswers';
 import type { PprManualAnswers } from '../../modules/ppr/actions';
 
 // The next blocked period is listed; the others are counted
@@ -121,25 +121,6 @@ const formatPeriod = (closure: ClosureValue & { to: string }) =>
     ? `${dates.formatDate(closure.from)} – ${dates.formatDate(closure.to)}`
     : dates.formatDate(closure.to);
 
-// The answer mode, with the aircraft an admin answers for despite automatic
-// answers
-const answerText = (t: (key: string, options?: any) => string, answerMode: string, manualAnswers: PprManualAnswers) => {
-  if (answerMode !== 'automatic') {
-    return t('ppr.settings.answerManual');
-  }
-  const { helicopters, mtowFrom } = manualAnswers;
-  if (helicopters && mtowFrom !== null) {
-    return t('ppr.settings.answerAutomaticExceptBoth', { mtow: mtowFrom });
-  }
-  if (helicopters) {
-    return t('ppr.settings.answerAutomaticExceptHelicopters');
-  }
-  if (mtowFrom !== null) {
-    return t('ppr.settings.answerAutomaticExceptMtow', { mtow: mtowFrom });
-  }
-  return t('ppr.settings.answerAutomatic');
-};
-
 interface PprSettingsSummaryProps {
   answerMode: string;
   manualAnswers?: PprManualAnswers;
@@ -170,7 +151,7 @@ const PprSettingsSummary = ({
       <Settings>
         <Setting>
           <dt>{t('ppr.settings.answer')}</dt>
-          <dd data-cy="ppr-settings-summary-answer">{answerText(t, answerMode, manualAnswers)}</dd>
+          <dd data-cy="ppr-settings-summary-answer">{answerModeText(t, answerMode, manualAnswers)}</dd>
         </Setting>
         <Setting>
           <dt>{t('ppr.settings.closures')}</dt>

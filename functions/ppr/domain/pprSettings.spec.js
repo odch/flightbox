@@ -19,6 +19,10 @@ const {
   MAX_CLOSURE_REASON_LENGTH
 } = require('./pprSettings')
 
+// Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L (the
+// runway choices of the runways port)
+const LSPL_CHOICES = [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }]
+
 describe('pprSettings', () => {
   describe('normalizeAdminEmail', () => {
     it('keeps a valid address, trimmed', () => {
@@ -147,15 +151,47 @@ describe('pprSettings', () => {
 
   describe('normalizeManualAnswers', () => {
     it('takes helicopters and a limit in kg', () => {
-      expect(normalizeManualAnswers({ helicopters: true, mtowFrom: 2250 })).toEqual({ helicopters: true, mtowFrom: 2250 })
+      expect(normalizeManualAnswers({ helicopters: true, mtowFrom: 2250 }))
+        .toEqual({ helicopters: true, mtowFrom: 2250, runwayTypes: [] })
       expect(normalizeManualAnswers({ helicopters: false, mtowFrom: MAX_MANUAL_MTOW }))
-        .toEqual({ helicopters: false, mtowFrom: MAX_MANUAL_MTOW })
+        .toEqual({ helicopters: false, mtowFrom: MAX_MANUAL_MTOW, runwayTypes: [] })
     })
 
     it.each([
-      [undefined], [null], [{}], [{ helicopters: null, mtowFrom: null }], [{ helicopters: false, mtowFrom: '' }]
+      [undefined], [null], [{}], [{ helicopters: null, mtowFrom: null }], [{ helicopters: false, mtowFrom: '' }],
+      [{ runwayTypes: null }], [{ runwayTypes: [] }]
     ])('switches them off for the empty value %p', value => {
-      expect(normalizeManualAnswers(value)).toEqual({ helicopters: false, mtowFrom: null })
+      expect(normalizeManualAnswers(value, LSPL_CHOICES)).toEqual({ helicopters: false, mtowFrom: null, runwayTypes: [] })
+    })
+
+    describe('runway types', () => {
+      it('takes types the request form offers, each once, in its order', () => {
+        expect(normalizeManualAnswers({ runwayTypes: ['G'] }, LSPL_CHOICES).runwayTypes).toEqual(['G'])
+        expect(normalizeManualAnswers({ runwayTypes: ['G', 'A', 'G'] }, LSPL_CHOICES).runwayTypes).toEqual(['A', 'G'])
+      })
+
+      it('keeps the other manual answers', () => {
+        expect(normalizeManualAnswers({ helicopters: true, mtowFrom: 2250, runwayTypes: ['G'] }, LSPL_CHOICES))
+          .toEqual({ helicopters: true, mtowFrom: 2250, runwayTypes: ['G'] })
+      })
+
+      it.each([
+        ['a type the form does not offer', ['C']],
+        ['a type in another case', ['g']],
+        ['a list with a number', [1]],
+        ['a text', 'G'],
+        ['an object', { 0: 'G' }]
+      ])('refuses %s', (name, runwayTypes) => {
+        expect(() => normalizeManualAnswers({ runwayTypes }, LSPL_CHOICES))
+          .toThrow('manualAnswers.runwayTypes must be runway types the request form offers')
+      })
+
+      it('refuses any where the request form asks for no runway', () => {
+        expect(() => normalizeManualAnswers({ runwayTypes: ['G'] }))
+          .toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }))
+        expect(() => normalizeManualAnswers({ runwayTypes: ['G'] }, []))
+          .toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }))
+      })
     })
 
     it.each([
@@ -173,15 +209,32 @@ describe('pprSettings', () => {
   })
 
   describe('manualAnswersFromStore', () => {
+    const none = { helicopters: false, mtowFrom: null, runwayTypes: [] }
+
     it('reads what is stored', () => {
-      expect(manualAnswersFromStore({ helicopters: true, mtowFrom: 2250 })).toEqual({ helicopters: true, mtowFrom: 2250 })
+      expect(manualAnswersFromStore({ helicopters: true, mtowFrom: 2250 }))
+        .toEqual({ helicopters: true, mtowFrom: 2250, runwayTypes: [] })
+      expect(manualAnswersFromStore({ helicopters: true, runwayTypes: ['G'] }, LSPL_CHOICES))
+        .toEqual({ helicopters: true, mtowFrom: null, runwayTypes: ['G'] })
     })
 
     it('leaves out what is not valid', () => {
-      expect(manualAnswersFromStore({ helicopters: 'true', mtowFrom: '2250' })).toEqual({ helicopters: false, mtowFrom: null })
-      expect(manualAnswersFromStore({ helicopters: true, mtowFrom: -1 })).toEqual({ helicopters: true, mtowFrom: null })
-      expect(manualAnswersFromStore(null)).toEqual({ helicopters: false, mtowFrom: null })
-      expect(manualAnswersFromStore('x')).toEqual({ helicopters: false, mtowFrom: null })
+      expect(manualAnswersFromStore({ helicopters: 'true', mtowFrom: '2250' })).toEqual(none)
+      expect(manualAnswersFromStore({ helicopters: true, mtowFrom: -1 })).toEqual({ ...none, helicopters: true })
+      expect(manualAnswersFromStore(null)).toEqual(none)
+      expect(manualAnswersFromStore('x')).toEqual(none)
+      expect(manualAnswersFromStore({ runwayTypes: 'G' }, LSPL_CHOICES)).toEqual(none)
+    })
+
+    // The database returns a list as an object when its keys have gaps
+    it('reads runway types stored as an object', () => {
+      expect(manualAnswersFromStore({ runwayTypes: { 1: 'G' } }, LSPL_CHOICES).runwayTypes).toEqual(['G'])
+    })
+
+    it('leaves out runway types the request form no longer offers', () => {
+      expect(manualAnswersFromStore({ runwayTypes: ['G', 'C'] }, LSPL_CHOICES).runwayTypes).toEqual(['G'])
+      expect(manualAnswersFromStore({ helicopters: true, runwayTypes: ['G'] }))
+        .toEqual({ helicopters: true, mtowFrom: null, runwayTypes: [] })
     })
   })
 })

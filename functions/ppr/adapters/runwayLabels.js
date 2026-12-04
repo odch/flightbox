@@ -12,6 +12,19 @@ const RUNWAY_TYPE_LABELS = Object.freeze({
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
 
 /**
+ * The label of a runway type, e.g. 'Gras', or the type as it is when it has
+ * none (runwaySurface in src/modules/ppr/runways.ts).
+ *
+ * @param {string} runwayType
+ * @param {boolean} [english]
+ * @returns {string}
+ */
+function runwaySurface(runwayType, english) {
+  const labels = RUNWAY_TYPE_LABELS[english ? 'en' : 'de']
+  return hasOwn(labels, runwayType) ? labels[runwayType] : runwayType
+}
+
+/**
  * The runway a request names, as the app shows it (src/modules/ppr/runways.ts):
  * the label of its type with the names of its runways, e.g. 'Gras (05R/23L)'.
  * An unknown type is shown as it is, and without runways when no choice has
@@ -23,13 +36,13 @@ const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
  * @returns {string}
  */
 function runwayLabel(runwayType, choices, english) {
-  const labels = RUNWAY_TYPE_LABELS[english ? 'en' : 'de']
-  const surface = hasOwn(labels, runwayType) ? labels[runwayType] : runwayType
+  const surface = runwaySurface(runwayType, english)
   const choice = Array.isArray(choices) ? choices.find(candidate => candidate.type === runwayType) : undefined
   return choice ? `${surface} (${choice.runways.join('/')})` : surface
 }
 
 module.exports = {
   RUNWAY_TYPE_LABELS,
+  runwaySurface,
   runwayLabel
 }

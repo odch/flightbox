@@ -1,6 +1,6 @@
 'use strict'
 
-const { RUNWAY_TYPE_LABELS, runwayLabel } = require('./runwayLabels')
+const { RUNWAY_TYPE_LABELS, runwayLabel, runwaySurface } = require('./runwayLabels')
 const de = require('../../../src/locales/de.json')
 const en = require('../../../src/locales/en.json')
 
@@ -25,8 +25,14 @@ describe('PPR runway labels', () => {
     expect(runwayLabel('G', [CHOICES[0]])).toBe('Gras')
   })
 
+  it('names the type without its runways', () => {
+    expect(runwaySurface('A')).toBe('Hartbelag')
+    expect(runwaySurface('G', true)).toBe('Grass')
+  })
+
   it.each(['C', 'constructor', '__proto__', 'toString'])('shows the unknown type %p as it is', runwayType => {
     expect(runwayLabel(runwayType, [])).toBe(runwayType)
     expect(runwayLabel(runwayType, [], true)).toBe(runwayType)
+    expect(runwaySurface(runwayType)).toBe(runwayType)
   })
 })

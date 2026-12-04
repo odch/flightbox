@@ -148,23 +148,42 @@ function closuresFromStore(stored) {
   return closures.sort((a, b) => a.from.localeCompare(b.from))
 }
 
-const NO_MANUAL_ANSWERS = Object.freeze({ helicopters: false, mtowFrom: null })
+const NO_MANUAL_ANSWERS = Object.freeze({ helicopters: false, mtowFrom: null, runwayTypes: Object.freeze([]) })
 
 function isValidMtowLimit(value) {
   return Number.isInteger(value) && value > 0 && value <= MAX_MANUAL_MTOW
 }
 
+// The runway types the request form offers, in its order (choices from the
+// runways port: [{ type, runways }]); none without a runway choice
+const choiceTypes = choices => (Array.isArray(choices) ? choices : []).map(choice => choice.type)
+
+// The runway types an admin answers for: types the request form offers,
+// each once, in its order. Empty values switch them off.
+function normalizeRunwayTypes(value, choices) {
+  if (value === undefined || value === null) {
+    return []
+  }
+  const types = choiceTypes(choices)
+  if (!Array.isArray(value) || !value.every(type => types.includes(type))) {
+    throw invalid('manualAnswers.runwayTypes must be runway types the request form offers')
+  }
+  return types.filter(type => value.includes(type))
+}
+
 // The requests an admin answers also when they are answered automatically:
-// those for helicopters, and for aircraft from an MTOW (kg, the limit
-// included). Empty values switch them off.
-function normalizeManualAnswers(value) {
+// those for helicopters, for aircraft from an MTOW (kg, the limit
+// included), and for the runway types of runwayTypes, where the request form
+// asks for the runway (choices: the runway choices, see pprRequest.js).
+// Empty values switch them off.
+function normalizeManualAnswers(value, choices = []) {
   if (value === undefined || value === null) {
     return NO_MANUAL_ANSWERS
   }
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw invalid('manualAnswers must be an object')
   }
-  const { helicopters, mtowFrom } = value
+  const { helicopters, mtowFrom, runwayTypes } = value
   if (helicopters !== undefined && helicopters !== null && typeof helicopters !== 'boolean') {
     throw invalid('manualAnswers.helicopters must be true or false')
   }
@@ -172,17 +191,27 @@ function normalizeManualAnswers(value) {
   if (!noLimit && !isValidMtowLimit(mtowFrom)) {
     throw invalid(`manualAnswers.mtowFrom must be a whole number from 1 to ${MAX_MANUAL_MTOW}`)
   }
-  return { helicopters: helicopters === true, mtowFrom: noLimit ? null : mtowFrom }
+  return {
+    helicopters: helicopters === true,
+    mtowFrom: noLimit ? null : mtowFrom,
+    runwayTypes: normalizeRunwayTypes(runwayTypes, choices)
+  }
 }
 
-// Values that aren't valid (e.g. changed in the console) are left out
-function manualAnswersFromStore(stored) {
+// Values that aren't valid (e.g. changed in the console) are left out, and
+// so are runway types the request form no longer offers. The database may
+// return a list as an object.
+function manualAnswersFromStore(stored, choices = []) {
   if (!stored || typeof stored !== 'object') {
     return NO_MANUAL_ANSWERS
   }
+  const storedTypes = stored.runwayTypes && typeof stored.runwayTypes === 'object'
+    ? Object.values(stored.runwayTypes)
+    : []
   return {
     helicopters: stored.helicopters === true,
-    mtowFrom: isValidMtowLimit(stored.mtowFrom) ? stored.mtowFrom : null
+    mtowFrom: isValidMtowLimit(stored.mtowFrom) ? stored.mtowFrom : null,
+    runwayTypes: choiceTypes(choices).filter(type => storedTypes.includes(type))
   }
 }
 

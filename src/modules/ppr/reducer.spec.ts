@@ -20,7 +20,7 @@ describe('modules', () => {
           },
           settings: {
             adminEmail: null, retentionDays: null, answerMode: 'manual', pilotInfo: null, closures: [],
-            manualAnswers: { helicopters: false, mtowFrom: null },
+            manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
             loaded: false, loadFailed: false, saving: false, saved: false, saveFailed: false,
           },
           status: { request: null, loading: false, withdrawing: false, notice: null },
@@ -29,12 +29,13 @@ describe('modules', () => {
 
       describe('settings', () => {
         const noAnswers = {
-          answerMode: 'manual' as const, pilotInfo: null, closures: [], manualAnswers: { helicopters: false, mtowFrom: null },
+          answerMode: 'manual' as const, pilotInfo: null, closures: [],
+          manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
         };
 
         it('stores the loaded settings', () => {
           const closures = [{ from: '2026-11-19', to: '2026-11-21', reason: 'Runway works' }];
-          const manualAnswers = { helicopters: true, mtowFrom: 2250 };
+          const manualAnswers = { helicopters: true, mtowFrom: 2250, runwayTypes: ['G'] };
           const state = reducer(initialState, actions.pprSettingsLoaded({
             adminEmail: 'ppr@aerodrome.ch', retentionDays: 60, answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures,
             manualAnswers,
@@ -46,7 +47,7 @@ describe('modules', () => {
         });
 
         it('stores the manual answers a save returns', () => {
-          const manualAnswers = { helicopters: false, mtowFrom: 5700 };
+          const manualAnswers = { helicopters: false, mtowFrom: 5700, runwayTypes: [] };
           const state = reducer(initialState, actions.savePprSettingsSuccess({
             adminEmail: null, retentionDays: null, answerMode: 'automatic', pilotInfo: null, closures: [], manualAnswers,
           }));
@@ -56,6 +57,19 @@ describe('modules', () => {
         it('uses the defaults for answer settings an older server does not send', () => {
           const state = reducer(initialState, actions.pprSettingsLoaded({ adminEmail: null, retentionDays: null } as any));
           expect(state.settings).toEqual(expect.objectContaining(noAnswers));
+        });
+
+        it('takes no runway types from an older server, and only texts as types', () => {
+          const older = reducer(initialState, actions.pprSettingsLoaded({
+            adminEmail: null, retentionDays: null, ...noAnswers, manualAnswers: { helicopters: true, mtowFrom: null },
+          } as any));
+          expect(older.settings.manualAnswers).toEqual({ helicopters: true, mtowFrom: null, runwayTypes: [] });
+
+          const odd = reducer(initialState, actions.pprSettingsLoaded({
+            adminEmail: null, retentionDays: null, ...noAnswers,
+            manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: ['G', 7, null] },
+          } as any));
+          expect(odd.settings.manualAnswers.runwayTypes).toEqual(['G']);
         });
 
         it('drops old save results when loading again', () => {

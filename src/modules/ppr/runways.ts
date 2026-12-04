@@ -34,12 +34,18 @@ export function asksForRunway(aircraftCategory?: string | null): boolean {
   return !(__CONF__.aerodrome.noRunwayIfHelicopter === true && !!aircraftCategory && isHelicopter(aircraftCategory));
 }
 
+// The label of a runway type, e.g. 'Gras', or the type as it is when it has
+// none (runwaySurface in functions/ppr/adapters/runwayLabels.js)
+export function runwaySurface(t: Translate, runwayType: string): string {
+  return LABELLED_RUNWAY_TYPES.includes(runwayType) ? t(`ppr.runwayTypes.${runwayType}`) : runwayType;
+}
+
 // The runway as the app and the emails show it (runwayLabel in
 // functions/ppr/adapters/runwayLabels.js): the label of its type with the
 // names of its runways, e.g. 'Gras (05R/23L)'. Without such a choice (any
 // more), the type alone.
 export function runwayLabel(t: Translate, runwayType: string): string {
-  const surface = LABELLED_RUNWAY_TYPES.includes(runwayType) ? t(`ppr.runwayTypes.${runwayType}`) : runwayType;
+  const surface = runwaySurface(t, runwayType);
   const choice = getPprRunwayChoices().find(candidate => candidate.type === runwayType);
   return choice ? `${surface} (${choice.runways.join('/')})` : surface;
 }

@@ -18,15 +18,16 @@ const getSettings = require('./getSettings')
  * - answerMode: 'manual' or 'automatic' (empty goes back to manual)
  * - pilotInfo: the text automatic approvals carry (empty removes it)
  * - closures: [{ from, to, reason }], the days requests are rejected for
- * - manualAnswers: { helicopters, mtowFrom }, the requests an admin answers
- *   also with automatic answers (empty switches them off)
+ * - manualAnswers: { helicopters, mtowFrom, runwayTypes }, the requests an
+ *   admin answers also with automatic answers (empty switches them off);
+ *   runwayTypes of the runways the request form offers
  * Everything is validated, then written at once.
  *
- * @param {Object} deps - { settings }
+ * @param {Object} deps - { settings, runways }
  * @param {Object} input - { adminEmail?, retentionDays?, answerMode?, pilotInfo?, closures?, manualAnswers? }
  * @returns {Promise<Object>} all settings, as getSettings returns them
  */
-async function updateSettings({ settings }, input) {
+async function updateSettings({ settings, runways }, input) {
   const changes = {}
 
   if ('adminEmail' in input) {
@@ -50,7 +51,7 @@ async function updateSettings({ settings }, input) {
   }
 
   if ('manualAnswers' in input) {
-    changes.manualAnswers = normalizeManualAnswers(input.manualAnswers)
+    changes.manualAnswers = normalizeManualAnswers(input.manualAnswers, runways.getRunwayChoice().choices)
   }
 
   // In one write: e.g. automatic answers never apply without the aircraft
@@ -59,7 +60,7 @@ async function updateSettings({ settings }, input) {
     await settings.saveSettings(changes)
   }
 
-  return getSettings({ settings })
+  return getSettings({ settings, runways })
 }
 
 module.exports = updateSettings

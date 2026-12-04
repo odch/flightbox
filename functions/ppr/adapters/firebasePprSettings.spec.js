@@ -103,6 +103,23 @@ describe('firebasePprSettings', () => {
       expect(mockUpdate).toHaveBeenCalledWith({ manualAnswers: { helicopters: false, mtowFrom: 5700 } })
     })
 
+    it('keeps the runway types an admin answers for, also as the only manual answers', async () => {
+      await settings.saveSettings({ manualAnswers: { helicopters: true, mtowFrom: null, runwayTypes: ['G'] } })
+      expect(mockUpdate).toHaveBeenLastCalledWith({
+        manualAnswers: { helicopters: true, mtowFrom: null, runwayTypes: ['G'] }
+      })
+
+      await settings.saveSettings({ manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: ['G'] } })
+      expect(mockUpdate).toHaveBeenLastCalledWith({
+        manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: ['G'] }
+      })
+    })
+
+    it('removes the manual answers while all are off, runway types included', async () => {
+      await settings.saveSettings({ manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] } })
+      expect(mockUpdate).toHaveBeenLastCalledWith({ manualAnswers: null })
+    })
+
     it('leaves the settings not given as they are, and writes nothing for none', async () => {
       await settings.saveSettings({ retentionDays: 30, unknown: 'x' })
       expect(mockUpdate).toHaveBeenLastCalledWith({ retentionDays: 30 })

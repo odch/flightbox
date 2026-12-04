@@ -46,10 +46,13 @@ export interface PprClosure {
 export type PprAnswerMode = 'manual' | 'automatic';
 
 // The requests an admin answers also with automatic answers: those for
-// helicopters, and for aircraft from an MTOW (kg, the limit included)
+// helicopters, for aircraft from an MTOW (kg, the limit included), and for
+// a runway of the types of runwayTypes, where the request form asks for the
+// runway (see modules/ppr/runways.ts)
 export interface PprManualAnswers {
   helicopters: boolean;
   mtowFrom: number | null;
+  runwayTypes: string[];
 }
 
 export interface PprSettings {

@@ -16,6 +16,7 @@ import PprSettingsSummary from './PprSettingsSummary';
 import ManualAnswersFields from './ManualAnswersFields';
 import { leavesRequestsToAdmins, MAX_MANUAL_MTOW, NO_MANUAL_ANSWERS, parseMtowLimit } from './manualAnswers';
 import PprWebsiteLinks from './PprWebsiteLinks';
+import { getPprRunwayChoices } from '../../modules/ppr/runways';
 import LabeledBox from '../LabeledBox';
 import useMinWidth from './useMinWidth';
 import useSavedHint from './useSavedHint';
@@ -126,9 +127,10 @@ const MAX_PILOT_INFO_LENGTH = 1000;
 interface FormValues {
   answerMode: 'manual' | 'automatic';
   pilotInfo: string;
-  // The manual answers: helicopters, and the MTOW limit with its value as
-  // typed, which is kept while the limit is off
+  // The manual answers: helicopters, the runway types, and the MTOW limit
+  // with its value as typed, which is kept while the limit is off
   manualHelicopters: boolean;
+  manualRunwayTypes: string[];
   manualMtow: boolean;
   manualMtowFrom: string;
   adminEmail: string;
@@ -245,6 +247,7 @@ const PprSettingsForm = (props: any) => {
       answerMode: settings.answerMode === 'automatic' ? 'automatic' : 'manual',
       pilotInfo: settings.pilotInfo || '',
       manualHelicopters: manualAnswers.helicopters,
+      manualRunwayTypes: manualAnswers.runwayTypes || [],
       manualMtow: manualAnswers.mtowFrom !== null,
       manualMtowFrom: manualAnswers.mtowFrom !== null ? String(manualAnswers.mtowFrom) : '',
       adminEmail: settings.adminEmail || '',
@@ -293,7 +296,10 @@ const PprSettingsForm = (props: any) => {
     if (values.manualMtow && mtowFrom === null) {
       return {};
     }
-    return { manualAnswers: { helicopters: !!values.manualHelicopters, mtowFrom } };
+    // In the order of the form, of the types it still offers
+    const ticked = values.manualRunwayTypes || [];
+    const runwayTypes = getPprRunwayChoices().map(choice => choice.type).filter(type => ticked.includes(type));
+    return { manualAnswers: { helicopters: !!values.manualHelicopters, mtowFrom, runwayTypes } };
   };
 
   const handleSubmit = (values: FormValues) => {

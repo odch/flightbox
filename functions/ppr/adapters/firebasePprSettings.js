@@ -45,10 +45,15 @@ const STORED = {
   answerMode: answerMode => answerMode === 'automatic' ? answerMode : null,
   pilotInfo: pilotInfo => pilotInfo || null,
   closures: closures => closures && closures.length > 0 ? closures : null,
-  // { helicopters, mtowFrom }; nothing while both are off
+  // { helicopters, mtowFrom, runwayTypes? }; nothing while all are off
   manualAnswers: manualAnswers => {
-    const { helicopters, mtowFrom } = manualAnswers || {}
-    return helicopters || mtowFrom ? { helicopters: helicopters === true, mtowFrom: mtowFrom || null } : null
+    const { helicopters, mtowFrom, runwayTypes } = manualAnswers || {}
+    const types = Array.isArray(runwayTypes) ? runwayTypes : []
+    if (!helicopters && !mtowFrom && types.length === 0) {
+      return null
+    }
+    const stored = { helicopters: helicopters === true, mtowFrom: mtowFrom || null }
+    return types.length > 0 ? { ...stored, runwayTypes: types } : stored
   }
 }
 
