@@ -77,4 +77,24 @@ describe('WizardDialog', () => {
     expect(hideDialog).toHaveBeenCalledWith('LOCATION_CONFIRMATION');
     expect(nextAction).toHaveBeenCalled();
   });
+
+  it('gives the dialog component the values of the wizard', () => {
+    const ValuesDialog = ({ formValues }: {
+      onCancel: () => void;
+      onConfirm: () => void;
+      formValues?: Record<string, unknown>;
+    }) => <div>{`${formValues?.passengerCount} passengers`}</div>;
+
+    render(
+      <WizardDialog
+        dialogConf={{ name: 'PASSENGER_COUNT_CONFIRMATION', component: ValuesDialog }}
+        isVisible={true}
+        hideDialog={jest.fn()}
+        getNextAction={() => jest.fn()}
+        formValues={{ passengerCount: 22 }}
+      />
+    );
+
+    expect(screen.getByText('22 passengers')).toBeTruthy();
+  });
 });

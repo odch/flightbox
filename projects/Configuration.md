@@ -29,6 +29,7 @@ deployed tenant should not use `extends`.
 * `themeColor`
 * `title`
 * `enabledFlightTypes`
+* `confirmPassengerCountAbove`
 * `reportApiEnabled`
 * `movementWritesViaApi`
 * `centralLogin`
@@ -271,6 +272,15 @@ Available flight types: `private`, `commercial`, `instruction`, `aerotow`, `para
 Enabled by default (`projects/default.json`): `private`, `instruction`.
 
 Example: `["private", "commercial"]`
+
+### `confirmPassengerCountAbove`
+
+Above how many passengers the departure and arrival wizards ask the pilot to confirm the count before going on
+("Sie haben 22 Passagiere eingegeben. Stimmt das?"), to catch typos such as 22 for 2. Like the question for an
+unknown aerodrome, the pilot changes the entry or confirms it, so larger counts can still be recorded. Only the app
+asks; the database and the functions take any count. Not set by default: the wizards never ask.
+
+Example: `10`
 
 ### `reportApiEnabled`
 
