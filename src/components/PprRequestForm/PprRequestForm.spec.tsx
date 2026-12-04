@@ -467,9 +467,23 @@ describe('PprRequestForm', () => {
 
   describe('after sending', () => {
     it('says the request waits for an answer', () => {
-      renderForm({ submitted: true, result: { key: 'req-1', status: 'pending' } });
+      const { container } = renderForm({ submitted: true, result: { key: 'req-1', status: 'pending' } });
 
       expect(screen.getByText('ppr.submitSuccess')).toBeTruthy();
+      expect(screen.getByText('ppr.submitPending')).toBeTruthy();
+      expect(field(container, 'ppr-submit-receipt-info')).toBeNull();
+    });
+
+    it('shows what the aerodrome tells about requests that wait, as the receipt does', () => {
+      const { container } = renderForm({
+        submitted: true,
+        result: { key: 'req-1', status: 'pending', receiptInfo: 'Bitte rufen Sie an: +41 79 000 00 00' },
+      });
+
+      const info = field(container, 'ppr-submit-receipt-info');
+      expect(info.textContent).toBe('ppr.pilotInfoBitte rufen Sie an: +41 79 000 00 00');
+      expect(screen.getByText('ppr.submitSuccess').compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING)
+        .toBeTruthy();
       expect(screen.getByText('ppr.submitPending')).toBeTruthy();
     });
 
@@ -621,6 +635,14 @@ describe('PprRequestForm', () => {
     describe('after sending', () => {
       const pending = { key: '-Nabc', status: 'pending', statusToken: 'token_1-x' };
       const initialValues = { email: 'max@example.com' };
+
+      it('shows what the aerodrome tells about requests that wait, also when the receipt failed', () => {
+        const { container } = renderGuestForm({
+          submitted: true, result: { ...pending, receiptInfo: 'Call us', emailSent: false }, initialValues,
+        });
+
+        expect(field(container, 'ppr-submit-receipt-info').textContent).toBe('ppr.pilotInfoCall us');
+      });
 
       it('tells where the receipt went and leads to the status page', () => {
         goTo('/ppr/new');

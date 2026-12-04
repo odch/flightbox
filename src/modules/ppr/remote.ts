@@ -42,7 +42,8 @@ export interface PprSettings {
   answerMode: 'manual' | 'automatic';
   pilotInfo: string | null;
   closures: { from: string; to: string; reason: string }[];
-  manualAnswers: { helicopters: boolean; mtowFrom: number | null };
+  manualAnswers: { helicopters: boolean; mtowFrom: number | null; runwayTypes: string[] };
+  receiptInfo: string | null;
 }
 
 export async function loadSettings(token: string): Promise<PprSettings> {

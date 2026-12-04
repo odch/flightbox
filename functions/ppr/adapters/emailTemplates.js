@@ -176,6 +176,29 @@ function statusLink(statusUrl, themeColor, english) {
   return linkFragment(statusUrl, english ? 'Show status' : 'Status anzeigen', themeColor)
 }
 
+// A text for the pilot in a box with a coloured edge below the details
+// (html), and below its label (text). Line breaks stay as typed.
+function infoBlock(label, info, color) {
+  return {
+    html: `\n      <div style="margin-top: 20px; padding: 15px; background-color: #f8f9fa; border-left: 4px solid ${color}; border-radius: 4px;">` +
+      `\n        <p style="margin: 0 0 5px 0; font-size: 14px; color: #666;">${label}</p>` +
+      `\n        <p style="margin: 0; font-size: 15px; white-space: pre-line;">${escapeHtml(info)}</p>` +
+      '\n      </div>',
+    text: `\n\n${label}\n${info}`
+  }
+}
+
+// What the aerodrome tells pilots whose request waits for an admin
+// (context.receiptInfo, set in the PPR settings), e.g. whom to call; none
+// while nothing is set
+function receiptInfoBlock(receiptInfo, themeColor, english) {
+  const info = typeof receiptInfo === 'string' ? receiptInfo.trim() : ''
+  if (info === '') {
+    return NO_FRAGMENT
+  }
+  return infoBlock(english ? 'Information for pilots:' : 'Hinweise für Piloten:', info, themeColor)
+}
+
 // A note below the link to the status
 function noteFragment(note) {
   return {
@@ -277,11 +300,9 @@ function approvalRemarks(pprRequest) {
     const label = automatic
       ? (english ? 'Information for pilots:' : 'Hinweise für Piloten:')
       : (english ? 'Remarks:' : 'Bemerkung:')
-    result.html += '\n      <div style="margin-top: 20px; padding: 15px; background-color: #f8f9fa; border-left: 4px solid #28a745; border-radius: 4px;">' +
-      `\n        <p style="margin: 0 0 5px 0; font-size: 14px; color: #666;">${label}</p>` +
-      `\n        <p style="margin: 0; font-size: 15px; white-space: pre-line;">${escapeHtml(remarks)}</p>` +
-      '\n      </div>'
-    result.text += automatic ? `\n\n${label}\n${remarks}` : `\n\n${label} ${remarks}`
+    const block = infoBlock(label, remarks, '#28a745')
+    result.html += block.html
+    result.text += automatic ? block.text : `\n\n${label} ${remarks}`
   }
 
   if (automatic) {
@@ -298,15 +319,17 @@ function approvalRemarks(pprRequest) {
 // The pilot's emails below take the branding and, for the link to the
 // request's status, statusUrl as their context.
 
-// Confirms a pending request. It shows only the flight: the address of a
-// request without login may be someone else's.
+// Confirms a pending request, with the aerodrome's information for such
+// requests (context.receiptInfo). It shows only the flight: the address of
+// a request without login may be someone else's.
 function getPprReceivedEmail(pprRequest, context = {}) {
   const brand = branding(context)
   const header = headerReplacements(brand)
   const english = isEnglish(pprRequest)
-  const { statusUrl } = context || {}
+  const { statusUrl, receiptInfo } = context || {}
   const link = statusLink(statusUrl, brand.themeColor, english)
   const runway = runwayRow(pprRequest, context, english)
+  const info = receiptInfoBlock(receiptInfo, brand.themeColor, english)
   const note = link.text ? withdrawNote(english) : NO_FRAGMENT
 
   const replacements = {
@@ -315,6 +338,7 @@ function getPprReceivedEmail(pprRequest, context = {}) {
     plannedDate: escapeHtml(displayDate(pprRequest.plannedDate)),
     plannedTime: escapeHtml(pprRequest.plannedTime),
     runwayHtml: runway.html,
+    receiptInfoHtml: info.html,
     statusLinkHtml: link.html + note.html
   }
 
@@ -324,6 +348,7 @@ function getPprReceivedEmail(pprRequest, context = {}) {
     plannedDate: displayDate(pprRequest.plannedDate),
     plannedTime: pprRequest.plannedTime,
     runwayText: runway.text,
+    receiptInfoText: info.text,
     statusLinkText: link.text + note.text
   }
 

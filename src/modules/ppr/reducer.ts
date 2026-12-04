@@ -51,6 +51,7 @@ interface PprSettingsState {
   pilotInfo: string | null;
   closures: PprClosure[];
   manualAnswers: PprManualAnswers;
+  receiptInfo: string | null;
   loaded: boolean;
   loadFailed: boolean;
   saving: boolean;
@@ -98,6 +99,7 @@ const INITIAL_STATE: PprState = {
     pilotInfo: null,
     closures: [],
     manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
+    receiptInfo: null,
     loaded: false,
     loadFailed: false,
     saving: false,
@@ -247,6 +249,7 @@ function answerSettings(settings: Partial<PprSettingsState>) {
         ? manualAnswers!.runwayTypes.filter(type => typeof type === 'string')
         : [],
     },
+    receiptInfo: typeof settings.receiptInfo === 'string' && settings.receiptInfo ? settings.receiptInfo : null,
   };
 }
 

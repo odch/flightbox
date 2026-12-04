@@ -4,6 +4,7 @@ const {
   isValidRetentionDays,
   answerModeFromStore,
   pilotInfoFromStore,
+  receiptInfoFromStore,
   closuresFromStore,
   manualAnswersFromStore
 } = require('../domain/pprSettings')
@@ -18,7 +19,8 @@ const {
  * @returns {Promise<{adminEmail: string|null, retentionDays: number|null,
  *   answerMode: string, pilotInfo: string|null,
  *   closures: Array<{from: string, to: string, reason: string}>,
- *   manualAnswers: {helicopters: boolean, mtowFrom: number|null, runwayTypes: string[]}}>}
+ *   manualAnswers: {helicopters: boolean, mtowFrom: number|null, runwayTypes: string[]},
+ *   receiptInfo: string|null}>}
  */
 async function getSettings({ settings, runways }) {
   const [adminEmail, retentionDays, answerSettings] = await Promise.all([
@@ -33,7 +35,8 @@ async function getSettings({ settings, runways }) {
     pilotInfo: pilotInfoFromStore(answerSettings.pilotInfo),
     closures: closuresFromStore(answerSettings.closures),
     // Runway types only where the request form offers them
-    manualAnswers: manualAnswersFromStore(answerSettings.manualAnswers, runways.getRunwayChoice().choices)
+    manualAnswers: manualAnswersFromStore(answerSettings.manualAnswers, runways.getRunwayChoice().choices),
+    receiptInfo: receiptInfoFromStore(answerSettings.receiptInfo)
   }
 }
 

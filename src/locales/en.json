@@ -764,6 +764,8 @@
       "manualMtowInvalid": "Enter a whole number from 1 to {{max}}.",
       "manualAnswersHelp": "These requests stay open until an admin answers them. The category and the MTOW given in the request decide.",
       "manualAnswersHelpRunway": "These requests stay open until an admin answers them. The category, the runway and the MTOW given in the request decide.",
+      "receiptInfo": "Information in the receipt",
+      "receiptInfoHelp": "Included in the receipt of each request that stays open until an admin answers it, e.g. whom the pilot should call.",
       "tooLong": "At most {{max}} characters.",
       "closures": "Blocked days",
       "closuresHelp": "Block the days on which you do not approve PPR requests, e.g. for runway works, an event or when nobody is on site. The request form shows these days with the reason in its calendar, and new requests for them are rejected with the reason, also when answering manually. Blocked days do not change the aerodrome status. While it is «Closed», requests for today are rejected as well. Requests already made stay as they are: reject pending ones in the «PPR requests» list below, and revoke approvals there.",

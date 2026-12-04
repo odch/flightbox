@@ -460,7 +460,9 @@ describe('PprSettingsForm', () => {
 
   it('saves all settings', () => {
     const closures = [{ from: '2099-04-14', to: '2099-04-16', reason: 'Runway works' }];
-    const { container, props } = renderForm({ answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures });
+    const { container, props } = renderForm({
+      answerMode: 'automatic', pilotInfo: 'Runway 05/23', receiptInfo: 'Call 079 000 00 00', closures,
+    });
     expect(saveButton(container).hasAttribute('disabled')).toBe(true);
 
     change(container, 'adminEmail', 'new@aerodrome.ch');
@@ -470,6 +472,7 @@ describe('PprSettingsForm', () => {
       answerMode: 'automatic',
       pilotInfo: 'Runway 05/23',
       manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
+      receiptInfo: 'Call 079 000 00 00',
       adminEmail: 'new@aerodrome.ch',
       closures,
     });
@@ -784,6 +787,89 @@ describe('PprSettingsForm', () => {
 
         expect(summaryRow(container, 'notification')).toHaveTextContent('ppr.settings.noAdminEmail');
       });
+    });
+  });
+
+  describe('information for the receipt', () => {
+    const receiptInfo = (container: HTMLElement) => byCy(container, 'receiptInfo');
+    const check = (container: HTMLElement, name: string) => fireEvent.click(byCy(container, name));
+    const follows = (first: Element, second: Element) =>
+      !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // Every request waits for an admin
+    it('is asked for with manual answers, with its help', () => {
+      const { container } = renderForm({ receiptInfo: 'Call 079 000 00 00' });
+
+      expect(receiptInfo(container)).toHaveValue('Call 079 000 00 00');
+      expect(screen.getByText('ppr.settings.receiptInfo')).toBeTruthy();
+      expect(screen.getByText('ppr.settings.receiptInfoHelp')).toBeTruthy();
+      expect(receiptInfo(container)).toHaveAttribute('maxLength', '1000');
+    });
+
+    it('is asked for with automatic answers while one of their exceptions is ticked, below them', () => {
+      const { container } = renderForm({ answerMode: 'automatic' });
+      expect(receiptInfo(container)).toBeNull();
+
+      check(container, 'ppr-manual-helicopters');
+      expect(follows(byCy(container, 'ppr-manual-answers'), receiptInfo(container))).toBe(true);
+      check(container, 'ppr-manual-mtow');
+      check(container, 'ppr-manual-helicopters');
+      expect(receiptInfo(container)).not.toBeNull();
+
+      check(container, 'ppr-manual-mtow');
+      expect(receiptInfo(container)).toBeNull();
+    });
+
+    it('is asked for with a runway type ticked', () => {
+      (global as any).__CONF__ = LSPL;
+      try {
+        const { container } = renderForm({ answerMode: 'automatic' });
+
+        check(container, 'ppr-manual-runway-G');
+        expect(receiptInfo(container)).not.toBeNull();
+      } finally {
+        (global as any).__CONF__ = ONE_TYPE;
+      }
+    });
+
+    it('saves the text trimmed', () => {
+      const { container, props } = renderForm();
+
+      change(container, 'receiptInfo', '  Bitte rufen Sie an:\n+41 79 000 00 00 ');
+      save();
+
+      expect(savedSettings(props).receiptInfo).toBe('Bitte rufen Sie an:\n+41 79 000 00 00');
+    });
+
+    it('saves an emptied text as none', () => {
+      const { container, props } = renderForm({ receiptInfo: 'Call 079 000 00 00' });
+
+      change(container, 'receiptInfo', ' ');
+      save();
+
+      expect(savedSettings(props).receiptInfo).toBeNull();
+    });
+
+    it('keeps the text while no request waits for an admin', () => {
+      const { container, props } = renderForm({ receiptInfo: 'Call 079 000 00 00' });
+
+      fireEvent.click(byCy(container, 'answerMode-automatic'));
+      expect(receiptInfo(container)).toBeNull();
+      save();
+
+      expect(savedSettings(props)).toEqual(expect.objectContaining({
+        answerMode: 'automatic', receiptInfo: 'Call 079 000 00 00',
+      }));
+    });
+
+    it('refuses a text that is too long', () => {
+      const { container, props } = renderForm();
+
+      change(container, 'receiptInfo', 'x'.repeat(1001));
+      save();
+
+      expect(props.savePprSettings).not.toHaveBeenCalled();
+      expect(byCy(container, 'ppr-settings-form')).toHaveTextContent('ppr.settings.tooLong');
     });
   });
 

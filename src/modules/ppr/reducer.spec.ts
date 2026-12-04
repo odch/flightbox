@@ -20,7 +20,7 @@ describe('modules', () => {
           },
           settings: {
             adminEmail: null, retentionDays: null, answerMode: 'manual', pilotInfo: null, closures: [],
-            manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
+            manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] }, receiptInfo: null,
             loaded: false, loadFailed: false, saving: false, saved: false, saveFailed: false,
           },
           status: { request: null, loading: false, withdrawing: false, notice: null },
@@ -30,7 +30,7 @@ describe('modules', () => {
       describe('settings', () => {
         const noAnswers = {
           answerMode: 'manual' as const, pilotInfo: null, closures: [],
-          manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
+          manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] }, receiptInfo: null,
         };
 
         it('stores the loaded settings', () => {
@@ -38,11 +38,11 @@ describe('modules', () => {
           const manualAnswers = { helicopters: true, mtowFrom: 2250, runwayTypes: ['G'] };
           const state = reducer(initialState, actions.pprSettingsLoaded({
             adminEmail: 'ppr@aerodrome.ch', retentionDays: 60, answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures,
-            manualAnswers,
+            manualAnswers, receiptInfo: 'Call 079 000 00 00',
           }));
           expect(state.settings).toEqual(expect.objectContaining({
             adminEmail: 'ppr@aerodrome.ch', retentionDays: 60, answerMode: 'automatic', pilotInfo: 'Runway 05/23', closures,
-            manualAnswers, loaded: true, loadFailed: false,
+            manualAnswers, receiptInfo: 'Call 079 000 00 00', loaded: true, loadFailed: false,
           }));
         });
 
@@ -50,8 +50,17 @@ describe('modules', () => {
           const manualAnswers = { helicopters: false, mtowFrom: 5700, runwayTypes: [] };
           const state = reducer(initialState, actions.savePprSettingsSuccess({
             adminEmail: null, retentionDays: null, answerMode: 'automatic', pilotInfo: null, closures: [], manualAnswers,
+            receiptInfo: 'Call us',
           }));
           expect(state.settings.manualAnswers).toEqual(manualAnswers);
+          expect(state.settings.receiptInfo).toBe('Call us');
+        });
+
+        it('takes only a text as the receipt\'s information', () => {
+          const state = reducer(initialState, actions.pprSettingsLoaded({
+            adminEmail: null, retentionDays: null, ...noAnswers, receiptInfo: { text: 'Call us' },
+          } as any));
+          expect(state.settings.receiptInfo).toBeNull();
         });
 
         it('uses the defaults for answer settings an older server does not send', () => {

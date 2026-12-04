@@ -205,6 +205,10 @@ const PprRequestForm = (props: PprRequestFormProps) => {
     return (
       <>
         <DialogHeading>{t('ppr.submitSuccess')}</DialogHeading>
+        {/* What the aerodrome tells about such requests, as in the receipt */}
+        {result?.receiptInfo && (
+          <PprAnswer status="pending" remarks={result.receiptInfo} dataCy="ppr-submit-receipt-info"/>
+        )}
         {!receiptFailed && <DialogMessage>{t('ppr.submitPending')}</DialogMessage>}
         {withoutLogin && (
           <>
