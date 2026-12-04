@@ -243,6 +243,21 @@ describe('<AssociatedMovement>', () => {
       expect(getByTestId('action')).toBeTruthy();
     });
 
+    it('shows the not-found note but no create action on a movement the user may only see', () => {
+      const { queryByTestId, getByText } = render(
+        wrap(
+          <AssociatedMovement
+            {...makeProps({
+              associatedMovementData: null,
+              readOnly: true,
+            })}
+          />
+        )
+      );
+      expect(getByText('movement.associated.arrivalNotFound')).toBeTruthy();
+      expect(queryByTestId('action')).toBeNull();
+    });
+
     it('triggers createMovementFromMovement when action is clicked', () => {
       const createMovementFromMovement = jest.fn();
       const { getByTestId } = render(

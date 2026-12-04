@@ -376,6 +376,10 @@ such sign-in), never for the shared guest and kiosk sessions. A login may read o
 which tells the app whether to show all movements; it takes a change at its next sign-in or reload. The former flag
 `/logins/<uid>/allMovements` no longer counts.
 
+On the movements of others the app offers no change, as the rules (`MOVEMENT_OWNERSHIP`) refuse them
+(`mayChangeMovement` in `src/util/movements.ts`): no edit, delete or customs action, no recording of the associated
+movement, and the form opens them read-only.
+
 * `GET /api/settings/read-access` (admin): `200 {"emails": ["flugleiter@example.com", ...]}`, sorted.
 * `PUT /api/settings/read-access/<email>` (admin): grants read access to the address, URL-encoded in the path and
   normalized as at the sign-in (trimmed, lower-cased); at most 100 addresses. `200` with the list, as `GET`
