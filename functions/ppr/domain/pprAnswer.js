@@ -6,20 +6,25 @@ const { isHelicopter } = require('../../aircraftCategories')
 
 /**
  * Why an admin answers a request that would be approved automatically, or
- * null: a helicopter, or an MTOW from the limit on (included), by the
- * category and the MTOW the pilot declared.
+ * null: a helicopter, an MTOW from the limit on (included), or a runway of
+ * one of the types, by the category, the MTOW and the runway the pilot
+ * declared.
  *
- * @param {Object} request - the new request, with aircraftCategory and mtow
- * @param {{helicopters: boolean, mtowFrom: number|null}} manualAnswers
- * @returns {{reason: string, mtowFrom?: number}|null} reason: 'helicopter' or 'mtow'
+ * @param {Object} request - the new request, with aircraftCategory, mtow and runwayType
+ * @param {{helicopters: boolean, mtowFrom: number|null, runwayTypes?: string[]}} manualAnswers
+ * @returns {{reason: string, mtowFrom?: number, runwayType?: string}|null} reason: 'helicopter',
+ *   'mtow' or 'runway'
  */
 function manualAnswerReason(request, manualAnswers) {
-  const { helicopters, mtowFrom } = manualAnswers || {}
+  const { helicopters, mtowFrom, runwayTypes } = manualAnswers || {}
   if (helicopters && isHelicopter(request.aircraftCategory)) {
     return { reason: 'helicopter' }
   }
   if (mtowFrom && typeof request.mtow === 'number' && request.mtow >= mtowFrom) {
     return { reason: 'mtow', mtowFrom }
+  }
+  if (request.runwayType && Array.isArray(runwayTypes) && runwayTypes.includes(request.runwayType)) {
+    return { reason: 'runway', runwayType: request.runwayType }
   }
   return null
 }
@@ -34,7 +39,7 @@ function manualAnswerReason(request, manualAnswers) {
  *    tells about the present, not about later days). Rejected with the
  *    closure's reason or the status details.
  * 2. Automatic answers: approved with the information for pilots, unless
- *    the aircraft is one an admin answers (see manualAnswerReason).
+ *    the request is one an admin answers (see manualAnswerReason).
  * 3. Otherwise null: the request waits for an admin.
  *
  * @param {Object} request - the new request (plannedDate as 'YYYY-MM-DD')
@@ -44,7 +49,7 @@ function manualAnswerReason(request, manualAnswers) {
  * @param {Array<{from: string, to: string, reason: string}>} options.closures
  * @param {{status: string, details: string|null}|null} options.aerodromeStatus
  * @param {string} options.today - the aerodrome's date, 'YYYY-MM-DD'
- * @param {{helicopters: boolean, mtowFrom: number|null}} [options.manualAnswers]
+ * @param {{helicopters: boolean, mtowFrom: number|null, runwayTypes?: string[]}} [options.manualAnswers]
  * @returns {{status: string, reviewRemarks: string|null}|null}
  */
 function decideAnswer(request, { answerMode, pilotInfo, closures, aerodromeStatus, today, manualAnswers }) {

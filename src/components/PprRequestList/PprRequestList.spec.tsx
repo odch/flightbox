@@ -2,8 +2,13 @@ import React from 'react';
 import { renderWithTheme, withTheme, screen, fireEvent, within } from '../../../test/renderWithTheme';
 
 jest.mock('react-i18next', () => ({
-  // The key, with the MTOW where one is given
-  useTranslation: () => ({ t: (key, options) => (options && options.mtow !== undefined ? `${key} (${options.mtow})` : key) }),
+  // The key, with the MTOW or the runway surface where one is given
+  useTranslation: () => ({
+    t: (key, options) => {
+      const value = options && (options.mtow !== undefined ? options.mtow : options.surface);
+      return value !== undefined ? `${key} (${value})` : key;
+    },
+  }),
   withTranslation: () => Component => {
     const WrappedComponent = props => <Component {...props} t={key => key} />;
     WrappedComponent.displayName = `withTranslation(${Component.displayName || Component.name})`;
@@ -340,6 +345,8 @@ describe('PprRequestList (admin)', () => {
     it.each([
       [{ reason: 'helicopter' }, 'ppr.manualAnswer.helicopter'],
       [{ reason: 'mtow', mtowFrom: 2250 }, 'ppr.manualAnswer.mtow (2250)'],
+      [{ reason: 'runway', runwayType: 'G' }, 'ppr.manualAnswer.runway (ppr.runwayTypes.G)'],
+      [{ reason: 'runway', runwayType: 'C' }, 'ppr.manualAnswer.runway (C)'],
     ])('tell why in their details (%p)', (manualAnswer, text) => {
       const { container } = renderWithTheme(<PprRequestList {...defaultProps} data={[{ ...pendingRequest, manualAnswer }]}/>);
       fireEvent.click(screen.getByText('HB-ABC'));
@@ -353,6 +360,15 @@ describe('PprRequestList (admin)', () => {
       fireEvent.click(screen.getByText('HB-ABC'));
 
       expect(detail(container)).toBeNull();
+    });
+
+    it('tell nothing for a runway without its type', () => {
+      const manualAnswer = { reason: 'runway' };
+      const { container } = renderWithTheme(<PprRequestList {...defaultProps} data={[{ ...pendingRequest, manualAnswer }]}/>);
+      fireEvent.click(screen.getByText('HB-ABC'));
+
+      expect(detail(container)).toBeNull();
+      expect(screen.queryByText('ppr.manualAnswer.label')).toBeNull();
     });
 
     it('show the category the pilot entered', () => {

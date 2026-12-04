@@ -3,7 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const { flightTypeLabel } = require('./flightTypeLabels')
-const { runwayLabel } = require('./runwayLabels')
+const { runwayLabel, runwaySurface } = require('./runwayLabels')
 const { AUTOMATIC_REVIEWER, Status } = require('../domain/pprRequest')
 const { sanitizeThemeColor } = require('../../email/themeColor')
 
@@ -86,13 +86,16 @@ function pilotSubject(subject, { aerodromeName }) {
 }
 
 // Why an admin answers a request automatic answers would have approved
-// (manualAnswer, see pprAnswer.js), or null
+// (manualAnswer, see pprAnswer.js), or null. A runway by its type: the
+// runway row of the email names its runways.
 function manualAnswerText(manualAnswer) {
   switch (manualAnswer && manualAnswer.reason) {
     case 'helicopter':
       return 'Hubschrauber'
     case 'mtow':
       return `MTOW ab ${manualAnswer.mtowFrom} kg`
+    case 'runway':
+      return `Piste ${runwaySurface(manualAnswer.runwayType, false)}`
     default:
       return null
   }

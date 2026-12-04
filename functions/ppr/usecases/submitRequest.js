@@ -57,7 +57,8 @@ function sendSafely(send, failure, key) {
  */
 async function submitRequest({ repository, notifier, settings, aerodromeStatus, statusTokens, runways }, input, now = Date.now()) {
   // The runway the pilot chose, where the aerodrome offers a choice
-  const pprRequest = createPprRequest(input, now, runways.getRunwayChoice())
+  const runwayChoice = runways.getRunwayChoice()
+  const pprRequest = createPprRequest(input, now, runwayChoice)
 
   const [adminEmail, answerSettings, currentStatus] = await Promise.all([
     settings.getAdminEmail(),
@@ -66,7 +67,7 @@ async function submitRequest({ repository, notifier, settings, aerodromeStatus, 
   ])
 
   const answerMode = answerModeFromStore(answerSettings.answerMode)
-  const manualAnswers = manualAnswersFromStore(answerSettings.manualAnswers)
+  const manualAnswers = manualAnswersFromStore(answerSettings.manualAnswers, runwayChoice.choices)
 
   const answer = decideAnswer(pprRequest, {
     answerMode,

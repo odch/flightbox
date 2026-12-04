@@ -6,7 +6,7 @@ import Button from '../Button';
 import PprStatusBadge from '../PprStatusBadge';
 import PprRequestGroups from '../PprRequestGroups';
 import dates from '../../util/dates';
-import { runwayLabel } from '../../modules/ppr/runways';
+import { runwayLabel, runwaySurface } from '../../modules/ppr/runways';
 import RemarksField from './RemarksField';
 
 // Rows like the other admin lists (messages): the box has no padding, rows
@@ -166,16 +166,21 @@ interface LinkResult {
 }
 
 // Why automatic answers left a request to an admin (manualAnswer, see
-// functions/ppr/domain/pprAnswer.js), or null
+// functions/ppr/domain/pprAnswer.js), or null. A runway by its type: the
+// runway row above names its runways.
 const manualAnswerText = (
   t: (key: string, options?: any) => string,
-  manualAnswer?: { reason?: string; mtowFrom?: number } | null
+  manualAnswer?: { reason?: string; mtowFrom?: number; runwayType?: string } | null
 ) => {
   switch (manualAnswer?.reason) {
     case 'helicopter':
       return t('ppr.manualAnswer.helicopter');
     case 'mtow':
       return t('ppr.manualAnswer.mtow', { mtow: manualAnswer.mtowFrom });
+    case 'runway':
+      return manualAnswer.runwayType
+        ? t('ppr.manualAnswer.runway', { surface: runwaySurface(t, manualAnswer.runwayType) })
+        : null;
     default:
       return null;
   }

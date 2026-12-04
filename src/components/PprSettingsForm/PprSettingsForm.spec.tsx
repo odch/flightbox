@@ -3,11 +3,11 @@ import { BrowserRouter } from 'react-router-dom';
 import { ThemeProvider } from 'styled-components';
 import { renderWithTheme, screen, fireEvent, act, within } from '../../../test/renderWithTheme';
 
-// The key, with the count or the MTOW where one is given
+// The key, with the count, the MTOW or the runways where one is given
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { count?: number; mtow?: number }) => {
-      const value = options && (options.count !== undefined ? options.count : options.mtow);
+    t: (key: string, options?: { count?: number; mtow?: number; runways?: string }) => {
+      const value = options && [options.count, options.mtow, options.runways].find(given => given !== undefined);
       return value !== undefined ? `${key} (${value})` : key;
     },
   }),
@@ -34,6 +34,23 @@ jest.mock('../DatePicker', () => ({
 }));
 
 import PprSettingsForm from './PprSettingsForm';
+
+// An aerodrome whose runways have one type: the request form asks for no
+// runway, so the manual answers offer none. Arrays in __CONF__ arrive as
+// index-keyed objects (packinize in projects/index.js).
+const ONE_TYPE = { aerodrome: { runways: { 0: { name: '06', type: 'G' }, 1: { name: '24', type: 'G' } } } };
+// Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L
+const LSPL = {
+  aerodrome: {
+    runways: {
+      0: { name: '05', type: 'A' },
+      1: { name: '23', type: 'A' },
+      2: { name: '05R', type: 'G' },
+      3: { name: '23L', type: 'G' },
+    },
+  },
+};
+(global as any).__CONF__ = ONE_TYPE;
 
 // As in test/renderWithTheme, for the renders after the first
 const theme = {
@@ -128,7 +145,9 @@ describe('PprSettingsForm', () => {
     // At the top of the tab, however long the list of requests gets
     it('opens the links for the aerodrome\'s website, with the guest access where it is set', () => {
       const token = '0f8fad5b-d9cb-469f-a165-70867728950e';
-      (global as any).__CONF__ = { appUrl: 'https://lspl-test.web.app', ppr: true, pprGuestRequests: true, loginForm: 'email' };
+      (global as any).__CONF__ = {
+        ...ONE_TYPE, appUrl: 'https://lspl-test.web.app', ppr: true, pprGuestRequests: true, loginForm: 'email',
+      };
       const props = { settings: loadedSettings, loadPprSettings: jest.fn(), savePprSettings: jest.fn(), guestAccessToken: token };
       const { container } = renderWithTheme(<PprSettingsForm {...props} />);
       expect(byCy(container, 'ppr-website-links')).toBeNull();
@@ -141,7 +160,7 @@ describe('PprSettingsForm', () => {
 
       fireEvent.click(byCy(container, 'ppr-website-links-close'));
       expect(byCy(container, 'ppr-website-links')).toBeNull();
-      delete (global as any).__CONF__;
+      (global as any).__CONF__ = ONE_TYPE;
     });
 
     it('shows the stored settings instead of the form', () => {
@@ -450,7 +469,7 @@ describe('PprSettingsForm', () => {
     expect(props.savePprSettings).toHaveBeenCalledWith({
       answerMode: 'automatic',
       pilotInfo: 'Runway 05/23',
-      manualAnswers: { helicopters: false, mtowFrom: null },
+      manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
       adminEmail: 'new@aerodrome.ch',
       closures,
     });
@@ -586,6 +605,14 @@ describe('PprSettingsForm', () => {
       expect(screen.getByText('ppr.settings.manualAnswersHelp')).toBeTruthy();
     });
 
+    // The request form asks for no runway there
+    it('offer no runway where the runways have one type', () => {
+      const { container } = renderForm({ answerMode: 'automatic' });
+
+      expect(container.querySelector('[data-cy^="ppr-manual-runway-"]')).toBeNull();
+      expect(screen.queryByText('ppr.settings.manualAnswersHelpRunway')).toBeNull();
+    });
+
     it('show the stored ones', () => {
       const { container } = renderForm(lszm);
 
@@ -604,7 +631,7 @@ describe('PprSettingsForm', () => {
       change(container, 'ppr-manual-mtow-from', '2250');
       save();
 
-      expect(savedSettings(props).manualAnswers).toEqual({ helicopters: true, mtowFrom: 2250 });
+      expect(savedSettings(props).manualAnswers).toEqual({ helicopters: true, mtowFrom: 2250, runwayTypes: [] });
     });
 
     it('save no limit while it is off, whatever was typed', () => {
@@ -614,7 +641,7 @@ describe('PprSettingsForm', () => {
       expect(byCy(container, 'ppr-manual-mtow-from')).toBeDisabled();
       save();
 
-      expect(savedSettings(props).manualAnswers).toEqual({ helicopters: true, mtowFrom: null });
+      expect(savedSettings(props).manualAnswers).toEqual({ helicopters: true, mtowFrom: null, runwayTypes: [] });
     });
 
     it.each([[''], ['0'], ['2250.5'], ['-1'], ['1000001']])('refuse the limit %p', value => {
@@ -648,13 +675,15 @@ describe('PprSettingsForm', () => {
       save();
 
       expect(savedSettings(props)).toEqual(expect.objectContaining({
-        answerMode: 'manual', manualAnswers: { helicopters: true, mtowFrom: 2250 },
+        answerMode: 'manual', manualAnswers: { helicopters: true, mtowFrom: 2250, runwayTypes: [] },
       }));
     });
 
+    // The texts themselves: manualAnswers.spec.ts
     it.each([
-      [{ helicopters: true, mtowFrom: 2250 }, 'ppr.settings.answerAutomaticExceptBoth (2250)'],
-      [{ helicopters: true, mtowFrom: null }, 'ppr.settings.answerAutomaticExceptHelicopters'],
+      [{ helicopters: true, mtowFrom: 2250 }, 'ppr.settings.answerAutomaticExcept'],
+      [{ helicopters: true, mtowFrom: null }, 'ppr.settings.answerAutomaticExcept'],
+      [{ helicopters: false, mtowFrom: null, runwayTypes: ['G'] }, 'ppr.settings.answerAutomaticExcept'],
       [{ helicopters: false, mtowFrom: 5700 }, 'ppr.settings.answerAutomaticExceptMtow (5700)'],
       [{ helicopters: false, mtowFrom: null }, 'ppr.settings.answerAutomatic'],
     ])('are named in the summary (%p)', (manualAnswers, text) => {
@@ -674,6 +703,87 @@ describe('PprSettingsForm', () => {
 
       edit();
       expect(byCy(container, 'ppr-settings-form')).toContainElement(screen.getByText('ppr.settings.noAdminEmail'));
+    });
+
+    describe('by runway type', () => {
+      const grass = { answerMode: 'automatic', manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: ['G'] } };
+
+      beforeEach(() => {
+        (global as any).__CONF__ = LSPL;
+      });
+
+      afterEach(() => {
+        (global as any).__CONF__ = ONE_TYPE;
+      });
+
+      const runway = (container: HTMLElement, type: string) => byCy(container, `ppr-manual-runway-${type}`);
+
+      // As the request form asks for it
+      it('are offered for each runway type, between helicopters and the MTOW', () => {
+        const { container } = renderForm({ answerMode: 'automatic' });
+
+        const checkboxes = Array.from(byCy(container, 'ppr-manual-answers').querySelectorAll('input[type="checkbox"]'));
+        expect(checkboxes.map(checkbox => checkbox.getAttribute('data-cy'))).toEqual([
+          'ppr-manual-helicopters', 'ppr-manual-runway-A', 'ppr-manual-runway-G', 'ppr-manual-mtow',
+        ]);
+        expect(screen.getByLabelText('ppr.settings.manualRunway (05/23)')).toBe(runway(container, 'A'));
+        expect(screen.getByLabelText('ppr.settings.manualRunway (05R/23L)')).toBe(runway(container, 'G'));
+        expect(screen.getByText('ppr.settings.manualAnswersHelpRunway')).toBeTruthy();
+        expect(screen.queryByText('ppr.settings.manualAnswersHelp')).toBeNull();
+      });
+
+      it('show the stored ones', () => {
+        const { container } = renderForm(grass);
+
+        expect(runway(container, 'A')).not.toBeChecked();
+        expect(runway(container, 'G')).toBeChecked();
+      });
+
+      it('save the ticked types in the order of the request form', () => {
+        const { container, props } = renderForm(grass);
+
+        check(container, 'ppr-manual-runway-A');
+        save();
+
+        expect(savedSettings(props).manualAnswers).toEqual({ helicopters: false, mtowFrom: null, runwayTypes: ['A', 'G'] });
+      });
+
+      it('save none once unticked', () => {
+        const { container, props } = renderForm(grass);
+
+        check(container, 'ppr-manual-runway-G');
+        save();
+
+        expect(savedSettings(props).manualAnswers).toEqual({ helicopters: false, mtowFrom: null, runwayTypes: [] });
+      });
+
+      it('change nothing when ticked and unticked again', () => {
+        const { container } = renderForm(grass);
+
+        check(container, 'ppr-manual-runway-A');
+        expect(saveButton(container)).toBeEnabled();
+        check(container, 'ppr-manual-runway-A');
+
+        expect(saveButton(container)).toBeDisabled();
+      });
+
+      it('save no types the request form does not offer (any more)', () => {
+        const { container, props } = renderForm({
+          ...grass, manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: ['G', 'C'] },
+        });
+
+        check(container, 'ppr-manual-helicopters');
+        save();
+
+        expect(savedSettings(props).manualAnswers).toEqual({ helicopters: true, mtowFrom: null, runwayTypes: ['G'] });
+      });
+
+      // Their requests wait for an admin, as those for helicopters do
+      it('ask for a notification address on their own', () => {
+        const { container } = renderSettings({ ...grass, adminEmail: null });
+
+        expect(summaryRow(container, 'notification')).toHaveTextContent('ppr.settings.noAdminEmail');
+      });
     });
   });
 

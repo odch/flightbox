@@ -143,7 +143,9 @@ describe('PPR emailTemplates', () => {
 
     it.each([
       [{ reason: 'helicopter' }, 'Hubschrauber'],
-      [{ reason: 'mtow', mtowFrom: 2250 }, 'MTOW ab 2250 kg']
+      [{ reason: 'mtow', mtowFrom: 2250 }, 'MTOW ab 2250 kg'],
+      // The runway row names its runways
+      [{ reason: 'runway', runwayType: 'G' }, 'Piste Gras']
     ])('tells why automatic answers left a pending request to the admins (%p)', (manualAnswer, reason) => {
       const result = getPprSubmittedEmail({ ...basePprRequest, status: 'pending', manualAnswer })
       const line = `Offen, nicht automatisch beantwortet (${reason}): bitte im Admin-Bereich genehmigen oder ablehnen`

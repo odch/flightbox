@@ -112,9 +112,37 @@ describe('manualAnswerReason', () => {
   })
 
   it('leaves nothing to an admin without manual answers', () => {
-    for (const manualAnswers of [{ helicopters: false, mtowFrom: null }, undefined]) {
+    for (const manualAnswers of [{ helicopters: false, mtowFrom: null }, { helicopters: false, mtowFrom: null, runwayTypes: [] }, undefined]) {
       expect(manualAnswerReason(declared('Hubschrauber', 9000), manualAnswers)).toBeNull()
+      expect(manualAnswerReason({ ...declared('Flugzeug', 9000), runwayType: 'G' }, manualAnswers)).toBeNull()
     }
+  })
+
+  describe('runway', () => {
+    // lspl: helicopters and the grass runway 05R/23L
+    const LSPL = { helicopters: true, mtowFrom: null, runwayTypes: ['G'] }
+    const onRunway = (runwayType, mtow = 1100) => ({ ...declared('Flugzeug', mtow), runwayType })
+
+    it('leaves a request for a runway of the types to an admin', () => {
+      expect(manualAnswerReason(onRunway('G'), LSPL)).toEqual({ reason: 'runway', runwayType: 'G' })
+    })
+
+    it('answers a request for another runway automatically', () => {
+      expect(manualAnswerReason(onRunway('A'), LSPL)).toBeNull()
+    })
+
+    // Helicopters choose none where the aerodrome sets noRunwayIfHelicopter
+    it('answers a request without runway automatically', () => {
+      expect(manualAnswerReason(declared('Flugzeug', 1100), LSPL)).toBeNull()
+      expect(manualAnswerReason(onRunway(null), LSPL)).toBeNull()
+    })
+
+    it('names a helicopter or the MTOW first', () => {
+      expect(manualAnswerReason({ ...declared('Hubschrauber', 1370), runwayType: 'G' }, LSPL))
+        .toEqual({ reason: 'helicopter' })
+      expect(manualAnswerReason(onRunway('G', 5700), { ...LSPL, mtowFrom: 2250 }))
+        .toEqual({ reason: 'mtow', mtowFrom: 2250 })
+    })
   })
 })
 
@@ -138,6 +166,13 @@ describe('decideAnswer with manual answers', () => {
     const closures = [{ from: '2026-11-20', to: '2026-11-20', reason: 'Air show' }]
     expect(decideAnswer(declared('Hubschrauber', 1370), automatic({ closures })))
       .toEqual({ status: 'rejected', reviewRemarks: 'Air show' })
+  })
+
+  it('leaves a request for a runway of the types to an admin, and approves the others', () => {
+    const lspl = automatic({ manualAnswers: { helicopters: true, mtowFrom: null, runwayTypes: ['G'] } })
+    expect(decideAnswer({ ...declared('Flugzeug', 1100), runwayType: 'G' }, lspl)).toBeNull()
+    expect(decideAnswer({ ...declared('Flugzeug', 1100), runwayType: 'A' }, lspl))
+      .toEqual({ status: 'approved', reviewRemarks: 'Runway 05/23' })
   })
 
   it('leaves a helicopter to an admin with manual answers too', () => {

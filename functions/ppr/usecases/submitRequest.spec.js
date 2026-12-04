@@ -372,6 +372,43 @@ describe('submitRequest', () => {
       expect(deps.runways.getRunwayChoice).toHaveBeenCalledTimes(1)
       expect(deps.repository.save.mock.calls[0][0]).not.toHaveProperty('runwayType')
     })
+
+    describe('answered by an admin', () => {
+      // lspl: automatic answers, but helicopters and the grass runway by the
+      // aerodrome management
+      const lspl = {
+        answerMode: 'automatic', pilotInfo: 'Volte Süd', manualAnswers: { helicopters: true, runwayTypes: ['G'] }
+      }
+
+      it('leaves a request for the grass runway to an admin, with the reason', async () => {
+        const deps = createMockDeps({ answerSettings: lspl, runwayChoice: LSPL_RUNWAYS })
+        const result = await submitRequest(deps, { ...validInput, runwayType: 'G' }, NOW)
+
+        expect(result.status).toBe('pending')
+        expect(deps.repository.save.mock.calls[0][0]).toEqual(expect.objectContaining({
+          status: 'pending', runwayType: 'G', manualAnswer: { reason: 'runway', runwayType: 'G' }
+        }))
+        expect(deps.notifier.notifyRequestReceived).toHaveBeenCalled()
+      })
+
+      it('approves a request for the asphalt runway automatically', async () => {
+        const deps = createMockDeps({ answerSettings: lspl, runwayChoice: LSPL_RUNWAYS })
+        const result = await submitRequest(deps, { ...validInput, runwayType: 'A' }, NOW)
+
+        expect(result).toEqual(expect.objectContaining({ status: 'approved', reviewRemarks: 'Volte Süd' }))
+        expect(deps.repository.save.mock.calls[0][0]).not.toHaveProperty('manualAnswer')
+      })
+
+      // E.g. after the runways changed: the stored type is no choice any more
+      it('ignores runway types the request form does not offer', async () => {
+        const deps = createMockDeps({
+          answerSettings: { ...lspl, manualAnswers: { runwayTypes: ['G'] } }, runwayChoice: NO_RUNWAY_CHOICE
+        })
+        const result = await submitRequest(deps, validInput, NOW)
+
+        expect(result.status).toBe('approved')
+      })
+    })
   })
 
   it('propagates repository errors, without emails', async () => {

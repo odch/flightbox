@@ -97,7 +97,7 @@ const INITIAL_STATE: PprState = {
     answerMode: 'manual',
     pilotInfo: null,
     closures: [],
-    manualAnswers: { helicopters: false, mtowFrom: null },
+    manualAnswers: { helicopters: false, mtowFrom: null, runwayTypes: [] },
     loaded: false,
     loadFailed: false,
     saving: false,
@@ -243,6 +243,9 @@ function answerSettings(settings: Partial<PprSettingsState>) {
     manualAnswers: {
       helicopters: manualAnswers?.helicopters === true,
       mtowFrom: typeof manualAnswers?.mtowFrom === 'number' ? manualAnswers.mtowFrom : null,
+      runwayTypes: Array.isArray(manualAnswers?.runwayTypes)
+        ? manualAnswers!.runwayTypes.filter(type => typeof type === 'string')
+        : [],
     },
   };
 }

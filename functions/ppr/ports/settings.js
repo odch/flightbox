@@ -17,8 +17,8 @@
  *   Saves the given settings in one write, the others stay as they are:
  *   adminEmail, retentionDays (null removes them), answerMode ('manual' or
  *   'automatic'), pilotInfo (null removes it), closures ({ from, to, reason };
- *   an empty list removes them) and manualAnswers ({ helicopters, mtowFrom };
- *   both off removes them).
+ *   an empty list removes them) and manualAnswers ({ helicopters, mtowFrom,
+ *   runwayTypes }; all off removes them).
  */
 
 module.exports = {}

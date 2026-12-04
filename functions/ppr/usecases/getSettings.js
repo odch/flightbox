@@ -14,13 +14,13 @@ const {
  * ignores it), anything but 'automatic' as manual answers, invalid closures
  * not at all, and so are invalid parts of the manual answers.
  *
- * @param {Object} deps - { settings }
+ * @param {Object} deps - { settings, runways }
  * @returns {Promise<{adminEmail: string|null, retentionDays: number|null,
  *   answerMode: string, pilotInfo: string|null,
  *   closures: Array<{from: string, to: string, reason: string}>,
- *   manualAnswers: {helicopters: boolean, mtowFrom: number|null}}>}
+ *   manualAnswers: {helicopters: boolean, mtowFrom: number|null, runwayTypes: string[]}}>}
  */
-async function getSettings({ settings }) {
+async function getSettings({ settings, runways }) {
   const [adminEmail, retentionDays, answerSettings] = await Promise.all([
     settings.getAdminEmail(),
     settings.getRetentionDays(),
@@ -32,7 +32,8 @@ async function getSettings({ settings }) {
     answerMode: answerModeFromStore(answerSettings.answerMode),
     pilotInfo: pilotInfoFromStore(answerSettings.pilotInfo),
     closures: closuresFromStore(answerSettings.closures),
-    manualAnswers: manualAnswersFromStore(answerSettings.manualAnswers)
+    // Runway types only where the request form offers them
+    manualAnswers: manualAnswersFromStore(answerSettings.manualAnswers, runways.getRunwayChoice().choices)
   }
 }
 
