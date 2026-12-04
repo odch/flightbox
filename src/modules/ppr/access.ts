@@ -28,6 +28,8 @@ interface Session {
   guest?: unknown;
   kiosk?: unknown;
   email?: unknown;
+  admin?: unknown;
+  readAccess?: unknown;
 }
 
 export function getPprAccess(auth: PprAuth): PprAccess {
@@ -45,4 +47,19 @@ export function getPprAccess(auth: PprAuth): PprAccess {
     return 'member';
   }
   return pprGuestRequestsEnabled() ? 'guest' : 'none';
+}
+
+// «Alle PPR-Anfragen», read only: for the logins with read access
+// (auth.data.readAccess, the list the admins keep under «Leserechte»).
+// Admins answer the requests in the admin area instead; guest and kiosk
+// sessions never have read access.
+export function canSeeAllPprRequests(auth: PprAuth): boolean {
+  if (!pprEnabled() || auth.authenticated !== true) {
+    return false;
+  }
+  const session = (auth.data || {}) as Session;
+  return session.readAccess === true
+    && session.admin !== true
+    && session.guest !== true
+    && session.kiosk !== true;
 }

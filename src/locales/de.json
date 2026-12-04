@@ -32,7 +32,8 @@
     "help": "Hilfe",
     "admin": "Administration",
     "ppr": "PPR-Anfrage",
-    "pprList": "Meine PPR-Anfragen"
+    "pprList": "Meine PPR-Anfragen",
+    "pprAllRequests": "Alle PPR-Anfragen"
   },
   "login": {
     "emailLabel": "E-Mail",
@@ -446,7 +447,8 @@
     "saveFailed": "Die Änderung konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
     "loadFailed": "Die Liste konnte nicht geladen werden. Bitte laden Sie die Seite neu.",
     "saving": "Wird gespeichert ...",
-    "empty": "Es sind noch keine Logins mit Leserechten erfasst."
+    "empty": "Es sind noch keine Logins mit Leserechten erfasst.",
+    "pprDescription": "Sie sehen auch alle PPR-Anfragen, können sie aber nicht beantworten."
   },
   "customsSyncStatus": {
     "ok": "Zuletzt mit der Zollanmeldungs-App synchronisiert: {{dateTime}}",
@@ -718,6 +720,8 @@
     "title": "PPR-Anfrage",
     "newRequest": "Neue PPR-Anfrage",
     "myRequests": "Meine PPR-Anfragen",
+    "allRequests": "Alle PPR-Anfragen",
+    "readOnlyInfo": "Nur zum Ansehen. Die Anfragen beantworten die Administratoren.",
     "submit": "Anfrage senden",
     "plannedDate": "Geplantes Datum",
     "plannedTime": "Geplante Zeit (Lokalzeit)",

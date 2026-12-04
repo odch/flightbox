@@ -168,7 +168,7 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 - [x] Create `functions/ppr/routes.js`
   - `POST /requests` — pilot submits (fbAuthExcludingShared, requireEmail; at most 10 accepted submissions per user and hour, counted in `/pprRateLimits`)
   - `GET /requests` — the caller's own requests, admins included (fbAuthExcludingShared, requireEmail)
-  - `GET /requests/all` — all requests for the admin list (fbAdminAuth)
+  - `GET /requests/all` — all requests for the admin list and for the logins with read access (fbAdminOrReadAccessAuth, see Phase 12)
   - `GET /settings`, `PATCH /settings` — the notification address (PPR tab) and the retention (privacy tab), for admins (fbAdminAuth)
   - `POST /requests/:key/review` — admin approves/rejects (fbAdminAuth)
   - `POST /requests/:key/revoke` — admin revokes an approval, with a reason (fbAdminAuth; 409 unless approved)
@@ -303,6 +303,12 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 - [ ] Check once on lspl-test that the rightmost `X-Forwarded-For` entry on the function's URL is the client's address (one front-end hop): send a made-up entry and compare
 - [ ] Manual test on lspl-test: both website links, «Als Gast fortfahren» and the form with the aircraft list, request without login, receipt, status page, withdrawal, answer emails with the link, limits, kiosk without PPR
 - [ ] Cypress: cypress-testing has PPR off and username/password login; the flow without login would need a PPR config for that project and sends real emails, so it is covered by Jest and the manual test for now
+
+### Phase 12: Read access («Alle PPR-Anfragen»)
+- [x] The logins with read access (the list the admins keep under «Leserechte», `/settings/readAccess`) see all requests, read only: e.g. the Flugdienstleiter of lspl on weekends, each with a personal login instead of a shared one
+- [x] `GET /requests/all` admits them besides the admins (`fbAdminOrReadAccessAuth`): only a verified address counts (`email_verified`), never for the guest and kiosk sessions; review, revoke and the settings stay admin-only
+- [x] App: «Alle PPR-Anfragen» on the start page (`/ppr/all`, `canSeeAllPprRequests`), the list of the admin area without answers and without the settings bar; admins are sent to the admin area
+- [ ] Manual test on lspl-test: a login on the list sees the requests after a reload and cannot answer them
 
 ### Final Verification
 - [ ] `npm test` — all Jest tests pass

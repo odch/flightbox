@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import MaterialIcon from '../MaterialIcon';
-import { getPprAccess } from '../../modules/ppr/access';
+import { canSeeAllPprRequests, getPprAccess } from '../../modules/ppr/access';
 
 const departureImagePath = require('./ic_flight_takeoff_black_48dp_2x.png');
 const arrivalImagePath = require('./ic_flight_land_black_48dp_2x.png');
@@ -175,7 +175,7 @@ const EntryIcon = ({ icon, size }: { icon: string; size: number }) => (
   <Icon aria-hidden="true"><MaterialIcon icon={icon} size={size}/></Icon>
 );
 
-const EntryPoints = ({ admin, guest, kiosk, email }: any) => {
+const EntryPoints = ({ admin, guest, kiosk, email, readAccess }: any) => {
   const { t } = useTranslation();
   // Guests and the kiosk only record their movements
   const limited = guest === true || kiosk === true;
@@ -185,6 +185,8 @@ const EntryPoints = ({ admin, guest, kiosk, email }: any) => {
   const pprAccess = getPprAccess({ authenticated: true, data: { guest, kiosk, email } });
   const pprRequestAvailable = pprAccess === 'member' || pprAccess === 'guest';
   const pprListAvailable = pprAccess === 'member';
+  // All requests, read only, for the logins with read access
+  const pprAllAvailable = canSeeAllPprRequests({ authenticated: true, data: { admin, guest, kiosk, email, readAccess } });
   const adminAvailable = !limited && admin === true;
 
   return (
@@ -203,7 +205,7 @@ const EntryPoints = ({ admin, guest, kiosk, email }: any) => {
         )}
       </Primary>
 
-      {(pprRequestAvailable || adminAvailable) && (
+      {(pprRequestAvailable || pprAllAvailable || adminAvailable) && (
         <Secondary data-cy="entry-points-secondary">
           {pprRequestAvailable && (
             <SecondaryEntry to="/ppr/new" data-cy="new-ppr">
@@ -213,6 +215,11 @@ const EntryPoints = ({ admin, guest, kiosk, email }: any) => {
           {pprListAvailable && (
             <SecondaryEntry to="/ppr" data-cy="ppr-list">
               <EntryIcon icon="assignment_ind" size={28}/>{t('nav.pprList')}
+            </SecondaryEntry>
+          )}
+          {pprAllAvailable && (
+            <SecondaryEntry to="/ppr/all" data-cy="ppr-all">
+              <EntryIcon icon="list_alt" size={28}/>{t('nav.pprAllRequests')}
             </SecondaryEntry>
           )}
           {adminAvailable && (
@@ -242,6 +249,7 @@ EntryPoints.propTypes = {
   guest: PropTypes.bool,
   kiosk: PropTypes.bool,
   email: PropTypes.string,
+  readAccess: PropTypes.bool,
 };
 
 export default EntryPoints;

@@ -32,7 +32,8 @@
     "help": "Help",
     "admin": "Administration",
     "ppr": "PPR request",
-    "pprList": "My PPR requests"
+    "pprList": "My PPR requests",
+    "pprAllRequests": "All PPR requests"
   },
   "login": {
     "emailLabel": "Email",
@@ -446,7 +447,8 @@
     "saveFailed": "The change could not be saved. Please try again.",
     "loadFailed": "The list could not be loaded. Please reload the page.",
     "saving": "Saving ...",
-    "empty": "No logins with read access have been added yet."
+    "empty": "No logins with read access have been added yet.",
+    "pprDescription": "They also see all PPR requests, but cannot answer them."
   },
   "customsSyncStatus": {
     "ok": "Last synchronised with the customs declaration app: {{dateTime}}",
@@ -718,6 +720,8 @@
     "title": "PPR request",
     "newRequest": "New PPR request",
     "myRequests": "My PPR requests",
+    "allRequests": "All PPR requests",
+    "readOnlyInfo": "View only. The admins answer the requests.",
     "submit": "Send request",
     "plannedDate": "Planned date",
     "plannedTime": "Planned time (local time)",
