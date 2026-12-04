@@ -207,6 +207,30 @@ jest.mock('../components/wizards/MovementWizard', () => ({
   HeadingType: { ARRIVAL: 'arrival', DEPARTURE: 'departure' },
 }));
 
+jest.mock('../components/MovementList/Movement', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'movement'})),
+  };
+});
+
+jest.mock('../components/wizards/DepartureWizard', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'departure-wizard'})),
+  };
+});
+
+jest.mock('../components/wizards/ArrivalWizard', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'arrival-wizard'})),
+  };
+});
+
 describe('container mount dispatches', () => {
   let InvoiceRecipientsListContainer: any;
   let AircraftDropdownContainer: any;
@@ -748,6 +772,75 @@ describe('PPR request containers', () => {
     it('to guest sessions where requests without login are on', () => {
       (global as any).__CONF__ = { ...conf, ppr: true, pprGuestRequests: true };
       expect(canRequestWith({ authenticated: true, data: { guest: true } })).toBe(true);
+    });
+  });
+});
+
+describe('movement changes of logins with read access', () => {
+  const conf = (global as any).__CONF__;
+  const READER = { uid: 'r1', email: 'reader@example.com', admin: false, readAccess: true, guest: false, kiosk: false };
+  const ADMIN = { ...READER, uid: 'a1', admin: true, readAccess: false };
+  const own = { key: '-own', type: 'departure', createdBy: 'reader@example.com' };
+  const foreign = { key: '-foreign', type: 'departure', createdBy: 'pilot@example.com' };
+
+  beforeEach(() => {
+    (global as any).__CONF__ = { ...conf, loginForm: 'email' };
+  });
+
+  afterEach(() => {
+    (global as any).__CONF__ = conf;
+  });
+
+  describe('MovementListMovementContainer', () => {
+    const readOnlyFor = (authData: any, data: any) => {
+      const Container = require('./MovementListMovementContainer').default;
+      const Component = require('../components/MovementList/Movement').default;
+      const state = { auth: { data: authData }, customs: { loading: false }, aerodromes: { data: null } };
+      render(wrap(makeStore(state), <Container data={data} />));
+      return lastPropsOf(Component).readOnly;
+    };
+
+    it('passes the movements of others as read-only, their own not', () => {
+      expect(readOnlyFor(READER, foreign)).toBe(true);
+      expect(readOnlyFor(READER, own)).toBe(false);
+    });
+
+    it('passes no movement as read-only to admins, or where logins are shared', () => {
+      expect(readOnlyFor(ADMIN, foreign)).toBe(false);
+      (global as any).__CONF__ = conf;
+      expect(readOnlyFor(READER, foreign)).toBe(false);
+    });
+  });
+
+  describe.each([
+    ['DeparturePageContainer', '../components/wizards/DepartureWizard'],
+    ['ArrivalPageContainer', '../components/wizards/ArrivalWizard'],
+  ])('%s', (containerName, componentPath) => {
+    const lockedFor = (authData: any, values: any, lockDate: number | null = null) => {
+      const Container = require('./' + containerName).default;
+      const Component = require(componentPath).default;
+      const state = {
+        auth: { data: authData },
+        ui: { wizard: { initialized: true, values } },
+        settings: { lockDate: { loading: false, date: lockDate } },
+      };
+      render(wrap(makeStore(state), <Container />));
+      return lastPropsOf(Component).locked;
+    };
+
+    it('opens an existing movement of another read-only', () => {
+      expect(lockedFor(READER, { ...foreign, date: '2026-06-01', time: '10:00' })).toBe(true);
+    });
+
+    it('opens their own movement, a new one or any one for admins editable', () => {
+      expect(lockedFor(READER, { ...own, date: '2026-06-01', time: '10:00' })).toBe(false);
+      expect(lockedFor(READER, { date: '2026-06-01', time: '10:00' })).toBe(false);
+      expect(lockedFor(ADMIN, { ...foreign, date: '2026-06-01', time: '10:00' })).toBe(false);
+    });
+
+    it('still locks the movements of a locked period', () => {
+      const lockDate = new Date('2026-06-30').getTime();
+      expect(lockedFor(READER, { ...own, date: '2026-06-01', time: '10:00' }, lockDate)).toBe(true);
     });
   });
 });

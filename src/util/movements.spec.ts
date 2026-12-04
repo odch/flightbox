@@ -1,4 +1,4 @@
-import { localToFirebase, firebaseToLocal, compareDescending, compareAscending, isLocked, transferValues } from './movements';
+import { localToFirebase, firebaseToLocal, compareDescending, compareAscending, isLocked, mayChangeMovement, transferValues } from './movements';
 
 describe('util', () => {
   describe('movements', () => {
@@ -221,6 +221,74 @@ describe('util', () => {
         const lockDate = new Date('2016-03-07').getTime();
 
         expect(isLocked(movement as any, lockDate)).toBe(false);
+      });
+    });
+
+    describe('mayChangeMovement', () => {
+      const PILOT = { admin: false, guest: false, kiosk: false, email: 'pilot@example.com' };
+      const own = { createdBy: 'pilot@example.com' };
+      const foreign = { createdBy: 'other@example.com' };
+      const ownerless = {};
+
+      afterEach(() => {
+        delete (global as any).__CONF__;
+      });
+
+      describe('where logins are personal', () => {
+        beforeEach(() => {
+          (global as any).__CONF__ = { loginForm: 'email' };
+        });
+
+        it('lets pilots change only the movements created with their e-mail', () => {
+          expect(mayChangeMovement(PILOT, own)).toBe(true);
+          expect(mayChangeMovement(PILOT, foreign)).toBe(false);
+          expect(mayChangeMovement(PILOT, ownerless)).toBe(false);
+          // As the rules: the address as it is, no case folding
+          expect(mayChangeMovement(PILOT, { createdBy: 'Pilot@example.com' })).toBe(false);
+        });
+
+        it('lets logins with read access change only their own movements', () => {
+          const reader = { ...PILOT, readAccess: true };
+
+          expect(mayChangeMovement(reader, own)).toBe(true);
+          expect(mayChangeMovement(reader, foreign)).toBe(false);
+        });
+
+        it('lets admins change every movement', () => {
+          const admin = { ...PILOT, admin: true };
+
+          expect(mayChangeMovement(admin, foreign)).toBe(true);
+          expect(mayChangeMovement(admin, ownerless)).toBe(true);
+        });
+
+        it('lets the guest and kiosk sessions change only movements without a creator', () => {
+          const guest = { admin: false, guest: true, kiosk: false, email: null };
+          const kiosk = { admin: false, guest: false, kiosk: true, email: null };
+
+          expect(mayChangeMovement(guest, ownerless)).toBe(true);
+          expect(mayChangeMovement(guest, { createdBy: null })).toBe(true);
+          expect(mayChangeMovement(guest, foreign)).toBe(false);
+          expect(mayChangeMovement(kiosk, ownerless)).toBe(true);
+          expect(mayChangeMovement(kiosk, foreign)).toBe(false);
+        });
+
+        it('lets no one change a movement without being signed in or without an e-mail', () => {
+          expect(mayChangeMovement(null, own)).toBe(false);
+          expect(mayChangeMovement(undefined, ownerless)).toBe(false);
+          expect(mayChangeMovement({ ...PILOT, email: null }, ownerless)).toBe(false);
+          expect(mayChangeMovement({ ...PILOT, email: '' }, { createdBy: '' })).toBe(false);
+        });
+      });
+
+      it('lets everyone change every movement where logins are shared', () => {
+        (global as any).__CONF__ = { loginForm: 'username' };
+
+        expect(mayChangeMovement(PILOT, foreign)).toBe(true);
+        expect(mayChangeMovement(null, ownerless)).toBe(true);
+      });
+
+      it('lets everyone change every movement without a project config', () => {
+        expect(mayChangeMovement(PILOT, foreign)).toBe(true);
       });
     });
 

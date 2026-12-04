@@ -63,6 +63,42 @@ export function isLocked(movement: Movement, lockDate: number | unknown): boolea
   return false;
 }
 
+export interface MovementChanger {
+  admin?: boolean;
+  guest?: boolean;
+  kiosk?: boolean;
+  email?: string | null;
+}
+
+/**
+ * Whether the signed-in user may change (edit, delete) an existing movement,
+ * as the database rules decide it (MOVEMENT_OWNERSHIP in
+ * tasks/processFirebaseRules.js). Where logins are personal (loginForm
+ * 'email'): admins every movement, pilots those created with their e-mail
+ * (createdBy), the guest and kiosk sessions those without a creator (to edit
+ * only; they have no movement list to delete from). So the logins with read
+ * access see all movements but change only their own. Elsewhere everyone
+ * may. The lock date is checked apart (isLocked).
+ */
+export function mayChangeMovement(
+  auth: MovementChanger | null | undefined,
+  movement: { createdBy?: unknown }
+): boolean {
+  if (typeof __CONF__ === 'undefined' || !__CONF__ || __CONF__.loginForm !== 'email') {
+    return true;
+  }
+  if (!auth) {
+    return false;
+  }
+  if (auth.admin === true) {
+    return true;
+  }
+  if (auth.guest === true || auth.kiosk === true) {
+    return movement.createdBy === undefined || movement.createdBy === null;
+  }
+  return typeof auth.email === 'string' && auth.email !== '' && movement.createdBy === auth.email;
+}
+
 interface TransferProperty {
   name: string;
   defaultValue?: any;
