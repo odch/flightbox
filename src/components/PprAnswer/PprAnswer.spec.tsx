@@ -7,6 +7,7 @@ jest.mock('react-i18next', () => ({
 }));
 
 describe('PprAnswer', () => {
+  // Automatic or by an admin, as in the emails
   it('shows the information for pilots of an approval, in green', () => {
     renderWithTheme(<PprAnswer status="approved" remarks="Runway 05/23" dataCy="answer"/>);
 
@@ -16,15 +17,6 @@ describe('PprAnswer', () => {
     expect(box).toHaveStyle('border-left: 3px solid #28a745');
   });
 
-  it('shows the remark of an approval by an admin as such, as the email does', () => {
-    renderWithTheme(<PprAnswer status="approved" remarks="Nur Piste 36" automatic={false}/>);
-    expect(screen.getByText('Nur Piste 36', { exact: false })).toHaveTextContent('ppr.approvalRemarksNur Piste 36');
-  });
-
-  it.each([false, true])('shows the reason of a rejection answered automatically: %p', automatic => {
-    renderWithTheme(<PprAnswer status="rejected" remarks="Geschlossen" automatic={automatic}/>);
-    expect(screen.getByText('Geschlossen', { exact: false })).toHaveTextContent('ppr.reasonGeschlossen');
-  });
 
   it.each(['rejected', 'revoked'])('shows the reason of a %s request, in red', status => {
     renderWithTheme(<PprAnswer status={status} remarks="Runway works"/>);

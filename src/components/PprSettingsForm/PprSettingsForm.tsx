@@ -80,8 +80,10 @@ const InfoText = styled.div`
     line-height: 1.4;
   }
 
-  /* Below the manual answers as far from them as they are from above */
-  fieldset + & {
+  /* Below the manual answers or another text as far from them as they
+     are from above */
+  fieldset + &,
+  & + & {
     margin-top: 1.5em;
   }
 `;
@@ -327,7 +329,6 @@ const PprSettingsForm = (props: any) => {
   const handleSubmit = (values: FormValues) => {
     props.savePprSettings({
       answerMode: values.answerMode,
-      // Kept while answering manually, for a later return to automatic
       pilotInfo: trimmedOrNull(values.pilotInfo),
       ...manualAnswersToSave(values),
       // Kept while no request waits for an admin, for when some do again
@@ -408,18 +409,18 @@ const PprSettingsForm = (props: any) => {
                 <FieldSet gutter={false}>
                   <AnswerModeField items={answerModes} labelledBy={answerTitleId}/>
                 </FieldSet>
-                {values.answerMode === 'automatic' && (
-                  <InfoText>
-                    <Field
-                      name="pilotInfo"
-                      component={renderTextArea}
-                      rows={5}
-                      maxLength={MAX_PILOT_INFO_LENGTH}
-                      label={t('ppr.settings.pilotInfo')}
-                    />
-                    <HelpText>{t('ppr.settings.pilotInfoHelp')}</HelpText>
-                  </InfoText>
-                )}
+                {/* For every approval: automatic ones carry it, an admin's
+                    start from it */}
+                <InfoText>
+                  <Field
+                    name="pilotInfo"
+                    component={renderTextArea}
+                    rows={5}
+                    maxLength={MAX_PILOT_INFO_LENGTH}
+                    label={t('ppr.settings.pilotInfo')}
+                  />
+                  <HelpText>{t('ppr.settings.pilotInfoHelp')}</HelpText>
+                </InfoText>
                 {values.answerMode === 'automatic' && <ManualAnswersFields/>}
                 {leavesRequestsWaiting(values) && (
                   <InfoText>

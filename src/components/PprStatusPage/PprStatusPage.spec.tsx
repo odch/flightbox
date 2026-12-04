@@ -164,10 +164,12 @@ describe('PprStatusPage', () => {
     expect(screen.queryByText('ppr.statusPage.withdraw')).toBeNull();
   });
 
-  it('shows the remark of an approval by an admin as such, as the email does', () => {
-    renderPage({ request: { ...pending, status: 'approved', reviewRemarks: 'Nur Piste 36', canWithdraw: false } });
+  it('shows the remarks of an approval by an admin as the information for pilots, as the email does', () => {
+    renderPage({
+      request: { ...pending, status: 'approved', reviewRemarks: 'Nur Piste 36', automatic: false, canWithdraw: false },
+    });
 
-    expect(screen.getByText('Nur Piste 36', { exact: false })).toHaveTextContent('ppr.approvalRemarksNur Piste 36');
+    expect(screen.getByText('Nur Piste 36', { exact: false })).toHaveTextContent('ppr.pilotInfoNur Piste 36');
   });
 
   it.each(['rejected', 'revoked'])('shows the reason of a %s request', status => {

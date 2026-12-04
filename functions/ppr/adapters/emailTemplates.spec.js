@@ -113,23 +113,24 @@ describe('PPR emailTemplates', () => {
       expect(result.html).not.toContain('Max Muster')
     })
 
-    it('includes the admin\'s remarks, escaped, when there are some', () => {
+    it('includes the admin\'s remarks, escaped, as the information for pilots', () => {
       const result = getPprApprovedEmail({ ...basePprRequest, reviewRemarks: 'RWY 26 only <b>' })
-      expect(result.html).toContain('Bemerkung:')
+      expect(result.html).toContain('>Hinweise für Piloten:</p>')
       expect(result.html).toContain('RWY 26 only &lt;b&gt;')
-      expect(result.text).toContain('Bemerkung: RWY 26 only <b>')
+      expect(result.text).toContain('Zeit: 10:30\n\nHinweise für Piloten:\nRWY 26 only <b>')
+      expect(result.text).not.toContain('Bemerkung')
     })
 
     it('includes the remarks in English emails too', () => {
       const result = getPprApprovedEmail({ ...basePprRequest, language: 'en', reviewRemarks: 'RWY 26 only' })
-      expect(result.html).toContain('Remarks:')
-      expect(result.text).toContain('Remarks: RWY 26 only')
+      expect(result.html).toContain('>Information for pilots:</p>')
+      expect(result.text).toContain('Information for pilots:\nRWY 26 only')
     })
 
     it('leaves out the remarks block when there are none', () => {
       const result = getPprApprovedEmail(basePprRequest)
-      expect(result.html).not.toContain('Bemerkung')
-      expect(result.text).not.toContain('Bemerkung')
+      expect(result.html).not.toContain('Hinweise')
+      expect(result.text).not.toContain('Hinweise')
       expect(result.html).not.toMatch(/\{\{\w+\}\}/)
       expect(result.text).not.toMatch(/\{\{\w+\}\}/)
     })
@@ -193,9 +194,9 @@ describe('PPR emailTemplates', () => {
       expect(result.text).toContain('This request was approved automatically.')
     })
 
-    it('keeps the admin\'s remarks label for an approval by an admin', () => {
+    it('labels an admin\'s approval alike, without the note', () => {
       const result = getPprApprovedEmail({ ...basePprRequest, reviewedBy: 'admin@aero.ch', reviewRemarks: 'RWY 26 only' })
-      expect(result.text).toContain('Bemerkung: RWY 26 only')
+      expect(result.text).toContain('Hinweise für Piloten:\nRWY 26 only')
       expect(result.text).not.toContain('automatisch')
     })
   })
@@ -646,7 +647,7 @@ describe('PPR emailTemplates', () => {
     const ANSWERS = [
       ['approved', getPprApprovedEmail, { ...basePprRequest, status: 'approved' }, 'Zeit: 10:30'],
       ['approved with remarks', getPprApprovedEmail,
-        { ...basePprRequest, status: 'approved', reviewRemarks: 'RWY 26 only' }, 'Bemerkung: RWY 26 only'],
+        { ...basePprRequest, status: 'approved', reviewRemarks: 'RWY 26 only' }, 'Hinweise für Piloten:\nRWY 26 only'],
       ['rejected', getPprRejectedEmail, { ...basePprRequest, status: 'rejected', reviewRemarks: 'Runway works' },
         'Bemerkung: Runway works'],
       ['revoked', getPprRevokedEmail, { ...basePprRequest, status: 'revoked', reviewRemarks: 'Runway works' },

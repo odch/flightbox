@@ -546,6 +546,11 @@ describe('PprRequestListContainer', () => {
     expect(ready({ loaded: false, loadFailed: true })).toBe(true);
   });
 
+  it('passes the information for pilots of the settings, which an approval starts from', () => {
+    const settings = { loaded: true, loadFailed: false, pilotInfo: 'Piste 05/23' };
+    expect(propsFor(pprState({ settings })).props.pilotInfo).toBe('Piste 05/23');
+  });
+
   it('passes the key of a link through, and loads all requests', () => {
     const { props, store } = propsFor(pprState(), { linkedKey: '-Nabc' });
     expect(props.linkedKey).toBe('-Nabc');

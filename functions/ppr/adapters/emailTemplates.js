@@ -287,9 +287,10 @@ function getPprSubmittedEmail(pprRequest, context = {}) {
   }
 }
 
-// Remarks are optional on approval (e.g. conditions), so the block only
-// appears when there are some. Automatic approvals carry the information for
-// pilots and a note that current conditions still apply.
+// The remarks of an approval are the information for pilots: automatic
+// approvals carry the text of the settings, an admin's start from it (both
+// may have none). The block only appears when there are some. Automatic
+// approvals also note that current conditions still apply.
 function approvalRemarks(pprRequest) {
   const english = isEnglish(pprRequest)
   const automatic = isAutomatic(pprRequest)
@@ -297,12 +298,9 @@ function approvalRemarks(pprRequest) {
   const result = { html: '', text: '' }
 
   if (remarks) {
-    const label = automatic
-      ? (english ? 'Information for pilots:' : 'Hinweise für Piloten:')
-      : (english ? 'Remarks:' : 'Bemerkung:')
-    const block = infoBlock(label, remarks, '#28a745')
+    const block = infoBlock(english ? 'Information for pilots:' : 'Hinweise für Piloten:', remarks, '#28a745')
     result.html += block.html
-    result.text += automatic ? block.text : `\n\n${label} ${remarks}`
+    result.text += block.text
   }
 
   if (automatic) {

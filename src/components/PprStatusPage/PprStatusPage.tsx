@@ -163,7 +163,6 @@ const PprStatusPage = (props: PprStatusPageProps) => {
         <PprAnswer
           status={req.status}
           remarks={req.reviewRemarks}
-          automatic={req.automatic}
           dataCy="ppr-status-answer"
         />
       )}
