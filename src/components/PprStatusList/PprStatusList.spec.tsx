@@ -59,6 +59,16 @@ const approvedRequest = {
   status: 'approved',
 };
 
+// Arrays in __CONF__ arrive as index-keyed objects (packinize in
+// projects/index.js). Langenthal: the asphalt runway 05/23 and the grass
+// runway 05R/23L.
+const LSPL_RUNWAYS = {
+  0: { name: '05', type: 'A' },
+  1: { name: '23', type: 'A' },
+  2: { name: '05R', type: 'G' },
+  3: { name: '23L', type: 'G' },
+};
+
 const rejectedRequest = {
   ...pendingRequest,
   key: 'req-3',
@@ -92,6 +102,26 @@ describe('PprStatusList', () => {
   it('shows empty message when no requests', () => {
     renderWithTheme(<PprStatusList {...defaultProps} />);
     expect(screen.getByText('ppr.noRequests')).toBeTruthy();
+  });
+
+  describe('runway', () => {
+    afterEach(() => {
+      delete (global as any).__CONF__;
+    });
+
+    it('shows the runway the pilot chose next to the flight type', () => {
+      (global as any).__CONF__ = { aerodrome: { runways: LSPL_RUNWAYS } };
+      const { container } = renderWithTheme(<PprStatusList {...defaultProps} data={[{ ...pendingRequest, runwayType: 'A' }]} />);
+
+      const runway = container.querySelector('[data-cy="ppr-runway"]')!;
+      expect(runway.textContent).toBe('ppr.runwayTypes.A (05/23)');
+      expect(runway.previousElementSibling!.textContent).toBe('flightTypes.private');
+    });
+
+    it('shows none for a request without runway', () => {
+      const { container } = renderWithTheme(<PprStatusList {...defaultProps} data={[pendingRequest]} />);
+      expect(container.querySelector('[data-cy="ppr-runway"]')).toBeNull();
+    });
   });
 
   it('renders request cards', () => {

@@ -17,6 +17,7 @@ deployed tenant should not use `extends`.
   * `name`
   * `ICAO`
   * `runways`
+  * `noRunwayIfHelicopter`
   * `departureRoutes`
   * `arrivalRoutes`
   * `landingFees`
@@ -54,7 +55,20 @@ Example: `"LSZT"`
 Array of all runways of the aerodrome. Each runway is described with `name` and `type` (`A` for asphalt,
 `G` for grass); the type is reported in the airstat report.
 
+Where the runways have more than one type, e.g. the asphalt runway 05/23 and the grass runway 05R/23L of `lspl`,
+the PPR request form (see `ppr`) asks the pilot for the runway: one choice per type with the names of its runways,
+e.g. «Hartbelag (05/23)» and «Gras (05R/23L)». The types `A` and `G` have a label, others are shown as they are.
+
 Example: `[ { "name": "06", "type": "G" }, { "name": "24", "type": "G" } ]`
+
+#### `noRunwayIfHelicopter`
+
+With `true`, helicopters (aircraft category `Hubschrauber` or `Eigenbauhubschrauber`; a movement without category by
+its registration, `HBX…` or `HBZ…`) are asked for no runway: the movement wizards hide the field, the movement API
+requires none (see `movementWritesViaApi`), and the PPR request form, where it asks for the runway (see `runways`),
+asks helicopters for none. Disabled by default.
+
+Example: `true`
 
 #### `departureRoutes`
 
@@ -217,7 +231,8 @@ Description of the production environment.
 
 A property set in an environment replaces the top-level property of the same name in the app's configuration
 and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
-`aerodrome`; for PPR `ppr`, `pprGuestRequests`, the aerodrome's `name`, `themeColor` and `appUrl`), e.g.
+`aerodrome`; for PPR `ppr`, `pprGuestRequests`, `themeColor`, `appUrl` and the aerodrome's `name`, `runways` and
+`noRunwayIfHelicopter`), e.g.
 `"reportApiEnabled": true` in `test` only. `theme`, the landing and go-around fees and `privacySettings` are
 always read from the top level.
 
@@ -412,10 +427,20 @@ only their SHA-256 hashes, so they go with it when it is deleted.
 In the Cloud Functions the flag decides at deploy time whether the PPR endpoints (`/api/ppr/...`) and the daily
 cleanup job (`scheduledPprCleanup`) exist: the deploy workflows write it with
 `node tasks/generatePprConfig.js <project> <test|production> <file> <Firebase project>`, together with the Firebase
-project it is for and, for the e-mails, the aerodrome's name, the theme colour and `appUrl`, to
-`functions/ppr-config.generated.js`, and the functions ignore it in any other project. Without that file (locally,
-in unit tests) PPR is off in the functions; for local work on PPR, create it for the project you run the emulator with:
+project it is for, the aerodrome's name, the theme colour and `appUrl` for the e-mails, and the runways a request
+lets the pilot choose from (see below), to `functions/ppr-config.generated.js`, and the functions ignore it in any
+other project. Without that file (locally, in unit tests) PPR is off in the functions; for local work on PPR, create
+it for the project you run the emulator with:
 `echo "module.exports = { enabled: true, firebaseProjectId: '<project>' };" > functions/ppr-config.generated.js`.
+Where the request form asks for the runway (e.g. `lspl`), write it with the task instead, e.g.
+`node tasks/generatePprConfig.js lspl test functions/ppr-config.generated.js <project>`: the functions refuse a
+runway the file does not offer.
+
+Where the aerodrome's runways have more than one type (see `runways`), the request form asks for the runway, as the
+movement wizards do, except for helicopters where `noRunwayIfHelicopter` is set. The request stores its type
+(`runwayType`, e.g. `G`); the request lists, the status page and the e-mails show it with the names of its runways,
+e.g. «Gras (05R/23L)». The functions get the choices with the generated file (`runwayChoices`,
+`noRunwayIfHelicopter`) and refuse a request without runway or with one it does not offer, as the form does.
 
 The PPR e-mails have the header of the sign-in e-mail: the aerodrome's name on the theme colour. The subjects of the
 pilot's e-mails end with the aerodrome's name. When `appUrl` is set, the aerodrome's e-mail about an open request

@@ -6,6 +6,7 @@ import Button from '../Button';
 import PprStatusBadge from '../PprStatusBadge';
 import PprRequestGroups from '../PprRequestGroups';
 import dates from '../../util/dates';
+import { runwayLabel } from '../../modules/ppr/runways';
 
 // Rows like the other admin lists (messages): the box has no padding, rows
 // are separated by lines and highlighted when hovered or opened.
@@ -387,6 +388,11 @@ const PprRequestList = (props: any) => {
                     </>)}
                     <dt>{t('movement.details.mtow')}</dt>
                     <dd>{req.mtow ? `${req.mtow} kg` : '-'}</dd>
+                    {/* Where the aerodrome offers a choice */}
+                    {req.runwayType && (<>
+                      <dt>{t('ppr.runway')}</dt>
+                      <dd data-cy="ppr-runway">{runwayLabel(t, req.runwayType)}</dd>
+                    </>)}
                     {req.remarks && (<>
                       <dt>{t('common.remarks')}</dt>
                       <dd>{req.remarks}</dd>

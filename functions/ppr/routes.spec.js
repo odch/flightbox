@@ -165,9 +165,10 @@ describe('PPR routes', () => {
 
       expect(res.statusCode).toBe(201)
       expect(res.body).toEqual({ key: 'req-123', status: 'approved', reviewRemarks: 'Runway 05/23' })
-      // the use case reads the settings and the aerodrome status itself
+      // the use case reads the settings, the aerodrome status and the
+      // runways to choose from itself
       expect(Object.keys(mockSubmitRequest.mock.calls[0][0]).sort())
-        .toEqual(['aerodromeStatus', 'notifier', 'repository', 'settings', 'statusTokens'])
+        .toEqual(['aerodromeStatus', 'notifier', 'repository', 'runways', 'settings', 'statusTokens'])
     })
 
     it('sets createdBy from auth', async () => {

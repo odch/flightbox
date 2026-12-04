@@ -1,7 +1,7 @@
 'use strict'
 
 const { normalizeEmail } = require('../../auth/signInEmail')
-const { CATEGORIES } = require('../../aircraftCategories')
+const { CATEGORIES, isHelicopter } = require('../../aircraftCategories')
 
 const Status = {
   PENDING: 'pending',
@@ -48,6 +48,7 @@ const TEXT_FIELDS = [
   ...REQUIRED_FIELDS,
   'phone',
   'remarks',
+  'runwayType',
   'createdBy'
 ]
 
@@ -68,6 +69,7 @@ const PILOT_FIELDS = [
   'plannedDate',
   'plannedTime',
   'flightType',
+  'runwayType',
   'remarks',
   'language'
 ]
@@ -170,14 +172,46 @@ function validateTypes(input) {
 }
 
 // Control characters alone don't fill a field either: they are removed
-function validateRequired(input) {
-  const missing = REQUIRED_FIELDS.filter(field => !input[field] || toSingleLine(input[field]).trim() === '')
+const isBlank = value => !value || toSingleLine(value).trim() === ''
+
+// Without runways to choose from (see isRunwayRequired)
+const NO_RUNWAY_CHOICE = Object.freeze({ choices: [], noRunwayIfHelicopter: false })
+
+// Where the aerodrome has runways of more than one type (e.g. asphalt and
+// grass), the pilot chooses one of them, as the request form asks
+// (runwayChoice from the runways port: { choices: [{ type, runways }],
+// noRunwayIfHelicopter }). Required as when recording a movement, except
+// for helicopters where the aerodrome asks them for none.
+function isRunwayRequired(input, runwayChoice) {
+  return runwayChoice.choices.length > 0 &&
+    !(runwayChoice.noRunwayIfHelicopter && isHelicopter(input.aircraftCategory))
+}
+
+function validateRequired(input, runwayChoice) {
+  const missing = REQUIRED_FIELDS.filter(field => isBlank(input[field]))
   if (input.mtow === undefined || input.mtow === null || input.mtow === '') {
     missing.push('mtow')
+  }
+  if (isRunwayRequired(input, runwayChoice) && isBlank(input.runwayType)) {
+    missing.push('runwayType')
   }
   if (missing.length > 0) {
     throw invalid(`Missing required fields: ${missing.join(', ')}`)
   }
+}
+
+// The type of the runway the pilot chose (one of the choices), or null
+// without one. Without choices there is no type to take: the form offers
+// none.
+function readRunwayType(value, runwayChoice) {
+  if (isBlank(value)) {
+    return null
+  }
+  const runwayType = toSingleLine(value).trim()
+  if (!runwayChoice.choices.some(choice => choice.type === runwayType)) {
+    throw invalid('Invalid runwayType')
+  }
+  return runwayType
 }
 
 // A whole number of kg, as in the movement form, given as a number or as
@@ -287,11 +321,13 @@ function pilotInput(body) {
 /**
  * A new pending request from the input of a route: the pilot's fields, the
  * address, and either the login that makes it (createdBy, its address) or
- * `withoutLogin: true`. Throws INVALID_INPUT for input it can't take.
+ * `withoutLogin: true`. runwayChoice: the runways the aerodrome lets the
+ * pilot choose from (see isRunwayRequired), none by default. Throws
+ * INVALID_INPUT for input it can't take.
  */
-function createPprRequest(input, now) {
+function createPprRequest(input, now, runwayChoice = NO_RUNWAY_CHOICE) {
   validateTypes(input)
-  validateRequired(input)
+  validateRequired(input, runwayChoice)
 
   const timestamp = now || Date.now()
   const withoutLogin = input.withoutLogin === true
@@ -306,6 +342,7 @@ function createPprRequest(input, now) {
   const plannedDate = input.plannedDate.trim()
   const plannedTime = input.plannedTime.trim()
   const flightType = sanitizeString(input.flightType, 'flightType')
+  const runwayType = readRunwayType(input.runwayType, runwayChoice)
 
   validateDate(plannedDate)
   validateDateRange(plannedDate, timestamp)
@@ -336,6 +373,10 @@ function createPprRequest(input, now) {
     request.withoutLogin = true
   } else if (createdBy) {
     request.createdBy = createdBy
+  }
+
+  if (runwayType) {
+    request.runwayType = runwayType
   }
 
   if (input.phone) {

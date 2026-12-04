@@ -4,6 +4,7 @@ import { isSendableEmail } from '../../util/emails';
 import { categories as aircraftCategories } from '../../util/aircraftCategories';
 import i18n from '../../i18n';
 import type { PprClosure } from '../../modules/ppr/actions';
+import { asksForRunway, getPprRunwayChoices } from '../../modules/ppr/runways';
 
 // The date range and the largest MTOW the server accepts
 // (functions/ppr/domain/pprRequest.js)
@@ -92,6 +93,13 @@ const validate = (values: Record<string, any>, today: string = dates.localDate()
   // Above 0, as on the server
   if (!errors.mtow && (values.mtow <= 0 || values.mtow > MAX_MTOW)) {
     errors.mtow = i18n.t('validate.mtow');
+  }
+
+  // One of the runways, where the aerodrome has runways of more than one
+  // type, as the server requires
+  if (asksForRunway(values.aircraftCategory) &&
+    !getPprRunwayChoices().some(choice => choice.type === values.runwayType)) {
+    errors.runwayType = i18n.t('ppr.validation.runway');
   }
 
   // Checked here, as the server would only refuse the request

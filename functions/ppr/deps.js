@@ -7,5 +7,6 @@ module.exports = {
   notifier: require('./adapters/emailNotifier'),
   settings: require('./adapters/firebasePprSettings'),
   aerodromeStatus: require('./adapters/firebaseAerodromeStatus'),
-  statusTokens: require('./adapters/cryptoStatusTokens')
+  statusTokens: require('./adapters/cryptoStatusTokens'),
+  runways: require('./adapters/deployConfigRunways')
 }

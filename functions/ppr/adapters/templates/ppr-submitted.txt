@@ -8,7 +8,7 @@ Pilot: {{pilotName}}
 Luftfahrzeug: {{immatriculation}}
 Datum: {{plannedDate}}
 Zeit: {{plannedTime}}
-Flugart: {{flightType}}
+Flugart: {{flightType}}{{runwayText}}
 Antwort: {{answer}}{{withoutLoginText}}{{reviewLinkText}}
 
 ---

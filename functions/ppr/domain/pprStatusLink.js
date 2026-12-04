@@ -30,7 +30,8 @@ function withoutStatusTokens(request) {
 
 // What a status link shows. Whoever holds the link sees it, and the address
 // of a request without login may be mistyped, so it has no personal data:
-// only the flight and the aerodrome's answer.
+// only the flight (with the runway the pilot chose, where the aerodrome
+// offers a choice) and the aerodrome's answer.
 function toPublicStatus(request) {
   return {
     status: request.status,
@@ -38,6 +39,7 @@ function toPublicStatus(request) {
     plannedDate: request.plannedDate,
     plannedTime: request.plannedTime,
     flightType: request.flightType,
+    ...(request.runwayType ? { runwayType: request.runwayType } : {}),
     ...(request.reviewRemarks ? { reviewRemarks: request.reviewRemarks } : {}),
     automatic: request.reviewedBy === AUTOMATIC_REVIEWER,
     canWithdraw: canBeWithdrawn(request)

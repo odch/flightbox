@@ -174,6 +174,63 @@ describe('pprRequest', () => {
       })
     })
 
+    describe('runway', () => {
+      // Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L
+      const CHOICES = [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }]
+      const runwayChoice = { choices: CHOICES, noRunwayIfHelicopter: false }
+      const helicoptersChooseNone = { choices: CHOICES, noRunwayIfHelicopter: true }
+
+      it.each(['A', 'G'])('stores the runway type %s the pilot chose', runwayType => {
+        expect(createPprRequest({ ...validInput, runwayType }, NOW, runwayChoice).runwayType).toBe(runwayType)
+      })
+
+      it('takes the type trimmed', () => {
+        expect(createPprRequest({ ...validInput, runwayType: ' G ' }, NOW, runwayChoice).runwayType).toBe('G')
+      })
+
+      it.each([undefined, null, '', '  '])('requires a runway where the aerodrome offers a choice (%p)', runwayType => {
+        expect(() => createPprRequest({ ...validInput, runwayType }, NOW, runwayChoice))
+          .toThrow(expect.objectContaining({ code: 'INVALID_INPUT', message: 'Missing required fields: runwayType' }))
+      })
+
+      it('names the runway with the other missing fields', () => {
+        const { firstname, ...input } = validInput
+        expect(() => createPprRequest(input, NOW, runwayChoice)).toThrow('Missing required fields: firstname, runwayType')
+      })
+
+      it.each(['Hubschrauber', 'Eigenbauhubschrauber'])('requires none for a %s where helicopters choose none', aircraftCategory => {
+        const request = createPprRequest({ ...validInput, aircraftCategory }, NOW, helicoptersChooseNone)
+        expect(request).not.toHaveProperty('runwayType')
+      })
+
+      it('still takes the runway of a helicopter, as for movements', () => {
+        const input = { ...validInput, aircraftCategory: 'Hubschrauber', runwayType: 'G' }
+        expect(createPprRequest(input, NOW, helicoptersChooseNone).runwayType).toBe('G')
+      })
+
+      it('requires a runway for helicopters where the aerodrome does not exempt them, and for other aircraft', () => {
+        expect(() => createPprRequest({ ...validInput, aircraftCategory: 'Hubschrauber' }, NOW, runwayChoice))
+          .toThrow('Missing required fields: runwayType')
+        expect(() => createPprRequest({ ...validInput, aircraftCategory: 'Motorsegler' }, NOW, helicoptersChooseNone))
+          .toThrow('Missing required fields: runwayType')
+      })
+
+      it.each(['C', 'a', 'grass', '05R', 'A G'])('refuses the runway type %p, which the aerodrome does not offer', runwayType => {
+        expect(() => createPprRequest({ ...validInput, runwayType }, NOW, runwayChoice))
+          .toThrow(expect.objectContaining({ code: 'INVALID_INPUT', message: 'Invalid runwayType' }))
+      })
+
+      it('refuses a runway type where the aerodrome offers no choice, and requires none there', () => {
+        expect(() => createPprRequest({ ...validInput, runwayType: 'A' }, NOW)).toThrow('Invalid runwayType')
+        expect(createPprRequest(validInput, NOW, { choices: [], noRunwayIfHelicopter: false })).not.toHaveProperty('runwayType')
+      })
+
+      it('refuses a runway type that is no text', () => {
+        expect(() => createPprRequest({ ...validInput, runwayType: ['A'] }, NOW, runwayChoice))
+          .toThrow('Invalid fields: runwayType')
+      })
+    })
+
     describe('email validation', () => {
       it('throws on invalid email', () => {
         expect(() => createPprRequest({ ...validInput, email: 'notanemail' }, NOW))
@@ -506,6 +563,7 @@ describe('pprRequest', () => {
         aircraftType: 'PA-28',
         aircraftCategory: 'Flugzeug',
         mtow: 1100,
+        runwayType: 'G',
         remarks: 'Training',
         language: 'en'
       }

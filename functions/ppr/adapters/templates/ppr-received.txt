@@ -6,7 +6,7 @@ Ihre PPR-Anfrage ist eingegangen. Sie erhalten die Antwort per E-Mail.
 
 Luftfahrzeug: {{immatriculation}}
 Datum: {{plannedDate}}
-Zeit: {{plannedTime}}{{statusLinkText}}
+Zeit: {{plannedTime}}{{runwayText}}{{statusLinkText}}
 
 ---
 Diese E-Mail wurde von der open digital Flightbox gesendet

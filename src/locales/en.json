@@ -689,11 +689,17 @@
     "plannedTime": "Planned time (local time)",
     "remarks": "Purpose / remarks",
     "chooseCategoryFirst": "Select the aircraft category first.",
+    "runway": "Runway",
+    "runwayTypes": {
+      "A": "Paved",
+      "G": "Grass"
+    },
     "validation": {
       "plannedTime": "Enter the planned time in hours and minutes (local time).",
       "plannedDatePast": "The planned date must not be in the past.",
       "plannedDateTooFar": "The planned date must be within one year.",
-      "plannedDateBlocked": "No PPR requests on this day: {{reason}}"
+      "plannedDateBlocked": "No PPR requests on this day: {{reason}}",
+      "runway": "Select the runway for landing."
     },
     "status": {
       "pending": "Pending",

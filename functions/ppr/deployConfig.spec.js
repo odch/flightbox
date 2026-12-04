@@ -1,6 +1,6 @@
 'use strict'
 
-const { loadPprConfig, pprBranding, pprAppOrigins } = require('./deployConfig')
+const { loadPprConfig, pprBranding, pprAppOrigins, pprRunwayChoice } = require('./deployConfig')
 
 const ENV = { GCLOUD_PROJECT: 'lspl-test' }
 
@@ -200,6 +200,43 @@ describe('PPR deployConfig', () => {
     it('has none without a config for this project', () => {
       expect(pprAppOrigins(missingFile, ENV)).toEqual([])
       expect(pprAppOrigins(() => CONFIG, { GCLOUD_PROJECT: 'lspl-prod' })).toEqual([])
+    })
+  })
+
+  describe('pprRunwayChoice', () => {
+    const CHOICES = [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }]
+    const NONE = { choices: [], noRunwayIfHelicopter: false }
+    const withChoices = (runwayChoices, noRunwayIfHelicopter) => () =>
+      ({ ...CONFIG, runwayChoices, noRunwayIfHelicopter })
+
+    it('has the runway choices of the project and whether helicopters choose none', () => {
+      expect(pprRunwayChoice(withChoices(CHOICES, true), ENV)).toEqual({ choices: CHOICES, noRunwayIfHelicopter: true })
+      expect(pprRunwayChoice(withChoices(CHOICES), ENV)).toEqual({ choices: CHOICES, noRunwayIfHelicopter: false })
+      expect(pprRunwayChoice(withChoices(CHOICES, 'true'), ENV).noRunwayIfHelicopter).toBe(false)
+    })
+
+    it('returns a copy, so the config cannot be changed through it', () => {
+      const config = { ...CONFIG, runwayChoices: [{ type: 'A', runways: ['05'] }, { type: 'G', runways: ['05R'] }] }
+      pprRunwayChoice(() => config, ENV).choices[0].runways.push('23')
+      expect(config.runwayChoices[0].runways).toEqual(['05'])
+    })
+
+    it('has none where the project offers no choice, or without a config for this project', () => {
+      expect(pprRunwayChoice(() => CONFIG, ENV)).toEqual(NONE)
+      expect(pprRunwayChoice(withChoices(undefined, true), ENV)).toEqual(NONE)
+      expect(pprRunwayChoice(missingFile, ENV)).toEqual(NONE)
+      expect(pprRunwayChoice(withChoices(CHOICES, true), { GCLOUD_PROJECT: 'lspl-prod' })).toEqual(NONE)
+    })
+
+    it.each([
+      ['one choice', [{ type: 'A', runways: ['05', '23'] }]],
+      ['no list', { A: ['05', '23'], G: ['05R', '23L'] }],
+      ['a choice without type', [{ runways: ['05', '23'] }, CHOICES[1]]],
+      ['a choice without runways', [{ type: 'A', runways: [] }, CHOICES[1]]],
+      ['a runway that is no name', [{ type: 'A', runways: ['05', 23] }, CHOICES[1]]],
+      ['a choice that is no object', ['A', CHOICES[1]]]
+    ])('has none for %s', (name, runwayChoices) => {
+      expect(pprRunwayChoice(withChoices(runwayChoices, true), ENV)).toEqual(NONE)
     })
   })
 })

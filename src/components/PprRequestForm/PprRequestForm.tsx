@@ -24,6 +24,7 @@ import {
 import { getEnabledFlightTypes } from '../../util/flightTypes';
 import type { Aircraft } from '../../modules/profile/migration';
 import type { PprClosure, PprSubmitResult } from '../../modules/ppr/actions';
+import { asksForRunway, runwayItems } from '../../modules/ppr/runways';
 import validate, { validateWithoutLogin } from './validate';
 
 // The page has the same padding as the message and profile pages, so the
@@ -77,12 +78,17 @@ const FieldHelp = styled.p`
 const getFlightTypeItems = (aircraftCategory?: string | null) =>
   aircraftCategory ? getEnabledFlightTypes(aircraftCategory) : [];
 
-// A chosen flight type that doesn't fit the new category is cleared
+// A chosen flight type that doesn't fit the new category is cleared, and so
+// is a chosen runway where the category chooses none (helicopters at an
+// aerodrome with noRunwayIfHelicopter): its field is hidden
 const changeCategory = (form: any, aircraftCategory?: string | null) => {
   form.change('aircraftCategory', aircraftCategory || undefined);
-  const { flightType } = form.getState().values;
+  const { flightType, runwayType } = form.getState().values;
   if (flightType && !getFlightTypeItems(aircraftCategory).some(item => item.value === flightType)) {
     form.change('flightType', undefined);
+  }
+  if (runwayType && !asksForRunway(aircraftCategory)) {
+    form.change('runwayType', undefined);
   }
 };
 
@@ -393,6 +399,16 @@ const PprRequestForm = (props: PprRequestFormProps) => {
                 <FieldHelp data-cy="flightType-categoryFirst">{t('ppr.chooseCategoryFirst')}</FieldHelp>
               )}
             />
+            {/* Where the aerodrome has runways of more than one type, e.g.
+                paved and grass */}
+            {asksForRunway(values.aircraftCategory) && (
+              <Field
+                name="runwayType"
+                component={renderSingleSelect}
+                items={runwayItems(t)}
+                label={t('ppr.runway')}
+              />
+            )}
             <Field
               name="remarks"
               component={renderTextArea}

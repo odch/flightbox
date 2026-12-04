@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const projects = require('../projects');
 const { sanitizeThemeColor } = require('../functions/email/themeColor');
+const getRunwayChoices = require('../src/util/runwayChoices');
 const {
   buildPprConfig,
   buildPprConfigFor,
@@ -27,6 +28,13 @@ const CASES = PROJECT_NAMES.flatMap(project =>
 function clientConf(project, env) {
   const { environments, ...rest } = projects.load(project);
   return { ...rest, ...environments[env] };
+}
+
+// The runways as the client reads them: objectToArray(packinize(runways))
+// sorts their indexes as strings
+function clientRunways({ aerodrome }) {
+  const runways = (aerodrome && aerodrome.runways) || [];
+  return Object.keys(runways).sort().map(key => runways[key]);
 }
 
 // Runs the generated file as the functions require it
@@ -63,6 +71,9 @@ describe('tasks/generatePprConfig', () => {
   it.each(CASES)('%s / %s builds from the client __CONF__ values', (project, env) => {
     const client = clientConf(project, env);
     const config = buildPprConfigFor(project, env, 'firebase-project');
+    // What the request form offers (src/modules/ppr/runways.ts)
+    const runwayChoices = getRunwayChoices(clientRunways(client));
+    const offersRunways = runwayChoices.length > 0;
 
     expect(config).toEqual({
       enabled: client.ppr === true,
@@ -70,7 +81,9 @@ describe('tasks/generatePprConfig', () => {
       firebaseProjectId: 'firebase-project',
       aerodromeName: client.aerodrome && client.aerodrome.name,
       themeColor: client.themeColor,
-      appUrl: client.appUrl && new URL(client.appUrl).origin
+      appUrl: client.appUrl && new URL(client.appUrl).origin,
+      runwayChoices: offersRunways ? runwayChoices : undefined,
+      noRunwayIfHelicopter: offersRunways && client.aerodrome.noRunwayIfHelicopter === true ? true : undefined
     });
     if (config.themeColor !== undefined) {
       expect(sanitizeThemeColor(config.themeColor)).toBe(config.themeColor);
@@ -79,17 +92,27 @@ describe('tasks/generatePprConfig', () => {
   });
 
   it('builds the file of lspl, where PPR and requests without login are on in test only', () => {
+    // The asphalt runway 05/23 and the grass runway 05R/23L
     expect(formatPprConfig(buildPprConfigFor('lspl', 'test', 'lspl-test'))).toBe(
       'module.exports = {"enabled":true,"guestRequests":true,"firebaseProjectId":"lspl-test",'
-      + '"aerodromeName":"Langenthal","themeColor":"#027ABB","appUrl":"https://lspl-test.web.app"};\n'
+      + '"aerodromeName":"Langenthal","themeColor":"#027ABB","appUrl":"https://lspl-test.web.app",'
+      + '"runwayChoices":[{"type":"A","runways":["05","23"]},{"type":"G","runways":["05R","23L"]}],'
+      + '"noRunwayIfHelicopter":true};\n'
     );
     expect(buildPprConfigFor('lspl', 'production', 'lspl-prod')).toEqual({
       enabled: false,
       guestRequests: false,
       firebaseProjectId: 'lspl-prod',
       aerodromeName: 'Langenthal',
-      themeColor: '#027ABB'
+      themeColor: '#027ABB',
+      runwayChoices: [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }],
+      noRunwayIfHelicopter: true
     });
+  });
+
+  it('offers no runway choice where all runways have the same type (lszt: grass only)', () => {
+    expect(buildPprConfigFor('lszt', 'test', 'lszt-test')).not.toHaveProperty('runwayChoices');
+    expect(buildPprConfigFor('lszt', 'test', 'lszt-test')).not.toHaveProperty('noRunwayIfHelicopter');
   });
 
   it('builds the file of a project without theme colour (cypress-testing)', () => {
@@ -204,6 +227,56 @@ describe('tasks/generatePprConfig', () => {
       buildPprConfig('lspl', conf, 'test', 'x');
       expect(conf).toEqual(copy);
     });
+
+    describe('runway choices', () => {
+      const RUNWAYS = [
+        { name: '05', type: 'A' },
+        { name: '23', type: 'A' },
+        { name: '05R', type: 'G' },
+        { name: '23L', type: 'G' }
+      ];
+      const withRunways = values => makeConf({ aerodrome: { ICAO: 'LSPL', name: 'Langenthal', ...values } }, { test: {} });
+
+      it('offers one per runway type where the runways have several, none for helicopters if the aerodrome says so', () => {
+        const config = buildPprConfig('lspl', withRunways({ runways: RUNWAYS, noRunwayIfHelicopter: true }), 'test', 'x');
+        expect(config.runwayChoices).toEqual([
+          { type: 'A', runways: ['05', '23'] },
+          { type: 'G', runways: ['05R', '23L'] }
+        ]);
+        expect(config.noRunwayIfHelicopter).toBe(true);
+      });
+
+      it.each([false, null, undefined])('asks helicopters too with noRunwayIfHelicopter %p', noRunwayIfHelicopter => {
+        const config = buildPprConfig('lspl', withRunways({ runways: RUNWAYS, noRunwayIfHelicopter }), 'test', 'x');
+        expect(config.runwayChoices).toHaveLength(2);
+        expect(config).not.toHaveProperty('noRunwayIfHelicopter');
+      });
+
+      it('offers none where all runways have the same type, and then leaves out noRunwayIfHelicopter', () => {
+        const conf = withRunways({ runways: [{ name: '06', type: 'G' }, { name: '24', type: 'G' }], noRunwayIfHelicopter: true });
+        expect(formatPprConfig(buildPprConfig('lszt', conf, 'test', 'x'))).toBe(
+          'module.exports = {"enabled":false,"guestRequests":false,"firebaseProjectId":"x",'
+          + '"aerodromeName":"Langenthal","themeColor":"#027ABB"};\n'
+        );
+      });
+
+      it('takes the runways of the aerodrome an environment sets', () => {
+        const conf = makeConf({ aerodrome: { ICAO: 'LSPL', name: 'Langenthal', runways: RUNWAYS } }, {
+          test: { aerodrome: { ICAO: 'LSPL', name: 'Langenthal', runways: RUNWAYS.slice(0, 2) } },
+          production: {}
+        });
+        expect(buildPprConfig('lspl', conf, 'test', 'x')).not.toHaveProperty('runwayChoices');
+        expect(buildPprConfig('lspl', conf, 'production', 'x').runwayChoices).toHaveLength(2);
+      });
+
+      it('orders the runways as the client reads them, index 10 before 2', () => {
+        const runways = Array.from({ length: 11 }, (_, index) => ({ name: `R${index}`, type: index === 5 ? 'G' : 'A' }));
+        expect(buildPprConfig('lsxx', withRunways({ runways }), 'test', 'x').runwayChoices).toEqual([
+          { type: 'A', runways: ['R0', 'R1', 'R10', 'R2', 'R3', 'R4', 'R6', 'R7', 'R8', 'R9'] },
+          { type: 'G', runways: ['R5'] }
+        ]);
+      });
+    });
   });
 
   describe('validation', () => {
@@ -268,6 +341,30 @@ describe('tasks/generatePprConfig', () => {
 
     it('rejects an aerodrome that is no object', () => {
       expectError(withTest({ aerodrome: 'Langenthal' }), 'test', 'aerodrome must be an object');
+    });
+
+    it.each(['05/23', { 0: { name: '05', type: 'A' } }, 42])('rejects the runways %p', runways => {
+      expectError(withTest({ aerodrome: { ICAO: 'LSPL', runways } }), 'test', 'aerodrome\\.runways must be an array');
+    });
+
+    it.each([
+      null,
+      '05',
+      { name: '05' },
+      { type: 'A' },
+      { name: '', type: 'A' },
+      { name: '05', type: '' },
+      { name: 5, type: 'A' }
+    ])('rejects the runway %p', runway => {
+      const runways = [{ name: '23', type: 'G' }, runway];
+      expectError(withTest({ aerodrome: { ICAO: 'LSPL', runways } }), 'test',
+        'aerodrome\\.runways must hold runways with a name and a type');
+    });
+
+    it.each(['true', 1, {}])('rejects noRunwayIfHelicopter %p where the request offers runways', noRunwayIfHelicopter => {
+      const runways = [{ name: '05', type: 'A' }, { name: '05R', type: 'G' }];
+      expectError(withTest({ aerodrome: { ICAO: 'LSPL', runways, noRunwayIfHelicopter } }), 'test',
+        'aerodrome\\.noRunwayIfHelicopter must be a boolean');
     });
 
     it.each(['true', 1, 0, 'yes', {}, []])('rejects pprGuestRequests %p, also where PPR is off', pprGuestRequests => {

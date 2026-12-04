@@ -1,6 +1,26 @@
 import validate, { validateWithoutLogin } from './validate';
 import i18n from '../../i18n';
 
+// An aerodrome whose runways have one type: the form asks for no runway.
+// Arrays in __CONF__ arrive as index-keyed objects (packinize in
+// projects/index.js).
+const ONE_TYPE = {
+  aerodrome: { runways: { 0: { name: '06', type: 'G' }, 1: { name: '24', type: 'G' } } },
+};
+// Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L
+const LSPL = {
+  aerodrome: {
+    runways: {
+      0: { name: '05', type: 'A' },
+      1: { name: '23', type: 'A' },
+      2: { name: '05R', type: 'G' },
+      3: { name: '23L', type: 'G' },
+    },
+    noRunwayIfHelicopter: true,
+  },
+};
+(global as any).__CONF__ = ONE_TYPE;
+
 const TODAY = '2026-11-13';
 
 const valid = {
@@ -123,6 +143,45 @@ describe('components', () => {
 
       it('does not ask for the email address, which comes from the login', () => {
         expect(validate({ ...valid, email: 'no address' }, TODAY).email).toBeUndefined();
+      });
+
+      describe('runway', () => {
+        afterEach(() => {
+          (global as any).__CONF__ = ONE_TYPE;
+        });
+
+        it('asks for none where the runways have one type', () => {
+          expect(validate(valid, TODAY)).toEqual({});
+        });
+
+        describe('where the aerodrome has paved and grass runways', () => {
+          beforeEach(() => {
+            (global as any).__CONF__ = LSPL;
+          });
+
+          it.each([undefined, '', 'C'])('requires one of them, as the server does (%p)', runwayType => {
+            expect(validate({ ...valid, runwayType }, TODAY)).toEqual({ runwayType: i18n.t('ppr.validation.runway') });
+          });
+
+          it.each(['A', 'G'])('accepts the runway type %s', runwayType => {
+            expect(validate({ ...valid, runwayType }, TODAY)).toEqual({});
+          });
+
+          it.each(['Hubschrauber', 'Eigenbauhubschrauber'])('requires none for a %s, where helicopters choose none', aircraftCategory => {
+            expect(validate({ ...valid, aircraftCategory }, TODAY)).toEqual({});
+          });
+
+          it('requires one for helicopters where the aerodrome does not exempt them', () => {
+            (global as any).__CONF__ = { aerodrome: { ...LSPL.aerodrome, noRunwayIfHelicopter: false } };
+            expect(validate({ ...valid, aircraftCategory: 'Hubschrauber' }, TODAY).runwayType)
+              .toBe(i18n.t('ppr.validation.runway'));
+          });
+
+          it('requires one also without login', () => {
+            expect(validateWithoutLogin({ ...valid, email: 'max@example.com' }, TODAY))
+              .toEqual({ runwayType: i18n.t('ppr.validation.runway') });
+          });
+        });
       });
     });
 

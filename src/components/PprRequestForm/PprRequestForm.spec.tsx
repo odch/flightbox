@@ -345,6 +345,102 @@ describe('PprRequestForm', () => {
     expect(container.textContent).toContain(i18n.t('validate.mtow'));
   });
 
+  describe('runway', () => {
+    const conf = (global as any).__CONF__;
+    // Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L
+    const LSPL_RUNWAYS = {
+      0: { name: '05', type: 'A' },
+      1: { name: '23', type: 'A' },
+      2: { name: '05R', type: 'G' },
+      3: { name: '23L', type: 'G' },
+    };
+    const complete = {
+      lastname: 'Muster', firstname: 'Max', immatriculation: 'HBKOF', aircraftType: 'DR40', mtow: 1000,
+      aircraftCategory: 'Flugzeug', plannedDate: inDays(10), plannedTime: '10:30', flightType: 'private',
+    };
+
+    const offeredRunways = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('[data-cy^="runwayType-"]')).map(item => item.textContent);
+
+    beforeEach(() => {
+      (global as any).__CONF__ = {
+        ...conf,
+        aerodrome: { ...conf.aerodrome, runways: LSPL_RUNWAYS, noRunwayIfHelicopter: true },
+      };
+    });
+
+    afterEach(() => {
+      (global as any).__CONF__ = conf;
+    });
+
+    it('asks for none where the runways have one type', () => {
+      (global as any).__CONF__ = { ...conf, aerodrome: { ...conf.aerodrome, runways: { 0: { name: '06', type: 'G' } } } };
+      const { container, props } = renderForm({ initialValues: complete });
+
+      expect(offeredRunways(container)).toEqual([]);
+      fireEvent.click(screen.getByText('ppr.submit'));
+      expect(props.onSubmit).toHaveBeenCalledWith(complete);
+    });
+
+    it('offers the paved and the grass runway where the aerodrome has both', () => {
+      const { container } = renderForm({ initialValues: complete });
+      expect(offeredRunways(container)).toEqual(['ppr.runwayTypes.A (05/23)', 'ppr.runwayTypes.G (05R/23L)']);
+      expect(screen.getByText('ppr.runway')).toBeTruthy();
+    });
+
+    it('submits the chosen runway', () => {
+      const { container, props } = renderForm({ initialValues: complete });
+
+      fireEvent.click(field(container, 'runwayType-G'));
+      fireEvent.click(screen.getByText('ppr.submit'));
+
+      expect(props.onSubmit).toHaveBeenCalledTimes(1);
+      expect(props.onSubmit.mock.calls[0][0]).toEqual({ ...complete, runwayType: 'G' });
+    });
+
+    it('does not submit without a runway', () => {
+      const { container, props } = renderForm({ initialValues: complete });
+
+      fireEvent.click(screen.getByText('ppr.submit'));
+
+      expect(props.onSubmit).not.toHaveBeenCalled();
+      // validate() uses i18n directly, not the mocked useTranslation
+      expect(container.textContent).toContain(i18n.t('ppr.validation.runway'));
+    });
+
+    it('asks helicopters for none where the aerodrome says so, and submits without', () => {
+      const helicopter = { ...complete, immatriculation: 'HBZZZ', aircraftCategory: 'Hubschrauber' };
+      const { container, props } = renderForm({ initialValues: helicopter });
+
+      expect(offeredRunways(container)).toEqual([]);
+      fireEvent.click(screen.getByText('ppr.submit'));
+      expect(props.onSubmit).toHaveBeenCalledWith(helicopter);
+    });
+
+    it('drops the chosen runway when the aircraft becomes a helicopter', () => {
+      const { container, props } = renderForm({ initialValues: complete });
+
+      fireEvent.click(field(container, 'runwayType-A'));
+      fireEvent.change(field(container, 'aircraftCategory'), { target: { value: 'Hubschrauber' } });
+
+      expect(offeredRunways(container)).toEqual([]);
+      fireEvent.click(screen.getByText('ppr.submit'));
+      expect(props.onSubmit).toHaveBeenCalledTimes(1);
+      expect(props.onSubmit.mock.calls[0][0].runwayType).toBeUndefined();
+    });
+
+    it('keeps the chosen runway for another category that chooses one', () => {
+      const { container, props } = renderForm({ initialValues: complete });
+
+      fireEvent.click(field(container, 'runwayType-G'));
+      fireEvent.change(field(container, 'aircraftCategory'), { target: { value: 'Segelflugzeug' } });
+      fireEvent.click(field(container, 'flightType-glider_private_aerotow'));
+      fireEvent.click(screen.getByText('ppr.submit'));
+
+      expect(props.onSubmit.mock.calls[0][0]).toMatchObject({ aircraftCategory: 'Segelflugzeug', runwayType: 'G' });
+    });
+  });
+
   it('goes back to the start page on cancel', () => {
     window.history.pushState({}, '', '/ppr/new');
     renderForm();

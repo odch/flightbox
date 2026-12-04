@@ -689,11 +689,17 @@
     "plannedTime": "Geplante Zeit (Lokalzeit)",
     "remarks": "Zweck / Bemerkungen",
     "chooseCategoryFirst": "Wählen Sie zuerst die Kategorie des Luftfahrzeugs.",
+    "runway": "Piste",
+    "runwayTypes": {
+      "A": "Hartbelag",
+      "G": "Gras"
+    },
     "validation": {
       "plannedTime": "Geben Sie hier die geplante Zeit in Stunden und Minuten ein (Lokalzeit).",
       "plannedDatePast": "Das geplante Datum darf nicht in der Vergangenheit liegen.",
       "plannedDateTooFar": "Das geplante Datum darf höchstens ein Jahr in der Zukunft liegen.",
-      "plannedDateBlocked": "An diesem Tag ist keine PPR-Anfrage möglich: {{reason}}"
+      "plannedDateBlocked": "An diesem Tag ist keine PPR-Anfrage möglich: {{reason}}",
+      "runway": "Wählen Sie hier die Piste für die Landung aus."
     },
     "status": {
       "pending": "Ausstehend",

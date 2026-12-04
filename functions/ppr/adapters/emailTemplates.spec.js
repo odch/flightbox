@@ -747,4 +747,87 @@ describe('PPR emailTemplates', () => {
       expect(text).not.toMatch(/\{\{\w+\}\}/)
     })
   })
+
+  describe('runway the pilot chose', () => {
+    // Langenthal: the asphalt runway 05/23 and the grass runway 05R/23L
+    const context = {
+      aerodromeName: 'Langenthal',
+      themeColor: '#027ABB',
+      runwayChoices: [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }]
+    }
+    const grass = { ...basePprRequest, runwayType: 'G' }
+    const english = { ...grass, language: 'en' }
+    const row = (label, value) => '\n        <tr><td style="padding: 8px 0; color: #666;">' + label +
+      '</td><td style="padding: 8px 0; font-weight: 600;">' + value + '</td></tr>'
+
+    it('follows the flight type in the aerodrome\'s email', () => {
+      const { html, text } = getPprSubmittedEmail({ ...grass, status: 'pending' }, context)
+      expect(text).toContain('Zeit: 10:30\nFlugart: Privat\nPiste: Gras (05R/23L)\nAntwort: Offen')
+      expect(html).toContain('>Privat</td></tr>' + row('Piste', 'Gras (05R/23L)') + '\n        <tr>')
+    })
+
+    // The pilot's emails, in both languages, with the line after the time
+    const PILOT_EMAILS = [
+      ['received', getPprReceivedEmail, { ...grass, status: 'pending' }, 'Zeit: 10:30\nPiste: Gras (05R/23L)'],
+      ['received (en)', getPprReceivedEmail, { ...english, status: 'pending' }, 'Time: 10:30\nRunway: Grass (05R/23L)'],
+      ['approved', getPprApprovedEmail, { ...grass, status: 'approved' }, 'Zeit: 10:30\nPiste: Gras (05R/23L)'],
+      ['approved (en)', getPprApprovedEmail, { ...english, status: 'approved' }, 'Time: 10:30\nRunway: Grass (05R/23L)'],
+      ['rejected', getPprRejectedEmail, { ...grass, status: 'rejected' }, 'Zeit: 10:30\nPiste: Gras (05R/23L)\n\nBemerkung'],
+      ['rejected (en)', getPprRejectedEmail, { ...english, status: 'rejected' }, 'Time: 10:30\nRunway: Grass (05R/23L)\n\nRemarks'],
+      ['revoked', getPprRevokedEmail, { ...grass, status: 'revoked' }, 'Zeit: 10:30\nPiste: Gras (05R/23L)\n\nGrund'],
+      ['revoked (en)', getPprRevokedEmail, { ...english, status: 'revoked' }, 'Time: 10:30\nRunway: Grass (05R/23L)\n\nReason']
+    ]
+
+    it.each(PILOT_EMAILS)('follows the time in the %s email', (name, getEmail, request, lines) => {
+      const { html, text } = getEmail(request, context)
+      const english = request.language === 'en'
+      expect(text).toContain(lines)
+      expect(html).toContain('>10:30</td></tr>' +
+        row(english ? 'Runway' : 'Piste', english ? 'Grass (05R/23L)' : 'Gras (05R/23L)') + '\n      </table>')
+      expect(html).not.toMatch(/\{\{\w+\}\}/)
+      expect(text).not.toMatch(/\{\{\w+\}\}/)
+    })
+
+    it('names the paved runway too', () => {
+      const { text } = getPprApprovedEmail({ ...basePprRequest, status: 'approved', runwayType: 'A' }, context)
+      expect(text).toContain('Piste: Hartbelag (05/23)')
+    })
+
+    it('is named without its runways when the context has none', () => {
+      expect(getPprApprovedEmail({ ...grass, status: 'approved' }).text).toContain('Zeit: 10:30\nPiste: Gras\n')
+      expect(getPprApprovedEmail({ ...grass, status: 'approved' }, { runwayChoices: [] }).text).toContain('Piste: Gras\n')
+    })
+
+    it('escapes the runway in HTML only', () => {
+      const choices = { runwayChoices: [{ type: '<G>', runways: ['05R&'] }] }
+      const { html, text } = getPprSubmittedEmail({ ...grass, status: 'pending', runwayType: '<G>' }, choices)
+      expect(html).toContain(row('Piste', '&lt;G&gt; (05R&amp;)'))
+      expect(text).toContain('Piste: <G> (05R&)')
+    })
+
+    it.each([undefined, null, ''])('is left out of every email for the runway type %p', runwayType => {
+      const request = { ...basePprRequest, runwayType }
+      const emails = [
+        getPprSubmittedEmail({ ...request, status: 'pending' }, context),
+        getPprReceivedEmail({ ...request, status: 'pending' }, context),
+        getPprApprovedEmail({ ...request, status: 'approved', language: 'en' }, context),
+        getPprRejectedEmail({ ...request, status: 'rejected' }, context),
+        getPprRevokedEmail({ ...request, status: 'revoked' }, context)
+      ]
+      for (const { html, text } of emails) {
+        for (const content of [html, text]) {
+          expect(content).not.toContain('Piste')
+          expect(content).not.toContain('Runway')
+          expect(content).not.toMatch(/\{\{\w+\}\}/)
+        }
+      }
+    })
+
+    it('shows the runway of a request saved by createPprRequest', () => {
+      const runwayChoice = { choices: context.runwayChoices, noRunwayIfHelicopter: true }
+      const saved = createPprRequest({ ...basePprRequest, ...aircraft, runwayType: 'A', plannedDate: '2099-01-15' },
+        Date.UTC(2098, 11, 1), runwayChoice)
+      expect(getPprReceivedEmail({ ...saved, key: 'k' }, context).text).toContain('Piste: Hartbelag (05/23)')
+    })
+  })
 })
