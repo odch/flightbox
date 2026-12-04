@@ -138,6 +138,7 @@ const AdminNavigation = ({ activeTab, hiddenTabs, onTabChange, counts = {} }: an
     { key: 'export', label: t('admin.export'), icon: 'file_download' },
     { key: 'lock-movements', label: t('admin.lockMovements'), icon: 'lock' },
     { key: 'aerodrome-status', label: t('admin.aerodromeStatus'), icon: 'traffic' },
+    { key: 'help-text', label: t('admin.helpText'), icon: 'help' },
     { key: 'messages', label: t('admin.messages'), icon: 'message' },
     { key: 'aircraft', label: t('admin.aircraft'), icon: 'flight' },
     { key: 'invoice-recipients', label: t('admin.invoiceRecipients'), icon: 'receipt' },

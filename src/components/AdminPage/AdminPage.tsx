@@ -8,6 +8,7 @@ import AdminNavigation from './AdminNavigation';
 import AdminExportPage from './subpages/AdminExportPage';
 import AdminLockMovementsPage from './subpages/AdminLockMovementsPage';
 import AdminAerodromeStatusPage from './subpages/AdminAerodromeStatusPage';
+import AdminHelpTextPage from './subpages/AdminHelpTextPage';
 import AdminMessagesPage from './subpages/AdminMessagesPage';
 import AdminAircraftPage from './subpages/AdminAircraftPage';
 import AdminInvoiceRecipientsPage from './subpages/AdminInvoiceRecipientsPage';
@@ -48,6 +49,7 @@ const SUBPAGES: Record<string, React.ComponentType> = {
   'export': AdminExportPage,
   'lock-movements': AdminLockMovementsPage,
   'aerodrome-status': AdminAerodromeStatusPage,
+  'help-text': AdminHelpTextPage,
   'messages': AdminMessagesPage,
   'aircraft': AdminAircraftPage,
   'invoice-recipients': AdminInvoiceRecipientsPage,

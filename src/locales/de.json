@@ -81,6 +81,7 @@
     "export": "Export",
     "lockMovements": "Bewegungen sperren",
     "aerodromeStatus": "Flugplatz-Status",
+    "helpText": "Hilfe-Seite",
     "messages": "Nachrichten",
     "aircraft": "Flugzeuge",
     "invoiceRecipients": "Rechnungsempfänger",
@@ -623,7 +624,19 @@
     "q9": "Ich habe eine weitere Frage, die auf dieser Seite nicht behandelt wird. An wen kann ich mich wenden?",
     "a9pre": "Wenden Sie sich an den diensthabenden Flugdienstleiter oder lassen Sie uns über das",
     "a9feedback": "Rückmeldungsformular",
-    "a9post": "eine Nachricht zukommen."
+    "a9post": "eine Nachricht zukommen.",
+    "a9noticePre": "Beachten Sie die",
+    "a9notice": "Hinweise des Flugplatzes",
+    "a9noticePost": "oben auf dieser Seite.",
+    "noticeTitle": "Hinweise des Flugplatzes"
+  },
+  "helpText": {
+    "title": "Hinweise auf der Hilfe-Seite",
+    "text": "Text",
+    "textHelp": "Erscheint zuoberst auf der Hilfe-Seite unter «Hinweise des Flugplatzes», z. B. ein Kontakt für Fragen zur App. Zeilenumbrüche bleiben erhalten, E-Mail-Adressen und Telefonnummern werden als Links angezeigt. Leer lassen, um keine Hinweise anzuzeigen.",
+    "tooLong": "Höchstens {{max}} Zeichen.",
+    "loadFailed": "Die Hinweise konnten nicht geladen werden. Bitte laden Sie die Seite neu.",
+    "saveFailed": "Die Hinweise konnten nicht gespeichert werden. Bitte versuchen Sie es erneut."
   },
   "months": ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
   "flightTypes": {

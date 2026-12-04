@@ -1,7 +1,25 @@
 import React from 'react';
 import {Link} from 'react-router-dom'
+import styled from 'styled-components';
 
-const getQuestions = (t) => [
+// Looks like the links of the answers
+const NoticeLink = styled.button`
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+`;
+
+interface QuestionsOptions {
+  // Scrolls to the notes of the aerodrome at the top of the page; only
+  // where there are notes
+  onNoticeClick?: () => void;
+}
+
+const getQuestions = (t, {onNoticeClick}: QuestionsOptions = {}) => [
   { question: t('help.q1'),
     answer: (
       <div>
@@ -83,6 +101,11 @@ const getQuestions = (t) => [
   { question: t('help.q9'),
     answer: (
       <div>
+        {onNoticeClick && (
+          <p>
+            {t('help.a9noticePre')} <NoticeLink type="button" onClick={onNoticeClick}>{t('help.a9notice')}</NoticeLink> {t('help.a9noticePost')}
+          </p>
+        )}
         <p>
           {t('help.a9pre')} <Link to="/message">{t('help.a9feedback')}</Link> {t('help.a9post')}
         </p>
