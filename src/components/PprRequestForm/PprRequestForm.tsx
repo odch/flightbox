@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Field, Form } from 'react-final-form';
 import styled from 'styled-components';
 import H1 from '../H1';
+import LabeledBox from '../LabeledBox';
 import Button from '../Button';
 import ModalDialog from '../ModalDialog';
 import MaterialIcon from '../MaterialIcon';
@@ -27,13 +28,13 @@ import type { PprClosure, PprSubmitResult } from '../../modules/ppr/actions';
 import { asksForRunway, runwayItems } from '../../modules/ppr/runways';
 import validate, { validateWithoutLogin } from './validate';
 
-// The page has the same padding as the message and profile pages, so the
-// fields, section titles, shortcuts and buttons all start at its edge
-// (FieldSet without gutter, as in the profile form).
-const SectionTitle = styled.h2`
-  font-size: 1.2em;
-  color: #333;
-  margin: 0.5em 0 1em;
+// Each main section in a box, as on the help and admin pages. A fieldset is
+// at least as wide as its widest field, here the runway choices, which would
+// stick out of the box on phones.
+const Section = styled(LabeledBox)`
+  fieldset {
+    min-width: 0;
+  }
 `;
 
 const QuickPicks = styled(FavouritesBar)`
@@ -274,151 +275,154 @@ const PprRequestForm = (props: PprRequestFormProps) => {
           {/* The side header with the aerodrome's name is hidden on phones */}
           <H1>{withoutLogin ? t('ppr.requestFor', { aerodrome: __CONF__.aerodrome.name }) : t('ppr.newRequest')}</H1>
 
-          <SectionTitle>{t('movement.details.pilot')}</SectionTitle>
-          <FieldSet gutter={false}>
-            <Field
-              name="lastname"
-              type="text"
-              component={renderInputField}
-              label={t('movement.details.lastname')}
-            />
-            <Field
-              name="firstname"
-              type="text"
-              component={renderInputField}
-              label={t('movement.details.firstname')}
-            />
-            {withoutLogin && (
-              <Field name="email">
+          <Section label={t('movement.details.pilot')}>
+            <FieldSet gutter={false}>
+              <Field
+                name="lastname"
+                type="text"
+                component={renderInputField}
+                label={t('movement.details.lastname')}
+              />
+              <Field
+                name="firstname"
+                type="text"
+                component={renderInputField}
+                label={t('movement.details.firstname')}
+              />
+              {withoutLogin && (
+                <Field name="email">
+                  {({ input, meta }) =>
+                    renderInputField({
+                      input,
+                      meta,
+                      label: t('movement.details.email'),
+                      type: 'email',
+                      footer: <FieldHelp>{t('ppr.withoutLogin.emailHelp')}</FieldHelp>,
+                    })
+                  }
+                </Field>
+              )}
+              <Field
+                name="phone"
+                component={renderPhoneField}
+                label={t('movement.details.phone')}
+              />
+            </FieldSet>
+          </Section>
+
+          <Section label={t('movement.details.aircraftData')}>
+            {showQuickPicks && (
+              <QuickPicks>
+                <StarIcon><MaterialIcon icon="star"/></StarIcon>
+                {profileAircrafts!.map((aircraft, index) => (
+                  <Chip
+                    key={`${aircraft.immatriculation}-${index}`}
+                    type="button"
+                    $active={values.immatriculation === aircraft.immatriculation}
+                    onClick={() => applyAircraft(form, {
+                      key: aircraft.immatriculation!,
+                      type: aircraft.aircraftType,
+                      mtow: aircraft.mtow,
+                      category: aircraft.aircraftCategory,
+                    })}
+                  >
+                    {aircraft.immatriculation}
+                  </Chip>
+                ))}
+              </QuickPicks>
+            )}
+            <FieldSet gutter={false}>
+              <Field name="immatriculation">
+                {({ input, meta }) =>
+                  renderAircraftDropdown({
+                    input: {
+                      ...input,
+                      onChange: (aircraft: any) => {
+                        if (aircraft) {
+                          applyAircraft(form, aircraft);
+                        } else {
+                          form.change('immatriculation', null);
+                        }
+                      },
+                    },
+                    meta,
+                    label: t('movement.details.immatriculation'),
+                  })
+                }
+              </Field>
+              <Field
+                name="aircraftType"
+                type="text"
+                component={renderInputField}
+                label={t('common.type')}
+              />
+              <Field name="mtow" parse={parseMtow}>
                 {({ input, meta }) =>
                   renderInputField({
                     input,
                     meta,
-                    label: t('movement.details.email'),
-                    type: 'email',
-                    footer: <FieldHelp>{t('ppr.withoutLogin.emailHelp')}</FieldHelp>,
+                    label: t('profile.mtow'),
+                    type: 'number',
                   })
                 }
               </Field>
-            )}
-            <Field
-              name="phone"
-              component={renderPhoneField}
-              label={t('movement.details.phone')}
-            />
-          </FieldSet>
-
-          <SectionTitle>{t('movement.details.aircraftData')}</SectionTitle>
-          {showQuickPicks && (
-            <QuickPicks>
-              <StarIcon><MaterialIcon icon="star"/></StarIcon>
-              {profileAircrafts!.map((aircraft, index) => (
-                <Chip
-                  key={`${aircraft.immatriculation}-${index}`}
-                  type="button"
-                  $active={values.immatriculation === aircraft.immatriculation}
-                  onClick={() => applyAircraft(form, {
-                    key: aircraft.immatriculation!,
-                    type: aircraft.aircraftType,
-                    mtow: aircraft.mtow,
-                    category: aircraft.aircraftCategory,
-                  })}
-                >
-                  {aircraft.immatriculation}
-                </Chip>
-              ))}
-            </QuickPicks>
-          )}
-          <FieldSet gutter={false}>
-            <Field name="immatriculation">
-              {({ input, meta }) =>
-                renderAircraftDropdown({
-                  input: {
-                    ...input,
-                    onChange: (aircraft: any) => {
-                      if (aircraft) {
-                        applyAircraft(form, aircraft);
-                      } else {
-                        form.change('immatriculation', null);
-                      }
+              <Field name="aircraftCategory">
+                {({ input, meta }) =>
+                  renderAircraftCategoryDropdown({
+                    input: {
+                      ...input,
+                      onChange: (aircraftCategory: string) => changeCategory(form, aircraftCategory),
                     },
-                  },
-                  meta,
-                  label: t('movement.details.immatriculation'),
-                })
-              }
-            </Field>
-            <Field
-              name="aircraftType"
-              type="text"
-              component={renderInputField}
-              label={t('common.type')}
-            />
-            <Field name="mtow" parse={parseMtow}>
-              {({ input, meta }) =>
-                renderInputField({
-                  input,
-                  meta,
-                  label: t('profile.mtow'),
-                  type: 'number',
-                })
-              }
-            </Field>
-            <Field name="aircraftCategory">
-              {({ input, meta }) =>
-                renderAircraftCategoryDropdown({
-                  input: {
-                    ...input,
-                    onChange: (aircraftCategory: string) => changeCategory(form, aircraftCategory),
-                  },
-                  meta,
-                  label: t('movement.details.category'),
-                })
-              }
-            </Field>
-          </FieldSet>
+                    meta,
+                    label: t('movement.details.category'),
+                  })
+                }
+              </Field>
+            </FieldSet>
+          </Section>
 
-          <SectionTitle>{t('movement.details.flight')}</SectionTitle>
-          <FieldSet gutter={false}>
-            <Field
-              name="plannedDate"
-              component={renderDateField}
-              parse={(e: { value: string | null }) => e.value}
-              label={t('ppr.plannedDate')}
-              blockedPeriods={closures}
-            />
-            <Field
-              name="plannedTime"
-              component={renderTimeField}
-              parse={(e: { value: string | null }) => e.value}
-              label={t('ppr.plannedTime')}
-            />
-            <Field
-              name="flightType"
-              component={renderSingleSelect}
-              items={getFlightTypeItems(values.aircraftCategory)}
-              orientation="vertical"
-              label={t('movement.details.flightType')}
-              hint={!values.aircraftCategory && (
-                <FieldHelp data-cy="flightType-categoryFirst">{t('ppr.chooseCategoryFirst')}</FieldHelp>
-              )}
-            />
-            {/* Where the aerodrome has runways of more than one type, e.g.
-                paved and grass */}
-            {asksForRunway(values.aircraftCategory) && (
+          <Section label={t('movement.details.flight')}>
+            <FieldSet gutter={false}>
               <Field
-                name="runwayType"
-                component={renderSingleSelect}
-                items={runwayItems(t)}
-                label={t('ppr.runway')}
+                name="plannedDate"
+                component={renderDateField}
+                parse={(e: { value: string | null }) => e.value}
+                label={t('ppr.plannedDate')}
+                blockedPeriods={closures}
               />
-            )}
-            <Field
-              name="remarks"
-              component={renderTextArea}
-              label={t('ppr.remarks')}
-            />
-          </FieldSet>
+              <Field
+                name="plannedTime"
+                component={renderTimeField}
+                parse={(e: { value: string | null }) => e.value}
+                label={t('ppr.plannedTime')}
+              />
+              <Field
+                name="flightType"
+                component={renderSingleSelect}
+                items={getFlightTypeItems(values.aircraftCategory)}
+                orientation="vertical"
+                label={t('movement.details.flightType')}
+                hint={!values.aircraftCategory && (
+                  <FieldHelp data-cy="flightType-categoryFirst">{t('ppr.chooseCategoryFirst')}</FieldHelp>
+                )}
+              />
+              {/* Where the aerodrome has runways of more than one type, e.g.
+                  paved and grass */}
+              {asksForRunway(values.aircraftCategory) && (
+                <Field
+                  name="runwayType"
+                  component={renderSingleSelect}
+                  items={runwayItems(t)}
+                  label={t('ppr.runway')}
+                />
+              )}
+              <Field
+                name="remarks"
+                component={renderTextArea}
+                label={t('ppr.remarks')}
+              />
+            </FieldSet>
+          </Section>
 
           <Actions>
             <NextButton
