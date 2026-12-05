@@ -204,6 +204,20 @@ describe('PprRequestForm', () => {
     expect(screen.queryByRole('button', { name: 'HBKOF' })).toBeNull();
   });
 
+  it('puts the pilot, the aircraft and the flight each in a box with a heading', () => {
+    const { container } = renderForm();
+    const box = (title: string) => screen.getByRole('heading', { level: 2, name: title }).parentElement!;
+
+    expect(screen.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent))
+      .toEqual(['movement.details.pilot', 'movement.details.aircraftData', 'movement.details.flight']);
+    expect(box('movement.details.pilot').contains(field(container, 'lastname'))).toBe(true);
+    expect(box('movement.details.pilot').contains(field(container, 'mtow'))).toBe(false);
+    expect(box('movement.details.aircraftData').contains(field(container, 'mtow'))).toBe(true);
+    expect(box('movement.details.aircraftData').contains(field(container, 'remarks'))).toBe(false);
+    expect(box('movement.details.flight').contains(field(container, 'remarks'))).toBe(true);
+    expect(box('movement.details.flight').contains(field(container, 'lastname'))).toBe(false);
+  });
+
   it('initializes on mount and resets on unmount', () => {
     const { unmount, props } = renderForm();
     expect(props.initPprForm).toHaveBeenCalledTimes(1);
