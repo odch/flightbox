@@ -41,9 +41,12 @@ const QuickPicks = styled(FavouritesBar)`
   margin: 0 0 1.5em;
 `;
 
+// Holds the floating buttons in its height. With overflow: hidden (as in
+// WizardNavigation, which has a horizontal padding) the shadows of the
+// buttons at its edges would be cut off.
 const Actions = styled.div`
   padding: 10px 0;
-  overflow: hidden;
+  display: flow-root;
 `;
 
 const DialogContent = styled.div`
