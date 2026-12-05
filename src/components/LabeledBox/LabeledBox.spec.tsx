@@ -1,5 +1,5 @@
 import React from 'react';
-import {render} from '@testing-library/react';
+import {render, screen} from '@testing-library/react';
 import LabeledBox from './LabeledBox';
 
 describe('components', () => {
@@ -15,6 +15,12 @@ describe('components', () => {
       const { container } = render(labeledBox);
 
       expect(container).toMatchSnapshot();
+    });
+
+    it('renders its label as a heading', () => {
+      render(<LabeledBox label="My label"><div>child</div></LabeledBox>);
+
+      expect(screen.getByRole('heading', { level: 2, name: 'My label' })).toBeInTheDocument();
     });
   });
 });

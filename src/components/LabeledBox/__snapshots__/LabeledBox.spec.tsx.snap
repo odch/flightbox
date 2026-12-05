@@ -5,11 +5,11 @@ exports[`components LabeledBox is built correctly 1`] = `
   <div
     class="sc-bdvwhi gWDQOK my-class"
   >
-    <div
+    <h2
       class="sc-gsDMPd cRmFRm"
     >
       My label
-    </div>
+    </h2>
     <div
       class="sc-dkPwfY bbZUtb"
     >

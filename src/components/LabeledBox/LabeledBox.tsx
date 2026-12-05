@@ -9,7 +9,8 @@ const Wrapper = styled.div`
   background-color: #fefefe;
 `;
 
-const Label = styled.div`
+// A heading, so screen readers can jump from box to box
+const Label = styled.h2`
   padding: 1rem;
   font-weight: bold;
   font-size: 1.5em;
