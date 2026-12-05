@@ -37,8 +37,10 @@ const SubmitButton = styled(LoginDialogButton)`
   margin-bottom: 1em;
 `;
 
+// Holds the floating login button in its height. Unlike overflow: hidden,
+// this does not cut off the shadow of the button, which stands at its edge.
 const StyledForm = styled.form<{ disabled?: boolean }>`
-  overflow: hidden;
+  display: flow-root;
 `
 
 const StyledHint = styled.div`
