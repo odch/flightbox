@@ -42,6 +42,7 @@ const AssociatedMovement = React.memo((props: any) => {
     createMovementFromMovement,
     isHomeBase,
     isAdmin,
+    readOnly,
   } = props;
 
   useEffect(() => {
@@ -96,7 +97,8 @@ const AssociatedMovement = React.memo((props: any) => {
             ? null
             : associatedMovementData === undefined
               ? <MaterialIcon icon="sync" rotate="left"/>
-              : (
+              // Not from a movement of another the user may only see
+              : readOnly ? null : (
                 <ActionsContainer>
                   <ActionContainer>
                     <Action
@@ -123,7 +125,8 @@ const AssociatedMovement = React.memo((props: any) => {
     type: PropTypes.oneOf(['departure', 'arrival', 'none']),
   }),
   loading: PropTypes.bool.isRequired,
-  createMovementFromMovement: PropTypes.func.isRequired
+  createMovementFromMovement: PropTypes.func.isRequired,
+  readOnly: PropTypes.bool
 };
 
 export default AssociatedMovement;

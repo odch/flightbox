@@ -97,7 +97,7 @@ describe('functions', () => {
       expect(res.status).toHaveBeenCalledWith(400);
     });
 
-    it('mints custom token with email from challenge on success', async () => {
+    it('mints custom token with the account\'s email on success', async () => {
       mockConsumeChallenge.mockResolvedValue({ challenge: 'c', uid: 'u1', email: 'a@b.c' });
       // Sequence of once calls: loadCredential (uid path)
       mockDbRef.once.mockResolvedValueOnce(snap({
@@ -105,6 +105,7 @@ describe('functions', () => {
         counter: 5,
         transports: ['internal'],
       }));
+      mockAuthAdmin.getUser.mockResolvedValue({ email: 'a@b.c' });
       mockVerifyAuthenticationResponse.mockResolvedValue({
         verified: true,
         authenticationInfo: { newCounter: 6 },
@@ -116,6 +117,7 @@ describe('functions', () => {
         assertionResponse: { id: credentialId },
       }), res);
 
+      expect(mockAuthAdmin.getUser).toHaveBeenCalledWith('u1');
       expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledWith('u1', { email: 'a@b.c' });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({ token: 'ct-xyz' });
@@ -160,6 +162,47 @@ describe('functions', () => {
 
       expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledWith('u1', { email: 'x@y.z' });
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('never takes an address typed without an account into the token', async () => {
+      // No account for the typed address: the challenge has no uid, and the
+      // passkey answering it is found by its owner index.
+      mockConsumeChallenge.mockResolvedValue({ challenge: 'c', uid: null, email: 'flugleiter@lspl.ch' });
+      mockDbRef.once
+        .mockResolvedValueOnce(snap({ uid: 'u1' }))
+        .mockResolvedValueOnce(snap({ publicKey: publicKeyB64url, counter: 0 }));
+      mockAuthAdmin.getUser.mockResolvedValue({ email: 'x@y.z' });
+      mockVerifyAuthenticationResponse.mockResolvedValue({
+        verified: true,
+        authenticationInfo: { newCounter: 0 },
+      });
+
+      const res = makeRes();
+      await capturedHandler(makeReq('POST', {
+        challengeKey: 'k',
+        assertionResponse: { id: credentialId },
+      }), res);
+
+      expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledWith('u1', { email: 'x@y.z' });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('mints a token without e-mail claim when the account has none', async () => {
+      mockConsumeChallenge.mockResolvedValue({ challenge: 'c', uid: 'u1', email: 'a@b.c' });
+      mockDbRef.once.mockResolvedValueOnce(snap({ publicKey: publicKeyB64url, counter: 0 }));
+      mockAuthAdmin.getUser.mockResolvedValue({});
+      mockVerifyAuthenticationResponse.mockResolvedValue({
+        verified: true,
+        authenticationInfo: { newCounter: 0 },
+      });
+
+      const res = makeRes();
+      await capturedHandler(makeReq('POST', {
+        challengeKey: 'k',
+        assertionResponse: { id: credentialId },
+      }), res);
+
+      expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledWith('u1', {});
     });
 
     it('rejects when counter does not strictly increase', async () => {

@@ -42,8 +42,13 @@ jest.mock('../CommitFailureDialog', () => {
   return ({ errorMsg }: any) => <div data-testid="commit-failure-dialog">{errorMsg}</div>;
 });
 
+let mockWizardDialogProps: any = null;
+
 jest.mock('./WizardDialog', () => {
-  return () => <div data-testid="wizard-dialog" />;
+  return (props: any) => {
+    mockWizardDialogProps = props;
+    return <div data-testid="wizard-dialog" />;
+  };
 });
 
 jest.mock('../../util/reference-number', () => ({
@@ -246,6 +251,13 @@ describe('MovementWizard', () => {
       expect(page.getAttribute('data-readonly')).toBe('true');
       expect(page.getAttribute('data-is-admin')).toBe('true');
       expect(page.getAttribute('data-is-guest')).toBe('false');
+    });
+
+    it('gives the dialog of the page the values of the wizard', () => {
+      mockWizardDialogProps = null;
+      render(<MovementWizard {...createProps()} />);
+
+      expect(mockWizardDialogProps.formValues).toEqual({ immatriculation: 'HBABC' });
     });
   });
 

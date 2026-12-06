@@ -37,9 +37,21 @@ import * as Sentry from "@sentry/react";
 import ErrorFallback from './components/ErrorFallback';
 import { getMidnightDelayMs } from './util/getMidnightDelay';
 import { shouldReloadOnControllerChange, markReload } from './util/shouldReloadOnControllerChange';
+import { redactBreadcrumb, redactEvent } from './util/sentryRedaction';
 
 Sentry.init({
   dsn: "https://8a606d82aa68850021fbfac2ffda30b5@o4509293310967808.ingest.de.sentry.io/4509293314113617",
+  // The dev server (`npm start`, also used by the Cypress runs in CI)
+  // must not report: its errors would eat the reserved Sentry volume
+  enabled: !__DEV__,
+  // When the browser deletes the site data while the page runs (seen on
+  // iOS), Firebase's own IndexedDB reads fail. Firebase copes with it,
+  // but leaves some of these rejections unhandled. Our code does not use
+  // IndexedDB itself.
+  ignoreErrors: [
+    /Database deleted by request of the user/,
+    /The database connection is closing/,
+  ],
   // Our DPA rules out personal data in Sentry. Sentry v11 collects user
   // info (incl. IP address), cookies, headers and bodies by default, so
   // switch every data collection category off explicitly.
@@ -55,6 +67,9 @@ Sentry.init({
     queues: false,
     stackFrameVariables: false,
   },
+  // The URLs Sentry keeps can hold the token of a PPR status link
+  beforeSend: redactEvent,
+  beforeBreadcrumb: redactBreadcrumb,
 });
 
 const theme = require('../theme/' + __THEME__);

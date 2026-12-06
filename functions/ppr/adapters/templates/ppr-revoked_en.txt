@@ -1,0 +1,14 @@
+{{headerText}}
+
+PPR approval revoked
+
+Unfortunately, your PPR approval has been revoked.
+
+Aircraft: {{immatriculation}}
+Date: {{plannedDate}}
+Time: {{plannedTime}}{{runwayText}}
+
+Reason: {{reviewRemarks}}{{statusLinkText}}
+
+---
+This email was sent by open digital Flightbox

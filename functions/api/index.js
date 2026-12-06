@@ -9,10 +9,28 @@ const {buildCustomsPayload} = require('./customs/buildCustomsPayload')
 const {fbAuth, fbAdminAuth, fbAuthExcludingShared} = require('./fbAuth')
 const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
+const {isPprEnabled} = require('../ppr/enabled')
+const {registerSettingsRoutes} = require('../settings')
 
 const api = express()
 
+// PPR is enabled per aerodrome (`ppr` in projects/<name>.json, see
+// functions/ppr/enabled.js); elsewhere its routes do not exist.
+const pprEnabled = isPprEnabled()
+
+// The PPR routes without login allow only the app's origins, so they come
+// before the permissive CORS below, which would answer their preflights. They
+// are served on the function's own URL only, not through Firebase Hosting
+// (/api/ppr), whose CDN would hide the client's address from their limits.
+if (pprEnabled) {
+  api.use('/ppr', require('../ppr/publicRoutes'))
+}
+
 api.use(cors)
+
+if (pprEnabled) {
+  api.use(['/ppr', '/api/ppr'], require('../ppr/routes'))
+}
 
 // Public. /v1 is the documented path; the unversioned one stays for
 // existing callers.
@@ -109,6 +127,10 @@ api.get(['/users/me/invoice-recipients', '/api/users/me/invoice-recipients'], fb
   }
 })
 
+// Settings the web app reads and admins change through the API, so far
+// the help text (functions/settings).
+registerSettingsRoutes(api)
+
 // API features are enabled per tenant (e.g. reportApiEnabled in
 // projects/<name>.json, see functions/projectConfig.js). External programs
 // call them with API keys that admins manage; admins can call them too.
@@ -120,6 +142,13 @@ if (apiKeyScopes.length > 0) {
 if (projectConfig.reportApiEnabled === true) {
   const {apiKeyOrAdminAuth} = require('./apiKeyAuth')
   require('./reports').registerReportRoutes(api, projectConfig, apiKeyOrAdminAuth(SCOPES.REPORTS_AIRSTAT))
+}
+// The movement API: the web app's movement writes (movementWritesViaApi),
+// and API clients with tokens of the central login (centralLogin, e.g. the
+// Open Digital MCP hub). centralLogin alone leaves the app writing to the
+// database as before.
+if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
+  require('../movements').registerMovementRoutes(api, projectConfig)
 }
 
 module.exports = onRequest({ region: 'europe-west1' }, api)

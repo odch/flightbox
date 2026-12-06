@@ -163,6 +163,17 @@ describe('MovementHeader', () => {
     expect(screen.getByText(/Create Arrival/)).toBeInTheDocument();
   });
 
+  it('renders no action on a movement of another the user may only see', () => {
+    renderWithTheme(
+      <MovementHeader
+        {...baseProps}
+        readOnly
+        data={{ ...baseDeparture, associatedMovement: { type: 'none' } }}
+      />
+    );
+    expect(screen.queryByText(/Create Arrival/)).not.toBeInTheDocument();
+  });
+
   it('renders sync icon when associatedMovement is null', () => {
     renderWithTheme(
       <MovementHeader

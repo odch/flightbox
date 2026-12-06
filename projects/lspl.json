@@ -52,7 +52,10 @@
       "firebaseProjectId": "lspl-test",
       "firebaseDatabaseUrl": "https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyAMrXeJqssO1Wixyf25T-_UBJFyR8emcdk",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "ppr": true,
+      "pprGuestRequests": true,
+      "appUrl": "https://lspl-test.web.app"
     },
     "production": {
       "firebaseProjectId": "lspl-prod",
@@ -66,7 +69,14 @@
   "themeColor": "#027ABB",
   "shortName": "Flightbox LSPL",
   "paymentMethods": [
-    "checkout",
+    {
+      "name": "card",
+      "authCondition": "kiosk"
+    },
+    {
+      "name": "checkout",
+      "authCondition": "notKiosk"
+    },
     "cash",
     "invoice"
   ],
@@ -77,12 +87,11 @@
     "instruction",
     "aerotow",
     "glider_private_aerotow",
-    "glider_private_winch",
     "glider_private_self",
     "glider_instruction_aerotow",
-    "glider_instruction_winch",
     "glider_instruction_self"
   ],
+  "confirmPassengerCountAbove": 10,
   "maskContactInformation": false,
   "privacySettings": true,
   "scopeCardPaymentsToOwner": true,

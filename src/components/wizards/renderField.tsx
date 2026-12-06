@@ -94,7 +94,14 @@ export const renderIncrementationField = (props) => {
 };
 
 export const renderDateField = (props) => {
-  const cmp = <DatePicker {...props.input} readOnly={props.readOnly} dataCy={props.input.name}/>;
+  const cmp = (
+    <DatePicker
+      {...props.input}
+      readOnly={props.readOnly}
+      blockedPeriods={props.blockedPeriods}
+      dataCy={props.input.name}
+    />
+  );
   return renderLabeledComponent(props, cmp);
 };
 
@@ -109,7 +116,15 @@ export const renderDurationField = (props) => {
 };
 
 export const renderTextArea = (props) => {
-  const cmp = <TextArea {...props.input} readOnly={props.readOnly} data-cy={props.input.name}/>;
+  const cmp = (
+    <TextArea
+      {...props.input}
+      rows={props.rows}
+      maxLength={props.maxLength}
+      readOnly={props.readOnly}
+      data-cy={props.input.name}
+    />
+  );
   return renderLabeledComponent(props, cmp);
 };
 

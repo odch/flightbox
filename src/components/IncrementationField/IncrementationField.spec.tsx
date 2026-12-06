@@ -1,6 +1,7 @@
 import React from 'react';
 import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import {Field, Form} from 'react-final-form';
 import IncrementationField from './IncrementationField';
 
 describe('components', () => {
@@ -103,6 +104,74 @@ describe('components', () => {
       await user.tab();
 
       expect(handler).toHaveBeenCalledWith({ target: { value: 3 } });
+    });
+
+    it('commits a typed value on Enter', async () => {
+      const user = userEvent.setup();
+      const handler = jest.fn();
+
+      render(<IncrementationField value={0} onChange={handler} />);
+
+      const input = screen.getByRole('textbox');
+      await user.clear(input);
+      await user.type(input, '17{Enter}');
+
+      expect(handler).toHaveBeenCalledWith({ target: { value: 17 } });
+      expect(input).toHaveValue('17');
+    });
+
+    it('keeps a value committed on Enter when the field is left afterwards', async () => {
+      const user = userEvent.setup();
+      const handler = jest.fn();
+
+      render(<IncrementationField value={0} onChange={handler} />);
+
+      const input = screen.getByRole('textbox');
+      await user.clear(input);
+      await user.type(input, '17{Enter}');
+      await user.tab();
+
+      // Not minValue, as for an empty field
+      expect(handler).toHaveBeenLastCalledWith({ target: { value: 17 } });
+    });
+
+    it('commits minValue for an empty field on Enter', async () => {
+      const user = userEvent.setup();
+      const handler = jest.fn();
+
+      render(<IncrementationField value={5} minValue={2} onChange={handler} />);
+
+      const input = screen.getByRole('textbox');
+      await user.clear(input);
+      await user.type(input, '{Enter}');
+
+      expect(handler).toHaveBeenCalledWith({ target: { value: 2 } });
+      expect(input).toHaveValue('2');
+    });
+
+    it('submits the form with the typed value when Enter submits it', async () => {
+      const user = userEvent.setup();
+      const onSubmit = jest.fn();
+
+      // As in the wizards: Enter in the field submits the page's form
+      // without leaving the field
+      render(
+        <Form onSubmit={onSubmit} initialValues={{ passengerCount: 1 }}>
+          {({ handleSubmit }) => (
+            <form onSubmit={handleSubmit}>
+              <Field name="passengerCount" render={({ input }) => <IncrementationField {...input} />} />
+              <button type="submit">Weiter</button>
+            </form>
+          )}
+        </Form>
+      );
+
+      const input = screen.getByRole('textbox');
+      await user.clear(input);
+      await user.type(input, '22{Enter}');
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(onSubmit.mock.calls[0][0]).toEqual({ passengerCount: 22 });
     });
 
     it('does not render increment/decrement buttons in readOnly mode', () => {

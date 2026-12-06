@@ -1,0 +1,14 @@
+{{headerText}}
+
+PPR-Anfrage abgelehnt
+
+Ihre PPR-Anfrage wurde leider abgelehnt.
+
+Luftfahrzeug: {{immatriculation}}
+Datum: {{plannedDate}}
+Zeit: {{plannedTime}}{{runwayText}}
+
+Bemerkung: {{reviewRemarks}}{{statusLinkText}}
+
+---
+Diese E-Mail wurde von der open digital Flightbox gesendet

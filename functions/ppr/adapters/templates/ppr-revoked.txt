@@ -1,0 +1,14 @@
+{{headerText}}
+
+PPR-Genehmigung widerrufen
+
+Ihre PPR-Genehmigung wurde leider widerrufen.
+
+Luftfahrzeug: {{immatriculation}}
+Datum: {{plannedDate}}
+Zeit: {{plannedTime}}{{runwayText}}
+
+Grund: {{reviewRemarks}}{{statusLinkText}}
+
+---
+Diese E-Mail wurde von der open digital Flightbox gesendet

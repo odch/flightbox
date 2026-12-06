@@ -123,8 +123,8 @@ describe('util', () => {
         expect(columnLetter(3)).toBe('C');
       });
 
-      it('maps the last landing fee column to L', () => {
-        expect(columnLetter(12)).toBe('L');
+      it('maps the last landing fee column to M', () => {
+        expect(columnLetter(13)).toBe('M');
       });
 
       it('rolls over past Z', () => {
@@ -322,15 +322,15 @@ describe('util', () => {
       const THIN_BLACK = {style: 'thin', color: {argb: 'FF000000'}};
 
       it('fills the title row across the widest table\'s full width, regardless of title length', async () => {
-        // A short title still needs the full 12-column span, since the
+        // A short title still needs the full 13-column span, since the
         // landing fees table (the widest) may follow it.
         const report = makeReport(2023, 6);
         const workbook = await render(report, [''], {'': [arrival()]});
         const sheet = workbook.getWorksheet('Rechnungsempfänger');
-        for (let column = 1; column <= 12; column++) {
+        for (let column = 1; column <= 13; column++) {
           expect(sheet.getRow(1).getCell(column).fill).toEqual(GRAY_FILL);
         }
-        expect(sheet.getRow(1).getCell(13).fill).toBeUndefined();
+        expect(sheet.getRow(1).getCell(14).fill).toBeUndefined();
       });
 
       it('fills the subheader row and closes off its top edge with corner ticks', async () => {
@@ -340,11 +340,11 @@ describe('util', () => {
         const subHeaderRow = sheet.getRow(3);
 
         expect(subHeaderRow.getCell(1).border).toEqual({top: THIN_BLACK, left: THIN_BLACK});
-        for (let column = 2; column <= 11; column++) {
+        for (let column = 2; column <= 12; column++) {
           expect(subHeaderRow.getCell(column).border).toEqual({top: THIN_BLACK});
         }
-        expect(subHeaderRow.getCell(12).border).toEqual({top: THIN_BLACK, right: THIN_BLACK});
-        for (let column = 1; column <= 12; column++) {
+        expect(subHeaderRow.getCell(13).border).toEqual({top: THIN_BLACK, right: THIN_BLACK});
+        for (let column = 1; column <= 13; column++) {
           expect(subHeaderRow.getCell(column).fill).toEqual(GRAY_FILL);
         }
       });
@@ -354,7 +354,7 @@ describe('util', () => {
         const workbook = await render(report, ['Company A'], {'Company A': [arrival()]});
         const sheet = workbook.getWorksheet('Company A');
         const headerRow = sheet.getRow(4);
-        for (let column = 1; column <= 12; column++) {
+        for (let column = 1; column <= 13; column++) {
           expect(headerRow.getCell(column).fill).toEqual(GRAY_FILL);
           expect(headerRow.getCell(column).border).toEqual({
             top: THIN_BLACK, left: THIN_BLACK, bottom: THIN_BLACK, right: THIN_BLACK,
@@ -367,7 +367,7 @@ describe('util', () => {
         const workbook = await render(report, ['Company A'], {'Company A': [arrival()]});
         const sheet = workbook.getWorksheet('Company A');
         const dataRow = sheet.getRow(5);
-        for (let column = 1; column <= 12; column++) {
+        for (let column = 1; column <= 13; column++) {
           expect(dataRow.getCell(column).border).toEqual({
             top: THIN_BLACK, left: THIN_BLACK, bottom: THIN_BLACK, right: THIN_BLACK,
           });
@@ -380,7 +380,7 @@ describe('util', () => {
         const workbook = await render(report, ['Company A'], {'Company A': [arrival()]});
         const sheet = workbook.getWorksheet('Company A');
         const totalsRow = sheet.getRow(6);
-        for (let column = 1; column <= 12; column++) {
+        for (let column = 1; column <= 13; column++) {
           expect(totalsRow.getCell(column).fill).toEqual(GRAY_FILL);
           expect(totalsRow.getCell(column).border).toEqual({
             top: THIN_BLACK, left: THIN_BLACK, bottom: THIN_BLACK, right: THIN_BLACK,
@@ -397,10 +397,23 @@ describe('util', () => {
         });
         const sheet = workbook.getWorksheet('Company A');
         const dataRow = sheet.getRow(5);
-        expect(typeof dataRow.getCell(9).value).toBe('number');
-        expect(dataRow.getCell(9).value).toBe(14.5);
-        expect(dataRow.getCell(12).value).toBe(16);
-        expect(dataRow.getCell(12).numFmt).toBe('#,##0.00');
+        expect(typeof dataRow.getCell(10).value).toBe('number');
+        expect(dataRow.getCell(10).value).toBe(14.5);
+        expect(dataRow.getCell(13).value).toBe(16);
+        expect(dataRow.getCell(13).numFmt).toBe('#,##0.00');
+      });
+
+      it('writes the reference number between the flight type and the amounts', async () => {
+        const report = makeReport();
+        const workbook = await render(report, ['Company A'], {
+          'Company A': [arrival({key: '-KG7OujLL5ti7yrhmwr7'})],
+        });
+        const sheet = workbook.getWorksheet('Company A');
+        const headers = sheet.getRow(4);
+        expect(headers.getCell(8).value).toBe('Flugtyp');
+        expect(headers.getCell(9).value).toBe('Referenznummer');
+        expect(headers.getCell(10).value).toBe('Subtotal');
+        expect(sheet.getRow(5).getCell(9).value).toBe('MWR7');
       });
 
       it('writes the date as a real date on the intended calendar day', async () => {
@@ -437,7 +450,7 @@ describe('util', () => {
           'Company A': [arrival(), arrival()],
         });
         // Title (1), spacer (2), subheader (3), header (4), two data rows (5-6).
-        expect((await writtenFormulas())[0].formula).toBe('SUM(I5:I6)');
+        expect((await writtenFormulas())[0].formula).toBe('SUM(J5:J6)');
       });
 
       it('leaves net, VAT and rounding empty for transition-month rows', async () => {
@@ -454,10 +467,10 @@ describe('util', () => {
         const sheet = workbook.getWorksheet('Company A');
         const dataRow = sheet.getRow(5);
 
-        expect(dataRow.getCell(9).value).toBeNull();
         expect(dataRow.getCell(10).value).toBeNull();
         expect(dataRow.getCell(11).value).toBeNull();
-        expect(dataRow.getCell(12).value).toBe(20);
+        expect(dataRow.getCell(12).value).toBeNull();
+        expect(dataRow.getCell(13).value).toBe(20);
       });
 
       it('keeps cached totals consistent with SUM over blanks in the transition month', async () => {

@@ -4,11 +4,12 @@ import Header from './Header';
 import Content from './Content';
 import MarketingLink from '../MarketingLink';
 import LanguageSwitch from '../LanguageSwitch';
+import fullHeight from '../../style/fullHeight';
 
 const Wrapper = styled.div`
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  ${fullHeight()}
 `
 
 const Main = styled.div`
@@ -27,10 +28,16 @@ const MobileLanguageSwitch = styled(LanguageSwitch)`
   }
 `;
 
-function VerticalHeaderLayout({ children }: { children: React.ReactNode }) {
+interface VerticalHeaderLayoutProps {
+  children: React.ReactNode;
+  // Where the logo leads: the start page, unless it would show the login
+  homePath?: string;
+}
+
+function VerticalHeaderLayout({ children, homePath }: VerticalHeaderLayoutProps) {
   return (
     <Wrapper>
-      <Header/>
+      <Header homePath={homePath}/>
       <Main>
         <MobileLanguageSwitch/>
         <Content>{children}</Content>

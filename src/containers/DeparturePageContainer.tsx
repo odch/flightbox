@@ -18,7 +18,7 @@ import {
 import {loadLockDate} from '../modules/settings/lockDate';
 import {loadAircraftSettings} from '../modules/settings/aircrafts';
 import DepartureWizard from '../components/wizards/DepartureWizard';
-import {isLocked} from '../util/movements';
+import {isLocked, mayChangeMovement, MovementChanger} from '../util/movements';
 import {RootState} from '../modules';
 
 const mapStateToProps = (state: RootState, ownProps: any) => {
@@ -28,7 +28,12 @@ const mapStateToProps = (state: RootState, ownProps: any) => {
   const lockDateState = state.settings.lockDate;
   if (lockDateState && state.ui.wizard.initialized === true) {
     lockDateLoading = lockDateState.loading;
-    locked = isLocked(state.ui.wizard.values as any, lockDateState.date);
+    const values = state.ui.wizard.values as any;
+    // An existing movement of another the user may only see (e.g. a login
+    // with read access opening it by its address) opens read-only too
+    locked = isLocked(values, lockDateState.date)
+      || (typeof values.key === 'string'
+        && !mayChangeMovement(state.auth.data as MovementChanger | undefined, values));
   }
 
   return {

@@ -1,6 +1,6 @@
 import PropTypes from 'prop-types';
-import React, {useEffect, useState} from 'react';
-import {useNavigate} from 'react-router-dom';
+import React, {useEffect} from 'react';
+import {useNavigate, useSearchParams} from 'react-router-dom';
 import styled from 'styled-components';
 import VerticalHeaderLayout from '../VerticalHeaderLayout';
 import JumpNavigation from '../JumpNavigation';
@@ -8,21 +8,25 @@ import AdminNavigation from './AdminNavigation';
 import AdminExportPage from './subpages/AdminExportPage';
 import AdminLockMovementsPage from './subpages/AdminLockMovementsPage';
 import AdminAerodromeStatusPage from './subpages/AdminAerodromeStatusPage';
+import AdminHelpTextPage from './subpages/AdminHelpTextPage';
 import AdminMessagesPage from './subpages/AdminMessagesPage';
 import AdminAircraftPage from './subpages/AdminAircraftPage';
 import AdminInvoiceRecipientsPage from './subpages/AdminInvoiceRecipientsPage';
 import AdminCustomsSelfDeclarationPage from './subpages/AdminCustomsSelfDeclarationPage';
 import AdminGuestAccessPage from './subpages/AdminGuestAccessPage';
 import AdminKioskAccessPage from './subpages/AdminKioskAccessPage';
+import AdminReadAccessPage from './subpages/AdminReadAccessPage';
 import AdminPrivacySettingsPage from './subpages/AdminPrivacySettingsPage';
 import AdminApiAccessPage from './subpages/AdminApiAccessPage';
+import AdminPprPage from './subpages/AdminPprPage';
 import Content from './Content';
 import objectToArray from '../../util/objectToArray';
+import fullHeight from '../../style/fullHeight';
 
 const AdminLayout = styled.div`
   display: flex;
   height: 100%;
-  min-height: calc(100vh - 60px);
+  ${fullHeight('60px')}
 
   @media (max-width: 768px) {
     flex-direction: column;
@@ -40,38 +44,38 @@ const AdminContent = styled.div`
   }
 `;
 
-const renderSubPage = (activeTab: string) => {
-  switch (activeTab) {
-    case 'export':
-      return <AdminExportPage/>;
-    case 'lock-movements':
-      return <AdminLockMovementsPage/>;
-    case 'aerodrome-status':
-      return <AdminAerodromeStatusPage/>;
-    case 'messages':
-      return <AdminMessagesPage/>;
-    case 'aircraft':
-      return <AdminAircraftPage/>;
-    case 'invoice-recipients':
-      return <AdminInvoiceRecipientsPage/>;
-    case 'customs-self-declaration':
-      return <AdminCustomsSelfDeclarationPage/>;
-    case 'guest-access':
-      return <AdminGuestAccessPage/>;
-    case 'kiosk-access':
-      return <AdminKioskAccessPage/>;
-    case 'privacy':
-      return <AdminPrivacySettingsPage/>;
-    case 'api-access':
-      return <AdminApiAccessPage/>;
-    default:
-      return <AdminExportPage/>;
-  }
+// The subpage of each tab. The tab from the URL is looked up among the own
+// keys only, so e.g. ?tab=constructor does not resolve.
+const SUBPAGES: Record<string, React.ComponentType> = {
+  'export': AdminExportPage,
+  'lock-movements': AdminLockMovementsPage,
+  'aerodrome-status': AdminAerodromeStatusPage,
+  'help-text': AdminHelpTextPage,
+  'messages': AdminMessagesPage,
+  'aircraft': AdminAircraftPage,
+  'invoice-recipients': AdminInvoiceRecipientsPage,
+  'customs-self-declaration': AdminCustomsSelfDeclarationPage,
+  'guest-access': AdminGuestAccessPage,
+  'kiosk-access': AdminKioskAccessPage,
+  'read-access': AdminReadAccessPage,
+  'privacy': AdminPrivacySettingsPage,
+  'api-access': AdminApiAccessPage,
+  'ppr': AdminPprPage,
 };
 
-const AdminPage = ({auth, guestAccessToken, kioskAccessToken, customsAvailable, checkCustomsAvailability}: any) => {
+const DEFAULT_TAB = 'export';
+
+const AdminPage = ({
+  auth,
+  guestAccessToken,
+  kioskAccessToken,
+  customsAvailable,
+  checkCustomsAvailability,
+  pprOpenCount,
+  loadPprRequests,
+}: any) => {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('export');
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = auth.data.admin === true;
   const customsSelfDeclarationEnabled = __CONF__.customsSelfDeclarationEnabled === true;
 
@@ -85,6 +89,14 @@ const AdminPage = ({auth, guestAccessToken, kioskAccessToken, customsAvailable, 
   useEffect(() => {
     if (isAdmin && customsSelfDeclarationEnabled) {
       checkCustomsAvailability();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // For the number of open requests on the PPR tab
+  useEffect(() => {
+    if (isAdmin && __CONF__.ppr === true && loadPprRequests) {
+      loadPprRequests('all');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -111,7 +123,12 @@ const AdminPage = ({auth, guestAccessToken, kioskAccessToken, customsAvailable, 
   if (!kioskAccessEnabled) {
     hiddenTabs.push('kiosk-access');
   }
-  if (__CONF__.privacySettings !== true) {
+  // Only where pilots see their own movements: elsewhere all logins see all
+  if (__CONF__.loginForm !== 'email') {
+    hiddenTabs.push('read-access');
+  }
+  // The privacy tab holds the privacy settings and the PPR retention
+  if (__CONF__.privacySettings !== true && __CONF__.ppr !== true) {
     hiddenTabs.push('privacy');
   }
   // API keys are only of use with a feature they give access to. OR further
@@ -120,6 +137,27 @@ const AdminPage = ({auth, guestAccessToken, kioskAccessToken, customsAvailable, 
   if (!apiAccessEnabled) {
     hiddenTabs.push('api-access');
   }
+  if (__CONF__.ppr !== true) {
+    hiddenTabs.push('ppr');
+  }
+
+  // The tab is kept in the URL (#/admin?tab=ppr), so the PPR notification
+  // email can link to a request on the PPR tab and a reload stays on the
+  // tab. Unknown tabs and tabs hidden here show the export.
+  const requestedTab = searchParams.get('tab');
+  const activeTab = requestedTab !== null
+    && Object.prototype.hasOwnProperty.call(SUBPAGES, requestedTab)
+    && !hiddenTabs.includes(requestedTab)
+    ? requestedTab
+    : DEFAULT_TAB;
+  const SubPage = SUBPAGES[activeTab];
+
+  // Starts the URL over with the new tab: the parameters of the previous
+  // one (e.g. the request of a PPR link) don't belong to it. The tab shown
+  // already replaces its entry in the history, so Back still leaves it.
+  const handleTabChange = (tab: string) => {
+    setSearchParams({tab}, {replace: tab === activeTab});
+  };
 
   return (
     <VerticalHeaderLayout>
@@ -130,10 +168,11 @@ const AdminPage = ({auth, guestAccessToken, kioskAccessToken, customsAvailable, 
             <AdminNavigation
               activeTab={activeTab}
               hiddenTabs={hiddenTabs}
-              onTabChange={setActiveTab}
+              onTabChange={handleTabChange}
+              counts={{ppr: pprOpenCount}}
             />
             <AdminContent>
-              {renderSubPage(activeTab)}
+              <SubPage/>
             </AdminContent>
           </AdminLayout>
         </Content>
@@ -152,6 +191,8 @@ const AdminPage = ({auth, guestAccessToken, kioskAccessToken, customsAvailable, 
   }),
   customsAvailable: PropTypes.bool,
   checkCustomsAvailability: PropTypes.func.isRequired,
+  pprOpenCount: PropTypes.number,
+  loadPprRequests: PropTypes.func,
 };
 
 export default AdminPage;

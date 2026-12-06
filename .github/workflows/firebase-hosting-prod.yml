@@ -63,6 +63,17 @@ jobs:
             process.stdout.write(({ ...def, ...proj }).privacySettings === true ? 'true' : 'false');
           ")
           echo "module.exports = $PRIVACY_FUNCTIONS_ENABLED;" > functions/privacy-config.generated.js
+      - name: Generate functions/ppr-config.generated.js from project config
+        # Resolved like the app's __CONF__ (webpack.config.js), environment
+        # overrides included, so the PPR routes and cleanup job are deployed
+        # exactly where the PPR pages are built. It also carries the
+        # aerodrome name, theme colour and app URL for the PPR emails; an
+        # invalid value fails the deploy.
+        # The functions only honour it for this Firebase project
+        # (functions/ppr/deployConfig.js).
+        run: >-
+          node tasks/generatePprConfig.js "${{ vars.PROJECT }}" production
+          functions/ppr-config.generated.js "${{ vars.FIREBASE_PROJECT }}"
       - name: Generate functions/project-config.generated.json from project config
         run: >-
           node tasks/generateServerConfig.js "${{ vars.PROJECT }}" production

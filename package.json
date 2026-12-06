@@ -8,13 +8,16 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "test:functions": "cd functions && npm test",
-    "test:rules": "firebase emulators:exec --only database --config firebase.emulator.json --project demo-rules-test \"node test/rules/movementWrite.rules.js\"",
+    "test:rules": "firebase emulators:exec --only database --config firebase.emulator.json --project demo-rules-test \"node test/rules/movementWrite.rules.js && node test/rules/movementDomainParity.rules.js && node test/rules/movementApiWrite.rules.js && node test/rules/movementApiRead.rules.js && node test/rules/movementApiPayment.rules.js\"",
     "test:app": "jest --testPathIgnorePatterns=functions",
     "codecov": "codecov",
     "cy:open": "cypress open",
     "cy:run": "cypress run",
     "start-cy-testing": "npm start --project=cypress-testing",
     "cy:test": "start-server-and-test start-cy-testing http://0.0.0.0:8080 cy:run",
+    "start-cy-testing-api": "npm start --project=cypress-testing-api",
+    "cy:run:api": "cypress run --expose movementWritesViaApi=true --spec \"cypress/integration/movements/**/*_spec.js,cypress/integration/movements_api/**/*_spec.js\"",
+    "cy:test:api": "start-server-and-test start-cy-testing-api http://0.0.0.0:8080 cy:run:api",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

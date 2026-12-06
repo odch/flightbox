@@ -1,7 +1,7 @@
 import PropTypes from 'prop-types';
 import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import {Navigate, Route, Routes, useLocation, useNavigationType} from 'react-router-dom';
+import {matchPath, Navigate, Route, Routes, useLocation, useNavigationType} from 'react-router-dom';
 import LoginPage from '../../containers/LoginPageContainer';
 import Centered from '../Centered';
 import MaterialIcon from '../MaterialIcon';
@@ -15,11 +15,59 @@ import ArrivalPage from "../../containers/ArrivalPageContainer";
 import ArrivalPaymentPage from "../../containers/ArrivalPaymentPageContainer";
 import AerodromeStatusPage from '../../containers/AerodromeStatusPageContainer';
 import ProfilePage from '../../containers/ProfilePageContainer';
+import PprRequestPage from '../../containers/PprRequestPageContainer';
+import PprStatusList from '../../containers/PprStatusListContainer';
+import PprGuestRequestPage from '../../containers/PprGuestRequestPageContainer';
+import PprStatusPage from '../../containers/PprStatusPageContainer';
+import PprAllRequestsPage from '../PprAllRequestsPage';
+import {canSeeAllPprRequests, getPprAccess, pprEnabled} from '../../modules/ppr/access';
+import type {PprAccess} from '../../modules/ppr/access';
 
+// The pages visitors see without a login. Matched like the routes below
+// (any case, with or without a trailing slash): a path that has no route
+// leads to the start page, i.e. the login. The PPR request itself is behind
+// the login, which offers the guest session where the link carries the
+// guest access token (LoginPage).
+const publicPaths = () => [
+  '/aerodrome-status',
+  // The status links in the pilots' emails
+  ...(pprEnabled() ? ['/ppr/status/:key/:token'] : []),
+];
 
-const UNPROTECTED_ROUTES = [
-  '/aerodrome-status'
-]
+const isPublicPath = (pathname: string) =>
+  publicPaths().some(path => matchPath(path, pathname) !== null);
+
+// The entry of PPR requests, e.g. from the link on the aerodrome's website:
+// after the login, the form of a login with an email address, or the form
+// without login of a guest session or a login without one
+const pprRequestPage = (access: PprAccess) => {
+  switch (access) {
+    case 'member':
+      return <PprRequestPage/>;
+    case 'guest':
+      return <PprGuestRequestPage/>;
+    default:
+      return <Navigate to="/" replace/>;
+  }
+};
+
+// «Meine PPR-Anfragen»: the requests of the login's email address
+const pprListPage = (access: PprAccess) => {
+  if (access === 'member') {
+    return <PprStatusList/>;
+  }
+  return <Navigate to={access === 'guest' ? '/ppr/new' : '/'} replace/>;
+};
+
+// «Alle PPR-Anfragen», read only, for the logins with read access; admins
+// find the requests in the admin area, where they answer them
+const pprAllRequestsPage = (auth: any) => {
+  if (canSeeAllPprRequests(auth)) {
+    return <PprAllRequestsPage/>;
+  }
+  const admin = !!auth && !!auth.data && auth.data.admin === true;
+  return <Navigate to={admin ? '/admin?tab=ppr' : '/'} replace/>;
+};
 
 const App = (props: any) => {
   const { t } = useTranslation();
@@ -40,9 +88,11 @@ const App = (props: any) => {
   }
 
   if ((props.auth.authenticated !== true || props.showLogin === true)
-    && !UNPROTECTED_ROUTES.includes(location.pathname)) {
+    && !isPublicPath(location.pathname)) {
     return <LoginPage/>;
   }
+
+  const pprAccess = getPprAccess(props.auth);
 
   return (
     <Routes>
@@ -60,6 +110,15 @@ const App = (props: any) => {
       <Route path="/help" element={<HelpPage/>}/>
       <Route path="/aerodrome-status" element={<AerodromeStatusPage/>}/>
       {(typeof __CONF__ === 'undefined' || __CONF__.profileEnabled !== false) && <Route path="/profile" element={<ProfilePage/>}/>}
+      {pprEnabled() && <Route path="/ppr/new" element={pprRequestPage(pprAccess)}/>}
+      {pprEnabled() && <Route path="/ppr" element={pprListPage(pprAccess)}/>}
+      {pprEnabled() && <Route path="/ppr/all" element={pprAllRequestsPage(props.auth)}/>}
+      {pprEnabled() && (
+        <Route
+          path="/ppr/status/:key/:token"
+          element={pprAccess === 'kiosk' ? <Navigate to="/" replace/> : <PprStatusPage/>}
+        />
+      )}
       <Route path="*" element={<Navigate to="/" replace/>}/>
     </Routes>
   );

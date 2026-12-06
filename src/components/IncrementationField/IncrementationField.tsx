@@ -22,12 +22,17 @@ const IncrementationField: React.FC<IncrementationFieldProps> = ({
 
   const [editingValue, setEditingValue] = useState<string | null>(null);
 
+  // Hands a value over to the form, at least minValue, and returns it
   const change = (newValue: number) => {
     if (newValue < minValue) newValue = minValue;
     if (typeof onChange === 'function') {
       onChange({ target: { value: newValue } });
     }
+    return newValue;
   };
+
+  // What was typed as a number: an empty field means minValue
+  const parse = (text: string) => /^\d+$/.test(text) ? parseInt(text, 10) : minValue;
 
   const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
     e.target.select();
@@ -41,11 +46,18 @@ const IncrementationField: React.FC<IncrementationFieldProps> = ({
   };
 
   const handleBlur = () => {
-    const parsed = /^\d+$/.test(editingValue ?? '')
-      ? parseInt(editingValue as string, 10)
-      : minValue;
+    const parsed = parse(editingValue ?? '');
     setEditingValue(null);
     change(parsed);
+  };
+
+  // Enter submits the form without leaving the field, so the form would go on
+  // with the value from before: hand over what was typed first, as leaving
+  // the field does, and show the value handed over while the field has focus
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      setEditingValue(String(change(parse(e.currentTarget.value))));
+    }
   };
 
   if (readOnly === true) {
@@ -66,6 +78,7 @@ const IncrementationField: React.FC<IncrementationFieldProps> = ({
         onFocus={handleFocus}
         onChange={handleChange}
         onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
         data-cy={`${dataCy}-input`}
       />
       <Button type="button" onClick={() => change(value + 1)} data-cy={`${dataCy}-increment`}>+</Button>

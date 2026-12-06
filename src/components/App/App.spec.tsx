@@ -72,6 +72,26 @@ jest.mock(
   '../../containers/ProfilePageContainer',
   () => ({ __esModule: true, default: () => <div>profile-page</div> })
 );
+jest.mock(
+  '../../containers/PprRequestPageContainer',
+  () => ({ __esModule: true, default: () => <div>ppr-request-page</div> })
+);
+jest.mock(
+  '../../containers/PprStatusListContainer',
+  () => ({ __esModule: true, default: () => <div>ppr-status-list</div> })
+);
+jest.mock(
+  '../../containers/PprGuestRequestPageContainer',
+  () => ({ __esModule: true, default: () => <div>ppr-guest-request-page</div> })
+);
+jest.mock(
+  '../../containers/PprStatusPageContainer',
+  () => ({ __esModule: true, default: () => <div>ppr-status-page</div> })
+);
+jest.mock(
+  '../PprAllRequestsPage',
+  () => ({ __esModule: true, default: () => <div>ppr-all-requests-page</div> })
+);
 
 import App from './App';
 
@@ -79,18 +99,19 @@ const theme: any = {
   colors: { main: '#003863', background: '#fafafa', danger: '#e00f00' },
 };
 
-type AuthProps = { initialized: boolean; authenticated?: boolean };
+type AuthProps = { initialized: boolean; authenticated?: boolean; data?: object };
 
 const renderApp = (auth: AuthProps, initialEntries: string[] = ['/']) => {
   const history = createMemoryHistory({ initialEntries });
-  const utils = render(
+  const app = (appAuth: AuthProps) => (
     <ThemeProvider theme={theme}>
       <HistoryRouter history={history as any}>
-        <App auth={auth} showLogin={false} />
+        <App auth={appAuth} showLogin={false} />
       </HistoryRouter>
     </ThemeProvider>
   );
-  return { history, ...utils };
+  const utils = render(app(auth));
+  return { history, ...utils, rerenderWith: (nextAuth: AuthProps) => utils.rerender(app(nextAuth)) };
 };
 
 describe('<App>', () => {
@@ -197,6 +218,181 @@ describe('<App>', () => {
         ['/movements']
       );
       expect(container.textContent).toContain('movements-page');
+    });
+
+    it('keeps the location of a link through the login', () => {
+      // e.g. the link to a request in the PPR notification email
+      const link = '/admin?tab=ppr&request=-Nabc';
+      const { history, container, rerender } = renderApp(
+        { initialized: true, authenticated: false },
+        [link]
+      );
+      const { key } = history.location;
+      expect(container.textContent).toContain('login-page');
+
+      rerender(
+        <ThemeProvider theme={theme}>
+          <HistoryRouter history={history as any}>
+            <App auth={{ initialized: true, authenticated: true }} showLogin={false} />
+          </HistoryRouter>
+        </ThemeProvider>
+      );
+
+      expect(container.textContent).toContain('admin-page');
+      expect(history.location.pathname + history.location.search).toBe(link);
+      expect(history.location.key).toBe(key);
+      expect(scrollToSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('PPR', () => {
+    const VISITOR = { initialized: true, authenticated: false };
+    const MEMBER = { initialized: true, authenticated: true, data: { uid: 'u1', email: 'pilot@example.com', guest: false, kiosk: false } };
+    const GUEST_SESSION = { initialized: true, authenticated: true, data: { uid: 'guest', email: null, guest: true, kiosk: false } };
+    const WITHOUT_EMAIL = { initialized: true, authenticated: true, data: { uid: 'tower', email: null, guest: false, kiosk: false } };
+    const KIOSK = { initialized: true, authenticated: true, data: { uid: 'kiosk', email: null, guest: false, kiosk: true } };
+    const STATUS_LINK = '/ppr/status/-Nabc/abcdefghijklmnopqrstuvwxyzABCDEFGHIJ-_0123';
+
+    const pageAt = (auth: AuthProps, path: string) => {
+      const { container, history } = renderApp(auth, [path]);
+      return { page: container.textContent, path: history.location.pathname };
+    };
+
+    describe('with requests without login', () => {
+      beforeEach(() => {
+        (global as any).__CONF__ = { profileEnabled: false, ppr: true, pprGuestRequests: true };
+      });
+
+      // The request is behind the login, which offers the guest session
+      // where the link carries the guest access token
+      it.each([
+        ['/ppr/new', 'login-page'],
+        ['/ppr/new/', 'login-page'],
+        ['/PPR/New', 'login-page'],
+        [STATUS_LINK, 'ppr-status-page'],
+        ['/ppr', 'login-page'],
+        ['/ppr/guest', 'login-page'],
+        ['/ppr/status/-Nabc', 'login-page'],
+        ['/ppr/status/-Nabc/token/more', 'login-page'],
+      ])('shows visitors at %s the %s', (path, page) => {
+        expect(pageAt(VISITOR, path)).toEqual({ page, path });
+      });
+
+      it.each([
+        ['/ppr/new', 'ppr-request-page', '/ppr/new'],
+        ['/ppr', 'ppr-status-list', '/ppr'],
+        [STATUS_LINK, 'ppr-status-page', STATUS_LINK],
+        // The pages of the earlier intro
+        ['/ppr/guest', 'start-page', '/'],
+        ['/ppr/login', 'start-page', '/'],
+      ])('shows a login with an email address at %s the %s', (path, page, landing) => {
+        expect(pageAt(MEMBER, path)).toEqual({ page, path: landing });
+      });
+
+      it.each([
+        ['a guest session', GUEST_SESSION],
+        ['a login without an email address', WITHOUT_EMAIL],
+      ])('gives %s the form without login', (_, auth) => {
+        expect(pageAt(auth, '/ppr/new')).toEqual({ page: 'ppr-guest-request-page', path: '/ppr/new' });
+        // there is no list of requests without login
+        expect(pageAt(auth, '/ppr')).toEqual({ page: 'ppr-guest-request-page', path: '/ppr/new' });
+        expect(pageAt(auth, STATUS_LINK)).toEqual({ page: 'ppr-status-page', path: STATUS_LINK });
+      });
+
+      it.each(['/ppr/new', '/ppr', STATUS_LINK])('takes the kiosk from %s to the start page', path => {
+        expect(pageAt(KIOSK, path)).toEqual({ page: 'start-page', path: '/' });
+      });
+
+      it.each([
+        ['with an email address', MEMBER, 'ppr-request-page'],
+        ['as guest', GUEST_SESSION, 'ppr-guest-request-page'],
+      ])('continues after the login %s with the request, where the link led', (_, auth, page) => {
+        const { history, container, rerenderWith } = renderApp(VISITOR, ['/ppr/new']);
+        expect(container.textContent).toBe('login-page');
+
+        rerenderWith(auth);
+
+        expect(container.textContent).toBe(page);
+        expect(history.location.pathname).toBe('/ppr/new');
+        expect((history as any).index).toBe(0);
+      });
+    });
+
+    describe('without requests without login', () => {
+      beforeEach(() => {
+        (global as any).__CONF__ = { profileEnabled: false, ppr: true };
+      });
+
+      it.each([
+        ['/ppr/new', 'login-page'],
+        [STATUS_LINK, 'ppr-status-page'],
+      ])('shows visitors at %s the %s', (path, page) => {
+        expect(pageAt(VISITOR, path)).toEqual({ page, path });
+      });
+
+      it.each([
+        ['a guest session', GUEST_SESSION],
+        ['a login without an email address', WITHOUT_EMAIL],
+      ])('gives %s no PPR requests, but the status links', (_, auth) => {
+        expect(pageAt(auth, '/ppr/new')).toEqual({ page: 'start-page', path: '/' });
+        expect(pageAt(auth, '/ppr')).toEqual({ page: 'start-page', path: '/' });
+        expect(pageAt(auth, STATUS_LINK)).toEqual({ page: 'ppr-status-page', path: STATUS_LINK });
+      });
+
+      it('keeps the request of a login with an email address', () => {
+        expect(pageAt(MEMBER, '/ppr/new')).toEqual({ page: 'ppr-request-page', path: '/ppr/new' });
+        expect(pageAt(MEMBER, '/ppr')).toEqual({ page: 'ppr-status-list', path: '/ppr' });
+      });
+    });
+
+    describe('all requests, read only', () => {
+      const READER = { ...MEMBER, data: { ...MEMBER.data, readAccess: true } };
+      const ADMIN = { ...MEMBER, data: { ...MEMBER.data, admin: true } };
+
+      beforeEach(() => {
+        (global as any).__CONF__ = { profileEnabled: false, ppr: true };
+      });
+
+      it('shows them to the logins with read access', () => {
+        expect(pageAt(READER, '/ppr/all')).toEqual({ page: 'ppr-all-requests-page', path: '/ppr/all' });
+      });
+
+      it('takes admins to the requests of the administration', () => {
+        const { container, history } = renderApp(ADMIN, ['/ppr/all']);
+        expect(container.textContent).toBe('admin-page');
+        expect(history.location.pathname + history.location.search).toBe('/admin?tab=ppr');
+      });
+
+      it.each([
+        ['pilots', MEMBER],
+        ['guest sessions', GUEST_SESSION],
+        ['the kiosk', KIOSK],
+      ])('takes %s to the start page', (_, auth) => {
+        expect(pageAt(auth, '/ppr/all')).toEqual({ page: 'start-page', path: '/' });
+      });
+
+      it('shows visitors the login', () => {
+        expect(pageAt(VISITOR, '/ppr/all')).toEqual({ page: 'login-page', path: '/ppr/all' });
+      });
+
+      it('takes logins with read access to the start page without PPR', () => {
+        (global as any).__CONF__ = { profileEnabled: false, ppr: false };
+        expect(pageAt(READER, '/ppr/all')).toEqual({ page: 'start-page', path: '/' });
+      });
+    });
+
+    describe('without PPR', () => {
+      beforeEach(() => {
+        (global as any).__CONF__ = { profileEnabled: false, ppr: false, pprGuestRequests: true };
+      });
+
+      it.each(['/ppr/new', '/ppr/guest', STATUS_LINK])('shows visitors at %s the login', path => {
+        expect(pageAt(VISITOR, path)).toEqual({ page: 'login-page', path });
+      });
+
+      it.each(['/ppr/new', '/ppr', STATUS_LINK])('takes logins from %s to the start page', path => {
+        expect(pageAt(MEMBER, path)).toEqual({ page: 'start-page', path: '/' });
+      });
     });
   });
 

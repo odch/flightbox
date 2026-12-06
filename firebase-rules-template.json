@@ -170,6 +170,9 @@
         "feeTotalGross": {
           ".validate": "newData.isNumber()"
         },
+        "aircraftDataSource": {
+          ".validate": "newData.val() === 'manual' || newData.val() === 'registry'"
+        },
         "lastname": {
           ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
         },
@@ -321,6 +324,17 @@
         ".read": true,
         ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
         ".validate": "newData.isBoolean()"
+      },
+      "helpText": {
+        ".read": false,
+        ".write": false
+      },
+      "readAccess": {
+        ".read": false,
+        ".write": false,
+        "$email": {
+          ".read": "{readAccessEntryRead}"
+        }
       },
       "$other": {
         ".validate": false

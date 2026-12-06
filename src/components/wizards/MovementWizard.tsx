@@ -19,7 +19,11 @@ export const HeadingType = {
 
 interface PageDialog {
   name: string;
-  component: React.ComponentType<{ onCancel: () => void; onConfirm: () => void }>;
+  component: React.ComponentType<{
+    onCancel: () => void;
+    onConfirm: () => void;
+    formValues?: Record<string, unknown>;
+  }>;
   predicate?: (data: Record<string, unknown>) => Promise<boolean>;
 }
 
@@ -132,6 +136,7 @@ const MovementWizard = (props: MovementWizardProps) => {
         isVisible={!!(currentPageDialog && props.wizard.dialogs[currentPageDialog.name])}
         hideDialog={props.hideDialog}
         getNextAction={getNextAction}
+        formValues={props.wizard.values}
       />
     );
 

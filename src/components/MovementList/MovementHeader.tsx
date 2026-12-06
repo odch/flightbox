@@ -136,7 +136,7 @@ const StyledLockIcon = styled(MaterialIcon)`
 `
 
 const MovementHeader = ({
-  data, selected, createMovementFromMovement, locked,
+  data, selected, createMovementFromMovement, locked, readOnly,
   onClick, isHomeBase, isAdmin, timeWithDate
 }: any) => {
   const { t } = useTranslation();
@@ -206,12 +206,16 @@ const MovementHeader = ({
         <Column className="location" $alignMiddle>{formatLocationDisplay(data)}</Column>
         <ActionColumn className="action" $alignMiddle $highlight>
           {data.associatedMovement && data.associatedMovement.type === 'none' ? (
-            <Action
-              label={ACTION_LABELS[data.type].label}
-              icon={ACTION_LABELS[data.type].icon}
-              onClick={handleActionClick}
-              responsive
-            />
+            // Not for a movement of another the user may only see: the new
+            // one would copy that pilot's details into a movement of the user
+            readOnly ? null : (
+              <Action
+                label={ACTION_LABELS[data.type].label}
+                icon={ACTION_LABELS[data.type].icon}
+                onClick={handleActionClick}
+                responsive
+              />
+            )
           ) : data.associatedMovement === null
             ? <MaterialIcon icon="sync" rotate="left"/> // show rotating icon if `associatedMovement` is null (= state where the associated movement is being monitored, but not set yet)
             : null // if `associatedMovement` is undefined, we don't want to show anything (= state before the associated movement is even being monitored)
@@ -234,6 +238,7 @@ MovementHeader.propTypes = {
   selected: PropTypes.bool,
   createMovementFromMovement: PropTypes.func.isRequired,
   locked: PropTypes.bool,
+  readOnly: PropTypes.bool,
   onClick: PropTypes.func,
   isHomeBase: PropTypes.bool.isRequired,
   isAdmin: PropTypes.bool.isRequired,

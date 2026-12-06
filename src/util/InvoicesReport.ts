@@ -134,6 +134,7 @@ class InvoicesReport extends InvoicesReportData {
         lastname,
         email,
         getFlightTypeLabel(flightType),
+        this.referenceNumber(arrival),
         {text: totalNetFormatted, alignment: 'right'},
         {text: vatFormatted, alignment: 'right'},
         {text: roundingDiffFormatted, alignment: 'right'},
@@ -141,7 +142,7 @@ class InvoicesReport extends InvoicesReportData {
       ])
     })
 
-    rows.push([{colSpan: 8, text: ''}, '', '', '', '', '', '', '', {
+    rows.push([{colSpan: 9, text: ''}, '', '', '', '', '', '', '', '', {
       alignment: 'right',
       bold: true,
       text: formatMoney(netFeeSum)
@@ -171,6 +172,9 @@ class InvoicesReport extends InvoicesReportData {
             {text: t('invoicesReport.colLastname'), bold: true},
             {text: t('invoicesReport.colEmail'), bold: true},
             {text: t('invoicesReport.colFlightType'), bold: true},
+            // Short and on one line: the full header pushes the table past the
+            // right margin of the page with long names or addresses
+            {text: t('invoicesReport.colReferenceNumberShort'), bold: true, noWrap: true},
             {text: t('invoicesReport.colSubtotal'), bold: true, alignment: 'right'},
             {text: t('invoicesReport.colVat'), bold: true, alignment: 'right'},
             {text: t('invoicesReport.colRounding'), bold: true, alignment: 'right'},

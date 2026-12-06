@@ -1,0 +1,12 @@
+{{headerText}}
+
+PPR-Anfrage genehmigt
+
+Ihre PPR-Anfrage wurde genehmigt.
+
+Luftfahrzeug: {{immatriculation}}
+Datum: {{plannedDate}}
+Zeit: {{plannedTime}}{{runwayText}}{{remarksText}}{{statusLinkText}}
+
+---
+Diese E-Mail wurde von der open digital Flightbox gesendet

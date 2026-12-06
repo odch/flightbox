@@ -1,4 +1,5 @@
 import {call, put, select} from 'redux-saga/effects';
+import {runSaga, stdChannel} from 'redux-saga';
 import dates from '../../util/dates';
 import ImmutableItemsArray from '../../util/ImmutableItemsArray';
 import * as actions from './actions';
@@ -494,7 +495,7 @@ describe('modules', () => {
           expect(next.done).toEqual(true);
         });
 
-        it('should not filter by email for non-admin allMovements users', () => {
+        it('should not filter by email for logins with read access', () => {
           const state = {
             loading: false,
             data: new ImmutableItemsArray()
@@ -507,7 +508,7 @@ describe('modules', () => {
 
           const auth = {
             admin: false,
-            allMovements: true,
+            readAccess: true,
             email: 'viewer@example.com'
           }
 
@@ -1161,6 +1162,71 @@ describe('modules', () => {
         });
       });
 
+      describe('watchSaveMovement', () => {
+        const state = {
+          ui: {wizard: {values: {type: 'departure', immatriculation: 'HBABC', date: '2016-10-09', time: '16:00'}}},
+          auth: {data: {email: 'pilot@example.com'}},
+          settings: {privacyPolicyUrl: {url: null}},
+        };
+
+        const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+        function startWatcher() {
+          const channel = stdChannel();
+          const dispatched: any[] = [];
+          const task = runSaga({
+            channel,
+            dispatch: (action: any) => dispatched.push(action),
+            getState: () => state,
+          }, function* () {
+            yield sagas.watchSaveMovement();
+          });
+          const dispatch = (action: any) => channel.put(action);
+          return {task, dispatch, dispatched};
+        }
+
+        let resolveSave: (key: string) => void;
+
+        beforeEach(() => {
+          (remote.saveMovement as jest.Mock).mockReset();
+          (remote.saveMovement as jest.Mock).mockImplementation(() => new Promise(resolve => {
+            resolveSave = resolve;
+          }));
+        });
+
+        afterEach(() => {
+          (remote.movementWritesViaApi as jest.Mock).mockReset();
+        });
+
+        it('ignores a second save while one is running with movementWritesViaApi', async () => {
+          (remote.movementWritesViaApi as jest.Mock).mockReturnValue(true);
+          const {task, dispatch, dispatched} = startWatcher();
+
+          dispatch(actions.saveMovement());
+          dispatch(actions.saveMovement());
+          expect(remote.saveMovement).toHaveBeenCalledTimes(1);
+
+          resolveSave('new-key');
+          await flush();
+          expect(dispatched.filter(action => action.type === actions.SAVE_MOVEMENT_SUCCESS)).toHaveLength(1);
+
+          dispatch(actions.saveMovement());
+          expect(remote.saveMovement).toHaveBeenCalledTimes(2);
+          task.cancel();
+        });
+
+        it('starts every save with the database', () => {
+          (remote.movementWritesViaApi as jest.Mock).mockReturnValue(false);
+          const {task, dispatch} = startWatcher();
+
+          dispatch(actions.saveMovement());
+          dispatch(actions.saveMovement());
+
+          expect(remote.saveMovement).toHaveBeenCalledTimes(2);
+          task.cancel();
+        });
+      });
+
       describe('saveMovementPaymentMethod', () => {
         it('should save movement payment method', () => {
           const key = 'dep-key-1';
@@ -1348,7 +1414,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: false, email: 'pilot@example.com' };
+          const auth = { admin: false, readAccess: false, email: 'pilot@example.com' };
           expect(generator.next(auth).value).toEqual(
             call(remote.loadLimited, '/departures', start, null, end, 'pilot@example.com')
           );
@@ -1398,7 +1464,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: false };
+          const auth = { admin: false, readAccess: false };
           expect(generator.next(auth).value).toEqual(
             call(remote.loadLimited, '/departures', start, null, end, undefined)
           );
@@ -1566,7 +1632,7 @@ describe('modules', () => {
           expect(generator.next().done).toEqual(true);
         });
 
-        it('should include other users movements for non-admin allMovements users', () => {
+        it('should include other users movements for logins with read access', () => {
           const channel = { put: jest.fn() };
 
           const departuresSnapshot = new FakeFirebaseSnapshot(null, [
@@ -1594,7 +1660,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: true, email: 'viewer@example.com' };
+          const auth = { admin: false, readAccess: true, email: 'viewer@example.com' };
           expect(generator.next(auth).value).toEqual(
             call(sagas.monitorAssociations, expect.anything(), existingMovements, channel)
           );
@@ -1794,7 +1860,7 @@ describe('modules', () => {
           expect(channel.put).not.toHaveBeenCalled();
         });
 
-        it('should add other users movement for non-admin allMovements users', () => {
+        it('should add other users movement for logins with read access', () => {
           const channel = { put: jest.fn() };
           const existingData = new ImmutableItemsArray([]);
           const snapshot = new FakeFirebaseSnapshot('dep1', {
@@ -1810,7 +1876,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
-          const auth = { admin: false, allMovements: true, email: 'viewer@example.com' };
+          const auth = { admin: false, readAccess: true, email: 'viewer@example.com' };
           expect(generator.next(auth).value).toEqual(
             call(sagas.monitorAssociation, expect.anything(), channel)
           );

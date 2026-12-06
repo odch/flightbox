@@ -105,6 +105,7 @@ const Movement = React.memo((props: any) => {
         timeWithDate={timeWithDate}
         createMovementFromMovement={props.createMovementFromMovement}
         locked={props.locked}
+        readOnly={props.readOnly}
         isHomeBase={isHomeBase}
         isAdmin={props.isAdmin}
       />
@@ -116,7 +117,9 @@ const Movement = React.memo((props: any) => {
             isHomeBase={isHomeBase}
             isAdmin={props.isAdmin}
           />
-          {!props.locked && (
+          {/* Hidden as well on the movements of others the user may only
+              see (readOnly, e.g. the logins with read access) */}
+          {!props.locked && !props.readOnly && (
             <Footer>
               {shouldShowCustomsAction() && (
                 <Action
@@ -149,6 +152,7 @@ const Movement = React.memo((props: any) => {
             createMovementFromMovement={props.createMovementFromMovement}
             loading={props.loading}
             isAdmin={props.isAdmin}
+            readOnly={props.readOnly}
           />
         </div>
       )}
@@ -175,6 +179,8 @@ const Movement = React.memo((props: any) => {
   createMovementFromMovement: PropTypes.func.isRequired,
   onDelete: PropTypes.func.isRequired,
   locked: PropTypes.bool,
+  // A movement of another the user may see but not change (mayChangeMovement)
+  readOnly: PropTypes.bool,
   aircraftSettings: PropTypes.shape({
     club: PropTypes.objectOf(PropTypes.bool),
     homeBase: PropTypes.objectOf(PropTypes.bool)

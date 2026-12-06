@@ -179,10 +179,17 @@ with it. All routes answer CORS requests from any origin.
 | `POST` | `/api/customs/prepopulated-forms` | user, not guest or kiosk | [Customs](#customs) form for a movement |
 | `GET` | `/api/customs/availability` | user | Whether [customs](#customs) is configured |
 | `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
+| `GET` | `/api/settings/help-text` | user | The [help text](#help-text) at the top of the help page |
+| `PUT` | `/api/settings/help-text` | admin | Sets or removes the [help text](#help-text) |
+| `GET` | `/api/settings/read-access` | admin | The logins with [read access](#read-access) |
+| `PUT`, `DELETE` | `/api/settings/read-access/<email>` | admin | Grants or revokes [read access](#read-access) |
+| `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
+| `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled` (see `projects/Configuration.md`).
+`reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi` (see
+`projects/Configuration.md`).
 
 #### Authentication ####
 
@@ -190,7 +197,9 @@ with it. All routes answer CORS requests from any origin.
 * **Firebase ID token** (the app): `Authorization: Bearer <ID token>` of a logged-in user. Without a valid,
   unrevoked token the answer is `401 Unauthorized`. Routes for admins answer `403 Forbidden: Admins only` to
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
-  logins. These answers are not JSON: the body is just that text (sent as `text/html`).
+  logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
+  [movement writes](#movement-writes), the [help text](#help-text) and the [read access](#read-access) answer in
+  their JSON error format instead.
 
 #### Aerodrome status ####
 
@@ -307,8 +316,82 @@ For the first two, the outcome is stored in `/settings/customsSyncStatus/<invoic
 (`status` `ok` or `error`, `timestamp`, `rejected` entries, `httpStatus`) and shown on their admin tabs. A failed
 push is not retried automatically; the next change of the list pushes the whole list again.
 
+#### Movement writes ####
+
+Only on projects with `movementWritesViaApi`. `<type>` is `departures` or `arrivals`; the body is a JSON object
+with the movement's fields, as the app stores them in the database.
+
+* `POST /api/app/movements/<type>` (user): creates the movement, `201 {"key": "<key>"}`.
+* `PATCH /api/app/movements/<type>/<key>` (user): updates it like a Realtime Database `update()`: each field of the
+  body replaces the stored one, `null` removes it, other fields stay. `200 {"key": "<key>"}`.
+
+The checks are those of the database rules (fields, runways, routes, flight types, ownership, movement lock);
+`negativeTimestamp`, `createdBy` and `createdBy_orderKey` are set by the server, values sent for them are
+ignored. The function writes as the caller, so the database rules apply to the write as well. Errors are JSON,
+`{"error": {"code", "message", "details"}}`, with an `X-Request-Id` header:
+
+* `400 invalid-argument`: `details.validationErrors` lists `{field, reason}`, or `details.reason` is
+  `invalid-body` / `malformed-body`;
+* `401 unauthenticated`: no valid ID token;
+* `403 permission-denied`: the movement belongs to someone else (only on projects with `loginForm` `email`:
+  pilots write their own movements, guest and kiosk only those without owner, admins all);
+* `404 not-found`: unknown `<type>` or key;
+* `409 failed-precondition`: the movement is in a locked period;
+* `500 internal`: anything else, also when the database rules reject a write the checks accepted.
+
 #### Invoice recipients ####
 
 `GET /api/users/me/invoice-recipients` (user): the names of the invoice recipients (`/settings/invoiceRecipients`)
 whose e-mail addresses include the user's, as a JSON array, e.g. `["Motorfluggruppe"]`; `[]` for a login without
 e-mail address, such as guest and kiosk. `500` with an `error` message when the lookup fails.
+
+#### Help text ####
+
+The text admins show at the top of the help page, e.g. whom to contact while the app is new. Plain text: the app
+keeps its line breaks and links e-mail addresses and phone numbers. It is stored in `/settings/helpText`, which
+the database rules lock for clients: the app reads and changes it here.
+
+* `GET /api/settings/help-text` (user, also guest and kiosk): `200 {"text": "..."}`, `{"text": null}` without a
+  text.
+* `PUT /api/settings/help-text` (admin) with `{"text": "..."}`: stores the text, trimmed, at most 2000
+  characters; `null` or an empty text removes it. `200` with the stored text, as `GET` answers it.
+
+Errors are JSON as for the [movement writes](#movement-writes): `400 invalid-argument` (`details.validationErrors`
+with the reason `required`, `not-a-string` or `too-long` for the field `text`, or `details.reason`
+`invalid-body`, `malformed-body` or `body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason
+`admin-required`) and `500 internal`.
+
+#### Read access ####
+
+The logins that see every movement, as admins do, but change only their own («Leserechte» in the admin area), by
+e-mail address; for projects where pilots see only their own movements (`loginForm` `email`). Where PPR is on, they
+also see all PPR requests, without answering them («Alle PPR-Anfragen» on the start page). The list is stored in
+`/settings/readAccess` as `<key>: true`, the key being the address with `% . # $ [ ] /` replaced by their percent
+codes (`functions/settings/domain/emailKey.js`). The database rules lock the node for clients: admins change it
+here.
+
+The database rules (`CAN_SEE_ALL_MOVEMENTS` in `tasks/processFirebaseRules.js`), the app and the movement API
+(`GET /api/app/movements`) check the list live against the address of the login. It counts only for a verified
+address (`email_verified`; a sign-in with an e-mail code verifies it, so an older account counts after its next
+such sign-in), never for the shared guest and kiosk sessions. A login may read only the entry of its own address,
+which tells the app whether to show all movements; it takes a change at its next sign-in or reload. The former flag
+`/logins/<uid>/allMovements` no longer counts.
+
+On the movements of others the app offers no change, as the rules (`MOVEMENT_OWNERSHIP`) refuse them
+(`mayChangeMovement` in `src/util/movements.ts`): no edit, delete or customs action, no recording of the associated
+movement, and the form opens them read-only.
+
+The PPR requests come from `GET /api/ppr/requests/all`, which admits admins and these logins with the same check
+(`fbAdminOrReadAccessAuth` in `functions/api/fbAuth.js`); answering, revoking and the PPR settings stay with the
+admins.
+
+* `GET /api/settings/read-access` (admin): `200 {"emails": ["flugleiter@example.com", ...]}`, sorted.
+* `PUT /api/settings/read-access/<email>` (admin): grants read access to the address, URL-encoded in the path and
+  normalized as at the sign-in (trimmed, lower-cased); at most 100 addresses. `200` with the list, as `GET`
+  answers it.
+* `DELETE /api/settings/read-access/<email>` (admin): revokes it. `200` with the list.
+
+Both changes may be repeated. Errors as for the [help text](#help-text): `400 invalid-argument`
+(`details.validationErrors` with the reason `invalid` for the field `email`), `401 unauthenticated`,
+`403 permission-denied` (reason `admin-required`), `409 failed-precondition` (reason `too-many-entries`) and
+`500 internal`.

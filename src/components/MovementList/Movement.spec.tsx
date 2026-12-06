@@ -20,8 +20,8 @@ jest.mock('../MaterialIcon', () => {
 
 jest.mock('../../containers/AssociatedMovementContainer', () => {
   const React = require('react');
-  return function MockAssociatedMovement() {
-    return <div data-testid="associated-movement" />;
+  return function MockAssociatedMovement({ readOnly }) {
+    return <div data-testid="associated-movement" data-read-only={String(!!readOnly)} />;
   };
 });
 
@@ -34,11 +34,12 @@ jest.mock('./MovementDetails', () => {
 
 jest.mock('./MovementHeader', () => {
   const React = require('react');
-  return function MockMovementHeader({ onClick, selected, data }) {
+  return function MockMovementHeader({ onClick, selected, data, readOnly }) {
     return (
       <div
         data-testid="movement-header"
         data-selected={selected}
+        data-read-only={String(!!readOnly)}
         onClick={onClick}
       >
         {data.immatriculation}
@@ -136,6 +137,28 @@ describe('Movement', () => {
     );
     expect(screen.queryByText(/movement\.edit/)).not.toBeInTheDocument();
     expect(screen.queryByText(/movement\.delete/)).not.toBeInTheDocument();
+  });
+
+  it('hides the footer on a movement of another the user may only see', () => {
+    renderWithTheme(
+      <Movement
+        {...baseProps}
+        selected={true}
+        readOnly={true}
+        customs={{ loading: false, available: true }}
+        data={{ ...baseData, customsFormId: 'form-1' }}
+      />
+    );
+    expect(screen.queryByText(/movement\.edit/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/movement\.delete/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/movement\.openCustoms/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('movement-details')).toBeInTheDocument();
+  });
+
+  it('passes read-only on to the header and the associated movement', () => {
+    renderWithTheme(<Movement {...baseProps} selected={true} readOnly={true} />);
+    expect(screen.getByTestId('movement-header').getAttribute('data-read-only')).toBe('true');
+    expect(screen.getByTestId('associated-movement').getAttribute('data-read-only')).toBe('true');
   });
 
   it('calls onSelect with key when header is clicked and not selected', () => {
