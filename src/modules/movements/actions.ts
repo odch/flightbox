@@ -13,6 +13,7 @@ export const CLEAR_MOVEMENTS_BY_KEY = 'CLEAR_MOVEMENTS_BY_KEY' as const;
 export const DELETE_MOVEMENT = 'DELETE_MOVEMENT' as const;
 export const INIT_NEW_MOVEMENT = 'INIT_NEW_MOVEMENT' as const;
 export const INIT_NEW_MOVEMENT_FROM_MOVEMENT = 'INIT_NEW_MOVEMENT_FROM_MOVEMENT' as const;
+export const INIT_NEW_MOVEMENT_FROM_DETECTION = 'INIT_NEW_MOVEMENT_FROM_DETECTION' as const;
 export const SAVE_MOVEMENT = 'SAVE_MOVEMENT' as const;
 export const SAVE_MOVEMENT_SUCCESS = 'SAVE_MOVEMENT_SUCCESS' as const;
 export const SAVE_MOVEMENT_FAILED = 'SAVE_MOVEMENT_FAILED' as const;
@@ -40,6 +41,7 @@ export type MovementsAction =
   | { type: typeof DELETE_MOVEMENT; payload: { movementType: string; key: string; successAction: () => unknown } }
   | { type: typeof INIT_NEW_MOVEMENT; payload: { movementType: string } }
   | { type: typeof INIT_NEW_MOVEMENT_FROM_MOVEMENT; payload: { movementType: string; sourceMovementType: string; sourceMovementKey: string } }
+  | { type: typeof INIT_NEW_MOVEMENT_FROM_DETECTION; payload: { movementType: string; date: string; rowId: string } }
   | { type: typeof SAVE_MOVEMENT }
   | { type: typeof SAVE_MOVEMENT_SUCCESS; payload: { key: string; values: unknown } }
   | { type: typeof SAVE_MOVEMENT_FAILED; payload: { error: unknown } }
@@ -189,6 +191,19 @@ export function initNewMovementFromMovement(movementType: string, sourceMovement
       movementType,
       sourceMovementType,
       sourceMovementKey
+    },
+  };
+}
+
+// Opens the wizard prefilled from a row of the operator check (movement
+// detection); see getDefaultValuesFromDetection.
+export function initNewMovementFromDetection(movementType: string, date: string, rowId: string) {
+  return {
+    type: INIT_NEW_MOVEMENT_FROM_DETECTION,
+    payload: {
+      movementType,
+      date,
+      rowId
     },
   };
 }

@@ -83,6 +83,7 @@
     "lockMovements": "Lock movements",
     "aerodromeStatus": "Aerodrome status",
     "helpText": "Help page",
+    "operatorCheck": "Operator check",
     "messages": "Messages",
     "aircraft": "Aircraft",
     "invoiceRecipients": "Invoice recipients",
@@ -541,6 +542,146 @@
         "serverError": "Some movements of the month cannot be reported (invalid_movement_data, the movements are listed in problems): an administrator must correct them, retrying does not help. Otherwise a server error."
       }
     }
+  },
+  "operatorCheck": {
+    "title": "Check against tracking data",
+    "description": "Compares the movements recorded in Flightbox with take-offs and landings detected from public tracking data (ADS-B, FLARM/OGN).",
+    "previousDay": "Previous day",
+    "nextDay": "Next day",
+    "sources": {
+      "adsb": "ADS-B",
+      "ogn": "OGN",
+      "both": "ADS-B · OGN",
+      "window": "{{source}}: {{count}} detected · {{from}}–{{to}}",
+      "purged": "{{source}}: data deleted",
+      "missing": "{{source}}: no data"
+    },
+    "summary": "{{detected}} detected · {{matched}} matching · {{missing}} missing · coverage {{withDetection}} of {{recorded}} Flightbox movements",
+    "filter": {
+      "open": "Open",
+      "inClarification": "In clarification",
+      "done": "Done",
+      "matching": "Matching",
+      "all": "All",
+      "withCount": "{{label}} ({{count}})"
+    },
+    "columns": {
+      "kind": "Kind",
+      "registration": "Registration",
+      "aircraftType": "Type",
+      "time": "Time",
+      "runway": "Runway",
+      "sector": "Sector",
+      "source": "Source",
+      "status": "Status"
+    },
+    "kind": {
+      "takeoff": "Departure",
+      "landing": "Arrival",
+      "touch_and_go": "Touch-and-go",
+      "mixed": "Aerotows",
+      "departure": "Departure",
+      "arrival": "Arrival"
+    },
+    "row": {
+      "missing": "Not in Flightbox",
+      "countDiffers": "Flightbox: {{recorded}} landings · detected: {{detected}}",
+      "towMissing": "Tow plane: {{detected}} landings detected, none in Flightbox",
+      "notDetected": "Not detected",
+      "matched": "Recorded: {{time}} · {{type}}",
+      "linkLost": "Linked movement no longer found",
+      "reviewedBy": "{{email}} on {{date}} {{time}}",
+      "reviewedAt": "on {{date}} {{time}}",
+      "manualLink": "linked manually",
+      "recorded": "recorded",
+      "superseded": "No longer detected (already handled)"
+    },
+    "deviation": {
+      "runway": "Flightbox: runway {{recorded}} · detected: {{detected}}",
+      "route": "Flightbox: route {{recorded}} · detected: {{detected}}",
+      "time": "Time difference: {{minutes}} min",
+      "partialTakeoff": "Take-off not recorded",
+      "partialLanding": "Landing not recorded"
+    },
+    "status": {
+      "open": "Open",
+      "in_clarification": "In clarification",
+      "done": "Done"
+    },
+    "resolution": {
+      "recorded": "Recorded",
+      "linked": "Linked",
+      "not_required": "No entry required",
+      "false_alarm": "False alarm",
+      "not_expected": "Not expected"
+    },
+    "reason": {
+      "rescue_police": "Rescue/police",
+      "exempt": "Exempt",
+      "wrong_aircraft": "Wrong aircraft",
+      "no_movement": "No movement (e.g. overflight)",
+      "duplicate": "Detected twice",
+      "other": "Other reason"
+    },
+    "notExpected": {
+      "aerotowed": "Aerotowed glider flight",
+      "untowed_glider": "Glider flight without tow",
+      "category": "Category is not recorded"
+    },
+    "actions": {
+      "record": "Record",
+      "edit": "Edit movement",
+      "link": "Link",
+      "contact": "Pilot contacted",
+      "addNote": "Add note",
+      "close": "Close",
+      "reopen": "Reopen",
+      "unlink": "Unlink",
+      "more": "More actions",
+      "pilots": "Recent pilots"
+    },
+    "pilots": {
+      "loading": "Loading ...",
+      "none": "No earlier movements with this registration.",
+      "error": "Pilots could not be loaded.",
+      "entry": "{{name}} · {{email}} · last {{date}}",
+      "entryNoEmail": "{{name}} · last {{date}}"
+    },
+    "contact": {
+      "title": "Pilot contacted",
+      "note": "Note",
+      "confirm": "Save"
+    },
+    "close": {
+      "title": "Close",
+      "resolution": "Result",
+      "reason": "Reason",
+      "note": "Note",
+      "noteRequired": "Please enter a note.",
+      "confirm": "Close"
+    },
+    "link": {
+      "title": "Link to movement",
+      "movement": "Movement",
+      "option": "{{time}} · {{immatriculation}} · {{type}}",
+      "rememberHint": "The registration will be saved for this address.",
+      "noCandidates": "No matching movements on this day.",
+      "confirm": "Link"
+    },
+    "unlink": {
+      "question": "Unlink the Flightbox movement?",
+      "confirm": "Unlink"
+    },
+    "errors": {
+      "invalid_request": "Invalid request.",
+      "forbidden": "Not authorized.",
+      "conflict": "The data has changed. Please try again.",
+      "failed": "Action failed.",
+      "linkAfterSave": "The movement was saved but could not be linked. Please link it manually."
+    },
+    "noData": "There is no tracking data for this day.",
+    "empty": "No entries for this filter.",
+    "attribution": "Contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL)."
   },
   "csvImport": {
     "selectFile": "Select CSV file",

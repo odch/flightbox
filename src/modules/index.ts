@@ -16,6 +16,7 @@ import ui, {sagas as uiSagas} from './ui';
 import ppr, {sagas as pprSagas} from './ppr';
 import profile, {sagas as profileSagas} from './profile';
 import frequentAerodromes, {sagas as frequentAerodromesSagas} from './frequentAerodromes';
+import movementDetections, {sagas as movementDetectionsSagas} from './movementDetections';
 
 const createRootReducer = () => combineReducers({
   aerodromes,
@@ -31,7 +32,10 @@ const createRootReducer = () => combineReducers({
   reports,
   ui,
   profile,
-  frequentAerodromes
+  frequentAerodromes,
+  // Registered unconditionally (a static RootState); it stays at its default
+  // state while movementDetectionEnabled is off, because its sagas do not run.
+  movementDetections
 });
 
 export type RootState = ReturnType<ReturnType<typeof createRootReducer>>;
@@ -39,7 +43,12 @@ export type AppDispatch = import('redux').Dispatch;
 
 const forkSagas = map(fork);
 
+// Evaluated when the root saga starts, never at module load.
+const movementDetectionEnabled = () =>
+  typeof __CONF__ !== 'undefined' && __CONF__ !== null && __CONF__.movementDetectionEnabled === true;
+
 export const sagas = function* rootSaga() {
+  const featureSagas = movementDetectionEnabled() ? [movementDetectionsSagas] : [];
   yield all(forkSagas([
     aerodromesSagas,
     aircraftsSagas,
@@ -54,7 +63,8 @@ export const sagas = function* rootSaga() {
     uiSagas,
     profileSagas,
     frequentAerodromesSagas,
-    customsSagas
+    customsSagas,
+    ...featureSagas
   ]))
 };
 

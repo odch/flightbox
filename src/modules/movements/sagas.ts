@@ -13,6 +13,8 @@ import {loadRemote} from '../profile'
 import {toAircraftsArray} from '../profile/migration'
 import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {history} from '../../history'
+import {loadValue} from '../../util/firebase'
+import {setPendingRecord} from '../movementDetections/actions'
 
 export const stateSelector = (state: any) => state.movements;
 
@@ -175,6 +177,65 @@ export function* getDefaultValuesFromDeparture(departureKey: string) {
       initialValues.arrivalRoute = 'circuits';
     }
   }
+
+  return initialValues;
+}
+
+export const movementDetectionsSelector = (state: any) => state.movementDetections;
+
+// The admin's own profile defaults must not end up in a movement recorded
+// for somebody else.
+const PROFILE_DEFAULT_FIELDS = [
+  'memberNr', 'lastname', 'firstname', 'email', 'phone',
+  'immatriculation', 'aircraftType', 'mtow', 'aircraftCategory',
+];
+
+const DETECTION_PREFILL_FIELDS = [
+  'date', 'time', 'immatriculation', 'aircraftType', 'runway',
+  'departureRoute', 'arrivalRoute', 'location', 'landingCount', 'flightType',
+];
+
+// Initial values of a movement recorded from a row of the operator check.
+// The row (with its server-computed prefill) comes from the day on screen,
+// else from the database. Remembers the row, so the saved movement can be
+// linked to its detections (movementDetections linkAfterSave).
+export function* getDefaultValuesFromDetection(movementType: string, date: string, rowId: string) {
+  const md = yield select(movementDetectionsSelector);
+  let row: any;
+  if (md && md.date === date) {
+    const match = md.day && md.day.data && md.day.data.match;
+    row = match && match.rows ? match.rows[rowId] : undefined;
+  }
+  if (!row) {
+    const snapshot = yield call(loadValue, `/movementDetections/days/${date}/match/rows/${rowId}`);
+    row = snapshot.val();
+  }
+
+  if (!row || !row.prefill || row.prefill.movementType !== movementType) {
+    throw new Error('No prefill for this movement detection row');
+  }
+
+  const initialValues = movementType === 'departure'
+    ? yield call(getDepartureDefaultValues)
+    : yield call(getArrivalDefaultValues);
+
+  PROFILE_DEFAULT_FIELDS.forEach(field => {
+    delete initialValues[field];
+  });
+
+  const prefill = row.prefill;
+  DETECTION_PREFILL_FIELDS.forEach(field => {
+    if (prefill[field] !== undefined && prefill[field] !== null) {
+      initialValues[field] = prefill[field];
+    }
+  });
+
+  yield put(setPendingRecord({
+    date,
+    rowId,
+    movementType: movementType as 'departure' | 'arrival',
+    detectionIds: Object.keys(row.detectionIds || {}),
+  }));
 
   return initialValues;
 }
@@ -532,6 +593,11 @@ export function* initNewMovementFromMovement(action: any) {
   yield call(initMovement, loadInitialValuesSaga, sourceMovementKey);
 }
 
+export function* initNewMovementFromDetection(action: any) {
+  const {movementType, date, rowId} = action.payload;
+  yield call(initMovement, getDefaultValuesFromDetection, movementType, date, rowId);
+}
+
 export function* initMovement(loadInitialValuesSaga: (...args: any[]) => any, ...loadInitialValuesArgs: unknown[]) {
   yield put(actions.startInitializeWizard());
   let initialValues;
@@ -678,8 +744,16 @@ export function* teardownOnAuthLost(action: any) {
   }
 }
 
+const movementDetectionEnabled = () =>
+  typeof __CONF__ !== 'undefined' && __CONF__ !== null && __CONF__.movementDetectionEnabled === true;
+
 export default function* sagas() {
   const channel = createChannel();
+
+  // Evaluated when the saga starts, never at module load.
+  const featureWatchers = movementDetectionEnabled()
+    ? [takeEvery(actions.INIT_NEW_MOVEMENT_FROM_DETECTION, initNewMovementFromDetection)]
+    : [];
 
   yield all([
     fork(monitor, channel),
@@ -696,5 +770,6 @@ export default function* sagas() {
     takeEvery(actions.SAVE_MOVEMENT_PAYMENT_METHOD, saveMovementPaymentMethod),
     takeLatest(actions.EDIT_MOVEMENT, editMovement),
     takeEvery(FIREBASE_AUTHENTICATION_EVENT, teardownOnAuthLost),
+    ...featureWatchers,
   ])
 }

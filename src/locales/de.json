@@ -83,6 +83,7 @@
     "lockMovements": "Bewegungen sperren",
     "aerodromeStatus": "Flugplatz-Status",
     "helpText": "Hilfe-Seite",
+    "operatorCheck": "Abgleich",
     "messages": "Nachrichten",
     "aircraft": "Flugzeuge",
     "invoiceRecipients": "Rechnungsempfänger",
@@ -541,6 +542,146 @@
         "serverError": "Einige Bewegungen des Monats können nicht gemeldet werden (invalid_movement_data, die Bewegungen stehen in problems): Ein Administrator muss sie korrigieren, eine Wiederholung hilft nicht. Sonst ein Serverfehler."
       }
     }
+  },
+  "operatorCheck": {
+    "title": "Abgleich mit Tracking-Daten",
+    "description": "Vergleicht die in Flightbox erfassten Bewegungen mit Starts und Landungen, die aus öffentlichen Tracking-Daten (ADS-B, FLARM/OGN) erkannt wurden.",
+    "previousDay": "Vorheriger Tag",
+    "nextDay": "Nächster Tag",
+    "sources": {
+      "adsb": "ADS-B",
+      "ogn": "OGN",
+      "both": "ADS-B · OGN",
+      "window": "{{source}}: {{count}} erkannt · {{from}}–{{to}}",
+      "purged": "{{source}}: Daten gelöscht",
+      "missing": "{{source}}: keine Daten"
+    },
+    "summary": "{{detected}} erkannt · {{matched}} übereinstimmend · {{missing}} fehlend · Abdeckung {{withDetection}} von {{recorded}} Flightbox-Bewegungen",
+    "filter": {
+      "open": "Offen",
+      "inClarification": "In Abklärung",
+      "done": "Erledigt",
+      "matching": "Übereinstimmend",
+      "all": "Alle",
+      "withCount": "{{label}} ({{count}})"
+    },
+    "columns": {
+      "kind": "Art",
+      "registration": "Immatrikulation",
+      "aircraftType": "Typ",
+      "time": "Zeit",
+      "runway": "Piste",
+      "sector": "Sektor",
+      "source": "Quelle",
+      "status": "Status"
+    },
+    "kind": {
+      "takeoff": "Abflug",
+      "landing": "Ankunft",
+      "touch_and_go": "Touch-and-go (Aufsetzen und Durchstarten)",
+      "mixed": "Schleppflüge",
+      "departure": "Abflug",
+      "arrival": "Ankunft"
+    },
+    "row": {
+      "missing": "Nicht in Flightbox",
+      "countDiffers": "Flightbox: {{recorded}} Landungen · erkannt: {{detected}}",
+      "towMissing": "Schleppflugzeug: {{detected}} Landungen erkannt, keine in Flightbox",
+      "notDetected": "Nicht erkannt",
+      "matched": "Erfasst: {{time}} · {{type}}",
+      "linkLost": "Verknüpfte Bewegung nicht mehr gefunden",
+      "reviewedBy": "{{email}} am {{date}} {{time}}",
+      "reviewedAt": "am {{date}} {{time}}",
+      "manualLink": "manuell verknüpft",
+      "recorded": "erfasst",
+      "superseded": "Nicht mehr erkannt (bereits bearbeitet)"
+    },
+    "deviation": {
+      "runway": "Flightbox: Piste {{recorded}} · erkannt: {{detected}}",
+      "route": "Flightbox: Route {{recorded}} · erkannt: {{detected}}",
+      "time": "Zeitdifferenz: {{minutes}} min",
+      "partialTakeoff": "Start nicht erfasst",
+      "partialLanding": "Landung nicht erfasst"
+    },
+    "status": {
+      "open": "Offen",
+      "in_clarification": "In Abklärung",
+      "done": "Erledigt"
+    },
+    "resolution": {
+      "recorded": "Erfasst",
+      "linked": "Verknüpft",
+      "not_required": "Kein Eintrag nötig",
+      "false_alarm": "Fehlalarm",
+      "not_expected": "Nicht erwartet"
+    },
+    "reason": {
+      "rescue_police": "Rettung/Polizei",
+      "exempt": "Befreit",
+      "wrong_aircraft": "Falsches Flugzeug",
+      "no_movement": "Keine Bewegung (z. B. Überflug)",
+      "duplicate": "Doppelt erkannt",
+      "other": "Anderer Grund"
+    },
+    "notExpected": {
+      "aerotowed": "Segelflug im Schlepp",
+      "untowed_glider": "Segelflug ohne Schlepp",
+      "category": "Kategorie wird nicht erfasst"
+    },
+    "actions": {
+      "record": "Erfassen",
+      "edit": "Bewegung bearbeiten",
+      "link": "Verknüpfen",
+      "contact": "Pilot kontaktiert",
+      "addNote": "Notiz ergänzen",
+      "close": "Schliessen",
+      "reopen": "Wieder öffnen",
+      "unlink": "Verknüpfung lösen",
+      "more": "Weitere Aktionen",
+      "pilots": "Letzte Piloten"
+    },
+    "pilots": {
+      "loading": "Wird geladen ...",
+      "none": "Keine früheren Bewegungen mit dieser Immatrikulation.",
+      "error": "Piloten konnten nicht geladen werden.",
+      "entry": "{{name}} · {{email}} · zuletzt {{date}}",
+      "entryNoEmail": "{{name}} · zuletzt {{date}}"
+    },
+    "contact": {
+      "title": "Pilot kontaktiert",
+      "note": "Notiz",
+      "confirm": "Speichern"
+    },
+    "close": {
+      "title": "Schliessen",
+      "resolution": "Ergebnis",
+      "reason": "Grund",
+      "note": "Notiz",
+      "noteRequired": "Bitte eine Notiz erfassen.",
+      "confirm": "Schliessen"
+    },
+    "link": {
+      "title": "Mit Bewegung verknüpfen",
+      "movement": "Bewegung",
+      "option": "{{time}} · {{immatriculation}} · {{type}}",
+      "rememberHint": "Die Immatrikulation wird für diese Adresse gespeichert.",
+      "noCandidates": "Keine passenden Bewegungen an diesem Tag.",
+      "confirm": "Verknüpfen"
+    },
+    "unlink": {
+      "question": "Soll die Verknüpfung mit der Flightbox-Bewegung gelöst werden?",
+      "confirm": "Lösen"
+    },
+    "errors": {
+      "invalid_request": "Ungültige Anfrage.",
+      "forbidden": "Keine Berechtigung.",
+      "conflict": "Die Daten haben sich geändert. Bitte erneut versuchen.",
+      "failed": "Aktion fehlgeschlagen.",
+      "linkAfterSave": "Die Bewegung wurde gespeichert, konnte aber nicht verknüpft werden. Bitte manuell verknüpfen."
+    },
+    "noData": "Für diesen Tag liegen keine Tracking-Daten vor.",
+    "empty": "Keine Einträge für diesen Filter.",
+    "attribution": "Enthält Daten von adsb.lol (ODbL) und dem Open Glider Network (ODbL)."
   },
   "csvImport": {
     "selectFile": "CSV-Datei auswählen",

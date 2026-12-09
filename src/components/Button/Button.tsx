@@ -17,6 +17,8 @@ interface ButtonProps {
   neutral?: boolean;
   loading?: boolean;
   dataCy?: string;
+  ariaExpanded?: boolean;
+  ariaControls?: string;
 }
 
 const Button: React.FC<ButtonProps> = ({
@@ -32,6 +34,8 @@ const Button: React.FC<ButtonProps> = ({
   neutral,
   loading,
   dataCy,
+  ariaExpanded,
+  ariaControls,
 }) => {
   const [hovered, setHovered] = useState(false);
 
@@ -48,6 +52,8 @@ const Button: React.FC<ButtonProps> = ({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       data-cy={dataCy}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
     >
       <Overlay
         disabled={disabled}

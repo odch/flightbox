@@ -136,6 +136,14 @@ jest.mock('../components/PprStatusPage', () => {
   };
 });
 
+jest.mock('../components/OperatorCheck', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'operator-check'})),
+  };
+});
+
 jest.mock('../components/ApiAccess', () => ({
   __esModule: true,
   default: () => <div data-testid="api-access" />,
@@ -871,5 +879,71 @@ describe('movement changes of logins with read access', () => {
       const lockDate = new Date('2026-06-30').getTime();
       expect(lockedFor(READER, { ...own, date: '2026-06-01', time: '10:00' }, lockDate)).toBe(true);
     });
+  });
+});
+
+describe('movement detection containers', () => {
+  const mdState = {
+    date: '2026-07-14',
+    filter: 'open',
+    day: { loading: false, data: null },
+    pendingActions: { a: true },
+    actionError: null,
+    pilots: {},
+    linkCandidates: { date: null, loading: false, data: [] },
+    pendingRecord: null,
+    returnTo: null,
+  };
+
+  const propsOf = (component: any) => {
+    const calls = component.mock.calls;
+    return calls[calls.length - 1][0];
+  };
+
+  it('OperatorCheckContainer starts watching the day once on mount and stops on unmount', () => {
+    const Container = require('./OperatorCheckContainer').default;
+    const store = makeStore({ movementDetections: mdState });
+    const { rerender, unmount } = render(wrap(store, <Container />));
+    rerender(wrap(store, <Container />));
+
+    expect(store.actions.filter(a => a.type === 'MOVEMENT_DETECTIONS_WATCH_DAY_START')).toHaveLength(1);
+    expect(store.actions.filter(a => a.type === 'MOVEMENT_DETECTIONS_WATCH_DAY_STOP')).toHaveLength(0);
+
+    unmount();
+    expect(store.actions.filter(a => a.type === 'MOVEMENT_DETECTIONS_WATCH_DAY_STOP')).toHaveLength(1);
+  });
+
+  it('OperatorCheckContainer maps the state and the action creators', () => {
+    const Container = require('./OperatorCheckContainer').default;
+    const Component = require('../components/OperatorCheck').default;
+    const store = makeStore({ movementDetections: mdState });
+    render(wrap(store, <Container />));
+
+    const props = propsOf(Component);
+    expect(props.date).toBe('2026-07-14');
+    expect(props.filter).toBe('open');
+    expect(props.day).toBe(mdState.day);
+    expect(props.pendingActions).toBe(mdState.pendingActions);
+    expect(props.actionError).toBeNull();
+    expect(props.pilots).toBe(mdState.pilots);
+    expect(props.linkCandidates).toBe(mdState.linkCandidates);
+
+    store.actions.length = 0;
+    props.setDate('2026-07-13');
+    props.setFilter('all');
+    props.performAction({ action: 'reopen', detectionIds: ['a'] });
+    props.loadPilots('HBXYZ');
+    props.loadLinkCandidates('2026-07-14');
+    props.recordFromRow('d_x');
+    props.editFromRow('c_x');
+    expect(store.actions.map(a => a.type)).toEqual([
+      'MOVEMENT_DETECTIONS_SET_DATE',
+      'MOVEMENT_DETECTIONS_SET_FILTER',
+      'MOVEMENT_DETECTIONS_PERFORM_ACTION',
+      'MOVEMENT_DETECTIONS_LOAD_PILOTS',
+      'MOVEMENT_DETECTIONS_LOAD_LINK_CANDIDATES',
+      'MOVEMENT_DETECTIONS_RECORD_FROM_ROW',
+      'MOVEMENT_DETECTIONS_EDIT_FROM_ROW',
+    ]);
   });
 });

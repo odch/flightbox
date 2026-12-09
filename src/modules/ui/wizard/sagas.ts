@@ -1,4 +1,4 @@
-import {all, put, takeEvery} from 'redux-saga/effects'
+import {all, put, select, takeEvery} from 'redux-saga/effects'
 import {
   SAVE_MOVEMENT_FAILED,
   SAVE_MOVEMENT_SUCCESS,
@@ -8,6 +8,8 @@ import {
 import * as actions from './actions';
 import {reset as arrivalPaymentReset} from '../arrivalPayment'
 import {history} from '../../../history'
+import {finishPathSelector} from '../../movementDetections/selectors'
+import {clearReturnTo} from '../../movementDetections/actions'
 
 export function* init() {
   yield put(actions.reset());
@@ -26,8 +28,15 @@ export function* setCommitError(action: any) {
   yield put(actions.setCommitError(action.payload.error));
 }
 
+// Back to where the wizard was started from: the operator check when it
+// saved the movement started there (movement detection), else the start
+// page. With movementDetectionEnabled off the selector always gives null.
 export function* finish() {
-  history.push('/');
+  const path = yield select(finishPathSelector);
+  history.push(path || '/');
+  if (path) {
+    yield put(clearReturnTo());
+  }
   yield put(actions.reset());
 }
 

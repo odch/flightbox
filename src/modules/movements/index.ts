@@ -10,6 +10,7 @@ export {
   deleteMovement,
   initNewMovement,
   initNewMovementFromMovement,
+  initNewMovementFromDetection,
   editMovement,
   saveMovement,
   saveMovementPaymentMethod,
