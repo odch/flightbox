@@ -69,4 +69,4 @@ function apiKeyOrAdminAuth(scope, { db = getDatabase, now = Date.now } = {}) {
   };
 }
 
-module.exports = { apiKeyOrAdminAuth, credentialsInUrl };
+module.exports = { apiKeyOrAdminAuth, bearerToken, credentialsInUrl };

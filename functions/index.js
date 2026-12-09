@@ -100,6 +100,19 @@ if (privacyFunctionsEnabled) {
   exports.scheduledCleanupMessages = scheduledCleanupMessages;
 }
 
+// Movement detection ("Abgleich"): only tenants whose generated config has
+// movementDetectionEnabled get these functions. Read without the project
+// check at module load (deploy discovery); every handler checks
+// loadProjectConfig() again at runtime.
+const { readDeployedFeatures } = require('./projectConfig');
+if (readDeployedFeatures().movementDetectionEnabled) {
+  const movementDetectionTriggers = require('./movementDetections/triggers');
+  const { scheduledCleanupMovementDetections } = require('./movementDetections/cleanup');
+  exports.movementDetectionsOnDepartureWrite = movementDetectionTriggers.movementDetectionsOnDepartureWrite;
+  exports.movementDetectionsOnArrivalWrite = movementDetectionTriggers.movementDetectionsOnArrivalWrite;
+  exports.scheduledCleanupMovementDetections = scheduledCleanupMovementDetections;
+}
+
 // The test email-token endpoint mints a custom token for a fixed test
 // user, so it must only ever be deployed to the cypress-testing project.
 // The generated flag is read at module load (during deploy source

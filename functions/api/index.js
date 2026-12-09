@@ -150,5 +150,14 @@ if (projectConfig.reportApiEnabled === true) {
 if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
   require('../movements').registerMovementRoutes(api, projectConfig)
 }
+// The detection job uploads with its service token (functions/api/
+// serviceTokenAuth.js), not with an API key of the admins.
+if (projectConfig.movementDetectionEnabled === true) {
+  const {serviceTokenOrAdminAuth} = require('./serviceTokenAuth')
+  require('./movementDetections').registerMovementDetectionRoutes(api, projectConfig, {
+    ingestAuth: serviceTokenOrAdminAuth('/serviceTokens/movementDetection', 'movement-detection'),
+    adminAuth: fbAdminAuth,
+  })
+}
 
 module.exports = onRequest({ region: 'europe-west1' }, api)
