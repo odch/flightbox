@@ -4,7 +4,13 @@ const projects = require('../projects');
 const objectToArray = require('../src/util/objectToArray').default;
 const os = require('os');
 const aircraftCategoriesData = require('../src/util/aircraftCategoriesData');
-const { buildServerConfig, buildServerConfigFor, main } = require('./generateServerConfig');
+const {
+  buildServerConfig,
+  buildServerConfigFor,
+  buildMovementDetection,
+  mergeEnvironment,
+  main
+} = require('./generateServerConfig');
 
 const PROJECTS_DIR = path.resolve(__dirname, '../projects');
 
@@ -63,6 +69,24 @@ function loadClientConf(project, env) {
   }
 }
 
+// The client's packinized movementDetection block back in the server
+// shape: index-keyed objects are arrays (read in objectToArray order) and the
+// only empty objects are packinized empty arrays.
+function unpackArrays(value) {
+  if (value !== null && typeof value === 'object') {
+    const keys = Object.keys(value);
+    if (keys.length === 0 || keys.every(key => /^\d+$/.test(key))) {
+      return objectToArray(value).map(unpackArrays);
+    }
+    const result = {};
+    keys.forEach(key => {
+      result[key] = unpackArrays(value[key]);
+    });
+    return result;
+  }
+  return value;
+}
+
 const RUNWAYS = [
   { name: '06', type: 'G' },
   { name: '24', type: 'G' }
@@ -87,6 +111,62 @@ function makeAerodrome(overrides = {}) {
     ...overrides
   };
 }
+
+// A synthetic aerodrome with the route names of the LSZE block, plus a
+// departure-only route.
+const LSZE_AERODROME = {
+  ICAO: 'LSXY',
+  runways: [{ name: '12', type: 'A' }, { name: '30', type: 'A' }],
+  departureRoutes: [{ name: 'N', label: 'Nord' }, { name: 'O', label: 'Ost' }, { name: 'W', label: 'West' },
+    { name: 'S', label: 'Sued' }],
+  arrivalRoutes: [{ name: 'N', label: 'Nord' }, { name: 'O', label: 'Ost' }, { name: 'W', label: 'West' }]
+};
+
+// The block of the spec (projects/lsze.json, environments.test).
+const LSZE_BLOCK = {
+  timeZone: 'Europe/Zurich',
+  referencePoint: { lat: 47.0137, lon: 9.4845 },
+  fieldElevationGeomFt: 1830,
+  fieldElevationBaroFt: 1620,
+  nearRadiusM: 1500,
+  lowAglFt: 350,
+  segmentGapS: 600,
+  stoppedMaxGsKt: 8,
+  touchAndGoMaxAglFt: 120,
+  runwayTrack: { windowS: 240, minGsKt: 35, maxDistM: 900, maxAglFt: 200, points: 8 },
+  runways: [{ name: '12', headingDeg: 120 }, { name: '30', headingDeg: 300 }],
+  sectorRingM: 4000,
+  departureSectors: [
+    { name: 'W', fromDeg: 270, toDeg: 330 },
+    { name: 'N', fromDeg: 330, toDeg: 45 },
+    { name: 'O', fromDeg: 45, toDeg: 200 }
+  ],
+  arrivalSectors: [
+    { name: 'W', fromDeg: 270, toDeg: 330 },
+    { name: 'N', fromDeg: 330, toDeg: 45 },
+    { name: 'O', fromDeg: 45, toDeg: 200 }
+  ],
+  adsb: {
+    enabled: true,
+    box: { minLat: 46.95, maxLat: 47.06, minLon: 9.38, maxLon: 9.58 },
+    maxAltBaroFt: 5000
+  },
+  ogn: { enabled: true, airfieldCode: 'LSZE', maxAgeH: 24 },
+  matching: { timeToleranceMin: 30, absorbBeforeMin: 120, absorbAfterMin: 30, duplicateWindowS: 300 },
+  gliders: {
+    aerotowed: 'not_expected',
+    untowed: 'not_expected',
+    selfLaunchRegistrations: [],
+    towPlanes: 'daily_count',
+    towCountTolerance: 1,
+    towPlaneRegistrations: []
+  },
+  notExpectedCategories: ['other'],
+  retentionDays: 90,
+  ognRetentionDays: 7
+};
+
+const detectionBlock = () => JSON.parse(JSON.stringify(LSZE_BLOCK));
 
 function makeConf(overrides = {}, environments) {
   return {
@@ -115,12 +195,13 @@ describe('tasks/generateServerConfig', () => {
     const client = loadClientConf(project, env);
     const actual = buildServerConfigFor(project, env);
 
-    expect(actual).toStrictEqual({
+    const expected = {
       project,
       env,
       firebaseProjectId: client.firebaseProjectId,
       reportApiEnabled: client.reportApiEnabled === true,
       memberManagement: client.memberManagement === true,
+      movementDetectionEnabled: client.movementDetectionEnabled === true,
       movementWritesViaApi: client.movementWritesViaApi === true,
       lockOnDateTime: client.lockOnDateTime === true,
       loginForm: client.loginForm,
@@ -138,7 +219,11 @@ describe('tasks/generateServerConfig', () => {
         : { name: method.name, ...(method.authCondition ? { authCondition: method.authCondition } : {}) })),
       homebasePayment: client.homebasePayment === true,
       ...(client.centralLogin ? { centralLogin: client.centralLogin } : {})
-    });
+    };
+    if (client.movementDetectionEnabled === true) {
+      expected.movementDetection = unpackArrays(client.movementDetection);
+    }
+    expect(actual).toStrictEqual(expected);
   });
 
   // The movement domain (functions/movements/domain) mirrors the database
@@ -172,6 +257,37 @@ describe('tasks/generateServerConfig', () => {
       } else {
         expect(centralLogin).toBeUndefined();
       }
+    });
+  });
+
+  // The flag and the block live in lsze's test environment only.
+  it('enables movement detection on lsze test only', () => {
+    CASES.forEach(([project, env]) => {
+      const actual = buildServerConfigFor(project, env);
+      const enabled = project === 'lsze' && env === 'test';
+      expect(actual.movementDetectionEnabled).toBe(enabled);
+      expect('movementDetection' in actual).toBe(enabled);
+    });
+    expect(buildServerConfigFor('lsze', 'test').movementDetection).toEqual(LSZE_BLOCK);
+    const lsze = projects.load('lsze');
+    expect(lsze.movementDetection).toBeUndefined();
+    expect(lsze.movementDetectionEnabled).toBeUndefined();
+    expect(lsze.environments.production.movementDetection).toBeUndefined();
+    expect(lsze.environments.production.movementDetectionEnabled).toBeUndefined();
+  });
+
+  // Flag off: the output of every other project/env differs from the
+  // previous shape only by `movementDetectionEnabled: false`.
+  it('adds only movementDetectionEnabled: false for the other projects', () => {
+    CASES.filter(([project, env]) => !(project === 'lsze' && env === 'test')).forEach(([project, env]) => {
+      const actual = buildServerConfigFor(project, env);
+      const keys = Object.keys(actual);
+      expect(keys.slice(0, 6)).toEqual([
+        'project', 'env', 'firebaseProjectId', 'reportApiEnabled', 'memberManagement',
+        'movementDetectionEnabled'
+      ]);
+      expect(keys).not.toContain('movementDetection');
+      expect(actual.movementDetectionEnabled).toBe(false);
     });
   });
 
@@ -499,6 +615,147 @@ describe('tasks/generateServerConfig', () => {
     it('rejects a missing firebaseProjectId', () => {
       expectError(makeConf({}, { test: {} }), 'test', 'firebaseProjectId');
       expectError(makeConf({}, { test: { firebaseProjectId: '' } }), 'test', 'firebaseProjectId');
+    });
+  });
+
+  describe('movementDetection', () => {
+    const conf = (block = detectionBlock()) => makeConf({ aerodrome: LSZE_AERODROME }, {
+      test: { firebaseProjectId: 'lsxy-test', movementDetectionEnabled: true, movementDetection: block },
+      production: { firebaseProjectId: 'lsxy-prod' }
+    });
+
+    const expectError = (config, field) => {
+      expect(() => buildServerConfig('lsxy', config, 'test')).toThrow(
+        expect.objectContaining({
+          message: expect.stringMatching(new RegExp(`"lsxy".*"test".*${field}`))
+        })
+      );
+    };
+
+    const withBlock = change => {
+      const block = detectionBlock();
+      change(block);
+      return conf(block);
+    };
+
+    it('emits the validated block in its input shape when the flag is on', () => {
+      const actual = buildServerConfig('lsxy', conf(), 'test');
+      expect(actual.movementDetectionEnabled).toBe(true);
+      expect(actual.movementDetection).toStrictEqual(detectionBlock());
+      expect(buildServerConfig('lsxy', conf(), 'production')).not.toHaveProperty('movementDetection');
+      expect(buildServerConfig('lsxy', conf(), 'production').movementDetectionEnabled).toBe(false);
+    });
+
+    it('keeps optional registration lists absent and accepts the packinized empty object', () => {
+      const actual = buildServerConfig('lsxy', withBlock(block => {
+        delete block.gliders.selfLaunchRegistrations;
+        block.gliders.towPlaneRegistrations = {};
+      }), 'test').movementDetection;
+      expect(actual.gliders).not.toHaveProperty('selfLaunchRegistrations');
+      expect(actual.gliders.towPlaneRegistrations).toEqual([]);
+    });
+
+    it('validates a block that is present with the flag off and does not emit it', () => {
+      const off = block => makeConf({ aerodrome: LSZE_AERODROME }, {
+        test: { firebaseProjectId: 'lsxy-test', movementDetection: block },
+        production: { firebaseProjectId: 'lsxy-prod', movementDetectionEnabled: false, movementDetection: block }
+      });
+      expect(buildServerConfig('lsxy', off(detectionBlock()), 'test')).not.toHaveProperty('movementDetection');
+      expect(buildServerConfig('lsxy', off(detectionBlock()), 'production')).not.toHaveProperty('movementDetection');
+      const broken = detectionBlock();
+      broken.nearRadiusM = -1;
+      expect(() => buildServerConfig('lsxy', off(broken), 'test')).toThrow(/movementDetection\.nearRadiusM/);
+    });
+
+    it('requires the block when the flag is on', () => {
+      const config = makeConf({ aerodrome: LSZE_AERODROME }, {
+        test: { firebaseProjectId: 'lsxy-test', movementDetectionEnabled: true },
+        production: { firebaseProjectId: 'lsxy-prod' }
+      });
+      expectError(config, 'movementDetection is required when movementDetectionEnabled is true');
+    });
+
+    it('rejects a non-boolean flag', () => {
+      const config = makeConf({ aerodrome: LSZE_AERODROME }, {
+        test: { firebaseProjectId: 'lsxy-test', movementDetectionEnabled: 'true', movementDetection: detectionBlock() },
+        production: { firebaseProjectId: 'lsxy-prod' }
+      });
+      expectError(config, 'movementDetectionEnabled');
+    });
+
+    it('exports the environment merge and the block builder', () => {
+      const merged = mergeEnvironment('lsxy', conf(), 'test');
+      expect(merged.movementDetectionEnabled).toBe(true);
+      expect(buildMovementDetection('lsxy', 'test', merged)).toEqual(detectionBlock());
+      expect(buildMovementDetection('lsxy', 'production', mergeEnvironment('lsxy', conf(), 'production')))
+        .toBeUndefined();
+    });
+
+    it('allows a sector that wraps through 0, a full circle and gaps between sectors', () => {
+      const wrapped = buildServerConfig('lsxy', withBlock(block => {
+        block.departureSectors = [{ name: 'N', fromDeg: 350, toDeg: 10 }, { name: 'W', fromDeg: 200, toDeg: 350 }];
+      }), 'test');
+      expect(wrapped.movementDetection.departureSectors).toHaveLength(2);
+      const full = buildServerConfig('lsxy', withBlock(block => {
+        block.arrivalSectors = [{ name: 'N', fromDeg: 0, toDeg: 360 }];
+      }), 'test');
+      expect(full.movementDetection.arrivalSectors).toEqual([{ name: 'N', fromDeg: 0, toDeg: 360 }]);
+      expect(buildServerConfig('lsxy', withBlock(block => { block.departureSectors = []; }), 'test')
+        .movementDetection.departureSectors).toEqual([]);
+    });
+
+    // Departures and arrivals have their own routes, so their own sectors.
+    it('takes departure sectors from the departure routes, arrival sectors from the arrival routes', () => {
+      const actual = buildServerConfig('lsxy', withBlock(block => {
+        block.departureSectors = [{ name: 'S', fromDeg: 135, toDeg: 225 }, { name: 'W', fromDeg: 225, toDeg: 315 }];
+        block.arrivalSectors = [{ name: 'N', fromDeg: 315, toDeg: 45 }, { name: 'O', fromDeg: 45, toDeg: 135 }];
+      }), 'test');
+      expect(actual.movementDetection.departureSectors.map(sector => sector.name)).toEqual(['S', 'W']);
+      expect(actual.movementDetection.arrivalSectors.map(sector => sector.name)).toEqual(['N', 'O']);
+      expect(actual.movementDetection).not.toHaveProperty('sectors');
+    });
+
+    it.each([
+      ['an unknown top-level key', b => { b.nearRadius = 1500; }, 'movementDetection\\.nearRadius is not a known key'],
+      ['an unknown nested key', b => { b.adsb.box.minAlt = 0; }, 'movementDetection\\.adsb\\.box\\.minAlt is not a known key'],
+      ['a missing key', b => { delete b.sectorRingM; }, 'movementDetection\\.sectorRingM is required'],
+      ['a timeZone other than Zurich', b => { b.timeZone = 'Europe/Berlin'; }, 'movementDetection\\.timeZone'],
+      ['a non-object sub-block', b => { b.adsb = null; }, 'movementDetection\\.adsb must be an object'],
+      ['a radius of 0', b => { b.nearRadiusM = 0; }, 'movementDetection\\.nearRadiusM'],
+      ['touchAndGoMaxAglFt above lowAglFt', b => { b.touchAndGoMaxAglFt = 351; }, 'movementDetection\\.touchAndGoMaxAglFt'],
+      ['a fractional runwayTrack.points', b => { b.runwayTrack.points = 1.5; }, 'movementDetection\\.runwayTrack\\.points'],
+      ['no runways', b => { b.runways = []; }, 'movementDetection\\.runways must be a non-empty array'],
+      ['a runway name not in the aerodrome', b => { b.runways[1].name = '31'; }, 'movementDetection\\.runways\\[1\\]\\.name must be a runway name'],
+      ['a duplicate runway', b => { b.runways[1].name = '12'; }, 'movementDetection\\.runways\\[1\\]\\.name is a duplicate'],
+      ['a heading of 360', b => { b.runways[0].headingDeg = 360; }, 'movementDetection\\.runways\\[0\\]\\.headingDeg'],
+      ['sectorRingM not beyond nearRadiusM', b => { b.sectorRingM = 1500; }, 'movementDetection\\.sectorRingM'],
+      ['the former single sector list', b => { b.sectors = b.departureSectors; }, 'movementDetection\\.sectors is not a known key'],
+      ['no arrival sectors', b => { delete b.arrivalSectors; }, 'movementDetection\\.arrivalSectors is required'],
+      ['a sector name that is no route', b => { b.departureSectors[0].name = 'X'; }, 'movementDetection\\.departureSectors\\[0\\]\\.name must be a route name of aerodrome\\.departureRoutes: "X"'],
+      ['an arrival sector that is a departure route only', b => { b.arrivalSectors[0].name = 'S'; }, 'movementDetection\\.arrivalSectors\\[0\\]\\.name must be a route name of aerodrome\\.arrivalRoutes'],
+      ['a duplicate sector name', b => { b.departureSectors[1] = { name: 'W', fromDeg: 0, toDeg: 10 }; }, 'movementDetection\\.departureSectors\\[1\\]\\.name is a duplicate'],
+      ['overlapping sectors', b => { b.arrivalSectors[1].fromDeg = 320; }, 'movementDetection\\.arrivalSectors\\[1\\] overlaps sector "W" at 320'],
+      ['overlapping sectors through 0', b => { b.departureSectors[2].fromDeg = 30; }, 'movementDetection\\.departureSectors\\[2\\] overlaps sector "N" at 30'],
+      ['an empty sector', b => { b.departureSectors[0].toDeg = 270; }, 'movementDetection\\.departureSectors\\[0\\]\\.toDeg must differ'],
+      ['a fractional sector degree', b => { b.arrivalSectors[0].fromDeg = 270.5; }, 'movementDetection\\.arrivalSectors\\[0\\]\\.fromDeg'],
+      ['a sector ending at 0', b => { b.departureSectors[0].toDeg = 0; }, 'movementDetection\\.departureSectors\\[0\\]\\.toDeg'],
+      ['a box without the reference point', b => { b.adsb.box.maxLon = 9.48; }, 'movementDetection\\.adsb\\.box must contain the referencePoint'],
+      ['an inverted box', b => { b.adsb.box.minLat = 47.1; }, 'movementDetection\\.adsb\\.box\\.maxLat'],
+      ['a non-boolean adsb.enabled', b => { b.adsb.enabled = 'yes'; }, 'movementDetection\\.adsb\\.enabled'],
+      ['a lowercase airfield code', b => { b.ogn.airfieldCode = 'lsze'; }, 'movementDetection\\.ogn\\.airfieldCode'],
+      ['ogn.maxAgeH above 24', b => { b.ogn.maxAgeH = 25; }, 'movementDetection\\.ogn\\.maxAgeH'],
+      ['a negative tolerance', b => { b.matching.timeToleranceMin = -1; }, 'movementDetection\\.matching\\.timeToleranceMin'],
+      ['an unknown glider expectation', b => { b.gliders.untowed = 'maybe'; }, 'movementDetection\\.gliders\\.untowed'],
+      ['an unknown tow plane mode', b => { b.gliders.towPlanes = 'count'; }, 'movementDetection\\.gliders\\.towPlanes'],
+      ['a tow plane registration with a dash', b => { b.gliders.towPlaneRegistrations = ['HB-TST']; }, 'movementDetection\\.gliders\\.towPlaneRegistrations\\[0\\]'],
+      ['tow plane registrations given as a string', b => { b.gliders.towPlaneRegistrations = 'HBTST1'; }, 'movementDetection\\.gliders\\.towPlaneRegistrations must be an array'],
+      ['a duplicate self-launch registration', b => { b.gliders.selfLaunchRegistrations = ['HBTST1', 'HBTST1']; }, 'movementDetection\\.gliders\\.selfLaunchRegistrations\\[1\\]'],
+      ['an unknown not-expected category', b => { b.notExpectedCategories = ['glider_towed']; }, 'movementDetection\\.notExpectedCategories\\[0\\]'],
+      ['retentionDays above 400', b => { b.retentionDays = 401; }, 'movementDetection\\.retentionDays'],
+      ['ognRetentionDays above retentionDays', b => { b.ognRetentionDays = 91; }, 'movementDetection\\.ognRetentionDays'],
+      ['ognRetentionDays 0', b => { b.ognRetentionDays = 0; }, 'movementDetection\\.ognRetentionDays'],
+    ])('rejects %s', (name, change, field) => {
+      expectError(withBlock(change), field);
     });
   });
 

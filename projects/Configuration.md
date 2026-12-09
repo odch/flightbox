@@ -36,6 +36,8 @@ deployed tenant should not use `extends`.
 * `customsSelfDeclarationEnabled`
 * `ppr`
 * `pprGuestRequests`
+* `movementDetectionEnabled`
+* `movementDetection`
 
 ### `aerodrome`
 
@@ -232,9 +234,11 @@ Description of the production environment.
 
 A property set in an environment replaces the top-level property of the same name in the app's configuration
 and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
-`aerodrome`; for PPR `ppr`, `pprGuestRequests`, `themeColor`, `appUrl` and the aerodrome's `name`, `runways` and
-`noRunwayIfHelicopter`), e.g.
-`"reportApiEnabled": true` in `test` only. `theme`, the landing and go-around fees and `privacySettings` are
+`movementDetectionEnabled`, `movementDetection`, `aerodrome`; for PPR `ppr`, `pprGuestRequests`, `themeColor`,
+`appUrl` and the aerodrome's `name`, `runways` and `noRunwayIfHelicopter`), e.g.
+`"reportApiEnabled": true` in `test` only. `movementDetectionEnabled` and `movementDetection` are only ever set in
+`environments.test` (see below), so production cannot enable them by accident. `theme`, the landing and go-around
+fees and `privacySettings` are
 always read from the top level.
 
 `enabledFlightTypes`, `loginForm` and `lockOnDateTime` must be set at the top level: the database rules are
@@ -551,6 +555,118 @@ see. Use a plain link or button, e.g. "PPR-Anfrage stellen": the app cannot be s
 (`X-Frame-Options: DENY` and `frame-ancestors 'none'` in `firebase.json`).
 
 Example: `true` in `environments.test`, next to `ppr` and `appUrl`
+
+### `movementDetectionEnabled`
+
+Enables the operator check ("Abgleich"): movements detected from public tracking data (ADS-B from adsb.lol, FLARM
+from the Open Glider Network) are compared with the movements recorded in Flightbox, and admins follow up on detected
+but unrecorded movements in the "Abgleich" tab of the admin area. With the flag on, the Cloud Functions get
+- `PUT /api/v1/movement-detections/<date>/<adsb|ogn>` (upload of the detection job with its service token, or an
+  admin),
+- `POST /api/v1/movement-detections/<date>/actions` (operator actions, admins only),
+- the triggers `movementDetectionsOnDepartureWrite` and `movementDetectionsOnArrivalWrite`, which recompute the
+  matching of a day when a movement of that day is created, changed or deleted,
+- the daily cleanup `scheduledCleanupMovementDetections` (03:45 Zurich time),
+
+and the database rules get the admin-readable node `/movementDetections`. Requires `movementDetection`. Disabled by
+default. With the flag off nothing of the above exists: no functions, no routes, no rules node, no admin tab.
+
+Set it, together with `movementDetection`, in `environments.test` only (currently LSZE test).
+
+Example: `true`
+
+### `movementDetection`
+
+Geometry and matching rules of the movement detection. Validated by `tasks/generateServerConfig.js` whenever it is
+present (also with the flag off); unknown keys are an error. All fields are required unless marked optional.
+
+| Field | Meaning |
+|---|---|
+| `timeZone` | `"Europe/Zurich"` (the only supported value). |
+| `referencePoint.lat`, `referencePoint.lon` | Aerodrome reference point (runway middle). |
+| `fieldElevationGeomFt` | WGS84 geometric height of the field (ft). |
+| `fieldElevationBaroFt` | Barometric elevation of the field (ft). |
+| `nearRadiusM` | Radius (m) around the reference point that counts as "near". |
+| `lowAglFt` | Height above ground (ft) below which a point counts as "low". |
+| `segmentGapS` | A gap in a trace above this (s) splits it into segments. |
+| `stoppedMaxGsKt` | Ground speed (kt) below which the aircraft counts as stopped. |
+| `touchAndGoMaxAglFt` | Touch-and-go if the lowest height is below this, else a low pass (ignored); `0 < x <= lowAglFt`. |
+| `runwayTrack.windowS`, `.minGsKt`, `.maxDistM`, `.maxAglFt`, `.points` | Points used to estimate the runway heading: within `windowS` of the event, faster than `minGsKt`, closer than `maxDistM`, lower than `maxAglFt`; the first `points` (takeoff) or last `points` (landing). |
+| `runways` | Non-empty list of `{name, headingDeg}`; `name` is a name of `aerodrome.runways`, `headingDeg` the true heading in `[0, 360)`. The nearest heading wins. |
+| `sectorRingM` | Ring (m, beyond `nearRadiusM`) where the bearing of the sector is taken: after a take-off, before a landing. |
+| `departureSectors` | Sectors of take-offs: list of `{name, fromDeg, toDeg}`, integer degrees `[fromDeg, toDeg)`, wrapping through 0 when `fromDeg > toDeg`; `name` must be a name of `departureRoutes`; sectors must not overlap (gaps are allowed, a take-off in a gap has no sector). The sector prefills the route of "Erfassen" and is compared with the recorded route. |
+| `arrivalSectors` | Sectors of landings, the same way; `name` must be a name of `arrivalRoutes`. |
+| `adsb.enabled` | Whether ADS-B detections are accepted. |
+| `adsb.box` | `{minLat, maxLat, minLon, maxLon}` extraction box; must contain the reference point. |
+| `adsb.maxAltBaroFt` | Points above this barometric altitude (ft) are dropped. |
+| `ogn.enabled` | Whether OGN detections are accepted. |
+| `ogn.airfieldCode` | Airfield code of the OGN flight book (`/^[A-Z0-9]{3,8}$/`). |
+| `ogn.maxAgeH` | OGN data older than this (hours, at most 24) is never fetched or stored. |
+| `matching.timeToleranceMin` | Time tolerance (min) of the 1:1 matching. |
+| `matching.absorbBeforeMin`, `matching.absorbAfterMin` | Window `[t - before, t + after]` (min) in which an arrival with several landings (circuits, landing count > 1, go-arounds) takes the detections of its aircraft. |
+| `matching.duplicateWindowS` | Window (s) in which ADS-B and OGN detections of the same movement are merged. |
+| `gliders.aerotowed` | `"expected"` or `"not_expected"`: towed glider flights. |
+| `gliders.untowed` | `"expected"` or `"not_expected"`: glider flights without tow. With `not_expected` a glider is still expected when its registration is in `selfLaunchRegistrations` or has a Flightbox movement that day. |
+| `gliders.selfLaunchRegistrations` | Optional list of registrations (`/^[A-Z0-9]{1,20}$/`) of known self-launchers. |
+| `gliders.towPlanes` | `"daily_count"` (tow planes are compared per aircraft and day by landing count) or `"per_event"`. |
+| `gliders.towCountTolerance` | A tow plane is flagged when fewer than `detected - tolerance` landings are recorded. |
+| `gliders.towPlaneRegistrations` | Optional list of registrations that are always tow planes (in addition to OGN `towing`). |
+| `notExpectedCategories` | Categories (`powered`, `glider`, `helicopter`, `other`, `unknown`) that are never reported as missing. |
+| `retentionDays` | Days the detections are kept (1 to 400); shortened to `/settings/movementRetentionDays` when that is shorter. |
+| `ognRetentionDays` | Days OGN detections are kept (1 to `retentionDays`); detections in clarification are kept until it is closed. |
+
+Example (LSZE, `environments.test`):
+
+```json
+"movementDetectionEnabled": true,
+"movementDetection": {
+  "timeZone": "Europe/Zurich",
+  "referencePoint": { "lat": 47.0137, "lon": 9.4845 },
+  "fieldElevationGeomFt": 1830,
+  "fieldElevationBaroFt": 1620,
+  "nearRadiusM": 1500,
+  "lowAglFt": 350,
+  "segmentGapS": 600,
+  "stoppedMaxGsKt": 8,
+  "touchAndGoMaxAglFt": 120,
+  "runwayTrack": { "windowS": 240, "minGsKt": 35, "maxDistM": 900, "maxAglFt": 200, "points": 8 },
+  "runways": [
+    { "name": "12", "headingDeg": 120 },
+    { "name": "30", "headingDeg": 300 }
+  ],
+  "sectorRingM": 4000,
+  "departureSectors": [
+    { "name": "W", "fromDeg": 270, "toDeg": 330 },
+    { "name": "N", "fromDeg": 330, "toDeg": 45 },
+    { "name": "O", "fromDeg": 45, "toDeg": 200 }
+  ],
+  "arrivalSectors": [
+    { "name": "W", "fromDeg": 270, "toDeg": 330 },
+    { "name": "N", "fromDeg": 330, "toDeg": 45 },
+    { "name": "O", "fromDeg": 45, "toDeg": 200 }
+  ],
+  "adsb": {
+    "enabled": true,
+    "box": { "minLat": 46.95, "maxLat": 47.06, "minLon": 9.38, "maxLon": 9.58 },
+    "maxAltBaroFt": 5000
+  },
+  "ogn": { "enabled": true, "airfieldCode": "LSZE", "maxAgeH": 24 },
+  "matching": { "timeToleranceMin": 30, "absorbBeforeMin": 120, "absorbAfterMin": 30, "duplicateWindowS": 300 },
+  "gliders": {
+    "aerotowed": "not_expected",
+    "untowed": "not_expected",
+    "selfLaunchRegistrations": [],
+    "towPlanes": "daily_count",
+    "towCountTolerance": 1,
+    "towPlaneRegistrations": []
+  },
+  "notExpectedCategories": ["other"],
+  "retentionDays": 90,
+  "ognRetentionDays": 7
+}
+```
+
+Do not use `null` values in the block (the build cannot packinize them).
 
 ## Full example
 

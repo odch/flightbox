@@ -7,9 +7,10 @@ const aircraftCategoriesData = require('../src/util/aircraftCategoriesData');
 const { validateCentralLogin } = require('../functions/api/http/centralLoginConfig');
 
 // Builds the tenant config the Cloud Functions need (airstat report,
-// movement writes) from a project file, resolved exactly like the client's
-// `__CONF__` in webpack.config.js. Only whitelisted fields are returned, so
-// secrets and unrelated settings (API keys, fees, theme, ...) never reach
+// movement writes, movement detection) and the movement detection job
+// read from a project file, resolved exactly like the client's `__CONF__`
+// in webpack.config.js. Only whitelisted fields are returned, so secrets
+// and unrelated settings (API keys, fees, theme, ...) never reach
 // functions/.
 
 const ENVS = ['test', 'production'];
@@ -213,6 +214,310 @@ function buildCentralLogin(project, env, merged) {
   }
 }
 
+// --- movementDetection (see projects/Configuration.md) ---------------------
+
+const MD = 'movementDetection';
+const REGISTRATION_RE = /^[A-Z0-9]{1,20}$/;
+const AIRFIELD_CODE_RE = /^[A-Z0-9]{3,8}$/;
+const CATEGORIES = ['powered', 'glider', 'helicopter', 'other', 'unknown'];
+const EXPECTATIONS = ['expected', 'not_expected'];
+const TOW_PLANE_MODES = ['daily_count', 'per_event'];
+
+const isFiniteNumber = value => typeof value === 'number' && Number.isFinite(value);
+
+// The integer degrees of the sector [fromDeg, toDeg), wrapping through 0
+// when fromDeg > toDeg.
+function sectorDegrees(fromDeg, toDeg) {
+  const length = ((toDeg - fromDeg + 360) % 360) || 360;
+  return Array.from({ length }, (_, i) => (fromDeg + i) % 360);
+}
+
+// Validates one movementDetection block. Every check throws a configError
+// naming `movementDetection.<path>`; the result has exactly the input shape
+// with arrays in clientOrder (no defaults are filled in).
+function createMovementDetectionValidator(project, env) {
+  const fail = (path, problem, value) => {
+    throw configError(project, env, `${MD}${path}`, `${problem}: ${JSON.stringify(value)}`);
+  };
+
+  // Strict whitelist: unknown keys are typos.
+  const object = (path, value, required, optional = []) => {
+    if (!isPlainObject(value)) {
+      fail(path, 'must be an object', value);
+    }
+    Object.keys(value).forEach(key => {
+      if (!required.includes(key) && !optional.includes(key)) {
+        fail(`${path}.${key}`, 'is not a known key', value[key]);
+      }
+    });
+    required.forEach(key => {
+      if (!hasOwn(value, key)) {
+        fail(`${path}.${key}`, 'is required', null);
+      }
+    });
+    return value;
+  };
+
+  const number = (path, value, options = {}) => {
+    const { min = -Infinity, max = Infinity, minExclusive = false, maxExclusive = false, integer = false } = options;
+    if (!isFiniteNumber(value) || (integer && !Number.isInteger(value))) {
+      fail(path, integer ? 'must be an integer' : 'must be a number', value);
+    }
+    if (value < min || (minExclusive && value === min) || value > max || (maxExclusive && value === max)) {
+      const lower = min === -Infinity ? '' : `${minExclusive ? '>' : '>='} ${min}`;
+      const upper = max === Infinity ? '' : `${maxExclusive ? '<' : '<='} ${max}`;
+      fail(path, `must be ${[lower, upper].filter(Boolean).join(' and ')}`, value);
+    }
+    return value;
+  };
+
+  const positive = (path, value) => number(path, value, { min: 0, minExclusive: true });
+  const count = (path, value) => number(path, value, { min: 0, integer: true });
+
+  const oneOf = (path, value, allowed) => {
+    if (!allowed.includes(value)) {
+      fail(path, `must be one of ${allowed.join(', ')}`, value);
+    }
+    return value;
+  };
+
+  const boolean = (path, value) => {
+    if (typeof value !== 'boolean') {
+      fail(path, 'must be a boolean', value);
+    }
+    return value;
+  };
+
+  // The packinized client copy of an empty array is {}; it is accepted
+  // where allowEmptyObject is set and emitted as [].
+  const array = (path, value, { nonEmpty = false, allowEmptyObject = false } = {}) => {
+    if (allowEmptyObject && isPlainObject(value) && Object.keys(value).length === 0) {
+      return [];
+    }
+    if (!Array.isArray(value)) {
+      fail(path, 'must be an array', value);
+    }
+    if (nonEmpty && value.length === 0) {
+      fail(path, 'must be a non-empty array', value);
+    }
+    return clientOrder(value);
+  };
+
+  const registrations = (path, value, { unique }) => {
+    const list = array(path, value, { allowEmptyObject: true });
+    const seen = new Set();
+    list.forEach((registration, i) => {
+      if (typeof registration !== 'string' || !REGISTRATION_RE.test(registration)) {
+        fail(`${path}[${i}]`, `must match ${REGISTRATION_RE}`, registration);
+      }
+      if (unique && seen.has(registration)) {
+        fail(`${path}[${i}]`, 'is a duplicate', registration);
+      }
+      seen.add(registration);
+    });
+    return list;
+  };
+
+  const names = list => (Array.isArray(list) ? list.filter(isPlainObject).map(item => item.name) : []);
+
+  return function validate(block, aerodrome) {
+    object('', block, [
+      'timeZone', 'referencePoint', 'fieldElevationGeomFt', 'fieldElevationBaroFt', 'nearRadiusM', 'lowAglFt',
+      'segmentGapS', 'stoppedMaxGsKt', 'touchAndGoMaxAglFt', 'runwayTrack', 'runways', 'sectorRingM',
+      'departureSectors', 'arrivalSectors', 'adsb', 'ogn', 'matching', 'gliders', 'notExpectedCategories', 'retentionDays', 'ognRetentionDays'
+    ]);
+
+    oneOf('.timeZone', block.timeZone, ['Europe/Zurich']);
+
+    object('.referencePoint', block.referencePoint, ['lat', 'lon']);
+    const referencePoint = {
+      lat: number('.referencePoint.lat', block.referencePoint.lat, { min: -90, max: 90 }),
+      lon: number('.referencePoint.lon', block.referencePoint.lon, { min: -180, max: 180 })
+    };
+    const fieldElevationGeomFt = number('.fieldElevationGeomFt', block.fieldElevationGeomFt);
+    const fieldElevationBaroFt = number('.fieldElevationBaroFt', block.fieldElevationBaroFt);
+    const nearRadiusM = positive('.nearRadiusM', block.nearRadiusM);
+    const lowAglFt = positive('.lowAglFt', block.lowAglFt);
+    const segmentGapS = positive('.segmentGapS', block.segmentGapS);
+    const stoppedMaxGsKt = positive('.stoppedMaxGsKt', block.stoppedMaxGsKt);
+    const touchAndGoMaxAglFt = number('.touchAndGoMaxAglFt', block.touchAndGoMaxAglFt,
+      { min: 0, minExclusive: true, max: lowAglFt });
+
+    const track = object('.runwayTrack', block.runwayTrack, ['windowS', 'minGsKt', 'maxDistM', 'maxAglFt', 'points']);
+    const runwayTrack = {
+      windowS: positive('.runwayTrack.windowS', track.windowS),
+      minGsKt: positive('.runwayTrack.minGsKt', track.minGsKt),
+      maxDistM: positive('.runwayTrack.maxDistM', track.maxDistM),
+      maxAglFt: positive('.runwayTrack.maxAglFt', track.maxAglFt),
+      points: number('.runwayTrack.points', track.points, { min: 1, integer: true })
+    };
+
+    const aerodromeRunways = new Set(names(aerodrome.runways));
+    const runwayNames = new Set();
+    const runways = array('.runways', block.runways, { nonEmpty: true }).map((runway, i) => {
+      const path = `.runways[${i}]`;
+      object(path, runway, ['name', 'headingDeg']);
+      if (typeof runway.name !== 'string' || !aerodromeRunways.has(runway.name)) {
+        fail(`${path}.name`, 'must be a runway name of aerodrome.runways', runway.name);
+      }
+      if (runwayNames.has(runway.name)) {
+        fail(`${path}.name`, 'is a duplicate', runway.name);
+      }
+      runwayNames.add(runway.name);
+      return {
+        name: runway.name,
+        headingDeg: number(`${path}.headingDeg`, runway.headingDeg, { min: 0, max: 360, maxExclusive: true })
+      };
+    });
+
+    const sectorRingM = number('.sectorRingM', block.sectorRingM, { min: nearRadiusM, minExclusive: true });
+
+    // Departures take their sector from the bearing after the take-off,
+    // arrivals from the bearing before the landing; each list names routes
+    // of its own kind.
+    const sectorList = (key, routesKey) => {
+      const routeNames = new Set(names(aerodrome[routesKey]));
+      const sectorNames = new Set();
+      const degreeOwner = new Map();
+      return array(`.${key}`, block[key]).map((sector, i) => {
+        const path = `.${key}[${i}]`;
+        object(path, sector, ['name', 'fromDeg', 'toDeg']);
+        if (typeof sector.name !== 'string' || !routeNames.has(sector.name)) {
+          fail(`${path}.name`, `must be a route name of aerodrome.${routesKey}`, sector.name);
+        }
+        if (sectorNames.has(sector.name)) {
+          fail(`${path}.name`, 'is a duplicate', sector.name);
+        }
+        sectorNames.add(sector.name);
+        const fromDeg = number(`${path}.fromDeg`, sector.fromDeg, { min: 0, max: 360, maxExclusive: true, integer: true });
+        const toDeg = number(`${path}.toDeg`, sector.toDeg, { min: 0, minExclusive: true, max: 360, integer: true });
+        if (fromDeg === toDeg) {
+          fail(`${path}.toDeg`, 'must differ from fromDeg', toDeg);
+        }
+        sectorDegrees(fromDeg, toDeg).forEach(degree => {
+          if (degreeOwner.has(degree)) {
+            fail(path, `overlaps sector "${degreeOwner.get(degree)}" at ${degree} degrees`, sector.name);
+          }
+          degreeOwner.set(degree, sector.name);
+        });
+        return { name: sector.name, fromDeg, toDeg };
+      });
+    };
+    const departureSectors = sectorList('departureSectors', 'departureRoutes');
+    const arrivalSectors = sectorList('arrivalSectors', 'arrivalRoutes');
+
+    const adsb = object('.adsb', block.adsb, ['enabled', 'box', 'maxAltBaroFt']);
+    const box = object('.adsb.box', adsb.box, ['minLat', 'maxLat', 'minLon', 'maxLon']);
+    const adsbBox = {
+      minLat: number('.adsb.box.minLat', box.minLat, { min: -90, max: 90 }),
+      maxLat: number('.adsb.box.maxLat', box.maxLat, { min: -90, max: 90 }),
+      minLon: number('.adsb.box.minLon', box.minLon, { min: -180, max: 180 }),
+      maxLon: number('.adsb.box.maxLon', box.maxLon, { min: -180, max: 180 })
+    };
+    if (adsbBox.minLat >= adsbBox.maxLat) {
+      fail('.adsb.box.maxLat', 'must be greater than minLat', adsbBox.maxLat);
+    }
+    if (adsbBox.minLon >= adsbBox.maxLon) {
+      fail('.adsb.box.maxLon', 'must be greater than minLon', adsbBox.maxLon);
+    }
+    if (referencePoint.lat < adsbBox.minLat || referencePoint.lat > adsbBox.maxLat
+      || referencePoint.lon < adsbBox.minLon || referencePoint.lon > adsbBox.maxLon) {
+      fail('.adsb.box', 'must contain the referencePoint', adsbBox);
+    }
+    const adsbOut = {
+      enabled: boolean('.adsb.enabled', adsb.enabled),
+      box: adsbBox,
+      maxAltBaroFt: positive('.adsb.maxAltBaroFt', adsb.maxAltBaroFt)
+    };
+
+    const ogn = object('.ogn', block.ogn, ['enabled', 'airfieldCode', 'maxAgeH']);
+    const ognOut = { enabled: boolean('.ogn.enabled', ogn.enabled) };
+    if (typeof ogn.airfieldCode !== 'string' || !AIRFIELD_CODE_RE.test(ogn.airfieldCode)) {
+      fail('.ogn.airfieldCode', `must match ${AIRFIELD_CODE_RE}`, ogn.airfieldCode);
+    }
+    ognOut.airfieldCode = ogn.airfieldCode;
+    ognOut.maxAgeH = number('.ogn.maxAgeH', ogn.maxAgeH, { min: 0, minExclusive: true, max: 24 });
+
+    const matching = object('.matching', block.matching,
+      ['timeToleranceMin', 'absorbBeforeMin', 'absorbAfterMin', 'duplicateWindowS']);
+    const matchingOut = {
+      timeToleranceMin: count('.matching.timeToleranceMin', matching.timeToleranceMin),
+      absorbBeforeMin: count('.matching.absorbBeforeMin', matching.absorbBeforeMin),
+      absorbAfterMin: count('.matching.absorbAfterMin', matching.absorbAfterMin),
+      duplicateWindowS: count('.matching.duplicateWindowS', matching.duplicateWindowS)
+    };
+
+    const gl = object('.gliders', block.gliders,
+      ['aerotowed', 'untowed', 'towPlanes', 'towCountTolerance'],
+      ['selfLaunchRegistrations', 'towPlaneRegistrations']);
+    const gliders = {
+      aerotowed: oneOf('.gliders.aerotowed', gl.aerotowed, EXPECTATIONS),
+      untowed: oneOf('.gliders.untowed', gl.untowed, EXPECTATIONS)
+    };
+    if (hasOwn(gl, 'selfLaunchRegistrations')) {
+      gliders.selfLaunchRegistrations = registrations('.gliders.selfLaunchRegistrations',
+        gl.selfLaunchRegistrations, { unique: true });
+    }
+    gliders.towPlanes = oneOf('.gliders.towPlanes', gl.towPlanes, TOW_PLANE_MODES);
+    gliders.towCountTolerance = count('.gliders.towCountTolerance', gl.towCountTolerance);
+    if (hasOwn(gl, 'towPlaneRegistrations')) {
+      gliders.towPlaneRegistrations = registrations('.gliders.towPlaneRegistrations',
+        gl.towPlaneRegistrations, { unique: false });
+    }
+
+    const categories = new Set();
+    const notExpectedCategories = array('.notExpectedCategories', block.notExpectedCategories).map((category, i) => {
+      oneOf(`.notExpectedCategories[${i}]`, category, CATEGORIES);
+      if (categories.has(category)) {
+        fail(`.notExpectedCategories[${i}]`, 'is a duplicate', category);
+      }
+      categories.add(category);
+      return category;
+    });
+
+    const retentionDays = number('.retentionDays', block.retentionDays, { min: 1, max: 400, integer: true });
+    const ognRetentionDays = number('.ognRetentionDays', block.ognRetentionDays,
+      { min: 1, max: retentionDays, integer: true });
+
+    return {
+      timeZone: block.timeZone,
+      referencePoint,
+      fieldElevationGeomFt,
+      fieldElevationBaroFt,
+      nearRadiusM,
+      lowAglFt,
+      segmentGapS,
+      stoppedMaxGsKt,
+      touchAndGoMaxAglFt,
+      runwayTrack,
+      runways,
+      sectorRingM,
+      departureSectors,
+      arrivalSectors,
+      adsb: adsbOut,
+      ogn: ognOut,
+      matching: matchingOut,
+      gliders,
+      notExpectedCategories,
+      retentionDays,
+      ognRetentionDays
+    };
+  };
+}
+
+/**
+ * Pure. Returns the validated movementDetection block of the merged config,
+ * or undefined when it has none. A present block is always validated, also
+ * with the flag off, so a broken block cannot wait for the day it is enabled.
+ */
+function buildMovementDetection(project, env, merged) {
+  if (!hasOwn(merged, MD)) {
+    return undefined;
+  }
+  const aerodrome = isPlainObject(merged.aerodrome) ? merged.aerodrome : {};
+  return createMovementDetectionValidator(project, env)(merged[MD], aerodrome);
+}
+
 // Optional flags: absent means false, like the client's `=== true` checks.
 function readFlag(project, env, merged, key) {
   if (hasOwn(merged, key) && typeof merged[key] !== 'boolean') {
@@ -243,12 +548,19 @@ function buildServerConfig(project, conf, env) {
     assertMovementAerodromeMatchesRules(project, env, conf, aerodrome);
   }
 
-  return {
+  const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
+  const movementDetection = buildMovementDetection(project, env, merged);
+  if (movementDetectionEnabled && movementDetection === undefined) {
+    throw configError(project, env, MD, 'is required when movementDetectionEnabled is true');
+  }
+
+  const config = {
     project,
     env,
     firebaseProjectId,
     reportApiEnabled: readFlag(project, env, merged, 'reportApiEnabled'),
     memberManagement: readFlag(project, env, merged, 'memberManagement'),
+    movementDetectionEnabled,
     movementWritesViaApi,
     lockOnDateTime: readFlag(project, env, merged, 'lockOnDateTime'),
     loginForm: buildLoginForm(project, env, merged),
@@ -261,6 +573,10 @@ function buildServerConfig(project, conf, env) {
     homebasePayment: readFlag(project, env, merged, 'homebasePayment'),
     ...centralLogin
   };
+  if (movementDetectionEnabled) {
+    config.movementDetection = movementDetection;
+  }
+  return config;
 }
 
 function buildServerConfigFor(project, env) {
@@ -301,5 +617,7 @@ if (require.main === module) {
 module.exports = {
   buildServerConfig,
   buildServerConfigFor,
+  buildMovementDetection,
+  mergeEnvironment,
   main
 };
