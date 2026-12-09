@@ -577,7 +577,8 @@ by hand in the Firebase console of the database (`<uid>` is the user's UID in Au
 tab again. Other admins notice nothing of the feature.
 
 Set it, together with `movementDetection`, at the top level for test and production, or in `environments.test` to
-try it on test first. Currently enabled on LSZE (top level: test and production).
+try it on test first. Currently enabled on LSZE and LSZT (top level: test and production; LSZT from its circuit,
+ADS-B only).
 
 Example: `true`
 
@@ -698,6 +699,18 @@ corrected for the QNH. OGN detections are not affected.
 | `downwind.maxAlongM` | Downwind points at most this far (m) along the axis from the runway middle. |
 | `downwind.minAglFt`, `downwind.maxAglFt` | Height band (ft above the field) of the downwind. |
 
+Example (LSZT: runway 06/24, circuit south of the field, downwind 2300 ft AMSL for fixed gear and 2600 ft for
+retractable gear, i.e. about 760 and 1060 ft above the field; joining via the overhead):
+
+```json
+"circuit": {
+  "axisDeg": 63,
+  "side": "right",
+  "runwayHalfLengthM": 275,
+  "downwind": { "minOffsetM": 350, "maxOffsetM": 2300, "maxAlongM": 3000, "minAglFt": 450, "maxAglFt": 1400 }
+}
+```
+
 Do not use `null` values in the block (the build cannot packinize them).
 
 The detections are uploaded by the GitHub workflow `Movement detection` (`.github/workflows/movement-detection.yml`).
@@ -721,7 +734,8 @@ The job reads only this block and never sees Flightbox personal data.
 Attribution: the operator check contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL). OGN data is
 never older than 24 hours when fetched or stored, and devices that are not tracked or not identified are dropped.
 
-**Maintainer TODO (setup)** per GitHub environment of the matrix (currently `lsze_test` and `lsze_prod`):
+**Maintainer TODO (setup)** per GitHub environment of the matrix (currently `lsze_test`, `lsze_prod`, `lszt_test`
+and `lszt_prod`):
 1. Generate a token, e.g. `openssl rand -base64 32`, and store it as environment secret `MOVEMENT_DETECTION_TOKEN`.
    To rotate it, store a new value; the next run replaces the hash.
 2. Make sure the environment has the secret `FIREBASE_TOKEN` and the variables `PROJECT`, `FIREBASE_PROJECT` and

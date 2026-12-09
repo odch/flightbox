@@ -85,7 +85,110 @@
             "fee": 50
           }
         ]
-        }
+      }
+    }
+  },
+  "movementDetectionEnabled": true,
+  "movementDetection": {
+    "timeZone": "Europe/Zurich",
+    "referencePoint": {
+      "lat": 47.524644,
+      "lon": 9.003553
+    },
+    "fieldElevationGeomFt": 1739,
+    "fieldElevationBaroFt": 1539,
+    "nearRadiusM": 1500,
+    "lowAglFt": 350,
+    "segmentGapS": 600,
+    "stoppedMaxGsKt": 8,
+    "touchAndGoMaxAglFt": 120,
+    "runwayTrack": {
+      "windowS": 240,
+      "minGsKt": 35,
+      "maxDistM": 900,
+      "maxAglFt": 200,
+      "points": 8
+    },
+    "runways": [
+      {
+        "name": "06",
+        "headingDeg": 63
+      },
+      {
+        "name": "24",
+        "headingDeg": 243
+      }
+    ],
+    "sectorRingM": 4000,
+    "departureSectors": [
+      {
+        "name": "south",
+        "fromDeg": 100,
+        "toDeg": 215
+      },
+      {
+        "name": "whiskey",
+        "fromDeg": 215,
+        "toDeg": 300
+      }
+    ],
+    "arrivalSectors": [
+      {
+        "name": "north",
+        "fromDeg": 270,
+        "toDeg": 90
+      },
+      {
+        "name": "south",
+        "fromDeg": 90,
+        "toDeg": 270
+      }
+    ],
+    "adsb": {
+      "enabled": true,
+      "box": {
+        "minLat": 47.455,
+        "maxLat": 47.595,
+        "minLon": 8.9,
+        "maxLon": 9.11
+      },
+      "maxAltBaroFt": 5000
+    },
+    "ogn": {
+      "enabled": false,
+      "airfieldCode": "LSZT",
+      "maxAgeH": 24
+    },
+    "matching": {
+      "timeToleranceMin": 30,
+      "absorbBeforeMin": 120,
+      "absorbAfterMin": 30,
+      "duplicateWindowS": 300
+    },
+    "gliders": {
+      "aerotowed": "not_expected",
+      "untowed": "not_expected",
+      "selfLaunchRegistrations": [],
+      "towPlanes": "daily_count",
+      "towCountTolerance": 1,
+      "towPlaneRegistrations": []
+    },
+    "notExpectedCategories": [
+      "other"
+    ],
+    "retentionDays": 90,
+    "ognRetentionDays": 7,
+    "circuit": {
+      "axisDeg": 63,
+      "side": "right",
+      "runwayHalfLengthM": 275,
+      "downwind": {
+        "minOffsetM": 350,
+        "maxOffsetM": 2300,
+        "maxAlongM": 3000,
+        "minAglFt": 450,
+        "maxAglFt": 1400
+      }
     }
   },
   "environments": {
