@@ -696,6 +696,39 @@ describe('tasks/generateServerConfig', () => {
         .toBeUndefined();
     });
 
+    const circuitBlock = () => ({
+      axisDeg: 120,
+      side: 'left',
+      runwayHalfLengthM: 300,
+      downwind: { minOffsetM: 350, maxOffsetM: 2000, maxAlongM: 3000, minAglFt: 450, maxAglFt: 1400 }
+    });
+    const withCircuit = change => b => {
+      b.circuit = circuitBlock();
+      change(b.circuit);
+    };
+
+    it('accepts an optional circuit block and emits it validated', () => {
+      expect(buildServerConfig('lsxy', conf(), 'test').movementDetection).not.toHaveProperty('circuit');
+      const actual = buildServerConfig('lsxy', withBlock(withCircuit(() => {})), 'test');
+      expect(actual.movementDetection.circuit).toEqual(circuitBlock());
+      const reversed = buildServerConfig('lsxy', withBlock(withCircuit(c => { c.axisDeg = 300; c.side = 'right'; })), 'test');
+      expect(reversed.movementDetection.circuit).toMatchObject({ axisDeg: 300, side: 'right' });
+    });
+
+    it.each([
+      ['an unknown key', c => { c.altitudeFt = 2300; }, 'movementDetection\\.circuit\\.altitudeFt is not a known key'],
+      ['a missing downwind', c => { delete c.downwind; }, 'movementDetection\\.circuit\\.downwind is required'],
+      ['an unknown side', c => { c.side = 'south'; }, 'movementDetection\\.circuit\\.side must be one of left, right'],
+      ['an axis of 360', c => { c.axisDeg = 360; }, 'movementDetection\\.circuit\\.axisDeg'],
+      ['an axis without runways', c => { c.axisDeg = 30; }, 'movementDetection\\.circuit\\.axisDeg needs a runway heading within 30 degrees of 30'],
+      ['a half length of 0', c => { c.runwayHalfLengthM = 0; }, 'movementDetection\\.circuit\\.runwayHalfLengthM'],
+      ['an inverted offset band', c => { c.downwind.maxOffsetM = 300; }, 'movementDetection\\.circuit\\.downwind\\.maxOffsetM'],
+      ['an inverted height band', c => { c.downwind.maxAglFt = 450; }, 'movementDetection\\.circuit\\.downwind\\.maxAglFt'],
+      ['an unknown downwind key', c => { c.downwind.altFt = 1; }, 'movementDetection\\.circuit\\.downwind\\.altFt is not a known key'],
+    ])('rejects a circuit with %s', (name, change, field) => {
+      expectError(withBlock(withCircuit(change)), field);
+    });
+
     it('allows a sector that wraps through 0, a full circle and gaps between sectors', () => {
       const wrapped = buildServerConfig('lsxy', withBlock(block => {
         block.departureSectors = [{ name: 'N', fromDeg: 350, toDeg: 10 }, { name: 'W', fromDeg: 200, toDeg: 350 }];
