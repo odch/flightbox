@@ -122,7 +122,10 @@ const LSZE_AERODROME = {
   arrivalRoutes: [{ name: 'N', label: 'Nord' }, { name: 'O', label: 'Ost' }, { name: 'W', label: 'West' }]
 };
 
-// The block of the spec (projects/lsze.json, environments.test).
+// The project/envs with movementDetectionEnabled.
+const DETECTION_TARGETS = ['lsze/test', 'lsze/production'];
+
+// The block of the spec (projects/lsze.json, top level).
 const LSZE_BLOCK = {
   timeZone: 'Europe/Zurich',
   referencePoint: { lat: 47.0137, lon: 9.4845 },
@@ -260,26 +263,28 @@ describe('tasks/generateServerConfig', () => {
     });
   });
 
-  // The flag and the block live in lsze's test environment only.
-  it('enables movement detection on lsze test only', () => {
+  // The flag and the block live at the top level of lsze: test and
+  // production use the same block.
+  it('enables movement detection on lsze test and production only', () => {
     CASES.forEach(([project, env]) => {
       const actual = buildServerConfigFor(project, env);
-      const enabled = project === 'lsze' && env === 'test';
+      const enabled = DETECTION_TARGETS.includes(`${project}/${env}`);
       expect(actual.movementDetectionEnabled).toBe(enabled);
       expect('movementDetection' in actual).toBe(enabled);
     });
     expect(buildServerConfigFor('lsze', 'test').movementDetection).toEqual(LSZE_BLOCK);
+    expect(buildServerConfigFor('lsze', 'production').movementDetection).toEqual(LSZE_BLOCK);
     const lsze = projects.load('lsze');
-    expect(lsze.movementDetection).toBeUndefined();
-    expect(lsze.movementDetectionEnabled).toBeUndefined();
-    expect(lsze.environments.production.movementDetection).toBeUndefined();
-    expect(lsze.environments.production.movementDetectionEnabled).toBeUndefined();
+    ['test', 'production'].forEach(env => {
+      expect(lsze.environments[env].movementDetection).toBeUndefined();
+      expect(lsze.environments[env].movementDetectionEnabled).toBeUndefined();
+    });
   });
 
   // Flag off: the output of every other project/env differs from the
   // previous shape only by `movementDetectionEnabled: false`.
   it('adds only movementDetectionEnabled: false for the other projects', () => {
-    CASES.filter(([project, env]) => !(project === 'lsze' && env === 'test')).forEach(([project, env]) => {
+    CASES.filter(([project, env]) => !DETECTION_TARGETS.includes(`${project}/${env}`)).forEach(([project, env]) => {
       const actual = buildServerConfigFor(project, env);
       const keys = Object.keys(actual);
       expect(keys.slice(0, 6)).toEqual([
