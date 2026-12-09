@@ -576,7 +576,8 @@ The "Abgleich" tab and the node are not for every admin: only admins whose login
 by hand in the Firebase console of the database (`<uid>` is the user's UID in Authentication); remove it to hide the
 tab again. Other admins notice nothing of the feature.
 
-Set it, together with `movementDetection`, in `environments.test` only (currently LSZE test).
+Set it, together with `movementDetection`, at the top level for test and production, or in `environments.test` to
+try it on test first. Currently enabled on LSZE (top level: test and production).
 
 Example: `true`
 
@@ -620,7 +621,7 @@ present (also with the flag off); unknown keys are an error. All fields are requ
 | `retentionDays` | Days the detections are kept (1 to 400); shortened to `/settings/movementRetentionDays` when that is shorter. |
 | `ognRetentionDays` | Days OGN detections are kept (1 to `retentionDays`); detections in clarification are kept until it is closed. |
 
-Example (LSZE, `environments.test`):
+Example (LSZE, top level):
 
 ```json
 "movementDetectionEnabled": true,
@@ -694,7 +695,7 @@ The job reads only this block and never sees Flightbox personal data.
 Attribution: the operator check contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL). OGN data is
 never older than 24 hours when fetched or stored, and devices that are not tracked or not identified are dropped.
 
-**Maintainer TODO (setup)** per GitHub environment of the matrix (currently `lsze_test`):
+**Maintainer TODO (setup)** per GitHub environment of the matrix (currently `lsze_test` and `lsze_prod`):
 1. Generate a token, e.g. `openssl rand -base64 32`, and store it as environment secret `MOVEMENT_DETECTION_TOKEN`.
    To rotate it, store a new value; the next run replaces the hash.
 2. Make sure the environment has the secret `FIREBASE_TOKEN` and the variables `PROJECT`, `FIREBASE_PROJECT` and

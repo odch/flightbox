@@ -49,10 +49,10 @@ describe('tasks', () => {
       expect(cfg.detection).toEqual(lszeDetectionConfig());
     });
 
-    it('lsze/production is disabled', () => {
-      const cfg = loadJobConfig({ project: 'lsze', env: 'production' });
-      expect(cfg.enabled).toBe(false);
-      expect(cfg.detection).toBeUndefined();
+    it('lsze/production is enabled with the same block', () => {
+      const cfg = loadJobConfig({ project: 'lsze', env: 'production', expectFirebaseProject: 'lsze-prod' });
+      expect(cfg.enabled).toBe(true);
+      expect(cfg.detection).toEqual(lszeDetectionConfig());
     });
     describe('listJobTargets', () => {
       const detection = (overrides = {}) => ({ ...lszeDetectionConfig(), ...overrides });
@@ -103,8 +103,8 @@ describe('tasks', () => {
       });
 
       it('reads the real project files by default', () => {
-        expect(listJobTargets('adsb').map(t => `${t.project}/${t.env}`)).toEqual(['lsze/test']);
-        expect(listJobTargets('ogn').map(t => `${t.project}/${t.env}`)).toEqual(['lsze/test']);
+        expect(listJobTargets('adsb').map(t => `${t.project}/${t.env}`)).toEqual(['lsze/test', 'lsze/production']);
+        expect(listJobTargets('ogn').map(t => `${t.project}/${t.env}`)).toEqual(['lsze/test', 'lsze/production']);
       });
     });
   });

@@ -15,6 +15,22 @@ const CASES = PROJECT_NAMES.flatMap(project =>
   Object.keys(projects.load(project).environments).map(env => [project, env])
 );
 
+// The project/envs with movementDetectionEnabled (projects/*.json).
+const DETECTION_TARGETS = ['lsze/test', 'lsze/production'];
+const DETECTION_PROJECTS = [...new Set(DETECTION_TARGETS.map(target => target.split('/')[0]))];
+
+// lsze with the feature on in test only, to check the env handling.
+function lszeTestOnly() {
+  const conf = projects.load('lsze');
+  return {
+    ...conf,
+    environments: {
+      ...conf.environments,
+      production: { ...conf.environments.production, movementDetectionEnabled: false },
+    },
+  };
+}
+
 const EXPECTED_NODE = {
   '.read': false,
   '.write': false,
@@ -74,11 +90,11 @@ describe('tasks', () => {
     // (jest.isolateModules breaks the old readable-stream of gulp-through).
     const load = () => require('./processFirebaseRules');
 
-    it.each(CASES)('%s / %s: adds the movementDetections node only on lsze test', (project, env) => {
+    it.each(CASES)('%s / %s: adds the movementDetections node only where enabled', (project, env) => {
       const rules = load();
       const conf = projects.load(project);
       const actual = rules.buildRules(conf, { env, project });
-      if (project === 'lsze' && env === 'test') {
+      if (DETECTION_TARGETS.includes(`${project}/${env}`)) {
         expect(actual.rules.movementDetections).toEqual(EXPECTED_NODE);
         const keys = Object.keys(actual.rules);
         expect(keys[keys.length - 1]).toBe('movementDetections');
@@ -103,7 +119,7 @@ describe('tasks', () => {
 
     it('reads the env from ENV and the project from npm_config_project by default', () => {
       const rules = load();
-      const conf = projects.load('lsze');
+      const conf = lszeTestOnly();
       process.env.npm_config_project = 'lsze';
       expect(rules.buildRules(conf).rules).toHaveProperty('movementDetections');
       process.env.ENV = 'production';
@@ -136,12 +152,20 @@ describe('tasks', () => {
         const rules = load();
         process.env.npm_config_project = 'lsze';
         process.env.ENV = 'production';
-        const actual = await runStream(rules, projects.load('lsze'));
+        const actual = await runStream(rules, lszeTestOnly());
         expect(actual.rules).not.toHaveProperty('movementDetections');
-        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, projects.load('lsze'))));
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, lszeTestOnly())));
       });
 
-      it.each(PROJECT_NAMES.filter(project => project !== 'lsze'))('renders %s byte-identically', async project => {
+      it('adds the node for lsze production with ENV=production (npm run build:prod)', async () => {
+        const rules = load();
+        process.env.npm_config_project = 'lsze';
+        process.env.ENV = 'production';
+        const actual = await runStream(rules, projects.load('lsze'));
+        expect(actual.rules.movementDetections).toEqual(EXPECTED_NODE);
+      });
+
+      it.each(PROJECT_NAMES.filter(project => !DETECTION_PROJECTS.includes(project)))('renders %s byte-identically', async project => {
         const rules = load();
         process.env.npm_config_project = project;
         const actual = await runStream(rules, projects.load(project));
