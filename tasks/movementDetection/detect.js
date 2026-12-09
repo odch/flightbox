@@ -7,6 +7,7 @@
 
 const { distanceM, bearingDeg, circularMeanDeg, nearestRunway, sectorFor } = require('./geo');
 const { localDateOf } = require('./dates');
+const { circuitEvents } = require('./circuit');
 
 const POSTED_KINDS = ['takeoff', 'landing', 'touch_and_go'];
 
@@ -167,12 +168,22 @@ function sectorPoint(pts, ev, cfg) {
 
 const byTime = (a, b) => a.t - b.t;
 
+// Raw events of the generic detection, or of the circuit-pattern
+// detection (circuit.js, with the runway) where the aerodrome has a
+// circuit block.
+function rawEvents(pts, cfg) {
+  if (cfg.circuit) {
+    return circuitEvents(pts, cfg);
+  }
+  return splitSegments(pts, cfg.segmentGapS).flatMap(seg => classifySegment(seg, cfg));
+}
+
 // Detections of one aircraft {address, registration?, aircraftType?,
 // points}. With `date`, only detections on that Zurich date are kept (D10).
 // `stats`, when given, counts the events that are not posted.
 function detectAircraft(aircraft, cfg, { date, stats } = {}) {
   const pts = aircraft.points.slice().sort(byTime);
-  const raw = splitSegments(pts, cfg.segmentGapS).flatMap(seg => classifySegment(seg, cfg));
+  const raw = rawEvents(pts, cfg);
   const detections = [];
   const count = key => {
     if (stats) {
@@ -184,7 +195,8 @@ function detectAircraft(aircraft, cfg, { date, stats } = {}) {
       count(ev.kind);
       continue;
     }
-    if (ev.kind === 'touch_and_go' && !(Math.abs(Math.round(ev.minAgl)) <= MIN_AGL_LIMIT_FT)) {
+    if (ev.kind === 'touch_and_go' && ev.minAgl !== undefined
+      && !(Math.abs(Math.round(ev.minAgl)) <= MIN_AGL_LIMIT_FT)) {
       count('invalidAltitude');
       continue;
     }
@@ -201,7 +213,9 @@ function detectAircraft(aircraft, cfg, { date, stats } = {}) {
       det.aircraftType = aircraft.aircraftType;
     }
     det.category = 'unknown';
-    const runway = runwayFor(pts, ev, cfg);
+    const runway = ev.runway
+      ? { name: ev.runway.name, headingDeg: Math.round(ev.runway.headingDeg) % 360 }
+      : runwayFor(pts, ev, cfg);
     if (runway) {
       det.runway = runway.name;
       det.headingDeg = runway.headingDeg;
@@ -216,7 +230,7 @@ function detectAircraft(aircraft, cfg, { date, stats } = {}) {
         }
         det.bearingDeg = bearing;
       }
-    } else {
+    } else if (ev.minAgl !== undefined) {
       det.minAglFt = Math.round(ev.minAgl);
     }
     if (date !== undefined && localDateOf(det.time) !== date) {

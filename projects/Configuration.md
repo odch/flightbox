@@ -620,6 +620,7 @@ present (also with the flag off); unknown keys are an error. All fields are requ
 | `notExpectedCategories` | Categories (`powered`, `glider`, `helicopter`, `other`, `unknown`) that are never reported as missing. |
 | `retentionDays` | Days the detections are kept (1 to 400); shortened to `/settings/movementRetentionDays` when that is shorter. |
 | `ognRetentionDays` | Days OGN detections are kept (1 to `retentionDays`); detections in clarification are kept until it is closed. |
+| `circuit` | Optional: the fixed traffic circuit of the aerodrome (see below). |
 
 Example (LSZE, top level):
 
@@ -671,6 +672,31 @@ Example (LSZE, top level):
   "ognRetentionDays": 7
 }
 ```
+
+#### `movementDetection.circuit`
+
+Where ADS-B reception ends a few hundred feet above the field, the generic detection (low and near the field) misses
+most movements. With a `circuit` block, the ADS-B detections come from the legs of the aerodrome's fixed circuit
+instead (`tasks/movementDetection/circuit.js`):
+- take-off: the aircraft appears near the field low and climbing, or climbs out of a low pass over the field; the
+  runway follows from the climb-out track (or the side of the crosswind turn);
+- landing: a descending base (heading for the centreline) or final at one end of the runway, or a downwind leg after
+  which the aircraft is lost near the field; the runway follows from the approach end or the downwind direction. A
+  descent from the overhead join to the downwind is not taken for a base;
+- touch-and-go: a landing after which the aircraft flies again within 5 minutes.
+
+It suits aerodromes with one runway, a circuit on one side only and joining via the overhead (no straight-in).
+Heights come from the geometric altitude; baro-only traces are ignored, since the ADS-B baro altitude is not
+corrected for the QNH. OGN detections are not affected.
+
+| Field | Meaning |
+|---|---|
+| `axisDeg` | True heading of the runway axis in one direction (`[0, 360)`); both directions need a runway in `runways` within 30 degrees. |
+| `side` | `"left"` or `"right"`: the side of the circuit, seen in the direction of `axisDeg`. |
+| `runwayHalfLengthM` | Half the runway length (m); `referencePoint` is the runway middle. |
+| `downwind.minOffsetM`, `downwind.maxOffsetM` | Distance band (m) of the downwind from the runway axis. |
+| `downwind.maxAlongM` | Downwind points at most this far (m) along the axis from the runway middle. |
+| `downwind.minAglFt`, `downwind.maxAglFt` | Height band (ft above the field) of the downwind. |
 
 Do not use `null` values in the block (the build cannot packinize them).
 

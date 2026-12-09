@@ -325,7 +325,7 @@ function createMovementDetectionValidator(project, env) {
       'timeZone', 'referencePoint', 'fieldElevationGeomFt', 'fieldElevationBaroFt', 'nearRadiusM', 'lowAglFt',
       'segmentGapS', 'stoppedMaxGsKt', 'touchAndGoMaxAglFt', 'runwayTrack', 'runways', 'sectorRingM',
       'departureSectors', 'arrivalSectors', 'adsb', 'ogn', 'matching', 'gliders', 'notExpectedCategories', 'retentionDays', 'ognRetentionDays'
-    ]);
+    ], ['circuit']);
 
     oneOf('.timeZone', block.timeZone, ['Europe/Zurich']);
 
@@ -475,11 +475,46 @@ function createMovementDetectionValidator(project, env) {
       return category;
     });
 
+    // Optional: the fixed traffic circuit of the aerodrome; detections then
+    // come from the circuit legs (tasks/movementDetection/circuit.js).
+    let circuit;
+    if (hasOwn(block, 'circuit')) {
+      const c = object('.circuit', block.circuit, ['axisDeg', 'side', 'runwayHalfLengthM', 'downwind']);
+      const axisDeg = number('.circuit.axisDeg', c.axisDeg, { min: 0, max: 360, maxExclusive: true });
+      // Both directions of the axis need their own runway (heading within
+      // 30 degrees): the circuit names the runway by the approach end.
+      [axisDeg, (axisDeg + 180) % 360].forEach(direction => {
+        const ok = runways.some(runway => {
+          const diff = Math.abs(((runway.headingDeg - direction) % 360 + 540) % 360 - 180);
+          return diff <= 30;
+        });
+        if (!ok) {
+          fail('.circuit.axisDeg', `needs a runway heading within 30 degrees of ${direction}`, axisDeg);
+        }
+      });
+      const dw = object('.circuit.downwind', c.downwind,
+        ['minOffsetM', 'maxOffsetM', 'maxAlongM', 'minAglFt', 'maxAglFt']);
+      const minOffsetM = positive('.circuit.downwind.minOffsetM', dw.minOffsetM);
+      const minAglFt = positive('.circuit.downwind.minAglFt', dw.minAglFt);
+      circuit = {
+        axisDeg,
+        side: oneOf('.circuit.side', c.side, ['left', 'right']),
+        runwayHalfLengthM: positive('.circuit.runwayHalfLengthM', c.runwayHalfLengthM),
+        downwind: {
+          minOffsetM,
+          maxOffsetM: number('.circuit.downwind.maxOffsetM', dw.maxOffsetM, { min: minOffsetM, minExclusive: true }),
+          maxAlongM: positive('.circuit.downwind.maxAlongM', dw.maxAlongM),
+          minAglFt,
+          maxAglFt: number('.circuit.downwind.maxAglFt', dw.maxAglFt, { min: minAglFt, minExclusive: true })
+        }
+      };
+    }
+
     const retentionDays = number('.retentionDays', block.retentionDays, { min: 1, max: 400, integer: true });
     const ognRetentionDays = number('.ognRetentionDays', block.ognRetentionDays,
       { min: 1, max: retentionDays, integer: true });
 
-    return {
+    const result = {
       timeZone: block.timeZone,
       referencePoint,
       fieldElevationGeomFt,
@@ -502,6 +537,10 @@ function createMovementDetectionValidator(project, env) {
       retentionDays,
       ognRetentionDays
     };
+    if (circuit) {
+      result.circuit = circuit;
+    }
+    return result;
   };
 }
 
