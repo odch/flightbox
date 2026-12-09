@@ -6,9 +6,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const logger = require('firebase-functions/logger');
-const { loadProjectConfig } = require('./projectConfig');
+const { loadProjectConfig, readDeployedFeatures } = require('./projectConfig');
 
-const DISABLED = { reportApiEnabled: false, movementWritesViaApi: false };
+const DISABLED = { reportApiEnabled: false, movementWritesViaApi: false, movementDetectionEnabled: false };
 
 const CONFIG = {
   project: 'lsze',
@@ -92,6 +92,50 @@ describe('functions', () => {
       fs.writeFileSync(file, JSON.stringify({ ...CONFIG, reportApiEnabled: false, movementWritesViaApi: false }));
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } })).toEqual(DISABLED);
       expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('returns a report-only config unchanged (with its movementDetectionEnabled: false)', () => {
+      const reportOnly = { ...CONFIG, movementDetectionEnabled: false };
+      fs.writeFileSync(file, JSON.stringify(reportOnly));
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(reportOnly);
+    });
+
+    it('loads when only movementDetectionEnabled is set, still checking the project', () => {
+      const detectionOnly = { ...CONFIG, reportApiEnabled: false, movementDetectionEnabled: true, movementDetection: {} };
+      fs.writeFileSync(file, JSON.stringify(detectionOnly));
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(detectionOnly);
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } })).toEqual(DISABLED);
+      expect(logger.error).toHaveBeenCalledTimes(1);
+    });
+
+    describe('readDeployedFeatures', () => {
+      it('is false without a file', () => {
+        expect(readDeployedFeatures({ file })).toEqual({ movementDetectionEnabled: false });
+      });
+
+      it('is false for a file that is not JSON or not an object', () => {
+        fs.writeFileSync(file, '{"movementDetectionEnabled":');
+        expect(readDeployedFeatures({ file })).toEqual({ movementDetectionEnabled: false });
+        fs.writeFileSync(file, 'null');
+        expect(readDeployedFeatures({ file })).toEqual({ movementDetectionEnabled: false });
+      });
+
+      it('is true for the flag without checking the project', () => {
+        fs.writeFileSync(file, JSON.stringify({ ...CONFIG, firebaseProjectId: 'other-project', movementDetectionEnabled: true }));
+        expect(readDeployedFeatures({ file })).toEqual({ movementDetectionEnabled: true });
+      });
+
+      it('is false when the flag is absent or not exactly true', () => {
+        fs.writeFileSync(file, JSON.stringify(CONFIG));
+        expect(readDeployedFeatures({ file })).toEqual({ movementDetectionEnabled: false });
+        fs.writeFileSync(file, JSON.stringify({ ...CONFIG, movementDetectionEnabled: 'true' }));
+        expect(readDeployedFeatures({ file })).toEqual({ movementDetectionEnabled: false });
+      });
+
+      it('reads the generated file next to the module by default and never throws', () => {
+        expect(() => readDeployedFeatures()).not.toThrow();
+        expect(typeof readDeployedFeatures().movementDetectionEnabled).toBe('boolean');
+      });
     });
   });
 });

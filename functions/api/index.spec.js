@@ -18,6 +18,8 @@ jest.mock('../ppr/enabled', () => ({
 jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
 jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));
 
+const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
+
 const routeLayers = app => app.router.stack.filter(layer => layer.route);
 
 function loadApi(projectConfig, { pprEnabled = false } = {}) {
@@ -189,6 +191,89 @@ describe('functions', () => {
       ]);
       // requestId, appAuth, requireAdmin, handler
       expect(layers.map(layer => layer.route.stack.length)).toEqual([4, 4, 4]);
+    });
+
+    it('has no movement detection routes without the flag', () => {
+      [{ reportApiEnabled: false }, { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
+        { reportApiEnabled: false, movementDetectionEnabled: false }, { movementDetectionEnabled: 'true' }]
+        .forEach(config => {
+          const { api } = loadApi(config);
+          const paths = routeLayers(api).map(layer => layer.route.path).flat();
+          expect(paths.filter(path => path.includes('movement-detections'))).toEqual([]);
+        });
+    });
+
+    it('registers the ingest and action routes on both path forms with the flag', async () => {
+      const { api, fbAdminAuth } = loadApi({
+        reportApiEnabled: false, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+      });
+      const ingest = routeLayers(api).find(layer => layer.route.methods.put
+        && layer.route.path.includes('/api/v1/movement-detections/:date/:source'));
+      const actions = routeLayers(api).find(layer => layer.route.methods.post
+        && layer.route.path.includes('/api/v1/movement-detections/:date/actions'));
+
+      expect(ingest.route.path).toEqual(['/v1/movement-detections/:date/:source', '/api/v1/movement-detections/:date/:source']);
+      expect(actions.route.path).toEqual(['/v1/movement-detections/:date/actions', '/api/v1/movement-detections/:date/actions']);
+      expect(actions.route.stack[0].handle).toBe(fbAdminAuth);
+
+      // The ingest takes the job's service token; a Firebase ID token goes to
+      // the admin check.
+      const req = { headers: { authorization: 'Bearer eyJ.id.token' }, query: {} };
+      const next = jest.fn();
+      await ingest.route.stack[0].handle(req, {}, next);
+      expect(fbAdminAuth).toHaveBeenCalledWith(req, {}, next);
+    });
+
+    describe('ingest route service token', () => {
+      const TOKEN = 'a'.repeat(20) + 'B'.repeat(20);
+      const sha256 = value => require('crypto').createHash('sha256').update(value).digest('hex');
+      const load = data => {
+        const loaded = loadApi({
+          reportApiEnabled: true, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+        });
+        const db = createMemoryDb(data);
+        loaded.getDatabase.mockReturnValue(db);
+        const ingest = routeLayers(loaded.api).find(layer => layer.route.methods.put
+          && layer.route.path.includes('/api/v1/movement-detections/:date/:source'));
+        return { ...loaded, db, ingest };
+      };
+      const call = async (layer, token) => {
+        const req = { headers: { authorization: `Bearer ${token}` }, query: {} };
+        const res = { status: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis(), setHeader: jest.fn() };
+        const next = jest.fn();
+        await layer.route.stack[0].handle(req, res, next);
+        return { req, res, next };
+      };
+      const stored = { serviceTokens: { movementDetection: { sha256: sha256(TOKEN) } } };
+
+      it('lets the token whose hash is stored through', async () => {
+        const { ingest, fbAdminAuth } = load(stored);
+        const { req, next } = await call(ingest, TOKEN);
+        expect(next).toHaveBeenCalled();
+        expect(req.serviceCaller).toBe('movement-detection');
+        expect(fbAdminAuth).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['another token', stored, 'b'.repeat(40)],
+        ['no stored hash', {}, TOKEN],
+        ['an API key', stored, `fbx_${'c'.repeat(40)}`],
+      ])('rejects %s', async (_, data, token) => {
+        const { ingest, fbAdminAuth } = load(data);
+        const { res, next } = await call(ingest, token);
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(res.send).toHaveBeenCalledWith({ error: 'invalid_token' });
+        expect(next).not.toHaveBeenCalled();
+        expect(fbAdminAuth).not.toHaveBeenCalled();
+      });
+
+      it('has no API key routes when only movement detection is enabled', () => {
+        const { api } = loadApi({
+          reportApiEnabled: false, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+        });
+        const paths = routeLayers(api).map(layer => layer.route.path).flat();
+        expect(paths.filter(path => path.includes('api-keys') || path.includes('reports'))).toEqual([]);
+      });
     });
 
     it('lets admins manage API keys when the tenant has an API feature', () => {

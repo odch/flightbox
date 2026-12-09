@@ -11,10 +11,11 @@ const logger = require('firebase-functions/logger');
 
 const CONFIG_FILE = path.join(__dirname, 'project-config.generated.json');
 // The config is only used when it enables at least one of these features.
-const FEATURE_FLAGS = ['reportApiEnabled', 'movementWritesViaApi'];
+const FEATURE_FLAGS = ['reportApiEnabled', 'movementWritesViaApi', 'movementDetectionEnabled'];
 const DISABLED = Object.freeze({
   reportApiEnabled: false,
   movementWritesViaApi: false,
+  movementDetectionEnabled: false,
 });
 
 function runtimeProjectId(env) {
@@ -52,4 +53,18 @@ function loadProjectConfig({ file = CONFIG_FILE, env = process.env } = {}) {
   return config;
 }
 
-module.exports = { loadProjectConfig, runtimeProjectId };
+// The features of the generated file, read WITHOUT the project check, for
+// functions/index.js at module load (deploy discovery may run without
+// GCLOUD_PROJECT). It only decides which functions are exported; every
+// handler still checks loadProjectConfig() at runtime. Never throws.
+function readDeployedFeatures({ file = CONFIG_FILE } = {}) {
+  try {
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const enabled = config !== null && typeof config === 'object' && config.movementDetectionEnabled === true;
+    return { movementDetectionEnabled: enabled };
+  } catch (e) {
+    return { movementDetectionEnabled: false };
+  }
+}
+
+module.exports = { loadProjectConfig, runtimeProjectId, readDeployedFeatures };

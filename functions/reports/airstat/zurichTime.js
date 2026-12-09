@@ -94,6 +94,28 @@ const monthRange = (year, month) => {
   };
 };
 
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// Inclusive ISO bounds of one Zurich calendar day ('YYYY-MM-DD'): local
+// midnight to the next local midnight - 1 ms (23 h or 25 h on DST days).
+const dayRange = (dateStr) => {
+  const match = typeof dateStr === 'string' ? DATE_ONLY.exec(dateStr) : null;
+  if (!match) {
+    throw new RangeError('Invalid date');
+  }
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (year < MIN_YEAR || year > MAX_YEAR
+    || new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10) !== dateStr) {
+    throw new RangeError('Invalid date');
+  }
+  // Date.UTC rolls day 32 over into the next month.
+  const next = zurichMidnightUtc(year, month, day + 1);
+  return {
+    startAt: new Date(zurichMidnightUtc(year, month, day)).toISOString(),
+    endAt: new Date(next - 1).toISOString(),
+  };
+};
+
 // Only stored values are converted: other strings that Date.parse accepts
 // (date-only, no offset, 02-30) would silently differ from the client.
 const isoUtcToLocal = (isoUtc) => {
@@ -118,6 +140,7 @@ module.exports = {
   MAX_YEAR,
   STORED_DATE_TIME,
   monthRange,
+  dayRange,
   isoUtcToLocal,
   creationStamp,
   isStoredDateTime,
