@@ -1,7 +1,8 @@
 /**
  * Emulator-based security-rules test for the movement detection node of
- * LSZE test (movementDetectionEnabled): admins read a day, nobody writes
- * (Cloud Functions write with the admin SDK), other users read nothing.
+ * LSZE test (movementDetectionEnabled): admins whose login has
+ * movementDetectionVisible read a day, nobody writes (Cloud Functions write
+ * with the admin SDK), other users and admins read nothing.
  *
  * Run via:
  *   firebase emulators:exec --only database --config firebase.emulator.json \
@@ -59,7 +60,12 @@ async function expect(label, shouldPass, promise) {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.database();
     await set(ref(db, 'admins/admin-uid'), true);
+    await set(ref(db, 'logins/admin-uid/movementDetectionVisible'), true);
+    await set(ref(db, 'admins/other-admin-uid'), true);
+    await set(ref(db, 'logins/other-admin-uid/admin'), true);
     await set(ref(db, 'admins/stale-admin-uid'), false);
+    await set(ref(db, 'logins/stale-admin-uid/movementDetectionVisible'), true);
+    await set(ref(db, 'logins/pilot-uid/movementDetectionVisible'), true);
     await set(ref(db, DAY), {
       sources: { adsb: { ingestedAt: 1, schemaVersion: 1, count: 1 } },
       detections: { adsb_icao_4b0001_T_1: { source: 'adsb', kind: 'takeoff', time: '2026-07-14T08:00:00.000Z' } },
@@ -71,6 +77,7 @@ async function expect(label, shouldPass, promise) {
   });
 
   const admin = env.authenticatedContext('admin-uid', { email: 'admin@example.ch' }).database();
+  const otherAdmin = env.authenticatedContext('other-admin-uid', { email: 'other@example.ch' }).database();
   const staleAdmin = env.authenticatedContext('stale-admin-uid', { email: 'old@example.ch' }).database();
   const pilot = env.authenticatedContext('pilot-uid', { email: 'pilot@example.ch' }).database();
   const anon = env.unauthenticatedContext().database();
@@ -83,8 +90,11 @@ async function expect(label, shouldPass, promise) {
   await expect('admin cannot read the OGN day index', false, get(ref(admin, 'movementDetections/ognDays')));
   await expect('admin cannot write a review', false, set(ref(admin, `${DAY}/detections/adsb_icao_4b0001_T_1/review/status`), 'done'));
   await expect('admin cannot write the match', false, update(ref(admin, `${DAY}/match`), { computedAt: 2 }));
+  await expect('admin without movementDetectionVisible cannot read a day', false, get(ref(otherAdmin, DAY)));
+  await expect('admin cannot set movementDetectionVisible', false,
+    set(ref(otherAdmin, 'logins/other-admin-uid/movementDetectionVisible'), true));
   await expect('disabled (false) admin cannot read a day', false, get(ref(staleAdmin, DAY)));
-  await expect('pilot cannot read a day', false, get(ref(pilot, DAY)));
+  await expect('pilot with movementDetectionVisible cannot read a day', false, get(ref(pilot, DAY)));
   await expect('pilot cannot write a detection', false, set(ref(pilot, `${DAY}/detections/x`), { source: 'adsb' }));
   await expect('unauthenticated cannot read a day', false, get(ref(anon, DAY)));
 

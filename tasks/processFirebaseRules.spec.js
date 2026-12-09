@@ -20,7 +20,8 @@ const EXPECTED_NODE = {
   '.write': false,
   days: {
     $date: {
-      '.read': "auth !== null && root.child('admins/' + auth.uid).val() === true",
+      '.read': "auth !== null && root.child('admins/' + auth.uid).val() === true"
+        + " && root.child('logins/' + auth.uid + '/movementDetectionVisible').val() === true",
       detections: { '.indexOn': ['source'] }
     }
   },

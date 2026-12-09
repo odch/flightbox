@@ -571,6 +571,11 @@ but unrecorded movements in the "Abgleich" tab of the admin area. With the flag 
 and the database rules get the admin-readable node `/movementDetections`. Requires `movementDetection`. Disabled by
 default. With the flag off nothing of the above exists: no functions, no routes, no rules node, no admin tab.
 
+The "Abgleich" tab and the node are not for every admin: only admins whose login has
+`/logins/<uid>/movementDetectionVisible` set to `true` see the tab, and the rules let only them read the node. Set it
+by hand in the Firebase console of the database (`<uid>` is the user's UID in Authentication); remove it to hide the
+tab again. Other admins notice nothing of the feature.
+
 Set it, together with `movementDetection`, in `environments.test` only (currently LSZE test).
 
 Example: `true`
@@ -695,7 +700,8 @@ never older than 24 hours when fetched or stored, and devices that are not track
 2. Make sure the environment has the secret `FIREBASE_TOKEN` and the variables `PROJECT`, `FIREBASE_PROJECT` and
    `FIREBASE_RTDB_NAME` (the deploy workflows use the same ones).
 3. Allow `develop` (the default branch, where the schedule runs) as a deployment branch of the environment.
-4. Start the workflow once by hand ("Run workflow", source `adsb`) and check the "Abgleich" tab.
+4. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections.
+5. Start the workflow once by hand ("Run workflow", source `adsb`) and check the "Abgleich" tab.
 
 **Teardown** (turning the flag off again), in this order:
 1. Remove the environment from the matrix of the workflow.

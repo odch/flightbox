@@ -256,6 +256,8 @@ export function* doListenFirebaseAuthentication(action: any) {
       local,
       links: !loginData || loginData.links !== false,
       hintsDismissable: !loginData || loginData.hintsDismissable !== false,
+      // Set by hand in the database console; the rules check it too.
+      movementDetectionVisible: !!loginData && loginData.movementDetectionVisible === true,
       email
     }
   }
