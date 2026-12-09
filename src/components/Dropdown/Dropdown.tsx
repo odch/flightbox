@@ -39,6 +39,7 @@ interface DropdownProps {
   readOnly?: boolean;
   optionsRenderLimit?: number;
   dataCy?: string;
+  inputId?: string;
 }
 
 const Dropdown: React.FC<DropdownProps> = ({
@@ -60,6 +61,7 @@ const Dropdown: React.FC<DropdownProps> = ({
   readOnly,
   optionsRenderLimit = OPTIONS_RENDER_LIMIT,
   dataCy,
+  inputId,
 }) => {
   const [value, setValue] = useState(valueProp || '');
   const [filter, setFilter] = useState('');
@@ -326,6 +328,7 @@ const Dropdown: React.FC<DropdownProps> = ({
           ref={inputRef}
           readOnly={readOnly}
           data-cy={dataCy}
+          id={inputId}
         />
         {clearable && !readOnly && value && (
           <ClearButton onClick={handleClear} type="button">

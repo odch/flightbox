@@ -16,7 +16,7 @@ import {needsPassengerCountConfirmation} from '../../../util/passengerCount';
 
 const ArrivalWizard = props => {
   const { t } = useTranslation();
-  const { departureKey } = useParams();
+  const { departureKey, detectionDate, detectionRowId } = useParams();
   const pages = [
     {
       component: AircraftPage,
@@ -53,9 +53,11 @@ const ArrivalWizard = props => {
     <MovementWizard
       {...props}
       initNewMovement={props.initNewMovement.bind(null, 'arrival')}
-      initMovement={departureKey
-        ? props.initNewMovementFromMovement.bind(null, 'arrival', 'departure', departureKey)
-        : null}
+      initMovement={detectionRowId
+        ? props.initNewMovementFromDetection.bind(null, 'arrival', detectionDate, detectionRowId)
+        : departureKey
+          ? props.initNewMovementFromMovement.bind(null, 'arrival', 'departure', departureKey)
+          : null}
       editMovement={props.editMovement.bind(null, 'arrival')}
       pages={pages}
       className="ArrivalWizard"
@@ -70,6 +72,7 @@ ArrivalWizard.propTypes = {
   wizard: PropTypes.object.isRequired,
   initNewMovement: PropTypes.func.isRequired,
   initNewMovementFromMovement: PropTypes.func.isRequired,
+  initNewMovementFromDetection: PropTypes.func,
   editMovement: PropTypes.func.isRequired,
   nextPage: PropTypes.func.isRequired,
   previousPage: PropTypes.func.isRequired,

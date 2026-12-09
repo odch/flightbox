@@ -93,15 +93,22 @@ const App = (props: any) => {
   }
 
   const pprAccess = getPprAccess(props.auth);
+  const movementDetectionEnabled = typeof __CONF__ !== 'undefined' && __CONF__.movementDetectionEnabled === true;
 
   return (
     <Routes>
       <Route path='/' element={<StartPage/>}/>
       <Route path="/departure/new" element={<DeparturePage/>}/>
       <Route path="/departure/new/:arrivalKey" element={<DeparturePage/>}/>
+      {movementDetectionEnabled && (
+        <Route path="/departure/new/detection/:detectionDate/:detectionRowId" element={<DeparturePage/>}/>
+      )}
       <Route path="/departure/:key" element={<DeparturePage/>}/>
       <Route path="/arrival/new" element={<ArrivalPage/>}/>
       <Route path="/arrival/new/:departureKey" element={<ArrivalPage/>}/>
+      {movementDetectionEnabled && (
+        <Route path="/arrival/new/detection/:detectionDate/:detectionRowId" element={<ArrivalPage/>}/>
+      )}
       <Route path="/arrival/:key" element={<ArrivalPage/>}/>
       <Route path="/arrival/:key/payment" element={<ArrivalPaymentPage/>}/>
       <Route path="/movements" element={<MovementsPage/>}/>

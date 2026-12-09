@@ -415,4 +415,24 @@ describe('<App>', () => {
       expect(container.textContent).toContain('start-page');
     });
   });
+
+  describe('movementDetectionEnabled feature flag', () => {
+    it.each([
+      ['/departure/new/detection/2026-07-14/d_adsb_icao_4b1a2c_T_29712345', 'departure-page'],
+      ['/arrival/new/detection/2026-07-14/d_adsb_icao_4b0001_L_29712400', 'arrival-page'],
+    ])('routes %s to the wizard when the flag is on', (path, page) => {
+      (global as any).__CONF__ = { profileEnabled: false, movementDetectionEnabled: true };
+      const { container } = renderApp({ initialized: true, authenticated: true }, [path]);
+      expect(container.textContent).toContain(page);
+    });
+
+    it.each([
+      ['/departure/new/detection/2026-07-14/d_adsb_icao_4b1a2c_T_29712345'],
+      ['/arrival/new/detection/2026-07-14/d_adsb_icao_4b0001_L_29712400'],
+    ])('has no detection route %s when the flag is off', path => {
+      (global as any).__CONF__ = { profileEnabled: false, movementDetectionEnabled: 'true' };
+      const { container } = renderApp({ initialized: true, authenticated: true }, [path]);
+      expect(container.textContent).toContain('start-page');
+    });
+  });
 });

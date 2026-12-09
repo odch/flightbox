@@ -13,6 +13,7 @@ import {
   editMovement,
   initNewMovement,
   initNewMovementFromMovement,
+  initNewMovementFromDetection,
   saveMovement,
 } from '../modules/movements';
 import {loadLockDate} from '../modules/settings/lockDate';
@@ -48,6 +49,7 @@ const mapStateToProps = (state: RootState, ownProps: any) => {
 const mapActionCreators = {
   initNewMovement,
   initNewMovementFromMovement,
+  initNewMovementFromDetection,
   editMovement,
   updateValues,
   nextPage,
