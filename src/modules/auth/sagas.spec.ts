@@ -136,6 +136,7 @@ describe('modules', () => {
             readAccess: false,
             links: false,
             hintsDismissable: true,
+            movementDetectionVisible: false,
             expiration: 1000,
             token: 'validtoken',
             uid: 'myadminuser',
@@ -146,6 +147,38 @@ describe('modules', () => {
           })));
 
           expectDoneWithoutReturn(generator);
+        });
+
+        it.each([
+          [true, true],
+          ['true', false],
+          [undefined, false],
+        ])('should put movementDetectionVisible from the login (%p -> %p)', (value, expected) => {
+          const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
+            uid: 'myadminuser',
+            expires: 1,
+            token: 'validtoken',
+            email: 'admin@example.com'
+          }));
+
+          generator.next();
+          expect(generator.next([{
+            admin: true,
+            movementDetectionVisible: value
+          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
+            admin: true,
+            readAccess: false,
+            links: true,
+            hintsDismissable: true,
+            movementDetectionVisible: expected,
+            expiration: 1000,
+            token: 'validtoken',
+            uid: 'myadminuser',
+            email: 'admin@example.com',
+            guest: false,
+            kiosk: false,
+            local: false
+          })));
         });
 
         it('should put firebaseAuthenticationEvent with hintsDismissable false when login disables it', () => {
@@ -168,6 +201,7 @@ describe('modules', () => {
             readAccess: false,
             links: false,
             hintsDismissable: false,
+            movementDetectionVisible: false,
             expiration: 1000,
             token: 'validtoken',
             uid: 'terminaluser',
@@ -199,6 +233,7 @@ describe('modules', () => {
             readAccess: false,
             links: true,
             hintsDismissable: true,
+            movementDetectionVisible: false,
             expiration: 1000,
             token: 'validtoken',
             uid: 'testuser',
@@ -233,6 +268,7 @@ describe('modules', () => {
             readAccess: true,
             links: true,
             hintsDismissable: true,
+            movementDetectionVisible: false,
             expiration: 1000,
             token: 'validtoken',
             uid: 'vieweruser',

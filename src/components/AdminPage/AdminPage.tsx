@@ -78,8 +78,10 @@ const AdminPage = ({
 }: any) => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const movementDetectionEnabled = __CONF__.movementDetectionEnabled === true;
   const isAdmin = auth.data.admin === true;
+  // Per login (/logins/<uid>/movementDetectionVisible), like the rules.
+  const movementDetectionVisible = __CONF__.movementDetectionEnabled === true
+    && auth.data.movementDetectionVisible === true;
   const customsSelfDeclarationEnabled = __CONF__.customsSelfDeclarationEnabled === true;
 
   useEffect(() => {
@@ -134,7 +136,7 @@ const AdminPage = ({
   if (__CONF__.privacySettings !== true && __CONF__.ppr !== true) {
     hiddenTabs.push('privacy');
   }
-  if (!movementDetectionEnabled) {
+  if (!movementDetectionVisible) {
     hiddenTabs.push('operator-check');
   }
   // API keys are only of use with a feature they give access to. OR further

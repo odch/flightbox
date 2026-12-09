@@ -31,6 +31,8 @@ jest.mock('./subpages/AdminOperatorCheckPage', () => mockSubpage('operator-check
 import AdminPage from './AdminPage';
 
 const auth = {data: {admin: true}};
+// An admin whose login has movementDetectionVisible
+const detectionAuth = {data: {admin: true, movementDetectionVisible: true}};
 
 const renderAdminPage = (props: any = {}) => renderWithTheme(
   <AdminPage auth={auth} checkCustomsAvailability={jest.fn()} {...props}/>
@@ -141,15 +143,15 @@ describe('AdminPage', () => {
       ['not the boolean true', {movementDetectionEnabled: 'true'}],
     ])('hides the tab when movementDetectionEnabled is %s', (_, conf) => {
       (global as any).__CONF__ = {paymentMethods: {}, ...conf};
-      renderAdminPage();
+      renderAdminPage({auth: detectionAuth});
       expect(screen.queryByRole('button', {name: /Abgleich/})).toBeNull();
       expect(screen.queryByRole('button', {name: /API-Zugriff/})).toBeNull();
       expect(screen.getByTestId('subpage-export')).toBeInTheDocument();
     });
 
-    it('shows the tab and renders the page when movementDetectionEnabled is true', () => {
+    it('shows the tab and renders the page to an admin with movementDetectionVisible', () => {
       (global as any).__CONF__ = {paymentMethods: {}, movementDetectionEnabled: true};
-      renderAdminPage();
+      renderAdminPage({auth: detectionAuth});
 
       expect(screen.getByTestId('subpage-export')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', {name: /Abgleich/}));
@@ -159,14 +161,27 @@ describe('AdminPage', () => {
     it('preselects the tab with ?tab=operator-check when the flag is on', () => {
       (global as any).__CONF__ = {paymentMethods: {}, movementDetectionEnabled: true};
       window.history.pushState({}, '', '/admin?tab=operator-check');
-      renderAdminPage();
+      renderAdminPage({auth: detectionAuth});
       expect(screen.getByTestId('subpage-operator-check')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['not set', {admin: true}],
+      ['false', {admin: true, movementDetectionVisible: false}],
+      ['not the boolean true', {admin: true, movementDetectionVisible: 'true'}],
+    ])('hides the tab, also from the URL, when movementDetectionVisible is %s', (_, data) => {
+      (global as any).__CONF__ = {paymentMethods: {}, movementDetectionEnabled: true};
+      window.history.pushState({}, '', '/admin?tab=operator-check');
+      renderAdminPage({auth: {data}});
+      expect(screen.queryByRole('button', {name: /Abgleich/})).toBeNull();
+      expect(screen.queryByTestId('subpage-operator-check')).toBeNull();
+      expect(screen.getByTestId('subpage-export')).toBeInTheDocument();
     });
 
     it('ignores ?tab=operator-check when the flag is off', () => {
       (global as any).__CONF__ = {paymentMethods: {}};
       window.history.pushState({}, '', '/admin?tab=operator-check');
-      renderAdminPage();
+      renderAdminPage({auth: detectionAuth});
       expect(screen.getByTestId('subpage-export')).toBeInTheDocument();
       expect(screen.queryByTestId('subpage-operator-check')).toBeNull();
     });
@@ -174,7 +189,7 @@ describe('AdminPage', () => {
     // The detection job uses a service token, not an API key.
     it('does not show the API access tab when only the detection flag is on', () => {
       (global as any).__CONF__ = {paymentMethods: {}, movementDetectionEnabled: true};
-      renderAdminPage();
+      renderAdminPage({auth: detectionAuth});
       expect(screen.queryByRole('button', {name: /API-Zugriff/})).toBeNull();
     });
   });
