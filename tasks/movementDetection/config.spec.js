@@ -37,7 +37,7 @@ describe('tasks', () => {
     });
 
     it('reads the real project files by default', () => {
-      expect(loadJobConfig({ project: 'lszt', env: 'test' })).toMatchObject({ enabled: false, icao: 'LSZT' });
+      expect(loadJobConfig({ project: 'lspv', env: 'test' })).toMatchObject({ enabled: false, icao: 'LSPV' });
       expect(() => loadJobConfig({ project: 'lsze', env: 'test', expectFirebaseProject: 'lsze-prod' }))
         .toThrow(/not "lsze-prod"/);
     });
@@ -103,7 +103,8 @@ describe('tasks', () => {
       });
 
       it('reads the real project files by default', () => {
-        expect(listJobTargets('adsb').map(t => `${t.project}/${t.env}`)).toEqual(['lsze/test', 'lsze/production']);
+        expect(listJobTargets('adsb').map(t => `${t.project}/${t.env}`))
+          .toEqual(['lsze/test', 'lsze/production', 'lszt/test', 'lszt/production']);
         expect(listJobTargets('ogn').map(t => `${t.project}/${t.env}`)).toEqual(['lsze/test', 'lsze/production']);
       });
     });

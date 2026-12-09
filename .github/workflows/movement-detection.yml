@@ -93,6 +93,10 @@ jobs:
             env: test
           - environment: lsze_prod
             env: production
+          - environment: lszt_test
+            env: test
+          - environment: lszt_prod
+            env: production
     environment: ${{ matrix.environment }}
     concurrency:
       group: movement-detection-${{ matrix.environment }}

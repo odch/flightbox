@@ -123,7 +123,7 @@ const LSZE_AERODROME = {
 };
 
 // The project/envs with movementDetectionEnabled.
-const DETECTION_TARGETS = ['lsze/test', 'lsze/production'];
+const DETECTION_TARGETS = ['lsze/test', 'lsze/production', 'lszt/test', 'lszt/production'];
 
 // The block of the spec (projects/lsze.json, top level).
 const LSZE_BLOCK = {
@@ -263,9 +263,9 @@ describe('tasks/generateServerConfig', () => {
     });
   });
 
-  // The flag and the block live at the top level of lsze: test and
-  // production use the same block.
-  it('enables movement detection on lsze test and production only', () => {
+  // The flag and the block live at the top level of lsze and lszt: test
+  // and production use the same block.
+  it('enables movement detection on lsze and lszt only', () => {
     CASES.forEach(([project, env]) => {
       const actual = buildServerConfigFor(project, env);
       const enabled = DETECTION_TARGETS.includes(`${project}/${env}`);
@@ -274,11 +274,39 @@ describe('tasks/generateServerConfig', () => {
     });
     expect(buildServerConfigFor('lsze', 'test').movementDetection).toEqual(LSZE_BLOCK);
     expect(buildServerConfigFor('lsze', 'production').movementDetection).toEqual(LSZE_BLOCK);
-    const lsze = projects.load('lsze');
-    ['test', 'production'].forEach(env => {
-      expect(lsze.environments[env].movementDetection).toBeUndefined();
-      expect(lsze.environments[env].movementDetectionEnabled).toBeUndefined();
+    ['lsze', 'lszt'].forEach(project => {
+      const conf = projects.load(project);
+      ['test', 'production'].forEach(env => {
+        expect(conf.environments[env].movementDetection).toBeUndefined();
+        expect(conf.environments[env].movementDetectionEnabled).toBeUndefined();
+      });
     });
+  });
+
+  // Lommis: ADS-B from the circuit legs (VAC: circuit south of the field,
+  // downwind 2300 ft, overhead join), no OGN flight book.
+  it('detects lszt movements from its circuit, ADS-B only', () => {
+    const block = buildServerConfigFor('lszt', 'production').movementDetection;
+    expect(buildServerConfigFor('lszt', 'test').movementDetection).toEqual(block);
+    expect(block.circuit).toEqual({
+      axisDeg: 63,
+      side: 'right',
+      runwayHalfLengthM: 275,
+      downwind: { minOffsetM: 350, maxOffsetM: 2300, maxAlongM: 3000, minAglFt: 450, maxAglFt: 1400 }
+    });
+    expect(block.runways).toEqual([{ name: '06', headingDeg: 63 }, { name: '24', headingDeg: 243 }]);
+    // Departures leave west (Whiskey, via Waengi) or south, arrivals come
+    // from the north or the south.
+    expect(block.departureSectors).toEqual([
+      { name: 'south', fromDeg: 100, toDeg: 215 },
+      { name: 'whiskey', fromDeg: 215, toDeg: 300 }
+    ]);
+    expect(block.arrivalSectors).toEqual([
+      { name: 'north', fromDeg: 270, toDeg: 90 },
+      { name: 'south', fromDeg: 90, toDeg: 270 }
+    ]);
+    expect(block.adsb.enabled).toBe(true);
+    expect(block.ogn.enabled).toBe(false);
   });
 
   // Flag off: the output of every other project/env differs from the

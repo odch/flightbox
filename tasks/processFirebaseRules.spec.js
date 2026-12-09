@@ -16,7 +16,7 @@ const CASES = PROJECT_NAMES.flatMap(project =>
 );
 
 // The project/envs with movementDetectionEnabled (projects/*.json).
-const DETECTION_TARGETS = ['lsze/test', 'lsze/production'];
+const DETECTION_TARGETS = ['lsze/test', 'lsze/production', 'lszt/test', 'lszt/production'];
 const DETECTION_PROJECTS = [...new Set(DETECTION_TARGETS.map(target => target.split('/')[0]))];
 
 // lsze with the feature on in test only, to check the env handling.
