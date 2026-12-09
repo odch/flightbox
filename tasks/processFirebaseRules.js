@@ -244,17 +244,60 @@ function process(rules, config) {
   });
 }
 
-const stream = through('processFirebaseRules', function(file, config) {
+// Movement detection (projects/<name>.json `movementDetectionEnabled`): the
+// node is only added when the flag is on for the env being built, so every
+// other project/env renders byte-identical rules. Detections are written by
+// the Cloud Functions only (admin SDK); admins read a day.
+const MOVEMENT_DETECTION_RULES = {
+  ".read": false,
+  ".write": false,
+  "days": {
+    "$date": {
+      ".read": "auth !== null && " + IS_ADMIN,
+      "detections": { ".indexOn": ["source"] }
+    }
+  },
+  "aircraftAddresses": { ".indexOn": ["at"] }
+};
+
+// This module declares a function named `process`, so Node's process object
+// is reached through globalThis. Read at call time: `prodEnv` in gulpfile.js
+// sets ENV only after this module is loaded.
+const nodeEnv = () => globalThis.process.env;
+
+function resolveEnv(opts) {
+  return opts.env || (nodeEnv().ENV === 'production' ? 'production' : 'test');
+}
+
+// `conf` is the unmerged project config (projects.load), as the gulp build
+// passes it; the flag is read from the env-merged config like webpack does.
+function injectMovementDetectionRules(obj, conf, env, opts = {}) {
+  const project = opts.project || nodeEnv().npm_config_project || 'lszt';
+  const environments = conf && conf.environments;
+  if (!environments || typeof environments !== 'object' || !environments[env]
+    || typeof environments[env] !== 'object') {
+    return obj;
+  }
+  const { mergeEnvironment } = require('./generateServerConfig');
+  if (mergeEnvironment(project, conf, env).movementDetectionEnabled === true) {
+    obj.rules.movementDetections = JSON.parse(JSON.stringify(MOVEMENT_DETECTION_RULES));
+  }
+  return obj;
+}
+
+const stream = through('processFirebaseRules', function(file, config, opts = {}) {
   const obj = JSON.parse(String(file.contents));
   process(obj, config);
+  injectMovementDetectionRules(obj, config, resolveEnv(opts), opts);
   const result = JSON.stringify(obj);
   file.contents = new Buffer(result);
 });
 
 // Build the processed rules object for a given project config, reading the
 // template from disk. Exposed so the rules can be unit-tested in-memory for any
-// config without running the gulp build.
-function buildRules(config) {
+// config without running the gulp build. `opts.env` ('test'|'production')
+// defaults to the build's ENV, `opts.project` to npm_config_project.
+function buildRules(config, opts = {}) {
   const path = require('path');
   const fs = require('fs');
   const template = fs.readFileSync(
@@ -263,9 +306,12 @@ function buildRules(config) {
   );
   const obj = JSON.parse(template);
   process(obj, config);
+  injectMovementDetectionRules(obj, config, resolveEnv(opts), opts);
   return obj;
 }
 
 module.exports = stream;
 module.exports.process = process;
 module.exports.buildRules = buildRules;
+module.exports.injectMovementDetectionRules = injectMovementDetectionRules;
+module.exports.MOVEMENT_DETECTION_RULES = MOVEMENT_DETECTION_RULES;
