@@ -13,6 +13,7 @@ const { checkWriteAccess } = require('./checkWriteAccess');
 const { checkAppRules } = require('./checkAppRules');
 const { readAccess } = require('./readAccess');
 const { toReadView } = require('./readView');
+const { associatedMovementView } = require('./associatedMovementView');
 const { prepareWrite, SERVER_OWNED } = require('./prepareWrite');
 const { toOrderKey } = require('./orderKey');
 const { REASONS, CODES } = require('./reasons');
@@ -24,6 +25,7 @@ module.exports = {
   checkAppRules,
   readAccess,
   toReadView,
+  associatedMovementView,
   prepareWrite,
   toOrderKey,
   MOVEMENT_TYPES,
