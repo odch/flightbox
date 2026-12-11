@@ -363,16 +363,16 @@ Example: `true`
 ### `centralLogin`
 
 Offers the movement API (the routes of `movementWritesViaApi`) and lets it accept access tokens of the central
-login (the Open Digital account, `odch/odch-login`), next to the Firebase ID tokens of the app. With `centralLogin`
-alone the routes exist for API clients, while the app keeps writing to the database directly. The Open Digital MCP hub
-(`odch/mcp-hub`) uses them to record departures and arrivals for a pilot from an AI client (Claude etc.): it
-exchanges the pilot's token at the login (token exchange, RFC 8693) for a token for exactly this instance and
-calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
+login (the Flightbox account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of
+the app. With `centralLogin` alone the routes exist for API clients, while the app keeps writing to the database
+directly. The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record
+departures and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login
+(token exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
 
 ```json
 "centralLogin": {
   "issuer": "https://<login origin>",
-  "jwksUri": "https://<login origin>/jwks",
+  "jwksUri": "https://<login origin>/oidc/jwks",
   "audience": "flightbox-lsze-test"
 }
 ```
@@ -424,8 +424,8 @@ the arrival paid as for the app.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.
-Set on `lsze` and `lszm` test, with the dev login (`odch-login-dev`) at its `*.run.app` address until
-`login.opendigital.ch` exists. For landing fees on arrivals recorded through the API, the instance also needs
+Set on `lsze` and `lszm` test, with the dev environment of the pilot app: issuer `https://app.dev.flightbox.aero`,
+keys `https://app.dev.flightbox.aero/oidc/jwks`. For landing fees on arrivals recorded through the API, the instance also needs
 `/settings/landingFeesStrategy` (see `landingFeesStrategy`).
 
 ### `customsSelfDeclarationEnabled`

@@ -153,8 +153,8 @@
       "passkeysEnabled": true,
       "movementWritesViaApi": true,
       "centralLogin": {
-        "issuer": "https://odch-login-422294830636.europe-west1.run.app",
-        "jwksUri": "https://odch-login-422294830636.europe-west1.run.app/jwks",
+        "issuer": "https://app.dev.flightbox.aero",
+        "jwksUri": "https://app.dev.flightbox.aero/oidc/jwks",
         "audience": "flightbox-lsze-test"
       }
     },

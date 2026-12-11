@@ -5,13 +5,13 @@ const jwt = require('jsonwebtoken');
 const logger = require('firebase-functions/logger');
 const { validateCentralLogin } = require('./centralLoginConfig');
 
-// Access tokens of the central login (Open Digital account, odch/odch-login)
+// Access tokens of the central login (Flightbox account, odch/flightbox-app)
 // as an alternative to Firebase ID tokens, for the app API routes. Only
 // where the project config sets `centralLogin` (tasks/generateServerConfig.js):
 //
 //   centralLogin: { issuer, jwksUri, audience }
 //
-// The hub (odch/mcp-hub) obtains such tokens by token exchange (RFC 8693)
+// The pilot app obtains such tokens by token exchange (RFC 8693)
 // for exactly this instance: a JWT (RFC 9068, typ at+jwt) signed with ES256,
 // iss = issuer, aud = audience (e.g. "flightbox-lsze-test"), with the
 // pilot's verified e-mail and the movements:write and/or movements:read
