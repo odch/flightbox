@@ -3,6 +3,7 @@
 const { getDatabase } = require('firebase-admin/database');
 const { createDatabaseRestClient } = require('./databaseRest');
 const { toOrderKey } = require('../domain/orderKey');
+const { refId } = require('../domain/associatedMovementView');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
 const { hasReadAccess } = require('../../settings/adapters/rtdbReadAccessStore');
 
@@ -43,6 +44,33 @@ async function readValue(db, path) {
 }
 
 const LOGIN_UID_PREFIX = 'login:';
+// How many single reads (associations, owners) run at once.
+const READ_CONCURRENCY = 10;
+// At most this many /movementAssociations entries per type in one range
+// query; listed movements beyond it are read one by one.
+const ASSOCIATION_RANGE_LIMIT = 1000;
+const MOVEMENT_KEY = /^[-0-9A-Za-z_]{1,128}$/;
+
+// Runs `task` for each item, at most `concurrency` at once.
+async function forEachBounded(items, concurrency, task) {
+  const queue = [...items];
+  const worker = async () => {
+    while (queue.length > 0) {
+      await task(queue.shift());
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+}
+
+// The value at `path` read as the caller, or undefined when the rules deny
+// it or the read fails.
+async function readOrUndefined(rest, path, query, override) {
+  try {
+    return await rest.read(path, query, override);
+  } catch (error) {
+    return undefined;
+  }
+}
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
 
 
@@ -170,6 +198,69 @@ function createRtdbMovementRepository({
       const answer = await rest.read(pathOf(type), query, authOverrideFor(caller));
       const entries = answer && typeof answer === 'object' ? Object.entries(answer) : [];
       return entries.filter(([, movement]) => movement && typeof movement === 'object').sort(byNewest);
+    },
+
+    /**
+     * What functions/associatedMovements stored for each of the movements
+     * `refs` ([{type, key}]) in /movementAssociations, read as `caller`.
+     * Per type one query of the key range of the refs (at most
+     * ASSOCIATION_RANGE_LIMIT entries); refs it did not return are read one
+     * by one, at most READ_CONCURRENCY at once (as a rule only movements
+     * the trigger has not handled yet). Resolves with a Map of refId ->
+     * stored value; a ref with none stored, or whose read fails, is left
+     * out.
+     */
+    async loadMovementAssociations(refs, caller) {
+      const associations = new Map();
+      const override = authOverrideFor(caller);
+      const wanted = refs.filter(ref => MOVEMENT_KEY.test(ref.key));
+      await Promise.all(Object.keys(PATHS).map(async (type) => {
+        const keys = wanted.filter(ref => ref.type === type).map(ref => ref.key).sort();
+        if (keys.length === 0) {
+          return;
+        }
+        const path = `movementAssociations/${pathOf(type)}`;
+        const range = await readOrUndefined(rest, path, {
+          orderBy: '$key', startAt: keys[0], endAt: keys[keys.length - 1], limitToFirst: ASSOCIATION_RANGE_LIMIT,
+        }, override);
+        const found = range && typeof range === 'object' ? range : {};
+        const missing = [];
+        keys.forEach(key => {
+          if (Object.prototype.hasOwnProperty.call(found, key) && found[key] !== null) {
+            associations.set(refId({ type, key }), found[key]);
+          } else {
+            missing.push(key);
+          }
+        });
+        await forEachBounded(missing, READ_CONCURRENCY, async (key) => {
+          const stored = await readOrUndefined(rest, `${path}/${key}`, null, override);
+          if (stored !== undefined && stored !== null) {
+            associations.set(refId({ type, key }), stored);
+          }
+        });
+      }));
+      return associations;
+    },
+
+    /**
+     * Who created each of the movements `refs` ([{type, key}]), as far as
+     * `caller` may read them: reads only their createdBy, as the caller (so
+     * the item read rules decide), at most READ_CONCURRENCY at once.
+     * Resolves with a Map of refId (domain/associatedMovementView.js) ->
+     * createdBy; a movement the rules deny, that does not exist or whose
+     * read fails is left out (the API then reports it as not readable).
+     */
+    async findMovementOwners(refs, caller) {
+      const owners = new Map();
+      const override = authOverrideFor(caller);
+      const valid = refs.filter(ref => MOVEMENT_KEY.test(ref.key) && Object.prototype.hasOwnProperty.call(PATHS, ref.type));
+      await forEachBounded(valid, READ_CONCURRENCY, async (ref) => {
+        const createdBy = await readOrUndefined(rest, `${pathOf(ref.type)}/${ref.key}/createdBy`, null, override);
+        if (typeof createdBy === 'string' && createdBy !== '') {
+          owners.set(refId(ref), createdBy);
+        }
+      });
+      return owners;
     },
 
     // The stored movement, or null. `key` must already be a valid key.

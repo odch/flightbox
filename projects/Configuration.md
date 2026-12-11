@@ -399,6 +399,17 @@ location, route, runway, counts, fees, payment method and status; not the pilot'
 number, remarks, route description, customs form or invoice recipient). The API reads as the caller
 (`auth_variable_override`; for an admin as their app user), so the read rules apply as in the app.
 
+Each movement has `associatedMovement`, a view of what Flightbox stores for it in `/movementAssociations`
+(`functions/associatedMovements`: the movement of the same aircraft it paired it with, the arrival of a
+departure or the reverse), filtered by whether the caller may read that movement
+(`functions/movements/domain/associatedMovementView.js`): absent while not determined (nothing or something
+malformed stored); `{"type": "none"}` when there is none; `{"type", "key"}` as stored when the associated
+movement is readable by the rules above (the caller's own, or any for admins and the logins with read access);
+`{"type"}` without the key when it is another pilot's. The associations are read as the caller, per type one
+query of the key range of the listed movements (the few it does not return one by one). For a pilot, an
+associated movement not in the list itself is checked with one read of its `createdBy`, as the caller (at most
+10 reads at once); a read the rules deny or that fails counts as not readable.
+
 Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`): the API
 offers exactly what the app's arrival wizard offers the caller (`functions/movements/domain/paymentOptions.js`,
 parity with `src/util/paymentMethods.ts` in `src/util/paymentOptions.parity.spec.js`): payment only when a fee is due

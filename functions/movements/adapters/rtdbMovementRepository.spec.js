@@ -231,6 +231,129 @@ describe('functions', () => {
       });
     });
 
+    describe('associated movements', () => {
+      const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
+
+      it('queries the key range of the associations per type, as the caller', async () => {
+        const rest = {
+          read: jest.fn(async (path) => (path === 'movementAssociations/departures'
+            ? { d1: { type: 'arrival', key: 'a1' }, dX: { type: 'none' }, d3: { type: 'none' } }
+            : { a1: { type: 'departure', key: 'd1' } })),
+        };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+
+        const associations = await repository.loadMovementAssociations(
+          [{ type: 'departure', key: 'd3' }, { type: 'departure', key: 'd1' }, { type: 'arrival', key: 'a1' }], CALLER);
+
+        expect(associations).toEqual(new Map([
+          ['departure/d1', { type: 'arrival', key: 'a1' }],
+          ['departure/d3', { type: 'none' }],
+          ['arrival/a1', { type: 'departure', key: 'd1' }],
+        ]));
+        expect(rest.read).toHaveBeenCalledTimes(2);
+        expect(rest.read).toHaveBeenCalledWith('movementAssociations/departures',
+          { orderBy: '$key', startAt: 'd1', endAt: 'd3', limitToFirst: 1000 }, PILOT_AUTH);
+        expect(rest.read).toHaveBeenCalledWith('movementAssociations/arrivals',
+          { orderBy: '$key', startAt: 'a1', endAt: 'a1', limitToFirst: 1000 }, PILOT_AUTH);
+      });
+
+      it('reads what the range did not return one by one, leaving out what is not stored or fails', async () => {
+        const rest = {
+          read: jest.fn(async (path) => {
+            if (path === 'movementAssociations/departures') {
+              return { d1: { type: 'none' } };
+            }
+            if (path === 'movementAssociations/departures/d2') {
+              return { type: 'arrival', key: 'a9' };
+            }
+            if (path === 'movementAssociations/departures/d3') {
+              return null;
+            }
+            throw new Error('network');
+          }),
+        };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+        const refs = ['d1', 'd2', 'd3', 'd4'].map(key => ({ type: 'departure', key }));
+
+        const associations = await repository.loadMovementAssociations([...refs, { type: 'departure', key: '../x' }], CALLER);
+
+        expect(associations).toEqual(new Map([
+          ['departure/d1', { type: 'none' }],
+          ['departure/d2', { type: 'arrival', key: 'a9' }],
+        ]));
+        expect(rest.read).toHaveBeenCalledTimes(4);
+      });
+
+      it('falls back to single reads when the range query fails', async () => {
+        const rest = {
+          read: jest.fn(async (path) => {
+            if (path === 'movementAssociations/arrivals') {
+              throw new Error('timeout');
+            }
+            return { type: 'none' };
+          }),
+        };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+
+        const associations = await repository.loadMovementAssociations([{ type: 'arrival', key: 'a1' }], CALLER);
+
+        expect(associations).toEqual(new Map([['arrival/a1', { type: 'none' }]]));
+        expect(rest.read).toHaveBeenLastCalledWith('movementAssociations/arrivals/a1', null, PILOT_AUTH);
+      });
+
+      it('reads only the createdBy of each associated movement, as the caller', async () => {
+        const rest = { read: jest.fn(async path => (path === 'arrivals/a1/createdBy' ? 'pilot@example.com' : null)) };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+
+        const owners = await repository.findMovementOwners(
+          [{ type: 'arrival', key: 'a1' }, { type: 'departure', key: 'gone' }], CALLER);
+
+        expect(owners).toEqual(new Map([['arrival/a1', 'pilot@example.com']]));
+        expect(rest.read).toHaveBeenCalledWith('arrivals/a1/createdBy', null, PILOT_AUTH);
+        expect(rest.read).toHaveBeenCalledWith('departures/gone/createdBy', null, PILOT_AUTH);
+      });
+
+      it('leaves out what the rules deny or what fails to read', async () => {
+        const { RulesRejectedError } = require('./databaseRest');
+        const rest = {
+          read: jest.fn(async path => {
+            if (path.startsWith('arrivals/denied')) {
+              throw new RulesRejectedError(path, 'read');
+            }
+            throw new Error('network');
+          }),
+        };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+
+        const owners = await repository.findMovementOwners(
+          [{ type: 'arrival', key: 'denied' }, { type: 'departure', key: 'broken' }], CALLER);
+
+        expect(owners.size).toBe(0);
+      });
+
+      it('never reads a key that is no push key, and bounds parallel reads', async () => {
+        let running = 0;
+        let most = 0;
+        const rest = {
+          read: jest.fn(async () => {
+            running += 1;
+            most = Math.max(most, running);
+            await new Promise(resolve => setImmediate(resolve));
+            running -= 1;
+            return 'other@example.com';
+          }),
+        };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+        const refs = Array.from({ length: 25 }, (_, i) => ({ type: 'arrival', key: `k${i}` }));
+
+        const owners = await repository.findMovementOwners([...refs, { type: 'arrival', key: '../admins' }], CALLER);
+
+        expect(owners.size).toBe(25);
+        expect(rest.read).toHaveBeenCalledTimes(25);
+        expect(most).toBeLessThanOrEqual(10);
+      });
+    });
+
     describe('payments', () => {
       it('loads the invoice recipients of the actor and whether the aircraft is home-based', async () => {
         const repository = createRtdbMovementRepository({

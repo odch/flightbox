@@ -2,6 +2,7 @@
 
 const { toReadView, isOwnMovement } = require('../domain/readView');
 const { readAccess } = require('../domain/readAccess');
+const { associatedRefOf, associatedMovementView, refId } = require('../domain/associatedMovementView');
 
 // Use case: the movements of a period for a caller (GET /app/movements),
 // for API clients such as the Open Digital MCP hub; the app reads the
@@ -12,10 +13,19 @@ const { readAccess } = require('../domain/readAccess');
 //   listMovements(type, {fromMs, toMs, owner, limit},
 //                 caller {uid, email, emailVerified})
 //                             -> [[key, movement]], newest first
+//   loadMovementAssociations([{type, key}], caller)
+//                             -> Map refId -> stored /movementAssociations
+//                                entry (absent: none stored or unread)
+//   findMovementOwners([{type, key}], caller)
+//                             -> Map refId -> createdBy, of those the
+//                                caller may read (others left out)
 //
 // As in the app: pilots get their own movements; admins and the logins
 // with read access (and everyone where access is shared) all of them, those
-// of others without personal data (domain/readView.js).
+// of others without personal data (domain/readView.js). Each with its
+// `associatedMovement` (domain/associatedMovementView.js): whether
+// Flightbox paired it, and with which movement if the caller may read
+// that one.
 
 const MAX_PER_TYPE = 200;
 const TYPES = Object.freeze(['departure', 'arrival']);
@@ -48,11 +58,44 @@ async function listMovements({ repository, policy, actor, fromMs, toMs, types = 
       .filter(([, movement]) => typeof movement.negativeTimestamp === 'number'
         && timestampOf(movement) >= fromMs && timestampOf(movement) <= toMs
         && (reader.all || isOwnMovement(movement, actor.email)))
-      .map(([key, movement]) => toReadView(type, key, movement, actor.email));
+      .map(([key, movement]) => ({ type, key, movement }));
   }));
 
-  const movements = lists.flat().sort((a, b) => String(a.dateTime).localeCompare(String(b.dateTime)));
+  const listed = lists.flat();
+  const associations = listed.length > 0
+    ? await repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key })), caller)
+    : new Map();
+  const owners = reader.all ? null : await associatedOwners(repository, listed, associations, caller);
+  const movements = listed
+    .map(({ type, key, movement }) => {
+      const view = toReadView(type, key, movement, actor.email);
+      const associatedMovement = associatedMovementView(
+        associations.get(refId({ type, key })), { reader, email: actor.email, owners });
+      return associatedMovement === null ? view : { ...view, associatedMovement };
+    })
+    .sort((a, b) => String(a.dateTime).localeCompare(String(b.dateTime)));
   return { movements, truncated };
+}
+
+// For a caller who may not see all: who created the associated movements
+// of the listed ones. Those in the list are known (the caller's own); the
+// others are read as the caller, one small read each (the repository
+// bounds how many run at once). Those the caller may not read stay
+// unknown, which the domain takes as not readable.
+async function associatedOwners(repository, listed, associations, caller) {
+  const owners = new Map(listed.map(({ type, key, movement }) => [refId({ type, key }), movement.createdBy]));
+  const missing = new Map();
+  associations.forEach(stored => {
+    const ref = associatedRefOf(stored);
+    if (ref !== null && !owners.has(refId(ref))) {
+      missing.set(refId(ref), ref);
+    }
+  });
+  if (missing.size > 0) {
+    const found = await repository.findMovementOwners([...missing.values()], caller);
+    found.forEach((createdBy, id) => owners.set(id, createdBy));
+  }
+  return owners;
 }
 
 module.exports = { listMovements, MAX_PER_TYPE, TYPES };

@@ -66,6 +66,8 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
       appUid: actor.uid, admin: actor.isAdmin === true, onReadAccessList: actor.uid === 'other-uid',
     })),
     listMovements: jest.fn(async () => listed),
+    loadMovementAssociations: jest.fn(async () => associations),
+    findMovementOwners: jest.fn(async () => new Map()),
     loadPaymentFacts: jest.fn(async () => ({ invoiceRecipientNames: [], isHomeBase: false })),
     createCardPayment: jest.fn(async () => '-Npay1'),
     waitForCheckout: jest.fn(async () => ({ url: 'https://pay.example.com/c/1' })),
@@ -74,6 +76,8 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
 
 // What repository.listMovements answers (per type).
 let listed = [];
+// What repository.loadMovementAssociations answers.
+let associations = new Map();
 
 // {a: {a: ... 1}}, `depth` levels deep.
 function nested(depth) {
@@ -547,6 +551,7 @@ describe('functions', () => {
 
       beforeEach(() => {
         listed = [];
+        associations = new Map();
       });
 
       it('lists the pilot\'s own movements of the period', async () => {
@@ -560,7 +565,9 @@ describe('functions', () => {
           from: FROM,
           to: TO,
           truncated: false,
-          movements: [{ type: 'departure', key: 'k1', own: true, dateTime: '2026-11-20T09:00:00.000Z', createdBy: 'pilot@example.com', firstname: 'Hans' }],
+          movements: [{
+            type: 'departure', key: 'k1', own: true, dateTime: '2026-11-20T09:00:00.000Z', createdBy: 'pilot@example.com', firstname: 'Hans',
+          }],
         });
         expect(repository.listMovements).toHaveBeenCalledTimes(1);
         expect(repository.listMovements).toHaveBeenCalledWith('departure', {
@@ -581,6 +588,43 @@ describe('functions', () => {
         expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: null }), {
           uid: 'other-uid', email: 'other@example.com', emailVerified: true,
         });
+      });
+
+      it('gives a pilot the associated movement, its key only when it is their own', async () => {
+        const at = '2026-11-20T09:00:00.000Z';
+        const own = { dateTime: at, negativeTimestamp: -Date.parse(at), createdBy: 'pilot@example.com' };
+        listed = [['d1', own], ['d2', own], ['d3', own], ['d4', own]];
+        associations = new Map([
+          ['departure/d1', { key: 'a-own', type: 'arrival' }],
+          ['departure/d2', { key: 'a-other', type: 'arrival' }],
+          ['departure/d3', { type: 'none' }],
+        ]);
+        repository.findMovementOwners.mockResolvedValue(new Map([['arrival/a-own', 'pilot@example.com']]));
+
+        const { movements } = await (await list({ from: FROM, to: TO, type: 'departure' })).json();
+
+        expect(movements.map(m => [m.key, m.associatedMovement])).toEqual([
+          ['d1', { type: 'arrival', key: 'a-own' }],
+          ['d2', { type: 'arrival' }],
+          ['d3', { type: 'none' }],
+          ['d4', undefined],
+        ]);
+        expect(movements[3]).not.toHaveProperty('associatedMovement');
+        expect(JSON.stringify(movements)).not.toContain('a-other');
+        expect(repository.findMovementOwners).toHaveBeenCalledWith(
+          [{ type: 'arrival', key: 'a-own' }, { type: 'arrival', key: 'a-other' }],
+          { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+      });
+
+      it('names every associated movement to a login with read access, without owner reads', async () => {
+        const at = '2026-11-20T09:00:00.000Z';
+        listed = [['d1', { dateTime: at, negativeTimestamp: -Date.parse(at), createdBy: 'pilot@example.com' }]];
+        associations = new Map([['departure/d1', { key: 'a1', type: 'arrival' }]]);
+
+        const { movements } = await (await list({ from: FROM, to: TO, type: 'departure' }, 'other-uid')).json();
+
+        expect(movements[0].associatedMovement).toEqual({ type: 'arrival', key: 'a1' });
+        expect(repository.findMovementOwners).not.toHaveBeenCalled();
       });
 
       it('answers 400 for a missing, malformed or too long period', async () => {
