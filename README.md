@@ -421,6 +421,13 @@ language or privacy settings. Errors are JSON as for the [movement writes](#move
 `403 permission-denied` with the reason `insufficient-scope` (a token of the login without `profile:read`) or
 `shared-session` (guest and kiosk), `500 internal`.
 
+`GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival][&mine=true]` (scope `movements:read`): the
+movements of a period the caller may see, `{from, to, movements, truncated}` (at most 200 per type, newest first;
+`functions/movements/application/listMovements.js`). Pilots get their own, admins and the logins with
+[read access](#read-access) all, those of others without personal data. With `mine=true` everyone gets only their
+own, read by owner like a pilot's list, so an admin's own list is complete too; the pilot app pairs its flights
+from it.
+
 #### Invoice recipients ####
 
 `GET /api/users/me/invoice-recipients` (user): the names of the invoice recipients (`/settings/invoiceRecipients`)
