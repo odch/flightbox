@@ -404,9 +404,9 @@ Example: `true`
 
 ### `centralLogin`
 
-Offers the movement API (the routes of `movementWritesViaApi`) and lets it accept access tokens of the central
-login (the Flightbox account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of
-the app. With `centralLogin` alone the routes exist for API clients, while the app keeps writing to the database
+Offers the movement API (the routes of `movementWritesViaApi`) and lets it and the pilot's profile
+(`GET /api/app/profile`, see «Pilot app» in the README) accept access tokens of the central login (the Flightbox
+account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of the app. With `centralLogin` alone the routes exist for API clients, while the app keeps writing to the database
 directly. The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record
 departures and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login
 (token exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
@@ -425,7 +425,9 @@ departures and arrivals for a pilot at every Flightbox aerodrome: the app exchan
 * `audience`: the name of this instance at the login; a token for another instance is rejected.
 
 Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`,
-`email_verified`) and the scope `movements:write` (needed to write) and/or `movements:read` (needed to list). The
+`email_verified`) and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to
+list) and `profile:read` (needed for the pilot's profile); a route answers `403` (`insufficient-scope`) to a token
+without the scope it needs, so a token with `profile:read` alone reaches no movement route. The
 caller is the pilot with that address: the movement domain and the database rules (`auth.token.email`, through
 `auth_variable_override`) check ownership exactly as for a pilot signed in to the app with the same address, so the
 pilot sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are

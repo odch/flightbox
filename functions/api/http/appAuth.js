@@ -86,8 +86,8 @@ async function resolveActor(decodedToken, db) {
 // admin for writes: admin rights stay with the Firebase accounts of this
 // instance (reading resolves the app user of the e-mail, see
 // domain/readAccess.js). `scopes`: what the token allows
-// (movements:write, movements:read); Firebase actors have none, the app may
-// do everything its user may.
+// (movements:write, movements:read, profile:read); Firebase actors have
+// none, the app may do everything its user may.
 function loginActor({ sub, email, scopes = [] }) {
   return {
     uid: `${LOGIN_UID_PREFIX}${sub}`,
