@@ -2,6 +2,10 @@
   "aerodrome": {
     "name": "Mollis",
     "ICAO": "LSZM",
+    "referencePoint": {
+      "lat": 47.0786,
+      "lon": 9.065
+    },
     "runways": [
       {
         "name": "01",
