@@ -55,9 +55,18 @@ describe('functions', () => {
       expect(logger.error).toHaveBeenCalledTimes(1);
     });
 
-    it('treats a non-true movementWritesViaApi as disabled', () => {
-      fs.writeFileSync(file, JSON.stringify({ ...CONFIG, reportApiEnabled: false, movementWritesViaApi: 'true' }));
-      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(DISABLED);
+    it('returns a config without any feature flag, e.g. with centralLogin only', () => {
+      const centralLogin = { issuer: 'https://app.example.ch', jwksUri: 'https://app.example.ch/jwks', audience: 'flightbox-lszm-test' };
+      const loginOnly = { ...CONFIG, reportApiEnabled: false, movementWritesViaApi: false, centralLogin };
+      fs.writeFileSync(file, JSON.stringify(loginOnly));
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(loginOnly);
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('passes a non-true flag on as it is (the features check for true)', () => {
+      const config = { ...CONFIG, reportApiEnabled: false, movementWritesViaApi: 'true' };
+      fs.writeFileSync(file, JSON.stringify(config));
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } }).movementWritesViaApi).toBe('true');
     });
 
     it('disables the features for a config generated for another project', () => {
@@ -84,14 +93,19 @@ describe('functions', () => {
       fs.writeFileSync(file, '{"firebaseProjectId":');
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(DISABLED);
       expect(logger.error).toHaveBeenCalledTimes(1);
-      fs.writeFileSync(file, 'null');
-      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(DISABLED);
+      ['null', '[]', '"lsze-test"'].forEach(content => {
+        fs.writeFileSync(file, content);
+        expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(DISABLED);
+      });
+      expect(logger.error).toHaveBeenCalledTimes(4);
     });
 
-    it('does not check the project when no feature is enabled', () => {
-      fs.writeFileSync(file, JSON.stringify({ ...CONFIG, reportApiEnabled: false, movementWritesViaApi: false }));
+    it('checks the project also when no feature is enabled', () => {
+      const config = { ...CONFIG, reportApiEnabled: false, movementWritesViaApi: false };
+      fs.writeFileSync(file, JSON.stringify(config));
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } })).toEqual(DISABLED);
-      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(config);
     });
 
     it('returns a report-only config unchanged (with its movementDetectionEnabled: false)', () => {
