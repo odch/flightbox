@@ -264,11 +264,18 @@ describe('tasks/generateServerConfig', () => {
 
   // cypress-testing-api only builds the Cypress run of the movement specs
   // with the flag (same Firebase project as cypress-testing).
-  it('accepts central login tokens on lsze and lszm test only', () => {
+  // Test with the dev environment of the pilot app, production with its
+  // production; each instance under its own audience.
+  it('accepts central login tokens on lsze and lszm only, test and production', () => {
+    const LOGINS = {
+      test: { issuer: 'https://app.dev.flightbox.aero', jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks' },
+      production: { issuer: 'https://app.flightbox.aero', jwksUri: 'https://app.flightbox.aero/oidc/jwks' }
+    };
     CASES.forEach(([project, env]) => {
       const { centralLogin } = buildServerConfigFor(project, env);
-      if (['lsze/test', 'lszm/test'].includes(`${project}/${env}`)) {
-        expect(centralLogin).toEqual(expect.objectContaining({ audience: `flightbox-${project}-test` }));
+      if (['lsze', 'lszm'].includes(project)) {
+        const audience = `flightbox-${project}-${env === 'production' ? 'prod' : 'test'}`;
+        expect(centralLogin).toEqual({ ...LOGINS[env], audience });
       } else {
         expect(centralLogin).toBeUndefined();
       }
@@ -403,8 +410,8 @@ describe('tasks/generateServerConfig', () => {
     it.each([
       ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test' } }],
       ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test' } }],
-      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: null }],
-      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: null }]
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod' } }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod' } }]
     ])('is the expected one for %s / %s', (project, env, expected) => {
       expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
     });

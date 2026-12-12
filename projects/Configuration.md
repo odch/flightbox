@@ -468,9 +468,17 @@ the arrival paid as for the app.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.
-Set on `lsze` and `lszm` test, with the dev environment of the pilot app: issuer `https://app.dev.flightbox.aero`,
-keys `https://app.dev.flightbox.aero/oidc/jwks`. For landing fees on arrivals recorded through the API, the instance also needs
-`/settings/landingFeesStrategy` (see `landingFeesStrategy`).
+Set on `lsze` and `lszm`:
+
+* `test`, with the dev environment of the pilot app: issuer `https://app.dev.flightbox.aero`, keys
+  `https://app.dev.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-test` and `flightbox-lszm-test`;
+* `production`, with the pilot app's production: issuer `https://app.flightbox.aero`, keys
+  `https://app.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-prod` and `flightbox-lszm-prod`. The app of
+  these instances keeps writing to the database directly (`movementWritesViaApi` is on `lsze` test only).
+
+The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
+arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see
+`landingFeesStrategy`).
 
 ### `customsSelfDeclarationEnabled`
 
