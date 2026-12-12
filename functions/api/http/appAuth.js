@@ -118,6 +118,22 @@ function requireScope(scope) {
 }
 
 /**
+ * Middleware after appAuth: only callers with an access token of the
+ * central login (uid login:<account id>), for routes of the pilot app
+ * alone; Firebase ID tokens of the web app (also guest and kiosk) get 403
+ * (reason central-login-required).
+ */
+function requireCentralLogin(req, res, next) {
+  const { uid } = req.actor || {};
+  if (typeof uid !== 'string' || !uid.startsWith(LOGIN_UID_PREFIX)) {
+    return sendError(req, res, new ApiError('permission-denied', 'Only for the pilot app', {
+      reason: 'central-login-required',
+    }));
+  }
+  return next();
+}
+
+/**
  * Middleware after appAuth: only admins (/admins/<uid> === true, never a
  * token of the central login), otherwise 403 (reason admin-required).
  */
@@ -211,6 +227,7 @@ function appAuth({ auth = getAuth, db = getDatabase, loginTokens = null } = {}) 
 module.exports = {
   appAuth,
   requireScope,
+  requireCentralLogin,
   requireAdmin,
   resolveActor,
   loginActor,

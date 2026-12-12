@@ -71,8 +71,22 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
     loadPaymentFacts: jest.fn(async () => ({ invoiceRecipientNames: [], isHomeBase: false })),
     createCardPayment: jest.fn(async () => '-Npay1'),
     waitForCheckout: jest.fn(async () => ({ url: 'https://pay.example.com/c/1' })),
+    loadMovementsOfPeriod: jest.fn(async () => period),
   };
 }
+
+// What repository.loadMovementsOfPeriod answers.
+let period = [];
+
+// The limiter of the counterpart check: allows everything unless told
+// otherwise.
+function fakeCounterpartLimiter() {
+  return {
+    acquire: jest.fn(async () => true),
+    retryAfterMs: jest.fn(async () => 17 * 60 * 1000 + 1),
+  };
+}
+let counterpartLimiter = fakeCounterpartLimiter();
 
 // What repository.listMovements answers (per type).
 let listed = [];
@@ -858,6 +872,7 @@ describe('functions', () => {
           db: fakeDb,
           repository: repositoryProxy,
           loginTokens: createLoginTokenVerifier(CENTRAL_LOGIN, { fetchImpl }),
+          counterpartLimiter: new Proxy({}, { get: (_, method) => counterpartLimiter[method] }),
         });
         login = await listen(app);
 
@@ -970,6 +985,214 @@ describe('functions', () => {
 
         expect(response.status).toBe(401);
         expect(repository.createMovement).not.toHaveBeenCalled();
+      });
+
+      describe('GET /api/app/movements/counterpart', () => {
+        const HOUR = 60 * 60 * 1000;
+        const DAY = 24 * HOUR;
+        const iso = ms => new Date(ms).toISOString();
+        // A period of today, relative to the clock: the use case checks the
+        // window against the current time.
+        const base = Math.floor(Date.now() / 1000) * 1000;
+        const FROM = iso(base - 6 * HOUR);
+        const TO = iso(base - 2 * HOUR);
+        const QUERY = Object.freeze({ type: 'arrival', immatriculation: 'HB-KLA', location: 'lszh', from: FROM, to: TO });
+        // The arrival from LSZH, recorded by staff, with everything an
+        // arrival holds.
+        const STAFF_ARRIVAL = stored('arrival', policy, {
+          createdBy: 'staff@example.com',
+          dateTime: iso(base - 4 * HOUR),
+          negativeTimestamp: -(base - 4 * HOUR),
+          immatriculation: 'HBKLA',
+          location: 'LSZH',
+          firstname: 'Erika',
+          email: 'erika@example.com',
+        });
+        const readToken = (claims = {}) => loginToken({ scope: 'movements:read', ...claims });
+
+        const ask = (query = QUERY, token = readToken(), target = login) => target.request(
+          `/api/app/movements/counterpart?${new URLSearchParams(query)}`,
+          { headers: token === null ? {} : { Authorization: `Bearer ${token}` } });
+
+        beforeEach(() => {
+          period = [];
+          counterpartLimiter = fakeCounterpartLimiter();
+        });
+
+        const expectNothingChecked = () => {
+          expect(counterpartLimiter.acquire).not.toHaveBeenCalled();
+          expect(repository.loadMovementsOfPeriod).not.toHaveBeenCalled();
+        };
+
+        it('answers found: true for a counterpart recorded by someone else, and nothing else', async () => {
+          period = [['-Nstaff1', STAFF_ARRIVAL]];
+
+          const response = await ask();
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(response.headers.get('x-request-id')).toBeTruthy();
+          expect(await response.text()).toBe('{"found":true}');
+          expect(repository.loadMovementsOfPeriod).toHaveBeenCalledWith('arrival', {
+            fromMs: Date.parse(FROM), toMs: Date.parse(TO),
+          });
+          expect(counterpartLimiter.acquire).toHaveBeenCalledWith(`login:${SUB}`);
+        });
+
+        it('answers found: false when nothing matches', async () => {
+          period = [['-Nstaff1', { ...STAFF_ARRIVAL, location: 'LSZB' }], ['-Nstaff2', { ...STAFF_ARRIVAL, immatriculation: 'HBKLB' }]];
+
+          const response = await ask();
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ found: false });
+        });
+
+        it('checks departures with the type departure', async () => {
+          period = [['-Nd1', { ...STAFF_ARRIVAL, arrivalRoute: undefined, departureRoute: 'N' }]];
+
+          const response = await ask({ ...QUERY, type: 'departure' });
+
+          expect(await response.json()).toEqual({ found: true });
+          expect(repository.loadMovementsOfPeriod).toHaveBeenCalledWith('departure', expect.anything());
+        });
+
+        it('logs each check without token or e-mail', async () => {
+          period = [['-Nstaff1', STAFF_ARRIVAL]];
+          const token = readToken();
+
+          const response = await ask(QUERY, token);
+
+          expect(logger.info).toHaveBeenCalledWith('Movement counterpart check', {
+            requestId: response.headers.get('x-request-id'),
+            uid: `login:${SUB}`,
+            type: 'arrival',
+            immatriculation: 'HBKLA',
+            location: 'LSZH',
+            from: FROM,
+            to: TO,
+            found: true,
+          });
+          const logged = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+          expect(logged).not.toContain('pilot@example.com');
+          expect(logged).not.toContain(token);
+        });
+
+        it('answers 401 without a token', async () => {
+          const response = await ask(QUERY, null);
+
+          expect(response.status).toBe(401);
+          expect(response.headers.get('www-authenticate')).toBe('Bearer');
+          expect((await response.json()).error.code).toBe('unauthenticated');
+          expectNothingChecked();
+        });
+
+        it('answers 403 insufficient-scope to a token without movements:read', async () => {
+          for (const scope of ['movements:write', 'profile:read', 'movements:write profile:read']) {
+            const response = await ask(QUERY, readToken({ scope }));
+
+            expect(response.status).toBe(403);
+            expect(await response.json()).toEqual({
+              error: { code: 'permission-denied', message: 'The token does not allow movements:read', details: { reason: 'insufficient-scope' } },
+            });
+          }
+          expectNothingChecked();
+        });
+
+        it('answers 403 central-login-required to Firebase ID tokens, also of admins and shared sessions', async () => {
+          for (const uid of ['pilot-uid', 'admin-uid', 'guest', 'kiosk']) {
+            const response = await ask(QUERY, `token-${uid}`);
+
+            expect(response.status).toBe(403);
+            expect(await response.json()).toEqual({
+              error: { code: 'permission-denied', message: 'Only for the pilot app', details: { reason: 'central-login-required' } },
+            });
+          }
+          expectNothingChecked();
+        });
+
+        it('answers 429 resource-exhausted beyond the limit, without reading', async () => {
+          counterpartLimiter.acquire.mockResolvedValue(false);
+          period = [['-Nstaff1', STAFF_ARRIVAL]];
+
+          const response = await ask();
+
+          expect(response.status).toBe(429);
+          expect(response.headers.get('retry-after')).toBe(String(17 * 60 + 1));
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({
+            error: { code: 'resource-exhausted', message: 'Too many counterpart checks', details: { reason: 'rate-limited' } },
+          });
+          expect(repository.loadMovementsOfPeriod).not.toHaveBeenCalled();
+          expect(logger.warn).toHaveBeenCalledWith('Movement counterpart check refused: rate limit', {
+            requestId: response.headers.get('x-request-id'), uid: `login:${SUB}`,
+          });
+          expect(logger.info).not.toHaveBeenCalledWith('Movement counterpart check', expect.anything());
+        });
+
+        it('answers 400 for missing or invalid parameters', async () => {
+          const required = ['type', 'immatriculation', 'location', 'from', 'to'].map(field => ({ field, reason: 'required' }));
+          const cases = [
+            [{}, required],
+            [{ ...QUERY, type: 'arrivals' }, [{ field: 'type', reason: 'not-allowed' }]],
+            [{ ...QUERY, immatriculation: '--' }, [{ field: 'immatriculation', reason: 'invalid-format' }]],
+            [{ ...QUERY, immatriculation: 'X'.repeat(21) }, [{ field: 'immatriculation', reason: 'invalid-format' }]],
+            [{ ...QUERY, location: 'LSZ' }, [{ field: 'location', reason: 'invalid-format' }]],
+            [{ ...QUERY, location: 'Wiese bei Chur' }, [{ field: 'location', reason: 'invalid-format' }]],
+            [{ ...QUERY, from: '2026-11-20' }, [{ field: 'from', reason: 'invalid-format' }]],
+            [{ ...QUERY, to: '2026-11-20T10:00:00+01:00' }, [{ field: 'to', reason: 'invalid-format' }]],
+            [{ ...QUERY, from: TO, to: FROM }, [{ field: 'to', reason: 'before-from' }]],
+            [{ ...QUERY, from: iso(base - DAY - 2 * HOUR - 1) }, [{ field: 'to', reason: 'range-too-long' }]],
+            [{ ...QUERY, from: iso(base - 33 * DAY), to: iso(base - 33 * DAY + HOUR) }, [{ field: 'from', reason: 'too-old' }]],
+          ];
+          for (const [query, validationErrors] of cases) {
+            const response = await ask(query);
+            expect(response.status).toBe(400);
+            expect(response.headers.get('cache-control')).toBe('no-store');
+            expect(await response.json()).toEqual({
+              error: { code: 'invalid-argument', message: 'Invalid query', details: { reason: 'validation-failed', validationErrors } },
+            });
+          }
+          expectNothingChecked();
+        });
+
+        it('rejects repeated parameters', async () => {
+          const response = await login.request(
+            `/api/app/movements/counterpart?${new URLSearchParams(QUERY)}&type=departure&location=LSZB`,
+            { headers: { Authorization: `Bearer ${readToken()}` } });
+
+          expect(response.status).toBe(400);
+          expect((await response.json()).error.details.validationErrors).toEqual([
+            { field: 'type', reason: 'not-allowed' }, { field: 'location', reason: 'invalid-format' },
+          ]);
+        });
+
+        it('answers 500 without detail when the read fails', async () => {
+          repository.loadMovementsOfPeriod.mockRejectedValue(new Error('permission denied'));
+
+          const response = await ask();
+
+          expect(response.status).toBe(500);
+          expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+        });
+
+        it('is also served without /api, and not at all where centralLogin is not set', async () => {
+          const response = await login.request(
+            `/app/movements/counterpart?${new URLSearchParams(QUERY)}`, { headers: { Authorization: `Bearer ${readToken()}` } });
+          expect(response.status).toBe(200);
+
+          const app = express();
+          registerMovementRoutes(app, { ...serverConfig, centralLogin: undefined }, {
+            auth: fakeAuth, db: fakeDb, repository: fakeRepository(),
+          });
+          const plain = await listen(app);
+          try {
+            expect((await ask(QUERY, 'token-pilot-uid', plain)).status).toBe(404);
+          } finally {
+            await plain.close();
+          }
+        });
       });
     });
 

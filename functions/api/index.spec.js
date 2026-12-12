@@ -165,6 +165,23 @@ describe('functions', () => {
       ]));
     });
 
+    it('serves the counterpart check to the pilot app only where the tenant sets centralLogin', () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const counterpartLayers = config => routeLayers(loadApi(config).api).filter(layer =>
+        [].concat(layer.route.path).includes('/api/app/movements/counterpart'));
+
+      const layers = counterpartLayers({ reportApiEnabled: false, movementWritesViaApi: true, centralLogin });
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/app/movements/counterpart', '/api/app/movements/counterpart']],
+      ]);
+      // requestId, appAuth, requireCentralLogin, requireScope, handler.
+      expect(layers[0].route.stack.map(layer => layer.name)).toEqual(
+        expect.arrayContaining(['requestId', 'requireCentralLogin']));
+      expect(layers[0].route.stack).toHaveLength(5);
+
+      expect(counterpartLayers({ reportApiEnabled: false, movementWritesViaApi: true })).toEqual([]);
+    });
+
     it('serves the pilot app its configuration and the profile on every instance with a generated config', () => {
       const { api } = loadApi({ firebaseProjectId: 'lszo-prod', reportApiEnabled: false, movementWritesViaApi: false });
       const layers = routeLayers(api).filter(layer =>

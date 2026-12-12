@@ -4,26 +4,32 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
-const { appAuth, requireScope } = require('../../api/http/appAuth');
+const { appAuth, requireScope, requireCentralLogin } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
 const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
 const { buildMovementPolicy } = require('../domain');
+const { TYPES: COUNTERPART_TYPES, registrationOf, icaoCodeOf } = require('../domain/counterpart');
 const { saveMovement, OUTCOMES } = require('../application/saveMovement');
 const { listMovements } = require('../application/listMovements');
 const { getArrivalPayment, payArrival } = require('../application/payArrival');
+const { checkCounterpart } = require('../application/checkCounterpart');
 const { createRtdbMovementRepository } = require('../adapters/rtdbMovementRepository');
+const { createRtdbCounterpartLimiter } = require('../adapters/rtdbCounterpartLimiter');
 const { RulesRejectedError } = require('../adapters/databaseRest');
 
 // App API for movement writes (flag movementWritesViaApi): the web app's
 // replacement for writing departures and arrivals to the database directly.
-// And, for API clients (the Open Digital MCP hub), the movements of a period.
+// And, for API clients (the Open Digital MCP hub, the pilot app), the
+// movements of a period, and for the pilot app whether a counterpart of a
+// pilot's movement elsewhere is recorded here.
 
 const CREATE_PATHS = ['/app/movements/:type', '/api/app/movements/:type'];
 const UPDATE_PATHS = ['/app/movements/:type/:key', '/api/app/movements/:type/:key'];
 const LIST_PATHS = ['/app/movements', '/api/app/movements'];
 const PAYMENT_PATHS = ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment'];
+const COUNTERPART_PATHS = ['/app/movements/counterpart', '/api/app/movements/counterpart'];
 
 // A list covers at most this period (and MAX_PER_TYPE movements per type).
 const MAX_LIST_RANGE_MS = 31 * 24 * 60 * 60 * 1000;
@@ -211,6 +217,67 @@ function listHandler({ repository, policy }) {
   });
 }
 
+// GET ?type=departure|arrival&immatriculation=<registration>&location=<ICAO>
+// &from=<ISO>&to=<ISO>, all required. The window rules are the use case's.
+function counterpartQueryOf(req) {
+  const errors = [];
+  const { type, immatriculation, location } = req.query;
+  if (type === undefined) {
+    errors.push({ field: 'type', reason: 'required' });
+  } else if (!COUNTERPART_TYPES.includes(type)) {
+    errors.push({ field: 'type', reason: 'not-allowed' });
+  }
+  const registration = registrationOf(immatriculation);
+  if (registration === null) {
+    errors.push({ field: 'immatriculation', reason: immatriculation === undefined ? 'required' : 'invalid-format' });
+  }
+  const icaoCode = icaoCodeOf(location);
+  if (icaoCode === null) {
+    errors.push({ field: 'location', reason: location === undefined ? 'required' : 'invalid-format' });
+  }
+  const fromMs = instantOf(req.query, 'from', errors);
+  const toMs = instantOf(req.query, 'to', errors);
+  if (errors.length > 0) {
+    throw validationError(errors, 'Invalid query');
+  }
+  return { type, immatriculation: registration, location: icaoCode, fromMs, toMs };
+}
+
+const secondsUntil = ms => Math.max(1, Math.ceil(ms / 1000));
+
+function counterpartRejection(req, res, result) {
+  if (result.code === 'resource-exhausted') {
+    logger.warn('Movement counterpart check refused: rate limit', { requestId: req.requestId, uid: req.actor.uid });
+    res.set('Retry-After', String(secondsUntil(result.retryAfterMs)));
+    return new ApiError('resource-exhausted', 'Too many counterpart checks', { reason: result.reason });
+  }
+  return validationError(result.validationErrors, 'Invalid query');
+}
+
+// Answers only {found}; logs each check (never the token or the e-mail).
+function counterpartHandler({ repository, limiter }) {
+  return asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const criteria = counterpartQueryOf(req);
+    const result = await checkCounterpart({ repository, limiter, actor: req.actor, criteria });
+    if (!result.ok) {
+      throw counterpartRejection(req, res, result);
+    }
+    const found = result.found === true;
+    logger.info('Movement counterpart check', {
+      requestId: req.requestId,
+      uid: req.actor.uid,
+      type: criteria.type,
+      immatriculation: criteria.immatriculation,
+      location: criteria.location,
+      from: new Date(criteria.fromMs).toISOString(),
+      to: new Date(criteria.toMs).toISOString(),
+      found,
+    });
+    res.status(200).json({ found });
+  });
+}
+
 const PAYMENT_MESSAGES = Object.freeze({
   'not-found': 'Movement not found',
   'not-owner': 'Not allowed to pay this movement',
@@ -284,13 +351,22 @@ function paymentHandlers({ repository, policy }) {
  * the central login need the scope movements:write to write and
  * movements:read to list. And GET/POST /app/movements/arrivals/:key/payment:
  * how the caller may pay the landing fee of an arrival, and paying it
- * (application/payArrival.js), with movements:write.
+ * (application/payArrival.js), with movements:write. And, only where the
+ * config sets centralLogin, for the pilot app GET
+ * /app/movements/counterpart?type=&immatriculation=&location=&from=&to=
+ * (also under /api): {found: true | false}, whether a movement of that
+ * type, aircraft and other aerodrome is recorded here in the period,
+ * whoever recorded it (application/checkCounterpart.js); only for tokens
+ * of the central login with movements:read (Firebase ID tokens: 403
+ * central-login-required), at most 120 checks per caller and hour (429
+ * resource-exhausted), each one logged.
  */
 function registerMovementRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
   repository = createRtdbMovementRepository({ db, auth }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
+  counterpartLimiter = createRtdbCounterpartLimiter({ db }),
 } = {}) {
   const policy = lazyPolicy(config);
   const authenticate = appAuth({ auth, db, loginTokens });
@@ -299,9 +375,15 @@ function registerMovementRoutes(app, config, {
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
   app.get(LIST_PATHS, requestId, authenticate, requireScope('movements:read'), listHandler({ repository, policy }));
+  if (loginTokens) {
+    app.get(COUNTERPART_PATHS, requestId, authenticate, requireCentralLogin, requireScope('movements:read'),
+      counterpartHandler({ repository, limiter: counterpartLimiter }));
+  }
   const payment = paymentHandlers({ repository, policy });
   app.get(PAYMENT_PATHS, requestId, authenticate, requireScope('movements:write'), payment.get);
   app.post(PAYMENT_PATHS, requestId, authenticate, requireScope('movements:write'), body, payment.post);
 }
 
-module.exports = { registerMovementRoutes, CREATE_PATHS, UPDATE_PATHS, LIST_PATHS, PAYMENT_PATHS };
+module.exports = {
+  registerMovementRoutes, CREATE_PATHS, UPDATE_PATHS, LIST_PATHS, PAYMENT_PATHS, COUNTERPART_PATHS,
+};
