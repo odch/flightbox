@@ -590,6 +590,17 @@ describe('functions', () => {
         });
       });
 
+      it('lists only the own movements to a login with read access with mine=true', async () => {
+        listed = [['k1', { dateTime: '2026-11-20T09:00:00.000Z', negativeTimestamp: -Date.parse('2026-11-20T09:00:00.000Z'), createdBy: 'other@example.com' }]];
+
+        const response = await list({ from: FROM, to: TO, type: 'departure', mine: 'true' }, 'other-uid');
+
+        expect(response.status).toBe(200);
+        expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: 'other@example.com' }), {
+          uid: 'other-uid', email: 'other@example.com', emailVerified: true,
+        });
+      });
+
       it('gives a pilot the associated movement, its key only when it is their own', async () => {
         const at = '2026-11-20T09:00:00.000Z';
         const own = { dateTime: at, negativeTimestamp: -Date.parse(at), createdBy: 'pilot@example.com' };
@@ -634,6 +645,7 @@ describe('functions', () => {
           [{ from: TO, to: FROM }, [{ field: 'to', reason: 'before-from' }]],
           [{ from: '2026-10-01T00:00:00Z', to: TO }, [{ field: 'to', reason: 'range-too-long' }]],
           [{ from: FROM, to: TO, type: 'all' }, [{ field: 'type', reason: 'not-allowed' }]],
+          [{ from: FROM, to: TO, mine: '1' }, [{ field: 'mine', reason: 'not-allowed' }]],
         ];
         for (const [query, validationErrors] of cases) {
           await expectError(await list(query), 400, {

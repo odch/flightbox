@@ -162,14 +162,17 @@ function instantOf(query, field, errors) {
   return ms;
 }
 
-// GET ?from=<ISO>&to=<ISO>[&type=departure|arrival]
+// GET ?from=<ISO>&to=<ISO>[&type=departure|arrival][&mine=true]
 function listQueryOf(req) {
   const errors = [];
   const fromMs = instantOf(req.query, 'from', errors);
   const toMs = instantOf(req.query, 'to', errors);
-  const { type } = req.query;
+  const { type, mine } = req.query;
   if (type !== undefined && !Object.prototype.hasOwnProperty.call(LIST_TYPES, type)) {
     errors.push({ field: 'type', reason: 'not-allowed' });
+  }
+  if (mine !== undefined && mine !== 'true') {
+    errors.push({ field: 'mine', reason: 'not-allowed' });
   }
   if (errors.length === 0 && !(fromMs <= toMs)) {
     errors.push({ field: 'to', reason: 'before-from' });
@@ -180,7 +183,7 @@ function listQueryOf(req) {
   if (errors.length > 0) {
     throw validationError(errors, 'Invalid query');
   }
-  return { fromMs, toMs, types: type === undefined ? undefined : LIST_TYPES[type] };
+  return { fromMs, toMs, types: type === undefined ? undefined : LIST_TYPES[type], mine: mine === 'true' };
 }
 
 function listHandler({ repository, policy }) {
@@ -275,7 +278,8 @@ function paymentHandlers({ repository, policy }) {
  * sets centralLogin, for access tokens of the central login (the MCP hub
  * writing for a pilot). Answers 201/200 {key}; errors in the envelope of
  * functions/api/http/errors.js. And GET /app/movements?from=&to=[&type=]
- * (also under /api): the movements of a period the caller may see,
+ * [&mine=true] (also under /api): the movements of a period the caller may
+ * see (with mine=true only the caller's own),
  * {from, to, movements, truncated} (application/listMovements.js). Tokens of
  * the central login need the scope movements:write to write and
  * movements:read to list. And GET/POST /app/movements/arrivals/:key/payment:

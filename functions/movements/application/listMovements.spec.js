@@ -82,6 +82,42 @@ describe('functions', () => {
       expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z' }]);
     });
 
+    describe('mine', () => {
+      it('gives a reader who may see all only their own movements, read by owner', async () => {
+        const repository = repositoryWith({
+          all: true,
+          arrivals: [
+            ['a1', { ...at('2026-11-20T09:15:00.000Z'), createdBy: 'other@example.com', firstname: 'Erika' }],
+            ['a2', { ...at('2026-11-20T10:00:00.000Z'), createdBy: 'pilot@example.com', firstname: 'Hans' }],
+          ],
+        });
+
+        const { movements } = await list(repository, { types: ['arrival'], mine: true });
+
+        expect(repository.listMovements).toHaveBeenCalledWith(
+          'arrival', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 },
+          { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
+        expect(movements).toEqual([expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' })]);
+      });
+
+      it('changes nothing for a pilot', async () => {
+        const repository = repositoryWith();
+
+        await list(repository, { types: ['departure'], mine: true });
+
+        expect(repository.listMovements).toHaveBeenCalledWith(
+          'departure', expect.objectContaining({ owner: 'pilot@example.com' }), expect.anything());
+      });
+
+      it('gives a reader without e-mail nothing', async () => {
+        const repository = repositoryWith({ all: true });
+
+        expect(await list(repository, { actor: { ...PILOT, email: undefined }, mine: true }))
+          .toEqual({ movements: [], truncated: false });
+        expect(repository.listMovements).not.toHaveBeenCalled();
+      });
+    });
+
     it('gives a listed address that is not verified only its own movements', async () => {
       const repository = repositoryWith({ listed: true });
 

@@ -25,7 +25,9 @@ const { associatedRefOf, associatedMovementView, refId } = require('../domain/as
 // of others without personal data (domain/readView.js). Each with its
 // `associatedMovement` (domain/associatedMovementView.js): whether
 // Flightbox paired it, and with which movement if the caller may read
-// that one.
+// that one. With `mine`, everyone gets only their own movements (the
+// pilot app pairs its flights from them): an admin's list is then read by
+// owner like a pilot's, so it is complete and small.
 
 const MAX_PER_TYPE = 200;
 const TYPES = Object.freeze(['departure', 'arrival']);
@@ -33,17 +35,21 @@ const TYPES = Object.freeze(['departure', 'arrival']);
 const timestampOf = (movement) => -movement.negativeTimestamp;
 
 /**
- * from, to: ms since the epoch (from <= to); types: subset of TYPES.
+ * from, to: ms since the epoch (from <= to); types: subset of TYPES; mine:
+ * only the caller's own movements, also for those who may see all.
  * Resolves with {movements: [view], truncated}, views sorted by dateTime.
  */
-async function listMovements({ repository, policy, actor, fromMs, toMs, types = TYPES, limit = MAX_PER_TYPE }) {
+async function listMovements({
+  repository, policy, actor, fromMs, toMs, types = TYPES, limit = MAX_PER_TYPE, mine = false,
+}) {
   const reader = readAccess(actor, policy, await repository.loadReaderFacts(actor));
-  // Without the right to see all, only movements created with the caller's
-  // e-mail; a caller without one (guest, kiosk) has none.
-  if (!reader.all && !actor.email) {
+  const ownOnly = mine || !reader.all;
+  // Own movements are those created with the caller's e-mail; a caller
+  // without one (guest, kiosk) has none.
+  if (ownOnly && !actor.email) {
     return { movements: [], truncated: false };
   }
-  const owner = reader.all ? null : actor.email;
+  const owner = ownOnly ? actor.email : null;
   const caller = { uid: reader.uid, email: actor.email, emailVerified: actor.emailVerified === true };
 
   let truncated = false;
@@ -57,7 +63,7 @@ async function listMovements({ repository, policy, actor, fromMs, toMs, types = 
       // The query bounds already do this; a second check costs nothing.
       .filter(([, movement]) => typeof movement.negativeTimestamp === 'number'
         && timestampOf(movement) >= fromMs && timestampOf(movement) <= toMs
-        && (reader.all || isOwnMovement(movement, actor.email)))
+        && (!ownOnly || isOwnMovement(movement, actor.email)))
       .map(([key, movement]) => ({ type, key, movement }));
   }));
 
