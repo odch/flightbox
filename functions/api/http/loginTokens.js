@@ -14,12 +14,17 @@ const { validateCentralLogin } = require('./centralLoginConfig');
 // The pilot app obtains such tokens by token exchange (RFC 8693)
 // for exactly this instance: a JWT (RFC 9068, typ at+jwt) signed with ES256,
 // iss = issuer, aud = audience (e.g. "flightbox-lsze-test"), with the
-// pilot's verified e-mail and the movements:write and/or movements:read
-// scope; the routes check the one they need (appAuth.js requireScope).
+// pilot's verified e-mail and at least one of the scopes below
+// (movements:write, movements:read, profile:read); each route checks the
+// one it needs (appAuth.js requireScope), so a token without it reaches
+// none of them.
 
 const ALGORITHMS = ['ES256'];
 const TOKEN_TYPES = new Set(['at+jwt', 'application/at+jwt']);
 const MOVEMENT_SCOPES = Object.freeze(['movements:write', 'movements:read']);
+// The pilot's own profile (GET /app/profile, functions/pilotApp).
+const PROFILE_READ_SCOPE = 'profile:read';
+const ACCEPTED_SCOPES = Object.freeze([...MOVEMENT_SCOPES, PROFILE_READ_SCOPE]);
 const CLOCK_TOLERANCE_SECONDS = 30;
 // The login issues these tokens for 5 minutes; anything longer lived is not
 // one of them.
@@ -142,7 +147,7 @@ function createKeySource({ jwksUri, fetchImpl, now }) {
  * else a verifier with
  *  - isLoginToken(token): whether the token claims to be from the login
  *    (only then is verify() the right check for it);
- *  - verify(token): resolves with {sub, email} or rejects with
+ *  - verify(token): resolves with {sub, email, scopes} or rejects with
  *    LoginTokenRejected (bad token) or another error (keys not reachable).
  * An invalid config is logged and treated as absent, so it cannot break the
  * api function; the deploy already rejects it (generateServerConfig.js).
@@ -205,7 +210,7 @@ function createLoginTokenVerifier(config, { fetchImpl = (...args) => fetch(...ar
       reject('no verified e-mail');
     }
     const scopes = (typeof payload.scope === 'string' ? payload.scope.split(' ') : [])
-      .filter(scope => MOVEMENT_SCOPES.includes(scope));
+      .filter(scope => ACCEPTED_SCOPES.includes(scope));
     if (scopes.length === 0) {
       reject('scope');
     }
@@ -223,6 +228,8 @@ function createLoginTokenVerifier(config, { fetchImpl = (...args) => fetch(...ar
 
 module.exports = {
   MOVEMENT_SCOPES,
+  PROFILE_READ_SCOPE,
+  ACCEPTED_SCOPES,
   createLoginTokenVerifier,
   validateCentralLogin,
   LoginTokenRejected,

@@ -6,6 +6,8 @@ const { toOrderKey } = require('../domain/orderKey');
 const { refId } = require('../domain/associatedMovementView');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
 const { hasReadAccess } = require('../../settings/adapters/rtdbReadAccessStore');
+// The app's Firebase user of a verified e-mail, or null
+const { appUserUid } = require('../../api/appUser');
 
 // Realtime Database implementation of the movement repository port (see
 // functions/movements/application/saveMovement.js).
@@ -72,25 +74,6 @@ async function readOrUndefined(rest, path, query, override) {
   }
 }
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
-
-
-// The app's Firebase user of a verified e-mail (the app signs pilots in by
-// e-mail code, one user per address; functions/auth/verifySignInCode.js),
-// or null.
-async function appUserUid(auth, email) {
-  if (typeof email !== 'string' || email === '') {
-    return null;
-  }
-  try {
-    const user = await auth.getUserByEmail(email);
-    return user.emailVerified === true && user.disabled !== true ? user.uid : null;
-  } catch (error) {
-    if (error && error.code === 'auth/user-not-found') {
-      return null;
-    }
-    throw error;
-  }
-}
 
 // RTDB returns a query result as an object; entries ordered by negative
 // timestamp (newest first), the order of the queries below.

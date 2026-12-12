@@ -919,6 +919,40 @@ describe('functions', () => {
         expect(repository.loadReaderFacts).toHaveBeenCalledWith(loginActorOf('pilot@example.com', ['movements:read']));
       });
 
+      it('lets a token with profile:read only reach no movement route', async () => {
+        const profileOnly = loginToken({ scope: 'profile:read' });
+        storeArrival(KEY, { createdBy: 'pilot@example.com' });
+        const requests = [
+          ['POST', '/api/app/movements/departures', departureInput(policy)],
+          ['PATCH', `/api/app/movements/arrivals/${KEY}`, { landingCount: 2 }],
+          ['GET', '/api/app/movements?from=2026-11-20T00:00:00.000Z&to=2026-11-20T23:59:59.999Z'],
+          ['GET', `/api/app/movements/arrivals/${KEY}/payment`],
+          ['POST', `/api/app/movements/arrivals/${KEY}/payment`, { method: 'invoice' }],
+          ['POST', '/app/movements/arrivals', arrivalInput(policy)],
+        ];
+
+        for (const [method, path, body] of requests) {
+          const response = await login.request(path, {
+            method,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${profileOnly}` },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          });
+          expect([method, path, response.status]).toEqual([method, path, 403]);
+          expect((await response.json()).error.details).toEqual({ reason: 'insufficient-scope' });
+        }
+        Object.values(repository)
+          .filter(member => typeof member === 'function' && jest.isMockFunction(member))
+          .forEach(mock => expect(mock).not.toHaveBeenCalled());
+      });
+
+      it('lets a token with the movement scopes and profile:read write and list', async () => {
+        const all = loginToken({ scope: 'movements:write movements:read profile:read' });
+        const query = '/api/app/movements?from=2026-11-20T00:00:00.000Z&to=2026-11-20T23:59:59.999Z';
+
+        expect((await sendWith(login, 'POST', '/api/app/movements/departures', all, departureInput(policy))).status).toBe(201);
+        expect((await login.request(query, { headers: { Authorization: `Bearer ${all}` } })).status).toBe(200);
+      });
+
       it('rejects login tokens where centralLogin is not configured', async () => {
         const response = await sendWith(withoutConfig, 'POST', '/api/app/movements/departures', loginToken(), departureInput(policy));
 

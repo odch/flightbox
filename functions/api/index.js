@@ -11,6 +11,7 @@ const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
 const {isPprEnabled} = require('../ppr/enabled')
 const {registerSettingsRoutes} = require('../settings')
+const {createLoginTokenVerifier} = require('./http/loginTokens')
 
 const api = express()
 
@@ -143,17 +144,20 @@ if (projectConfig.reportApiEnabled === true) {
   const {apiKeyOrAdminAuth} = require('./apiKeyAuth')
   require('./reports').registerReportRoutes(api, projectConfig, apiKeyOrAdminAuth(SCOPES.REPORTS_AIRSTAT))
 }
+// Access tokens of the central login (centralLogin), for the movement and
+// pilot app routes; null without it. One verifier, so they share the keys.
+const loginTokens = createLoginTokenVerifier(projectConfig.centralLogin)
 // The movement API: the web app's movement writes (movementWritesViaApi),
 // and API clients with tokens of the central login (centralLogin, e.g. the
 // Open Digital MCP hub). centralLogin alone leaves the app writing to the
 // database as before.
 if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
-  require('../movements').registerMovementRoutes(api, projectConfig)
+  require('../movements').registerMovementRoutes(api, projectConfig, {loginTokens})
 }
 // The pilot app's routes (functions/pilotApp), on every instance with a
-// generated config: the instance's configuration.
+// generated config: the instance's configuration and the caller's profile.
 if (typeof projectConfig.firebaseProjectId === 'string') {
-  require('../pilotApp').registerPilotAppRoutes(api, projectConfig)
+  require('../pilotApp').registerPilotAppRoutes(api, projectConfig, {loginTokens})
 }
 // The detection job uploads with its service token (functions/api/
 // serviceTokenAuth.js), not with an API key of the admins.

@@ -165,16 +165,26 @@ describe('functions', () => {
       ]));
     });
 
-    it('serves the pilot app its configuration on every instance with a generated config', () => {
+    it('serves the pilot app its configuration and the profile on every instance with a generated config', () => {
       const { api } = loadApi({ firebaseProjectId: 'lszo-prod', reportApiEnabled: false, movementWritesViaApi: false });
       const layers = routeLayers(api).filter(layer =>
-        [].concat(layer.route.path).includes('/api/app/config'));
+        [].concat(layer.route.path).some(path => ['/api/app/config', '/api/app/profile'].includes(path)));
 
       expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
         [['get'], ['/app/config', '/api/app/config']],
+        [['get'], ['/app/profile', '/api/app/profile']],
       ]);
-      // requestId, handler: no login
-      expect(layers[0].route.stack).toHaveLength(2);
+      // Config: requestId, handler (no login); profile: requestId, appAuth,
+      // requireScope, handler.
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([2, 4]);
+    });
+
+    it('serves the movement API and the pilot app routes to central login clients', () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const { api } = loadApi({ firebaseProjectId: 'lszm-test', reportApiEnabled: false, movementWritesViaApi: false, centralLogin });
+      const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+      expect(paths).toEqual(expect.arrayContaining(['/api/app/movements', '/api/app/config', '/api/app/profile']));
     });
 
     it('has no pilot app routes without a generated config', () => {

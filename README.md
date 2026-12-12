@@ -186,8 +186,10 @@ with it. All routes answer CORS requests from any origin.
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
+| `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
 
-*Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin
+*Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
+*central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
 `reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi` (see
 `projects/Configuration.md`).
@@ -195,12 +197,16 @@ with it. All routes answer CORS requests from any origin.
 #### Authentication ####
 
 * **API key** (external programs): `Authorization: Bearer fbx_...`, see [API keys](#api-keys).
+* **Access token of the central login** (the pilot app, only where the project sets `centralLogin`, see
+  `projects/Configuration.md`): `Authorization: Bearer <access token>` for exactly this instance, with the scope the
+  route needs (`movements:write`, `movements:read` or `profile:read`; without it `403` with the reason
+  `insufficient-scope`).
 * **Firebase ID token** (the app): `Authorization: Bearer <ID token>` of a logged-in user. Without a valid,
   unrevoked token the answer is `401 Unauthorized`. Routes for admins answer `403 Forbidden: Admins only` to
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
-  [movement writes](#movement-writes), the [help text](#help-text) and the [read access](#read-access) answer in
-  their JSON error format instead.
+  [movement writes](#movement-writes), the [help text](#help-text), the [read access](#read-access) and the
+  [pilot app](#pilot-app) answer in their JSON error format instead.
 
 #### Aerodrome status ####
 
@@ -388,6 +394,32 @@ Nothing secret and nothing personal. `Cache-Control: public, max-age=300`. Examp
   `null` where it is not set.
 
 `500 internal` (JSON, as for the [movement writes](#movement-writes)) when the deployed config lacks these fields.
+
+`GET /api/app/profile`: the caller's own Flightbox profile at this instance (`/profiles/<uid>`), so the pilot app can
+take it over. For an access token of the central login (scope `profile:read`) the profile of the app's user with the
+token's verified e-mail address (a user whose address is not verified, or disabled, counts as none); for a Firebase
+ID token that of the signed-in user. `Cache-Control: no-store`. Answers `200`:
+
+```
+{
+  "profile": {
+    "firstname": "Anna",
+    "lastname": "Muster",
+    "phone": "+41 79 123 45 67",
+    "aircrafts": [
+      { "immatriculation": "HBKOF", "aircraftType": "C172", "aircraftCategory": "Flugzeug", "mtow": 1043 }
+    ]
+  }
+}
+```
+
+or `{"profile": null}` when there is no such user or no profile. Strings are trimmed, empty ones `null`; aircraft
+without an immatriculation are left out; `mtow` is a number or `null`. A profile of the single-aircraft shape (the
+aircraft's fields at its top level, from before `aircrafts`) comes converted as the app converts it
+(`src/modules/profile/migration.ts`). Nothing else of the profile is returned: no member number, e-mail address,
+language or privacy settings. Errors are JSON as for the [movement writes](#movement-writes): `401 unauthenticated`,
+`403 permission-denied` with the reason `insufficient-scope` (a token of the login without `profile:read`) or
+`shared-session` (guest and kiosk), `500 internal`.
 
 #### Invoice recipients ####
 
