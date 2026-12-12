@@ -167,7 +167,12 @@
       "firebaseProjectId": "lsze-prod",
       "firebaseDatabaseUrl": "https://lsze-prod-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyDDDRIldRwtze0dVOYfWjYN7FxtC0gyONE",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "centralLogin": {
+        "issuer": "https://app.flightbox.aero",
+        "jwksUri": "https://app.flightbox.aero/oidc/jwks",
+        "audience": "flightbox-lsze-prod"
+      }
     }
   },
   "theme": "lsze",
