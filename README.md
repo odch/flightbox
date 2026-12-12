@@ -187,12 +187,13 @@ with it. All routes answer CORS requests from any origin.
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
+| `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
 
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi` (see
-`projects/Configuration.md`).
+`reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi`, the counterpart check only on
+projects with `centralLogin` (see `projects/Configuration.md`).
 
 #### Authentication ####
 
@@ -427,6 +428,41 @@ movements of a period the caller may see, `{from, to, movements, truncated}` (at
 [read access](#read-access) all, those of others without personal data. With `mine=true` everyone gets only their
 own, read by owner like a pilot's list, so an admin's own list is complete too; the pilot app pairs its flights
 from it.
+
+`GET /api/app/movements/counterpart?type=<departure|arrival>&immatriculation=<registration>&location=<ICAO>&from=<ISO>&to=<ISO>`
+(only where the project sets `centralLogin`; an access token of the central login with the scope `movements:read`):
+whether this instance holds the counterpart of a flight, e.g. the arrival here of a departure the pilot recorded at
+the other aerodrome. The pilot app pairs a pilot's flights from the pilot's own movements (`mine=true`), so it cannot
+see a counterpart recorded by the aerodrome staff or under another login (such as a shared guest login) and would
+show "arrival missing"; it asks here instead. Answers `200 {"found": true}` or `200 {"found": false}`,
+`Cache-Control: no-store`, nothing else (`functions/movements/application/checkCounterpart.js`).
+
+A movement counts when it is of `type`, its `dateTime` lies in [`from`, `to`] (inclusive), its registration equals
+`immatriculation` and its `location` (the destination of a departure, the origin of an arrival) equals `location`,
+whoever recorded it. Registrations are compared as the app stores them, upper case without separators (`HB-KLA` is
+`HBKLA`), locations trimmed and upper-cased; `location` must be an ICAO code of four letters (any case), so free-text
+locations never match. Anonymised movements (`/settings/movementRetentionDays`) have lost their registration and never
+match.
+
+Limits: `from` and `to` as for the movement list (UTC, e.g. `2026-11-20T08:00:00Z`), `from` <= `to`, at most 24 hours
+apart, `from` at most 32 days back. At most 120 checks per account of the central login and hour, counted in the
+database (`/movementCounterpartRateLimits`, keyed by a hash of the caller, pruned hourly by
+`cleanupExpiredSignInCodes`), so the limit holds across function instances. Each check is logged with its request id,
+the caller (`login:<account id>`), type, registration, location, period and answer, never with the token or the
+e-mail address.
+
+Why only yes or no: to find counterparts recorded by others, Flightbox reads all movements of the period with the
+server's rights, while the database rules show a pilot only their own. So the answer must tell nothing about other
+pilots' movements: no key, time, name or count. The narrow window, the limit and the log keep it a pairing aid and
+not a way to search the movements. Tokens of the central login for this instance are issued only to the pilot app's
+server, which asks only with the values of a movement Flightbox listed as the pilot's own.
+
+Errors as for the [movement writes](#movement-writes): `400 invalid-argument` (`details.validationErrors` with the
+reasons `required`, `invalid-format` for `immatriculation`, `location`, `from` and `to`, `not-allowed` for `type`,
+`before-from` and `range-too-long` for `to`, `too-old` for `from`), `401 unauthenticated`, `403 permission-denied`
+with the reason `insufficient-scope` (a token without `movements:read`) or `central-login-required` (a Firebase ID
+token of the web app, also of admins, guest and kiosk), `429 resource-exhausted` (reason `rate-limited`, with
+`Retry-After` in seconds), `500 internal`.
 
 #### Invoice recipients ####
 

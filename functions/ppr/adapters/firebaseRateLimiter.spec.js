@@ -12,6 +12,8 @@ jest.mock('firebase-admin/database', () => ({
 }))
 
 const {
+  createRateLimiter,
+  hashedKey,
   acquire,
   release,
   pruneExpired,
@@ -215,6 +217,23 @@ describe('firebaseRateLimiter', () => {
       mockChild.mockReturnValue(storedValue(entry))
 
       expect(await guestMailboxLimiter.retryAfterMs('pilot@example.ch', NOW)).toBe(0)
+    })
+  })
+
+  describe('createRateLimiter', () => {
+    it('counts in the database it is given, under the key of keyFor', async () => {
+      const node = storedValue(null)
+      const child = jest.fn(() => node)
+      const db = { ref: jest.fn(() => ({ child })) }
+      const limiter = createRateLimiter({
+        path: '/otherRateLimits', windowMs: WINDOW_MS, maxPerWindow: 1, keyFor: hashedKey, db: () => db
+      })
+
+      expect(await limiter.acquire('login:abc', NOW)).toBe(true)
+      expect(await limiter.acquire('login:abc', NOW)).toBe(false)
+      expect(db.ref).toHaveBeenCalledWith('/otherRateLimits')
+      expect(child).toHaveBeenCalledWith(sha256('login:abc'))
+      expect(mockRef).not.toHaveBeenCalled()
     })
   })
 })

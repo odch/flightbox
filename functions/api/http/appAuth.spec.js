@@ -9,7 +9,9 @@ const express = require('express');
 const logger = require('firebase-functions/logger');
 const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
-const { appAuth, resolveActor, loginActor, bearerToken, requireScope, requireAdmin } = require('./appAuth');
+const {
+  appAuth, resolveActor, loginActor, bearerToken, requireScope, requireCentralLogin, requireAdmin,
+} = require('./appAuth');
 const { LoginTokenRejected } = require('./loginTokens');
 const { requestId } = require('./requestId');
 const { listen } = require('./testing/listen');
@@ -432,6 +434,37 @@ describe('functions', () => {
         expect(res.status).toHaveBeenCalledWith(403);
         expect(res.json).toHaveBeenCalledWith({
           error: { code: 'permission-denied', message: 'The token does not allow movements:read', details: { reason: 'insufficient-scope' } },
+        });
+      });
+    });
+
+    describe('requireCentralLogin', () => {
+      const run = (actor) => {
+        const req = { actor, requestId: 'r1', get: () => undefined };
+        const res = { status: jest.fn(() => res), json: jest.fn(() => res), set: jest.fn(() => res) };
+        const next = jest.fn();
+        requireCentralLogin(req, res, next);
+        return { res, next };
+      };
+
+      it('lets callers with a token of the central login through', () => {
+        expect(run(loginActor({ sub: 'a', email: 'a@b.ch', scopes: ['movements:read'] })).next).toHaveBeenCalled();
+      });
+
+      it('answers 403 central-login-required for Firebase actors, also admins, guest and kiosk', () => {
+        [
+          { uid: 'u1', isAdmin: false },
+          { uid: 'admin-uid', isAdmin: true },
+          { uid: 'guest', isGuest: true },
+          { uid: 'kiosk', isKiosk: true },
+          undefined,
+        ].forEach(actor => {
+          const { res, next } = run(actor);
+          expect(next).not.toHaveBeenCalled();
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.json).toHaveBeenCalledWith({
+            error: { code: 'permission-denied', message: 'Only for the pilot app', details: { reason: 'central-login-required' } },
+          });
         });
       });
     });

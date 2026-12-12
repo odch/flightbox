@@ -13,7 +13,8 @@ const { appUserUid } = require('../../api/appUser');
 // functions/movements/application/saveMovement.js).
 //
 // Reads for the server's own checks use the Admin SDK; they never reach the
-// caller. Writes, and the movement lists returned to the caller
+// caller (of the counterpart check's read only a yes or no does). Writes,
+// and the movement lists returned to the caller
 // (listMovements), go through the REST API as the caller
 // (auth_variable_override), so the database rules apply to them exactly as
 // they apply to the web client's requests.
@@ -244,6 +245,25 @@ function createRtdbMovementRepository({
         }
       });
       return owners;
+    },
+
+    /**
+     * All movements of `type` with dateTime in [fromMs, toMs], whoever
+     * created them, read with the Admin SDK through the dateTime index
+     * (the stored ISO strings sort by time). For the counterpart check
+     * (application/checkCounterpart.js), whose caller learns only whether
+     * one matches; nothing of them reaches the caller. The caller keeps the
+     * period short (at most a day). Resolves with [[key, movement]].
+     */
+    async loadMovementsOfPeriod(type, { fromMs, toMs }) {
+      const snapshot = await db().ref(pathOf(type))
+        .orderByChild('dateTime')
+        .startAt(new Date(fromMs).toISOString())
+        .endAt(new Date(toMs).toISOString())
+        .once('value');
+      const value = snapshot.val();
+      const entries = value && typeof value === 'object' ? Object.entries(value) : [];
+      return entries.filter(([, movement]) => movement && typeof movement === 'object');
     },
 
     // The stored movement, or null. `key` must already be a valid key.

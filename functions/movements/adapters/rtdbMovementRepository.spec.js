@@ -231,6 +231,50 @@ describe('functions', () => {
       });
     });
 
+    describe('movements of a period (counterpart check)', () => {
+      // A query of the Admin SDK that records how it was built.
+      function queryDb(value) {
+        const calls = [];
+        const query = {
+          orderByChild: jest.fn(child => { calls.push(['orderByChild', child]); return query; }),
+          startAt: jest.fn(at => { calls.push(['startAt', at]); return query; }),
+          endAt: jest.fn(at => { calls.push(['endAt', at]); return query; }),
+          once: jest.fn(async () => ({ val: () => value })),
+        };
+        return { calls, db: { ref: jest.fn(() => query) } };
+      }
+
+      it('reads every movement of the period through the dateTime index, with the server\'s rights', async () => {
+        const { calls, db } = queryDb({
+          a1: { dateTime: '2026-11-20T09:00:00.000Z', createdBy: 'staff@example.com' },
+          broken: 'x',
+          empty: null,
+        });
+        const rest = { read: jest.fn() };
+        const repository = createRtdbMovementRepository({ db: () => db, rest });
+
+        const entries = await repository.loadMovementsOfPeriod('arrival', {
+          fromMs: Date.parse('2026-11-20T08:00:00.000Z'), toMs: Date.parse('2026-11-20T12:00:00.000Z'),
+        });
+
+        expect(entries).toEqual([['a1', { dateTime: '2026-11-20T09:00:00.000Z', createdBy: 'staff@example.com' }]]);
+        expect(db.ref).toHaveBeenCalledWith('arrivals');
+        expect(calls).toEqual([
+          ['orderByChild', 'dateTime'],
+          ['startAt', '2026-11-20T08:00:00.000Z'],
+          ['endAt', '2026-11-20T12:00:00.000Z'],
+        ]);
+        expect(rest.read).not.toHaveBeenCalled();
+      });
+
+      it('answers an empty list for no result and rejects unknown types', async () => {
+        const repository = createRtdbMovementRepository({ db: () => queryDb(null).db, rest: {} });
+
+        expect(await repository.loadMovementsOfPeriod('departure', { fromMs: 0, toMs: 1 })).toEqual([]);
+        await expect(repository.loadMovementsOfPeriod('departures', { fromMs: 0, toMs: 1 })).rejects.toThrow(TypeError);
+      });
+    });
+
     describe('associated movements', () => {
       const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
 
