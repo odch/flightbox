@@ -2,6 +2,10 @@
   "aerodrome": {
     "name": "Bad Ragaz",
     "ICAO": "LSZE",
+    "referencePoint": {
+      "lat": 47.0137,
+      "lon": 9.4845
+    },
     "runways": [
       {
         "name": "12",

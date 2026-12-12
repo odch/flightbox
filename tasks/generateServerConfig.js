@@ -5,13 +5,17 @@ const projects = require('../projects');
 const defaultConf = require('../projects/default.json');
 const aircraftCategoriesData = require('../src/util/aircraftCategoriesData');
 const { validateCentralLogin } = require('../functions/api/http/centralLoginConfig');
+// The checks of the PPR config (tasks/generatePprConfig.js), so both accept
+// the same values
+const { SAFE_COLOR_REGEX } = require('../functions/email/themeColor');
+const { httpsOrigin } = require('../functions/ppr/httpsOrigin');
 
 // Builds the tenant config the Cloud Functions need (airstat report,
-// movement writes, movement detection) and the movement detection job
-// read from a project file, resolved exactly like the client's `__CONF__`
-// in webpack.config.js. Only whitelisted fields are returned, so secrets
-// and unrelated settings (API keys, fees, theme, ...) never reach
-// functions/.
+// movement writes, movement detection, the pilot app's GET /app/config) and
+// the movement detection job read from a project file, resolved exactly
+// like the client's `__CONF__` in webpack.config.js. Only whitelisted fields
+// are returned, so secrets and unrelated settings (API keys, fees, theme,
+// ...) never reach functions/.
 
 const ENVS = ['test', 'production'];
 
@@ -26,6 +30,12 @@ const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
 const isPlainObject = value =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Optional values are not set when absent or null (an environment can set
+// null to drop a top-level value).
+const isSet = value => value !== undefined && value !== null;
+
+const isNonEmptyString = value => typeof value === 'string' && value.trim() !== '';
 
 function configError(project, env, field, problem) {
   return new Error(
@@ -83,8 +93,9 @@ function buildRunways(project, env, runways) {
   });
 }
 
-// Departure/arrival routes, by name only (the label is display text). Same
-// order as the client reads them; an empty list is allowed (only 'circuits'
+// Departure/arrival routes: the name (what the movements store and the
+// rules check) and the label (display text, for the pilot app). Same order
+// as the client reads them; an empty list is allowed (only 'circuits'
 // remains, see processFirebaseRules.js processRoute).
 function buildRoutes(project, env, routes, field) {
   if (!Array.isArray(routes)) {
@@ -95,16 +106,22 @@ function buildRoutes(project, env, routes, field) {
     if (!isPlainObject(route) || typeof route.name !== 'string' || route.name === '') {
       throw configError(project, env, `${field}[].name`, `must be a non-empty string: ${JSON.stringify(route)}`);
     }
+    if (!isNonEmptyString(route.label)) {
+      throw configError(project, env, `${field}[${route.name}].label`, `must be a non-empty string: ${JSON.stringify(route.label)}`);
+    }
     if (seen.has(route.name)) {
       throw configError(project, env, field, `contains duplicate name "${route.name}"`);
     }
     seen.add(route.name);
-    return { name: route.name };
+    return { name: route.name, label: route.label };
   });
 }
 
 // projects.load() merges projects/default.json, so the default only applies
-// to a conf passed in directly; it is the client's default either way.
+// to a conf passed in directly; it is the client's default either way. In
+// the configured order, which the pilot app shows (GET /app/config): the
+// rules and the movement domain treat the list as a set, and the web app
+// shows its own order (src/util/flightTypes.ts).
 function buildFlightTypes(project, env, merged) {
   const flightTypes = hasOwn(merged, 'enabledFlightTypes')
     ? merged.enabledFlightTypes
@@ -112,7 +129,7 @@ function buildFlightTypes(project, env, merged) {
   if (!Array.isArray(flightTypes) || flightTypes.length === 0) {
     throw configError(project, env, 'enabledFlightTypes', 'must be a non-empty array');
   }
-  return clientOrder(flightTypes).map(flightType => {
+  return flightTypes.map(flightType => {
     if (typeof flightType !== 'string' || flightType === '') {
       throw configError(project, env, 'enabledFlightTypes', `contains a non-string entry: ${JSON.stringify(flightType)}`);
     }
@@ -160,12 +177,16 @@ function buildAerodrome(project, env, aerodrome, field = 'aerodrome') {
   if (typeof aerodrome.ICAO !== 'string' || !ICAO_RE.test(aerodrome.ICAO)) {
     throw configError(project, env, `${field}.ICAO`, `must match ${ICAO_RE}: ${JSON.stringify(aerodrome.ICAO)}`);
   }
+  if (!isNonEmptyString(aerodrome.name)) {
+    throw configError(project, env, `${field}.name`, `must be a non-empty string: ${JSON.stringify(aerodrome.name)}`);
+  }
   const noRunwayIfHelicopter = hasOwn(aerodrome, 'noRunwayIfHelicopter') ? aerodrome.noRunwayIfHelicopter : false;
   if (typeof noRunwayIfHelicopter !== 'boolean') {
     throw configError(project, env, `${field}.noRunwayIfHelicopter`, `must be a boolean: ${JSON.stringify(noRunwayIfHelicopter)}`);
   }
   return {
     ICAO: aerodrome.ICAO,
+    name: aerodrome.name,
     runways: buildRunways(project, env, aerodrome.runways),
     departureRoutes: buildRoutes(project, env, aerodrome.departureRoutes, `${field}.departureRoutes`),
     arrivalRoutes: buildRoutes(project, env, aerodrome.arrivalRoutes, `${field}.arrivalRoutes`),
@@ -212,6 +233,120 @@ function buildCentralLogin(project, env, merged) {
   } catch (e) {
     throw configError(project, env, 'centralLogin', e.message);
   }
+}
+
+// --- the pilot app (GET /app/config, functions/pilotApp) --------------------
+
+const DEFAULT_TIME_ZONE = 'Europe/Zurich';
+
+function isTimeZone(value) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function readReferencePoint(project, env, value) {
+  const field = 'aerodrome.referencePoint';
+  if (!isPlainObject(value) || Object.keys(value).sort().join() !== 'lat,lon') {
+    throw configError(project, env, field, `must be an object with exactly lat and lon: ${JSON.stringify(value)}`);
+  }
+  const inRange = (coordinate, max) => typeof coordinate === 'number' && Number.isFinite(coordinate)
+    && coordinate >= -max && coordinate <= max;
+  if (!inRange(value.lat, 90) || !inRange(value.lon, 180)) {
+    throw configError(project, env, field, `must have lat in [-90, 90] and lon in [-180, 180]: ${JSON.stringify(value)}`);
+  }
+  return { lat: value.lat, lon: value.lon };
+}
+
+/**
+ * The aerodrome's time zone and reference point (WGS 84 degrees): those of
+ * the aerodrome if set (`aerodrome.timeZone`, `aerodrome.referencePoint`),
+ * else those of the movement detection block (also with its flag off),
+ * else Europe/Zurich and null. `movementDetection` is the validated block
+ * or undefined.
+ */
+function buildAerodromeLocation(project, env, aerodrome, movementDetection) {
+  let timeZone = movementDetection ? movementDetection.timeZone : DEFAULT_TIME_ZONE;
+  if (isSet(aerodrome.timeZone)) {
+    if (typeof aerodrome.timeZone !== 'string' || !isTimeZone(aerodrome.timeZone)) {
+      throw configError(project, env, 'aerodrome.timeZone', `must be an IANA time zone: ${JSON.stringify(aerodrome.timeZone)}`);
+    }
+    timeZone = aerodrome.timeZone;
+  }
+  let referencePoint = movementDetection ? { ...movementDetection.referencePoint } : null;
+  if (isSet(aerodrome.referencePoint)) {
+    referencePoint = readReferencePoint(project, env, aerodrome.referencePoint);
+  }
+  return { timeZone, referencePoint };
+}
+
+// The main colour of the theme as configured (null if not), with the check
+// of the PPR config: a hex colour or a colour name.
+function buildThemeColor(project, env, { themeColor }) {
+  if (!isSet(themeColor)) {
+    return null;
+  }
+  if (typeof themeColor !== 'string' || !SAFE_COLOR_REGEX.test(themeColor)) {
+    throw configError(project, env, 'themeColor',
+      `must be a hex colour or a colour name (${SAFE_COLOR_REGEX}): ${JSON.stringify(themeColor)}`);
+  }
+  return themeColor;
+}
+
+// The https origin the app is served from: `appUrl` if set, else the
+// Firebase Hosting default of the project.
+function buildAppUrl(project, env, { appUrl }, firebaseProjectId) {
+  const value = isSet(appUrl) ? appUrl : `https://${firebaseProjectId}.web.app`;
+  const origin = httpsOrigin(value);
+  if (origin === null) {
+    throw configError(project, env, isSet(appUrl) ? 'appUrl' : 'firebaseProjectId',
+      `must give an https origin like "https://example.web.app" (no credentials, path, query or fragment): ${JSON.stringify(value)}`);
+  }
+  return origin;
+}
+
+/**
+ * What a pilot confirms before a departure (the departure wizard's
+ * CommitRequirementsDialog), in the client's order, as {de, en?} without
+ * the styles. Like the dialog: a plain string, or the `text` of an entry
+ * without `de`, is the text in every language. [] when there are none.
+ */
+function buildCommitRequirements(project, env, merged) {
+  const field = 'departureCommitRequirements';
+  const list = hasOwn(merged, field) ? merged[field] : defaultConf[field];
+  if (!isSet(list)) {
+    return [];
+  }
+  if (!Array.isArray(list)) {
+    throw configError(project, env, field, `must be an array: ${JSON.stringify(list)}`);
+  }
+  return clientOrder(list).map((entry, i) => {
+    const invalid = () => configError(project, env, `${field}[${i}]`,
+      `must be a non-empty string or an object with a non-empty "de": ${JSON.stringify(entry)}`);
+    if (typeof entry === 'string') {
+      if (!isNonEmptyString(entry)) {
+        throw invalid();
+      }
+      return { de: entry };
+    }
+    if (!isPlainObject(entry)) {
+      throw invalid();
+    }
+    const de = hasOwn(entry, 'de') ? entry.de : entry.text;
+    if (!isNonEmptyString(de)) {
+      throw invalid();
+    }
+    if (!isSet(entry.en)) {
+      return { de };
+    }
+    if (!isNonEmptyString(entry.en)) {
+      throw configError(project, env, `${field}[${i}].en`, `must be a non-empty string: ${JSON.stringify(entry.en)}`);
+    }
+    return { de, en: entry.en };
+  });
 }
 
 // --- movementDetection (see projects/Configuration.md) ---------------------
@@ -580,11 +715,11 @@ function buildServerConfig(project, conf, env) {
   if (typeof firebaseProjectId !== 'string' || firebaseProjectId === '') {
     throw configError(project, env, 'firebaseProjectId', `must be a non-empty string: ${JSON.stringify(firebaseProjectId)}`);
   }
-  const aerodrome = buildAerodrome(project, env, merged.aerodrome);
+  const { ICAO, name, ...aerodromeRest } = buildAerodrome(project, env, merged.aerodrome);
   const movementWritesViaApi = readFlag(project, env, merged, 'movementWritesViaApi');
   const centralLogin = buildCentralLogin(project, env, merged);
   if (movementWritesViaApi || centralLogin.centralLogin) {
-    assertMovementAerodromeMatchesRules(project, env, conf, aerodrome);
+    assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
   }
 
   const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
@@ -592,6 +727,13 @@ function buildServerConfig(project, conf, env) {
   if (movementDetectionEnabled && movementDetection === undefined) {
     throw configError(project, env, MD, 'is required when movementDetectionEnabled is true');
   }
+
+  const aerodrome = {
+    ICAO,
+    name,
+    ...buildAerodromeLocation(project, env, merged.aerodrome, movementDetection),
+    ...aerodromeRest
+  };
 
   const config = {
     project,
@@ -610,6 +752,11 @@ function buildServerConfig(project, conf, env) {
     // What the arrival wizard offers for paying the landing fee.
     paymentMethods: buildPaymentMethods(project, env, merged),
     homebasePayment: readFlag(project, env, merged, 'homebasePayment'),
+    // For the pilot app (GET /app/config), with the aerodrome's name, time
+    // zone, reference point and route labels.
+    themeColor: buildThemeColor(project, env, merged),
+    appUrl: buildAppUrl(project, env, merged, firebaseProjectId),
+    departureCommitRequirements: buildCommitRequirements(project, env, merged),
     ...centralLogin
   };
   if (movementDetectionEnabled) {

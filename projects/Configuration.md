@@ -16,6 +16,8 @@ deployed tenant should not use `extends`.
 * `aerodrome`
   * `name`
   * `ICAO`
+  * `referencePoint`
+  * `timeZone`
   * `runways`
   * `noRunwayIfHelicopter`
   * `departureRoutes`
@@ -29,6 +31,7 @@ deployed tenant should not use `extends`.
 * `themeColor`
 * `title`
 * `enabledFlightTypes`
+* `departureCommitRequirements`
 * `confirmPassengerCountAbove`
 * `reportApiEnabled`
 * `movementWritesViaApi`
@@ -43,7 +46,7 @@ deployed tenant should not use `extends`.
 
 #### `name`
 
-Human readable name of the aerodrome.
+Human readable name of the aerodrome. Required: the functions deploy fails without it.
 
 Example: `"Lommis"`
 
@@ -52,6 +55,24 @@ Example: `"Lommis"`
 ICAO code of the aerodrome.
 
 Example: `"LSZT"`
+
+#### `referencePoint`
+
+The aerodrome reference point (ARP, see the AIP) in WGS 84 degrees, `{lat, lon}` with exactly these two numbers.
+The pilot app gets it as the aerodrome's `location` (`GET /api/app/config`, see «Pilot app» in the README).
+Optional: without it the pilot app gets the reference point of `movementDetection`, if the project has that
+block, else `null`. A value in another form fails the functions deploy. Set on `lsze` (the point of its movement
+detection) and `lszm`.
+
+Example (Mollis, AIP 47°04'43"N 009°03'54"E): `{ "lat": 47.0786, "lon": 9.065 }`
+
+#### `timeZone`
+
+The aerodrome's IANA time zone, for the pilot app (`GET /api/app/config`). Optional: without it the pilot app gets
+the time zone of `movementDetection`, if the project has that block, else `Europe/Zurich`. An unknown time zone
+fails the functions deploy.
+
+Example: `"Europe/Zurich"`
 
 #### `runways`
 
@@ -75,7 +96,8 @@ Example: `true`
 
 #### `departureRoutes`
 
-Array of all departure routes. Each route is described with `name` and `label`.
+Array of all departure routes. Each route is described with `name` and `label` (both required: the functions deploy
+fails without them).
 
 Example:
 
@@ -222,7 +244,8 @@ Description of the environments. Each environment description consists of the fo
   The aerodrome's e-mail about an open PPR request links to the request in the admin area, and the pilot's PPR e-mails
   link to the status of the request; without `appUrl` they have no links, and the deploy log warns about it where
   `ppr` is on. Required for `pprGuestRequests` (the deploy fails without it), optional otherwise; a value in another
-  form fails the deploy.
+  form fails the deploy. The pilot app gets it (`GET /api/app/config`), without `appUrl` as
+  `https://<firebaseProjectId>.web.app`.
 
 #### `test`
 
@@ -234,8 +257,9 @@ Description of the production environment.
 
 A property set in an environment replaces the top-level property of the same name in the app's configuration
 and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
-`movementDetectionEnabled`, `movementDetection`, `aerodrome`; for PPR `ppr`, `pprGuestRequests`, `themeColor`,
-`appUrl` and the aerodrome's `name`, `runways` and `noRunwayIfHelicopter`), e.g.
+`movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
+`departureCommitRequirements`; for PPR `ppr`, `pprGuestRequests`, `themeColor`, `appUrl` and the aerodrome's
+`name`, `runways` and `noRunwayIfHelicopter`), e.g.
 `"reportApiEnabled": true` in `test` only. `movementDetectionEnabled` and `movementDetection` are only ever set in
 `environments.test` (see below), so production cannot enable them by accident. `theme`, the landing and go-around
 fees and `privacySettings` are
@@ -255,7 +279,8 @@ The name of the theme to use (must exist in the `theme` directory in the project
 
 The main colour of the theme as a hex colour (`#rgb`, `#rrggbb` or `#rrggbbaa`) or a CSS colour name; keep it the same
 as the theme's main colour. The browser's theme colour and the web app manifest use it, and so do the header and the
-button of the PPR e-mails. A value in another form fails the deploy.
+button of the PPR e-mails. A value in another form fails the deploy. The pilot app gets it as `#rrggbb`
+(`GET /api/app/config`; `#rgb` written out, `null` for the other forms or without a colour).
 
 Example: `"#027ABB"`
 
@@ -275,7 +300,21 @@ Available flight types: `private`, `commercial`, `instruction`, `aerotow`, `para
 
 Enabled by default (`projects/default.json`): `private`, `instruction`.
 
+The pilot app gets them in the configured order (`GET /api/app/config`); the web app shows them in its own order.
+
 Example: `["private", "commercial"]`
+
+### `departureCommitRequirements`
+
+What a pilot confirms before recording a departure (the departure wizard's last dialog). Each entry is
+`{"de": "...", "en": "..."}` (`en` optional, the German text otherwise), optionally with `styles` (CSS properties
+for the entry, e.g. a red warning), or a plain string shown in every language. The pilot app gets the texts without
+the styles (`GET /api/app/config`); an entry without a German text fails the functions deploy.
+
+Default (`projects/default.json`): five requirements (valid documents, mass and balance, runway length, recency for
+passenger flights, pre-flight check).
+
+Example: `[{ "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }]`
 
 ### `confirmPassengerCountAbove`
 
@@ -296,8 +335,11 @@ The functions get this flag and the aerodrome data they need from `functions/pro
 the deploy writes with `node tasks/generateServerConfig.js <project> <test|production> <file> [<Firebase project>]`
 (with the Firebase project given, a config for another project fails instead of being ignored at runtime).
 The generated config holds only whitelisted fields: the feature flags, `memberManagement`, `loginForm`,
-`lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, `centralLogin` (if set) and, of the
-`aerodrome`, the `ICAO`, the runways (name and type) and the names of the departure and arrival routes.
+`lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, the payment methods, `homebasePayment`,
+`themeColor`, `appUrl`, the texts of `departureCommitRequirements`, `centralLogin` (if set), `movementDetection`
+(with its flag) and, of the `aerodrome`, the `ICAO`, `name`, time zone and reference point, the runways (name and
+type) and the names and labels of the departure and arrival routes. The functions use it whenever it was generated
+for their Firebase project, also without a feature flag: every instance answers `GET /api/app/config` from it.
 
 Example: `true`
 

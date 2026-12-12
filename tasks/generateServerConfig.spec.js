@@ -4,6 +4,8 @@ const projects = require('../projects');
 const objectToArray = require('../src/util/objectToArray').default;
 const os = require('os');
 const aircraftCategoriesData = require('../src/util/aircraftCategoriesData');
+const defaultConf = require('../projects/default.json');
+const { appConfigOf } = require('../functions/pilotApp/domain/appConfig');
 const {
   buildServerConfig,
   buildServerConfigFor,
@@ -116,6 +118,7 @@ function makeAerodrome(overrides = {}) {
 // departure-only route.
 const LSZE_AERODROME = {
   ICAO: 'LSXY',
+  name: 'Testflugplatz',
   runways: [{ name: '12', type: 'A' }, { name: '30', type: 'A' }],
   departureRoutes: [{ name: 'N', label: 'Nord' }, { name: 'O', label: 'Ost' }, { name: 'W', label: 'West' },
     { name: 'S', label: 'Sued' }],
@@ -197,6 +200,7 @@ describe('tasks/generateServerConfig', () => {
   it.each(CASES)('%s / %s matches the client __CONF__ built by webpack.config.js', (project, env) => {
     const client = loadClientConf(project, env);
     const actual = buildServerConfigFor(project, env);
+    const detection = client.movementDetection;
 
     const expected = {
       project,
@@ -208,19 +212,27 @@ describe('tasks/generateServerConfig', () => {
       movementWritesViaApi: client.movementWritesViaApi === true,
       lockOnDateTime: client.lockOnDateTime === true,
       loginForm: client.loginForm,
-      enabledFlightTypes: objectToArray(client.enabledFlightTypes),
+      // In the configured order: the index-keyed object by its keys as numbers
+      enabledFlightTypes: Object.values(client.enabledFlightTypes),
       aircraftCategories: aircraftCategoriesData.map(({ name }) => name),
       aerodrome: {
         ICAO: client.aerodrome.ICAO,
+        name: client.aerodrome.name,
+        timeZone: client.aerodrome.timeZone || (detection ? detection.timeZone : 'Europe/Zurich'),
+        referencePoint: client.aerodrome.referencePoint || (detection ? detection.referencePoint : null),
         runways: objectToArray(client.aerodrome.runways).map(({ name, type }) => ({ name, type })),
-        departureRoutes: objectToArray(client.aerodrome.departureRoutes).map(({ name }) => ({ name })),
-        arrivalRoutes: objectToArray(client.aerodrome.arrivalRoutes).map(({ name }) => ({ name })),
+        departureRoutes: objectToArray(client.aerodrome.departureRoutes).map(({ name, label }) => ({ name, label })),
+        arrivalRoutes: objectToArray(client.aerodrome.arrivalRoutes).map(({ name, label }) => ({ name, label })),
         noRunwayIfHelicopter: client.aerodrome.noRunwayIfHelicopter === true
       },
       paymentMethods: objectToArray(client.paymentMethods).map(method => (typeof method === 'string'
         ? { name: method }
         : { name: method.name, ...(method.authCondition ? { authCondition: method.authCondition } : {}) })),
       homebasePayment: client.homebasePayment === true,
+      themeColor: client.themeColor === undefined ? null : client.themeColor,
+      appUrl: client.appUrl || `https://${client.firebaseProjectId}.web.app`,
+      departureCommitRequirements: objectToArray(client.departureCommitRequirements)
+        .map(({ de, en }) => (en === undefined ? { de } : { de, en })),
       ...(client.centralLogin ? { centralLogin: client.centralLogin } : {})
     };
     if (client.movementDetectionEnabled === true) {
@@ -340,6 +352,99 @@ describe('tasks/generateServerConfig', () => {
     expect(withMembers.length).toBeGreaterThan(0);
   });
 
+  // GET /app/config (functions/pilotApp) as the pilot app gets it, built
+  // from the real project files.
+  describe('the pilot app configuration', () => {
+    const AIRCRAFT_CATEGORIES = aircraftCategoriesData.map(({ name }) => name);
+    const LSZE_LSZM_FLIGHT_TYPES = [
+      'private', 'instruction', 'aerotow', 'glider_private_aerotow', 'glider_private_winch', 'glider_private_self',
+      'glider_instruction_aerotow', 'glider_instruction_winch', 'glider_instruction_self', 'military'
+    ];
+    const ROUTES = names => names.map(([name, label]) => ({ name, label }));
+    const LSZE = {
+      version: 1,
+      icao: 'LSZE',
+      name: 'Bad Ragaz',
+      timeZone: 'Europe/Zurich',
+      location: { lat: 47.0137, lon: 9.4845 },
+      themeColor: '#063155',
+      runways: [{ name: '12', surface: 'A' }, { name: '30', surface: 'A' }],
+      noRunwayIfHelicopter: true,
+      departureRoutes: ROUTES([['N', 'Nord'], ['O', 'Ost'], ['W', 'West']]),
+      arrivalRoutes: ROUTES([['N', 'Nord'], ['O', 'Ost'], ['W', 'West']]),
+      // In the configured order: sar is the 11th
+      flightTypes: [...LSZE_LSZM_FLIGHT_TYPES, 'sar'],
+      aircraftCategories: AIRCRAFT_CATEGORIES,
+      paymentMethods: [
+        { name: 'checkout', authCondition: 'notKiosk' },
+        { name: 'card_external', authCondition: 'kiosk' },
+        'invoice'
+      ],
+      departureCommitRequirements: defaultConf.departureCommitRequirements
+    };
+    const LSZM = {
+      version: 1,
+      icao: 'LSZM',
+      name: 'Mollis',
+      timeZone: 'Europe/Zurich',
+      // AIP: 47°04'43"N 009°03'54"E
+      location: { lat: 47.0786, lon: 9.065 },
+      themeColor: '#324158',
+      runways: [{ name: '01', surface: 'A' }, { name: '19', surface: 'A' }],
+      noRunwayIfHelicopter: true,
+      departureRoutes: ROUTES([['N', 'Nord'], ['O', 'Ost'], ['S', 'Süd'], ['W', 'West']]),
+      arrivalRoutes: ROUTES([['N', 'Nord'], ['O', 'Ost'], ['S', 'Süd'], ['W', 'West']]),
+      flightTypes: LSZE_LSZM_FLIGHT_TYPES,
+      aircraftCategories: AIRCRAFT_CATEGORIES,
+      paymentMethods: ['checkout', 'invoice'],
+      departureCommitRequirements: defaultConf.departureCommitRequirements
+    };
+
+    it.each([
+      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test' } }],
+      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test' } }],
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: null }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: null }]
+    ])('is the expected one for %s / %s', (project, env, expected) => {
+      expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
+    });
+
+    it('takes the default commit requirements, which have German and English texts', () => {
+      expect(defaultConf.departureCommitRequirements).toHaveLength(5);
+      defaultConf.departureCommitRequirements.forEach(requirement => {
+        expect(Object.keys(requirement)).toEqual(['de', 'en']);
+      });
+    });
+
+    // The aerodrome's own point (AIP), the one of the movement detection on lsze.
+    it('places lsze and lszm at their aerodrome reference point', () => {
+      const lsze = projects.load('lsze');
+      expect(lsze.aerodrome.referencePoint).toEqual(lsze.movementDetection.referencePoint);
+      expect(projects.load('lszm').aerodrome.referencePoint).toEqual({ lat: 47.0786, lon: 9.065 });
+    });
+
+    it.each(CASES)('%s / %s gives the pilot app no secret and nothing personal', (project, env) => {
+      const conf = projects.load(project);
+      const merged = { ...conf, ...conf.environments[env] };
+      const serverConfig = buildServerConfigFor(project, env);
+      const appConfig = appConfigOf(serverConfig);
+      const json = JSON.stringify(appConfig);
+
+      expect(Object.keys(appConfig)).toEqual([
+        'version', 'icao', 'name', 'timeZone', 'location', 'themeColor', 'appUrl', 'runways',
+        'noRunwayIfHelicopter', 'departureRoutes', 'arrivalRoutes', 'flightTypes', 'aircraftCategories',
+        'paymentMethods', 'departureCommitRequirements', 'centralLogin'
+      ]);
+      [merged.firebaseApiKey, merged.firebaseDatabaseUrl].filter(Boolean).forEach(secret => {
+        expect(JSON.stringify(serverConfig)).not.toContain(secret);
+        expect(json).not.toContain(secret);
+      });
+      expect(json).not.toMatch(/issuer|jwksUri|landingFees|styles/);
+      expect(appConfig.themeColor === null || /^#[0-9a-fA-F]{6}$/.test(appConfig.themeColor)).toBe(true);
+      expect(appConfig.appUrl).toMatch(/^https:\/\/[a-z0-9.-]+$/);
+    });
+  });
+
   describe('merge', () => {
     it('lets an environment override reportApiEnabled', () => {
       const conf = makeConf({ reportApiEnabled: false }, {
@@ -356,6 +461,7 @@ describe('tasks/generateServerConfig', () => {
           firebaseProjectId: 'flightbox-test',
           aerodrome: {
             ICAO: 'LSXX',
+            name: 'Testflugplatz',
             runways: [{ name: '36', type: 'A' }],
             departureRoutes: [],
             arrivalRoutes: [{ name: 'west', label: 'West' }]
@@ -365,16 +471,22 @@ describe('tasks/generateServerConfig', () => {
       });
       expect(buildServerConfig('lszt', conf, 'test').aerodrome).toEqual({
         ICAO: 'LSXX',
+        name: 'Testflugplatz',
+        timeZone: 'Europe/Zurich',
+        referencePoint: null,
         runways: [{ name: '36', type: 'A' }],
         departureRoutes: [],
-        arrivalRoutes: [{ name: 'west' }],
+        arrivalRoutes: [{ name: 'west', label: 'West' }],
         noRunwayIfHelicopter: false
       });
       expect(buildServerConfig('lszt', conf, 'production').aerodrome).toEqual({
         ICAO: 'LSZT',
+        name: 'Lommis',
+        timeZone: 'Europe/Zurich',
+        referencePoint: null,
         runways: RUNWAYS,
-        departureRoutes: [{ name: 'south' }, { name: 'matzingen' }],
-        arrivalRoutes: [{ name: 'north' }],
+        departureRoutes: DEPARTURE_ROUTES,
+        arrivalRoutes: ARRIVAL_ROUTES,
         noRunwayIfHelicopter: false
       });
     });
@@ -440,10 +552,13 @@ describe('tasks/generateServerConfig', () => {
         .toEqual(aircraftCategoriesData.map(({ name }) => name));
     });
 
-    it('drops route fields other than name', () => {
-      const actual = buildServerConfig('lszt', makeConf(), 'test');
-      expect(actual.aerodrome.departureRoutes).toEqual([{ name: 'south' }, { name: 'matzingen' }]);
-      expect(actual.aerodrome.arrivalRoutes).toEqual([{ name: 'north' }]);
+    it('keeps the name and label of routes and drops other fields', () => {
+      const conf = makeConf({
+        aerodrome: makeAerodrome({ arrivalRoutes: [{ name: 'north', label: 'Sektor Nord', altitude: 3000 }] })
+      });
+      const actual = buildServerConfig('lszt', conf, 'test');
+      expect(actual.aerodrome.departureRoutes).toEqual(DEPARTURE_ROUTES);
+      expect(actual.aerodrome.arrivalRoutes).toEqual([{ name: 'north', label: 'Sektor Nord' }]);
     });
 
     it('drops runway fields other than name and type', () => {
@@ -459,6 +574,69 @@ describe('tasks/generateServerConfig', () => {
       const expected = objectToArray(unpackinize(projects.packinize({ runways }).runways));
       expect(buildServerConfig('lszt', conf, 'test').aerodrome.runways).toEqual(expected);
       expect(expected[2].name).toBe('R10');
+    });
+
+    describe('the fields of the pilot app', () => {
+      const WITH_POINT = { referencePoint: { lat: 47.5, lon: 9.1 }, timeZone: 'Europe/Vaduz' };
+      const withDetection = (aerodrome = LSZE_AERODROME) => makeConf({ aerodrome, movementDetection: detectionBlock() });
+
+      it('takes time zone and reference point from the aerodrome, else from the movement detection', () => {
+        const aerodromeOf = conf => buildServerConfig('lsxy', conf, 'test').aerodrome;
+
+        expect(aerodromeOf(makeConf())).toEqual(expect.objectContaining({ timeZone: 'Europe/Zurich', referencePoint: null }));
+        // The detection block counts also with its flag off.
+        expect(aerodromeOf(withDetection())).toEqual(expect.objectContaining({
+          timeZone: 'Europe/Zurich', referencePoint: { lat: 47.0137, lon: 9.4845 }
+        }));
+        expect(aerodromeOf(makeConf({ aerodrome: makeAerodrome(WITH_POINT) }))).toEqual(expect.objectContaining(WITH_POINT));
+        expect(aerodromeOf(withDetection({ ...LSZE_AERODROME, ...WITH_POINT }))).toEqual(expect.objectContaining(WITH_POINT));
+        expect(aerodromeOf(makeConf({ aerodrome: makeAerodrome({ referencePoint: null, timeZone: null }) })))
+          .toEqual(expect.objectContaining({ timeZone: 'Europe/Zurich', referencePoint: null }));
+      });
+
+      it('takes appUrl as an https origin, else the Firebase Hosting address of the project', () => {
+        const conf = makeConf({}, {
+          test: { firebaseProjectId: 'flightbox-test', appUrl: 'https://Flightbox.example.ch/' },
+          production: { firebaseProjectId: 'flightbox-prod' }
+        });
+        expect(buildServerConfig('lsxy', conf, 'test').appUrl).toBe('https://flightbox.example.ch');
+        expect(buildServerConfig('lsxy', conf, 'production').appUrl).toBe('https://flightbox-prod.web.app');
+      });
+
+      it('takes the theme colour as configured, null without one', () => {
+        expect(buildServerConfig('lsxy', makeConf({ themeColor: '#027ABB' }), 'test').themeColor).toBe('#027ABB');
+        expect(buildServerConfig('lsxy', makeConf({ themeColor: 'navy' }), 'test').themeColor).toBe('navy');
+        expect(buildServerConfig('lsxy', makeConf(), 'test').themeColor).toBeNull();
+      });
+
+      it('takes the departure commit requirements as {de, en?}, without styles', () => {
+        const requirementsOf = value => buildServerConfig('lsxy', makeConf({ departureCommitRequirements: value }), 'test')
+          .departureCommitRequirements;
+
+        expect(buildServerConfig('lsxy', makeConf(), 'test').departureCommitRequirements)
+          .toEqual(defaultConf.departureCommitRequirements);
+        expect(requirementsOf([
+          'Nur ein Text',
+          { de: 'Keine Starts auf RWY 26', en: 'No departures on RWY 26', styles: { color: '#fa4214' } },
+          { text: 'Text für alle Sprachen', styles: { 'font-weight': 'bold' } },
+          { de: 'Nur Deutsch', en: null }
+        ])).toEqual([
+          { de: 'Nur ein Text' },
+          { de: 'Keine Starts auf RWY 26', en: 'No departures on RWY 26' },
+          { de: 'Text für alle Sprachen' },
+          { de: 'Nur Deutsch' }
+        ]);
+        expect(requirementsOf([])).toEqual([]);
+        expect(requirementsOf(null)).toEqual([]);
+      });
+
+      it('keeps the flight types in the configured order', () => {
+        const flightTypes = ['private', 'instruction', 'aerotow', 'glider_private_aerotow', 'glider_private_winch',
+          'glider_private_self', 'glider_instruction_aerotow', 'glider_instruction_winch', 'glider_instruction_self',
+          'military', 'sar'];
+        expect(buildServerConfig('lsxy', makeConf({ enabledFlightTypes: flightTypes }), 'test').enabledFlightTypes)
+          .toEqual(flightTypes);
+      });
     });
 
     it('does not mutate its input', () => {
@@ -543,7 +721,7 @@ describe('tasks/generateServerConfig', () => {
       expectError(makeConf({ aerodrome: makeAerodrome({ arrivalRoutes: 'north' }) }), 'test', 'aerodrome\\.arrivalRoutes');
       expectError(makeConf({ aerodrome: makeAerodrome({ arrivalRoutes: ['north'] }) }), 'test', 'aerodrome\\.arrivalRoutes');
       expectError(makeConf({ aerodrome: makeAerodrome({ departureRoutes: [{ name: '' }] }) }), 'test', 'aerodrome\\.departureRoutes');
-      const duplicate = [{ name: 'north' }, { name: 'north', label: 'Nord' }];
+      const duplicate = [{ name: 'north', label: 'Nord' }, { name: 'north', label: 'Nord' }];
       expectError(makeConf({ aerodrome: makeAerodrome({ arrivalRoutes: duplicate }) }), 'test', 'aerodrome\\.arrivalRoutes.*duplicate');
     });
 
@@ -643,6 +821,57 @@ describe('tasks/generateServerConfig', () => {
         const conf = withTestAerodrome(makeAerodrome({ ICAO: 'LSXX' }), { reportApiEnabled: true });
         expect(buildServerConfig('lsxy', conf, 'test').aerodrome.ICAO).toBe('LSXX');
       });
+    });
+
+    it('rejects an aerodrome without a name', () => {
+      expectError(makeConf({ aerodrome: makeAerodrome({ name: undefined }) }), 'test', 'aerodrome\\.name');
+      expectError(makeConf({ aerodrome: makeAerodrome({ name: ' ' }) }), 'test', 'aerodrome\\.name');
+    });
+
+    it('rejects a route without a label', () => {
+      expectError(makeConf({ aerodrome: makeAerodrome({ departureRoutes: [{ name: 'south' }] }) }), 'test',
+        'aerodrome\\.departureRoutes\\[south\\]\\.label');
+      expectError(makeConf({ aerodrome: makeAerodrome({ arrivalRoutes: [{ name: 'north', label: '' }] }) }), 'test',
+        'aerodrome\\.arrivalRoutes\\[north\\]\\.label');
+    });
+
+    it.each([
+      ['a string', '47.0786,9.065'],
+      ['no lon', { lat: 47.0786 }],
+      ['an extra key', { lat: 47.0786, lon: 9.065, elevationFt: 1440 }],
+      ['lat beyond 90', { lat: 91, lon: 9.065 }],
+      ['lon beyond 180', { lat: 47.0786, lon: -181 }],
+      ['a lon as a string', { lat: 47.0786, lon: '9.065' }]
+    ])('rejects a reference point with %s', (_, referencePoint) => {
+      expectError(makeConf({ aerodrome: makeAerodrome({ referencePoint }) }), 'test', 'aerodrome\\.referencePoint');
+    });
+
+    it('rejects an unknown time zone', () => {
+      expectError(makeConf({ aerodrome: makeAerodrome({ timeZone: 'Europe/Mollis' }) }), 'test', 'aerodrome\\.timeZone');
+      expectError(makeConf({ aerodrome: makeAerodrome({ timeZone: 1 }) }), 'test', 'aerodrome\\.timeZone');
+    });
+
+    it('rejects a theme colour the PPR config rejects as well', () => {
+      expectError(makeConf({ themeColor: 'red;background:url(x)' }), 'test', 'themeColor');
+      expectError(makeConf({ themeColor: 42 }), 'test', 'themeColor');
+    });
+
+    it('rejects an appUrl that is no https origin', () => {
+      const withAppUrl = appUrl => makeConf({}, {
+        test: { firebaseProjectId: 'flightbox-test', appUrl },
+        production: { firebaseProjectId: 'flightbox-prod' }
+      });
+      expectError(withAppUrl('http://flightbox.example.ch'), 'test', 'appUrl');
+      expectError(withAppUrl('https://flightbox.example.ch/app'), 'test', 'appUrl');
+    });
+
+    it('rejects malformed departure commit requirements', () => {
+      const withRequirements = value => makeConf({ departureCommitRequirements: value });
+      expectError(withRequirements('Meine Ausweise sind gültig.'), 'test', 'departureCommitRequirements');
+      expectError(withRequirements(['']), 'test', 'departureCommitRequirements\\[0\\]');
+      expectError(withRequirements([3]), 'test', 'departureCommitRequirements\\[0\\]');
+      expectError(withRequirements([{ en: 'English only' }]), 'test', 'departureCommitRequirements\\[0\\]');
+      expectError(withRequirements([{ de: 'Text', en: '' }]), 'test', 'departureCommitRequirements\\[0\\]\\.en');
     });
 
     it('rejects a missing firebaseProjectId', () => {

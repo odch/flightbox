@@ -165,6 +165,25 @@ describe('functions', () => {
       ]));
     });
 
+    it('serves the pilot app its configuration on every instance with a generated config', () => {
+      const { api } = loadApi({ firebaseProjectId: 'lszo-prod', reportApiEnabled: false, movementWritesViaApi: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).includes('/api/app/config'));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/app/config', '/api/app/config']],
+      ]);
+      // requestId, handler: no login
+      expect(layers[0].route.stack).toHaveLength(2);
+    });
+
+    it('has no pilot app routes without a generated config', () => {
+      const { api } = loadApi({ reportApiEnabled: false, movementWritesViaApi: false, movementDetectionEnabled: false });
+      const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+      expect(paths.filter(path => path.includes('/app/config') || path.includes('/app/profile'))).toEqual([]);
+    });
+
     it('serves the help text to users and lets admins change it', () => {
       const { api } = loadApi({ reportApiEnabled: false });
       const layers = routeLayers(api).filter(layer =>

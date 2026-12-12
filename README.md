@@ -185,6 +185,7 @@ with it. All routes answer CORS requests from any origin.
 | `PUT`, `DELETE` | `/api/settings/read-access/<email>` | admin | Grants or revokes [read access](#read-access) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
+| `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
@@ -338,6 +339,55 @@ ignored. The function writes as the caller, so the database rules apply to the w
 * `404 not-found`: unknown `<type>` or key;
 * `409 failed-precondition`: the movement is in a locked period;
 * `500 internal`: anything else, also when the database rules reject a write the checks accepted.
+
+#### Pilot app ####
+
+What the Flightbox pilot app (`odch/flightbox-app`, `app.flightbox.aero`) reads from each instance, through the
+`api` function (`https://europe-west1-<PROJECT_ID>.cloudfunctions.net/api/app/...`, also without `/api`). The code is
+in `functions/pilotApp`.
+
+`GET /api/app/config` (anyone): the instance's configuration, from the deployed project config
+(`functions/project-config.generated.json`, see `projects/Configuration.md`), on every instance deployed with it.
+Nothing secret and nothing personal. `Cache-Control: public, max-age=300`. Example (`lsze` test, shortened):
+
+```
+{
+  "version": 1,
+  "icao": "LSZE",
+  "name": "Bad Ragaz",
+  "timeZone": "Europe/Zurich",
+  "location": { "lat": 47.0137, "lon": 9.4845 },
+  "themeColor": "#063155",
+  "appUrl": "https://lsze-test.web.app",
+  "runways": [ { "name": "12", "surface": "A" }, { "name": "30", "surface": "A" } ],
+  "noRunwayIfHelicopter": true,
+  "departureRoutes": [ { "name": "N", "label": "Nord" }, ... ],
+  "arrivalRoutes": [ { "name": "N", "label": "Nord" }, ... ],
+  "flightTypes": [ "private", "instruction", ... ],
+  "aircraftCategories": [ "Flugzeug", "Eigenbauflugzeug", ... ],
+  "paymentMethods": [ { "name": "checkout", "authCondition": "notKiosk" }, ..., "invoice" ],
+  "departureCommitRequirements": [ { "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }, ... ],
+  "centralLogin": { "audience": "flightbox-lsze-test" }
+}
+```
+
+* `version`: `1`, the shape of this answer.
+* `icao`, `name`: of the `aerodrome`.
+* `timeZone`: `aerodrome.timeZone`, else that of `movementDetection`, else `Europe/Zurich`.
+* `location`: the aerodrome reference point in WGS 84 degrees (`aerodrome.referencePoint`, else that of
+  `movementDetection`), else `null`.
+* `themeColor`: `#rrggbb`, or `null` (see `themeColor` in `projects/Configuration.md`).
+* `appUrl`: the environment's `appUrl`, else `https://<firebaseProjectId>.web.app`.
+* `runways`: in the app's order, `surface` `A` (asphalt) or `G` (grass); `noRunwayIfHelicopter` as configured.
+* `departureRoutes`, `arrivalRoutes`: `{name, label}`; a movement stores the `name`.
+* `flightTypes`: `enabledFlightTypes` in the configured order.
+* `aircraftCategories`: the category names movements are stored with (`src/util/aircraftCategoriesData.js`).
+* `paymentMethods`: a name, or `{name, authCondition}` with `authCondition` `kiosk` or `notKiosk`.
+* `departureCommitRequirements`: what a pilot confirms before a departure, `{de, en?}` each, `[]` when there are none.
+* `centralLogin`: `{audience}` of the environment's `centralLogin` (the name of this instance at the login), or
+  `null` where it is not set.
+
+`500 internal` (JSON, as for the [movement writes](#movement-writes)) when the deployed config lacks these fields.
 
 #### Invoice recipients ####
 

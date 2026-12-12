@@ -1,0 +1,112 @@
+'use strict';
+
+// What the pilot app (odch/flightbox-app) needs to know about this instance
+// (GET /app/config), built from the generated project config
+// (functions/project-config.generated.json, tasks/generateServerConfig.js):
+// the aerodrome, its runways and routes, what a movement may hold, how the
+// landing fee can be paid, what a pilot confirms before a departure and
+// which audience the central login issues tokens for. Public: nothing
+// secret, nothing personal.
+
+// Of the answer's shape; the pilot app checks it.
+const VERSION = 1;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const SHORT_HEX_COLOR = /^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/;
+
+function configError(field, problem) {
+  return new TypeError(`Invalid app config: ${field} ${problem}`);
+}
+
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function string(value, field) {
+  if (typeof value !== 'string' || value === '') {
+    throw configError(field, 'must be a non-empty string');
+  }
+  return value;
+}
+
+function list(value, field, map) {
+  if (!Array.isArray(value)) {
+    throw configError(field, 'must be an array');
+  }
+  return value.map((entry, i) => {
+    if (typeof entry !== 'string' && !isObject(entry)) {
+      throw configError(`${field}[${i}]`, 'must be a string or an object');
+    }
+    return map(entry, `${field}[${i}]`);
+  });
+}
+
+// The theme colour as #rrggbb (#rgb written out); null when not configured
+// or in a form without an equivalent (a colour name, #rrggbbaa).
+function hexColor(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  if (HEX_COLOR.test(value)) {
+    return value;
+  }
+  const short = SHORT_HEX_COLOR.exec(value);
+  return short ? `#${short.slice(1).map(digit => digit + digit).join('')}` : null;
+}
+
+function location(referencePoint) {
+  if (referencePoint === null) {
+    return null;
+  }
+  if (!isObject(referencePoint) || typeof referencePoint.lat !== 'number' || typeof referencePoint.lon !== 'number') {
+    throw configError('aerodrome.referencePoint', 'must be null or {lat, lon}');
+  }
+  return { lat: referencePoint.lat, lon: referencePoint.lon };
+}
+
+const route = (entry, field) => ({ name: string(entry.name, `${field}.name`), label: string(entry.label, `${field}.label`) });
+
+/**
+ * Pure. The answer of GET /app/config for the generated project config.
+ * Throws a TypeError when the config lacks a field (e.g. one generated
+ * before these fields existed).
+ */
+function appConfigOf(config) {
+  if (!isObject(config) || !isObject(config.aerodrome)) {
+    throw configError('aerodrome', 'must be an object');
+  }
+  const { aerodrome } = config;
+  const centralLogin = isObject(config.centralLogin)
+    ? { audience: string(config.centralLogin.audience, 'centralLogin.audience') }
+    : null;
+  return {
+    version: VERSION,
+    icao: string(aerodrome.ICAO, 'aerodrome.ICAO'),
+    name: string(aerodrome.name, 'aerodrome.name'),
+    timeZone: string(aerodrome.timeZone, 'aerodrome.timeZone'),
+    location: location(aerodrome.referencePoint),
+    themeColor: hexColor(config.themeColor),
+    appUrl: string(config.appUrl, 'appUrl'),
+    runways: list(aerodrome.runways, 'aerodrome.runways', (runway, field) => ({
+      name: string(runway.name, `${field}.name`),
+      surface: string(runway.type, `${field}.type`),
+    })),
+    noRunwayIfHelicopter: aerodrome.noRunwayIfHelicopter === true,
+    departureRoutes: list(aerodrome.departureRoutes, 'aerodrome.departureRoutes', route),
+    arrivalRoutes: list(aerodrome.arrivalRoutes, 'aerodrome.arrivalRoutes', route),
+    flightTypes: list(config.enabledFlightTypes, 'enabledFlightTypes', string),
+    aircraftCategories: list(config.aircraftCategories, 'aircraftCategories', string),
+    // A name, or {name, authCondition} where the method has a condition
+    paymentMethods: list(config.paymentMethods, 'paymentMethods', (method, field) => {
+      const name = string(method.name, `${field}.name`);
+      return method.authCondition === undefined
+        ? name
+        : { name, authCondition: string(method.authCondition, `${field}.authCondition`) };
+    }),
+    departureCommitRequirements: list(config.departureCommitRequirements, 'departureCommitRequirements',
+      (requirement, field) => (requirement.en === undefined
+        ? { de: string(requirement.de, `${field}.de`) }
+        : { de: string(requirement.de, `${field}.de`), en: string(requirement.en, `${field}.en`) })),
+    centralLogin,
+  };
+}
+
+module.exports = { appConfigOf, VERSION };

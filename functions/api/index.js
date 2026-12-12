@@ -150,6 +150,11 @@ if (projectConfig.reportApiEnabled === true) {
 if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
   require('../movements').registerMovementRoutes(api, projectConfig)
 }
+// The pilot app's routes (functions/pilotApp), on every instance with a
+// generated config: the instance's configuration.
+if (typeof projectConfig.firebaseProjectId === 'string') {
+  require('../pilotApp').registerPilotAppRoutes(api, projectConfig)
+}
 // The detection job uploads with its service token (functions/api/
 // serviceTokenAuth.js), not with an API key of the admins.
 if (projectConfig.movementDetectionEnabled === true) {
