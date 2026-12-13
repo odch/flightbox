@@ -21,15 +21,17 @@ function isHttpsUrl(value, { allowPath }) {
 
 /**
  * Returns `config` when it is a valid centralLogin config
- * ({issuer, jwksUri, audience}), else throws a TypeError naming the problem.
+ * ({issuer, jwksUri, audience} and optionally webClientId, the client of
+ * this instance's web app at the login for the silent sign-in), else throws
+ * a TypeError naming the problem.
  */
 function validateCentralLogin(config) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw new TypeError('must be an object');
   }
   const keys = Object.keys(config).sort().join();
-  if (keys !== 'audience,issuer,jwksUri') {
-    throw new TypeError('must have exactly issuer, jwksUri and audience');
+  if (keys !== 'audience,issuer,jwksUri' && keys !== 'audience,issuer,jwksUri,webClientId') {
+    throw new TypeError('must have exactly issuer, jwksUri and audience, and optionally webClientId');
   }
   if (typeof config.issuer !== 'string' || !isHttpsUrl(config.issuer, { allowPath: false }) || config.issuer.endsWith('/')) {
     throw new TypeError('issuer must be an https origin without a trailing slash');
@@ -39,6 +41,10 @@ function validateCentralLogin(config) {
   }
   if (typeof config.audience !== 'string' || !AUDIENCE.test(config.audience)) {
     throw new TypeError(`audience must match ${AUDIENCE}`);
+  }
+  if (config.webClientId !== undefined
+    && (typeof config.webClientId !== 'string' || !AUDIENCE.test(config.webClientId))) {
+    throw new TypeError(`webClientId must match ${AUDIENCE}`);
   }
   return config;
 }

@@ -11,7 +11,9 @@ const {
   buildServerConfigFor,
   buildMovementDetection,
   mergeEnvironment,
-  main
+  main,
+  buildCentralSignIn,
+  CENTRAL_SIGN_IN_PATH
 } = require('./generateServerConfig');
 
 const PROJECTS_DIR = path.resolve(__dirname, '../projects');
@@ -195,6 +197,10 @@ describe('tasks/generateServerConfig', () => {
     });
   });
 
+  // The access token part of the client's centralLogin (without the web
+  // client of the silent sign-in).
+  const centralLoginOf = ({ issuer, jwksUri, audience }) => ({ issuer, jwksUri, audience });
+
   // One check per project/env: the whole output (keys included, hence
   // toStrictEqual) must equal what the client reads from __CONF__.
   it.each(CASES)('%s / %s matches the client __CONF__ built by webpack.config.js', (project, env) => {
@@ -233,7 +239,15 @@ describe('tasks/generateServerConfig', () => {
       appUrl: client.appUrl || `https://${client.firebaseProjectId}.web.app`,
       departureCommitRequirements: objectToArray(client.departureCommitRequirements)
         .map(({ de, en }) => (en === undefined ? { de } : { de, en })),
-      ...(client.centralLogin ? { centralLogin: client.centralLogin } : {})
+      ...(client.centralLogin ? { centralLogin: centralLoginOf(client.centralLogin) } : {}),
+      ...(client.centralLogin && client.centralLogin.webClientId ? {
+        centralSignIn: {
+          issuer: client.centralLogin.issuer,
+          jwksUri: client.centralLogin.jwksUri,
+          clientId: client.centralLogin.webClientId,
+          redirectUri: `${client.appUrl || `https://${client.firebaseProjectId}.web.app`}/central-sign-in`
+        }
+      } : {})
     };
     if (client.movementDetectionEnabled === true) {
       expected.movementDetection = unpackArrays(client.movementDetection);
@@ -518,6 +532,78 @@ describe('tasks/generateServerConfig', () => {
 
       expect(buildServerConfig('lsxy', conf, 'test').centralLogin).toEqual(centralLogin);
       expect(buildServerConfig('lsxy', conf, 'production')).not.toHaveProperty('centralLogin');
+    });
+
+    describe('the silent sign-in (centralLogin.webClientId)', () => {
+      const centralLogin = {
+        issuer: 'https://login.example.ch',
+        jwksUri: 'https://login.example.ch/oidc/jwks',
+        audience: 'flightbox-lsxy-test',
+        webClientId: 'flightbox-web-lsxy-test'
+      };
+      const withTest = (test, overrides = {}) => makeConf({ loginForm: 'email', ...overrides }, {
+        test: { firebaseProjectId: 'flightbox-test', ...test },
+        production: { firebaseProjectId: 'flightbox-prod' }
+      });
+
+      it('gives the client and <appUrl>/central-sign-in, apart from the token part', () => {
+        const actual = buildServerConfig('lsxy', withTest({ centralLogin }), 'test');
+        expect(actual.centralSignIn).toEqual({
+          issuer: 'https://login.example.ch',
+          jwksUri: 'https://login.example.ch/oidc/jwks',
+          clientId: 'flightbox-web-lsxy-test',
+          redirectUri: 'https://flightbox-test.web.app/central-sign-in'
+        });
+        expect(actual.centralLogin).toEqual({
+          issuer: 'https://login.example.ch',
+          jwksUri: 'https://login.example.ch/oidc/jwks',
+          audience: 'flightbox-lsxy-test'
+        });
+        expect(buildServerConfig('lsxy', withTest({ centralLogin }), 'production')).not.toHaveProperty('centralSignIn');
+        const { webClientId, ...withoutClient } = centralLogin;
+        expect(buildServerConfig('lsxy', withTest({ centralLogin: withoutClient }), 'test')).not.toHaveProperty('centralSignIn');
+      });
+
+      it('returns to the configured appUrl', () => {
+        const conf = withTest({ centralLogin, appUrl: 'https://lsxy.flightbox.aero' });
+        expect(buildServerConfig('lsxy', conf, 'test').centralSignIn.redirectUri).toBe('https://lsxy.flightbox.aero/central-sign-in');
+      });
+
+      it('is the same for the web app build (webpack.config.js)', () => {
+        const conf = withTest({ centralLogin });
+        const { environments, ...rest } = conf;
+        expect(buildCentralSignIn('lsxy', 'test', { ...rest, ...environments.test }))
+          .toEqual(buildServerConfig('lsxy', conf, 'test').centralSignIn);
+        expect(buildCentralSignIn('lsxy', 'production', { ...rest, ...environments.production })).toBeNull();
+      });
+
+      it('needs personal logins and a well-formed client id', () => {
+        expect(() => buildServerConfig('lsxy', withTest({ centralLogin }, { loginForm: 'username' }), 'test'))
+          .toThrow(/"lsxy".*"test".*centralLogin\.webClientId.*loginForm "email"/);
+        expect(() => buildServerConfig('lsxy', withTest({ centralLogin: { ...centralLogin, webClientId: 'Flightbox LSXY' } }), 'test'))
+          .toThrow(/"lsxy".*"test".*centralLogin.*webClientId must match/);
+      });
+    });
+
+    it('sends pilots back to a path of one segment', () => {
+      // index.html loads the bundle relative to the path
+      expect(CENTRAL_SIGN_IN_PATH).toMatch(/^\/[a-z-]+$/);
+    });
+
+    it('signs in silently on lsze and lszm test only', () => {
+      CASES.forEach(([project, env]) => {
+        const { centralSignIn } = buildServerConfigFor(project, env);
+        if (['lsze', 'lszm'].includes(project) && env === 'test') {
+          expect(centralSignIn).toEqual({
+            issuer: 'https://app.dev.flightbox.aero',
+            jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
+            clientId: `flightbox-web-${project}-test`,
+            redirectUri: `https://${project}-test.web.app/central-sign-in`
+          });
+        } else {
+          expect(centralSignIn).toBeUndefined();
+        }
+      });
     });
 
     it('disables movementWritesViaApi when it is absent', () => {

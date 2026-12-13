@@ -1,0 +1,217 @@
+import {webcrypto, createHash} from 'crypto'
+import {
+  allowCentralSignIn,
+  captureCentralSignInCallback,
+  CentralSignInConfig,
+  exchangeCentralSignInCode,
+  shouldStartCentralSignIn,
+  startCentralSignIn,
+  takeCentralSignInCallback,
+  turnOffCentralSignIn
+} from './centralSignIn'
+
+const CONFIG: CentralSignInConfig = {
+  issuer: 'https://app.dev.flightbox.aero',
+  jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
+  clientId: 'flightbox-web-lsze-test',
+  redirectUri: 'https://lsze-test.web.app/central-sign-in',
+}
+
+const memoryStorage = () => {
+  const values = new Map<string, string>()
+  return {
+    getItem: (key: string) => (values.has(key) ? values.get(key)! : null),
+    setItem: (key: string, value: string) => values.set(key, String(value)),
+    removeItem: (key: string) => values.delete(key),
+  }
+}
+
+// A browser tab: its URL, storage and crypto; replaceState and assign
+// change the URL like the browser.
+function fakeWindow(href = 'https://lsze-test.web.app/#/', {online = true, sessionStorage = memoryStorage(), localStorage = memoryStorage()} = {}) {
+  const win: any = {
+    sessionStorage,
+    localStorage,
+    navigator: {onLine: online},
+    crypto: webcrypto,
+    assigned: null as string | null,
+  }
+  const setUrl = (value: string) => {
+    const url = new URL(value, win.location ? win.location.href : undefined)
+    win.location = {
+      href: url.href,
+      origin: url.origin,
+      pathname: url.pathname,
+      search: url.search,
+      hash: url.hash,
+      assign: (target: string) => {
+        win.assigned = target
+      },
+    }
+  }
+  setUrl(href)
+  win.history = {replaceState: (state: unknown, title: string, url: string) => setUrl(url)}
+  return win as Window & {assigned: string | null}
+}
+
+// The tab is sent to the login; returns the authorization request.
+async function start(win: Window & {assigned: string | null}) {
+  await startCentralSignIn(win, CONFIG, 1_000_000)
+  return new URL(win.assigned!)
+}
+
+// The login sends the tab back: the same storage, a new page.
+function comeBack(from: Window, query: string) {
+  const win = fakeWindow(`${CONFIG.redirectUri}?${query}`, {
+    sessionStorage: (from as any).sessionStorage,
+    localStorage: (from as any).localStorage,
+  })
+  captureCentralSignInCallback(win)
+  return win
+}
+
+describe('util/centralSignIn', () => {
+  describe('startCentralSignIn', () => {
+    it('asks the login with prompt=none for identity only, with PKCE S256, state and nonce', async () => {
+      const win = fakeWindow('https://lsze-test.web.app/#/ppr/new')
+      const url = await start(win)
+      expect(url.origin + url.pathname).toBe('https://app.dev.flightbox.aero/oidc/auth')
+      const params = Object.fromEntries(url.searchParams)
+      expect(params).toEqual({
+        client_id: 'flightbox-web-lsze-test',
+        redirect_uri: 'https://lsze-test.web.app/central-sign-in',
+        response_type: 'code',
+        scope: 'openid email',
+        prompt: 'none',
+        state: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge_method: 'S256',
+      })
+      expect(params.state).not.toBe(params.nonce)
+    })
+
+    it('comes back to the route the pilot was on and hands over the code with verifier and nonce', async () => {
+      const win = fakeWindow('https://lsze-test.web.app/#/ppr/new')
+      const request = await start(win)
+      const back = comeBack(win, `code=the-code&state=${request.searchParams.get('state')}&iss=${encodeURIComponent(CONFIG.issuer)}`)
+      expect(back.location.href).toBe('https://lsze-test.web.app/#/ppr/new')
+
+      const result = takeCentralSignInCallback(back, CONFIG, 1_000_500) as any
+      expect(result.code).toBe('the-code')
+      expect(result.nonce).toBe(request.searchParams.get('nonce'))
+      const challenge = createHash('sha256').update(result.codeVerifier).digest('base64url')
+      expect(challenge).toBe(request.searchParams.get('code_challenge'))
+
+      // Once only.
+      expect(takeCentralSignInCallback(back, CONFIG, 1_000_500)).toBeNull()
+    })
+
+    it('passes on the login\'s error (not signed in there)', async () => {
+      const win = fakeWindow()
+      const state = (await start(win)).searchParams.get('state')
+      const back = comeBack(win, `error=login_required&state=${state}&iss=${encodeURIComponent(CONFIG.issuer)}`)
+      expect(back.location.href).toBe('https://lsze-test.web.app/#/')
+      expect(takeCentralSignInCallback(back, CONFIG, 1_000_500)).toEqual({error: 'login_required'})
+    })
+
+    it('rejects an answer to another request, from another issuer or too late', async () => {
+      const iss = encodeURIComponent(CONFIG.issuer)
+      const win = fakeWindow()
+      const state = (await start(win)).searchParams.get('state')
+
+      expect(takeCentralSignInCallback(comeBack(win, `code=c&state=other&iss=${iss}`), CONFIG, 1_000_500))
+        .toEqual({error: 'state_mismatch'})
+      // The request is gone after the first answer.
+      expect(takeCentralSignInCallback(comeBack(win, `code=c&state=${state}&iss=${iss}`), CONFIG, 1_000_500))
+        .toEqual({error: 'state_mismatch'})
+
+      const again = fakeWindow()
+      const state2 = (await start(again)).searchParams.get('state')
+      expect(takeCentralSignInCallback(comeBack(again, `code=c&state=${state2}&iss=https%3A%2F%2Fevil.example`), CONFIG, 1_000_500))
+        .toEqual({error: 'issuer_mismatch'})
+
+      const late = fakeWindow()
+      const state3 = (await start(late)).searchParams.get('state')
+      expect(takeCentralSignInCallback(comeBack(late, `code=c&state=${state3}&iss=${iss}`), CONFIG, 1_000_000 + 11 * 60 * 1000))
+        .toEqual({error: 'state_mismatch'})
+    })
+
+    it('ignores pages the login did not open', () => {
+      const win = fakeWindow('https://lsze-test.web.app/?code=c&state=s#/')
+      captureCentralSignInCallback(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/?code=c&state=s#/')
+      expect(takeCentralSignInCallback(win, CONFIG)).toBeNull()
+    })
+  })
+
+  describe('shouldStartCentralSignIn', () => {
+    it('starts once per tab on the configured origin', async () => {
+      const win = fakeWindow()
+      expect(shouldStartCentralSignIn(win, CONFIG)).toBe(true)
+      await start(win)
+      expect(shouldStartCentralSignIn(win, CONFIG)).toBe(false)
+    })
+
+    it('does not start without config, elsewhere or offline', () => {
+      expect(shouldStartCentralSignIn(fakeWindow(), null)).toBe(false)
+      expect(shouldStartCentralSignIn(fakeWindow('https://lsze-test.firebaseapp.com/#/'), CONFIG)).toBe(false)
+      expect(shouldStartCentralSignIn(fakeWindow('http://localhost:8080/#/'), CONFIG)).toBe(false)
+      expect(shouldStartCentralSignIn(fakeWindow(undefined, {online: false}), CONFIG)).toBe(false)
+    })
+
+    it.each([
+      'https://lsze-test.web.app/#/?kt=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f',
+      'https://lsze-test.web.app/?t=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f#/',
+      'https://lsze-test.web.app/#/ppr/new?t=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f',
+      'https://lsze-test.web.app/#/?guestOnly=true',
+    ])('does not start for kiosk, guest and on-site links: %s', href => {
+      expect(shouldStartCentralSignIn(fakeWindow(href), CONFIG)).toBe(false)
+    })
+
+    it('does not start after the pilot signed out, until the next personal sign-in', () => {
+      const win = fakeWindow()
+      turnOffCentralSignIn(win)
+      expect(shouldStartCentralSignIn(win, CONFIG)).toBe(false)
+      allowCentralSignIn(win)
+      expect(shouldStartCentralSignIn(win, CONFIG)).toBe(true)
+    })
+
+    it('does not start when the storage is blocked', () => {
+      const blocked = {getItem: () => { throw new Error('SecurityError') }, setItem: () => {}, removeItem: () => {}}
+      expect(shouldStartCentralSignIn(fakeWindow(undefined, {sessionStorage: blocked as any}), CONFIG)).toBe(false)
+    })
+  })
+
+  describe('exchangeCentralSignInCode', () => {
+    const CODE = {code: 'the-code', codeVerifier: 'the-verifier', nonce: 'the-nonce'}
+    const originalFetch = global.fetch
+    let fetchSpy: jest.Mock
+    const answer = (status: number, body: unknown) => {
+      fetchSpy = jest.fn().mockResolvedValue({ok: status >= 200 && status < 300, status, json: async () => body})
+      global.fetch = fetchSpy as any
+    }
+
+    beforeEach(() => {
+      (global as any).__FIREBASE_PROJECT_ID__ = 'lsze-test'
+    })
+    afterEach(() => {
+      global.fetch = originalFetch
+      delete (global as any).__FIREBASE_PROJECT_ID__
+    })
+
+    it('posts the code to the api function and answers its token', async () => {
+      answer(200, {token: 'custom'})
+      await expect(exchangeCentralSignInCode(CODE)).resolves.toBe('custom')
+      const [url, init] = fetchSpy.mock.calls[0]
+      expect(url).toBe('https://europe-west1-lsze-test.cloudfunctions.net/api/auth/central')
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body)).toEqual(CODE)
+    })
+
+    it('fails when the function refuses', async () => {
+      answer(401, {})
+      await expect(exchangeCentralSignInCode(CODE)).rejects.toThrow('401')
+    })
+  })
+})

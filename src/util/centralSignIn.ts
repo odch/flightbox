@@ -1,0 +1,245 @@
+// The silent sign-in through the central login (the Flightbox account of the
+// pilot app, odch/flightbox-app): a pilot who is signed in there is signed in
+// here without a page. Where the environment configures it
+// (centralLogin.webClientId, see tasks/generateServerConfig.js), a visitor
+// without a session is sent to the login once per tab with prompt=none; the
+// login sends them back to <appUrl>/central-sign-in, with a code if they are
+// signed in there and error=login_required otherwise (then the login page
+// shows as before). The code is redeemed by the api function
+// (functions/centralSignIn) with the PKCE verifier kept here, which answers
+// a Firebase custom token.
+//
+// Not for kiosk, guest and on-site links (kt, t, guestOnly), not after the
+// pilot signed out here (until the next personal sign-in), not offline and
+// only on the origin the login sends back to.
+
+import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
+
+export interface CentralSignInConfig {
+  issuer: string
+  jwksUri: string
+  clientId: string
+  redirectUri: string
+}
+
+/** What the api function needs to redeem the login's answer. */
+export interface CentralSignInCode {
+  code: string
+  codeVerifier: string
+  nonce: string
+}
+
+export type CentralSignInResult = CentralSignInCode | { error: string }
+
+interface StoredRequest {
+  state: string
+  nonce: string
+  verifier: string
+  returnTo: string
+  at: number
+}
+
+interface CallbackParams {
+  code: string | null
+  state: string | null
+  error: string | null
+  iss: string | null
+}
+
+// As CENTRAL_SIGN_IN_PATH in tasks/generateServerConfig.js; one segment, as
+// index.html loads the scripts relative to the path.
+export const CALLBACK_PATH = '/central-sign-in'
+const AUTHORIZATION_PATH = '/oidc/auth'
+// sessionStorage: the request this tab sent, and that it tried once.
+const REQUEST_KEY = 'flightbox_centralSignIn'
+const TRIED_KEY = 'flightbox_centralSignIn_tried'
+// localStorage: the pilot signed out here.
+const OFF_KEY = 'flightbox_centralSignIn_off'
+// The login keeps its codes for a minute; a request older than this is stale.
+const MAX_REQUEST_AGE_MS = 10 * 60 * 1000
+
+let captured: CallbackParams | null = null
+
+export function centralSignInConfig(): CentralSignInConfig | null {
+  return typeof __CENTRAL_SIGN_IN__ !== 'undefined' && __CENTRAL_SIGN_IN__ ? __CENTRAL_SIGN_IN__ : null
+}
+
+function readRequest(win: Window): StoredRequest | null {
+  try {
+    const value = JSON.parse(win.sessionStorage.getItem(REQUEST_KEY) || 'null')
+    if (value && typeof value.state === 'string' && typeof value.nonce === 'string'
+      && typeof value.verifier === 'string' && typeof value.at === 'number') {
+      return {...value, returnTo: typeof value.returnTo === 'string' ? value.returnTo : ''}
+    }
+  } catch (e) {
+    // Storage blocked or garbled: no request.
+  }
+  return null
+}
+
+function removeRequest(win: Window): void {
+  try {
+    win.sessionStorage.removeItem(REQUEST_KEY)
+  } catch (e) {
+    // Storage blocked: nothing stored.
+  }
+}
+
+// Only a route of the app's hash history.
+const hashRoute = (value: string): string => (/^#\/[^\s]*$/.test(value) ? value : '')
+
+/**
+ * Takes the login's answer from the URL before the history reads it
+ * (history.ts): on CALLBACK_PATH, keeps code, state, error and iss for
+ * takeCentralSignInCallback and replaces the URL with the route the pilot
+ * was on, so the code is in no history entry.
+ */
+export function captureCentralSignInCallback(win: Window = window): void {
+  if (win.location.pathname !== CALLBACK_PATH) {
+    return
+  }
+  const params = new URLSearchParams(win.location.search)
+  captured = {
+    code: params.get('code'),
+    state: params.get('state'),
+    error: params.get('error'),
+    iss: params.get('iss'),
+  }
+  const request = readRequest(win)
+  win.history.replaceState(null, '', `/${request ? hashRoute(request.returnTo) : ''}`)
+}
+
+/**
+ * The login's answer for this tab's request, once; null when the page was
+ * not opened by the login. {error} when the login signed no one in or the
+ * answer does not match the request (state, issuer, age).
+ */
+export function takeCentralSignInCallback(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig(),
+  now: number = Date.now()
+): CentralSignInResult | null {
+  const callback = captured
+  captured = null
+  if (!callback) {
+    return null
+  }
+  const request = readRequest(win)
+  removeRequest(win)
+  if (!config || !request || !callback.state || callback.state !== request.state
+    || now - request.at > MAX_REQUEST_AGE_MS || now < request.at) {
+    return {error: 'state_mismatch'}
+  }
+  // RFC 9207: the login names itself.
+  if (callback.iss !== config.issuer) {
+    return {error: 'issuer_mismatch'}
+  }
+  if (callback.error || !callback.code) {
+    return {error: callback.error || 'no_code'}
+  }
+  return {code: callback.code, codeVerifier: request.verifier, nonce: request.nonce}
+}
+
+/** Whether to send this visitor to the login (see the top of this file). */
+export function shouldStartCentralSignIn(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig()
+): boolean {
+  if (!config) {
+    return false
+  }
+  try {
+    if (win.location.origin !== new URL(config.redirectUri).origin
+      || win.navigator.onLine === false
+      || !win.crypto || !win.crypto.subtle
+      || win.sessionStorage.getItem(TRIED_KEY) !== null
+      || win.localStorage.getItem(OFF_KEY) !== null) {
+      return false
+    }
+  } catch (e) {
+    // Storage blocked: the answer could not be matched.
+    return false
+  }
+  const location = win.location
+  return !getKioskAuthQueryToken(location) && !getAuthQueryToken(location) && !getGuestOnly(location)
+}
+
+function base64url(bytes: Uint8Array): string {
+  let binary = ''
+  bytes.forEach(byte => {
+    binary += String.fromCharCode(byte)
+  })
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+const randomString = (win: Window): string => base64url(win.crypto.getRandomValues(new Uint8Array(32)))
+
+/**
+ * Sends the visitor to the login (prompt=none), keeping state, nonce, the
+ * PKCE verifier and the current route for the answer. Marks the tab as
+ * tried first, so a failing login cannot loop.
+ */
+export async function startCentralSignIn(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig(),
+  now: number = Date.now()
+): Promise<void> {
+  if (!config) {
+    throw new Error('No central sign-in configured')
+  }
+  const state = randomString(win)
+  const nonce = randomString(win)
+  const verifier = randomString(win)
+  const digest = await win.crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  const request: StoredRequest = {state, nonce, verifier, returnTo: hashRoute(win.location.hash), at: now}
+  win.sessionStorage.setItem(TRIED_KEY, '1')
+  win.sessionStorage.setItem(REQUEST_KEY, JSON.stringify(request))
+  const url = new URL(`${config.issuer}${AUTHORIZATION_PATH}`)
+  url.search = new URLSearchParams({
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    response_type: 'code',
+    scope: 'openid email',
+    prompt: 'none',
+    state,
+    nonce,
+    code_challenge: base64url(new Uint8Array(digest)),
+    code_challenge_method: 'S256',
+  }).toString()
+  win.location.assign(url.toString())
+}
+
+/** The pilot signed out here: no silent sign-in until they sign in again. */
+export function turnOffCentralSignIn(win: Window = window): void {
+  try {
+    win.localStorage.setItem(OFF_KEY, '1')
+  } catch (e) {
+    // Storage blocked: then the silent sign-in does not run either.
+  }
+}
+
+/** A personal sign-in here: the silent sign-in may run again. */
+export function allowCentralSignIn(win: Window = window): void {
+  try {
+    win.localStorage.removeItem(OFF_KEY)
+  } catch (e) {
+    // Storage blocked: nothing stored.
+  }
+}
+
+/** Redeems the login's code at the api function: a Firebase custom token. */
+export async function exchangeCentralSignInCode(code: CentralSignInCode): Promise<string> {
+  const response = await fetch(`https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/auth/central`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(code),
+  })
+  if (!response.ok) {
+    throw new Error(`Central sign-in answered ${response.status}`)
+  }
+  const body = await response.json()
+  if (!body || typeof body.token !== 'string') {
+    throw new Error('Central sign-in answered no token')
+  }
+  return body.token
+}

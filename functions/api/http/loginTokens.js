@@ -227,6 +227,7 @@ function createLoginTokenVerifier(config, { fetchImpl = (...args) => fetch(...ar
 }
 
 module.exports = {
+  createKeySource,
   MOVEMENT_SCOPES,
   PROFILE_READ_SCOPE,
   ACCEPTED_SCOPES,

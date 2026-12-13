@@ -194,6 +194,7 @@ describe('functions', () => {
     it('accepts a complete config', () => {
       expect(validateCentralLogin(CONFIG)).toBe(CONFIG);
       expect(validateCentralLogin({ ...CONFIG, issuer: 'http://localhost:4000', jwksUri: 'http://localhost:4000/jwks' })).toBeTruthy();
+      expect(validateCentralLogin({ ...CONFIG, webClientId: 'flightbox-web-lsze-test' })).toBeTruthy();
     });
 
     it.each([
@@ -208,6 +209,8 @@ describe('functions', () => {
       [{ ...CONFIG, jwksUri: 'https://login.example.ch/jwks?x=1' }, 'jwksUri'],
       [{ ...CONFIG, audience: 'Flightbox LSZE' }, 'audience'],
       [{ ...CONFIG, audience: 42 }, 'audience'],
+      [{ ...CONFIG, webClientId: 'Flightbox LSZE' }, 'webClientId'],
+      [{ ...CONFIG, webClientId: null }, 'webClientId'],
     ])('rejects %j', (config, message) => {
       expect(() => validateCentralLogin(config)).toThrow(message);
     });
