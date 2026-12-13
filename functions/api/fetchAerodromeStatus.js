@@ -6,7 +6,8 @@ const nonEmpty = value => typeof value === 'string' && value.trim() !== '' ? val
  * Who set the status, as the public answer names them: the name stored with
  * the status (first and last name of the admin's profile), else the stored
  * `by` when it is a name. Never the uid (`by` when the login had no display
- * name) nor an e-mail address (`by` of older records); null then.
+ * name) nor an e-mail address (`by` of older records); '' then, as callers
+ * show the field as text (e.g. a website's "date – by").
  */
 const publicAuthor = status => {
   const name = [nonEmpty(status.firstname), nonEmpty(status.lastname)].filter(Boolean).join(' ');
@@ -15,7 +16,7 @@ const publicAuthor = status => {
   }
   const by = nonEmpty(status.by);
   if (by === null || by === nonEmpty(status.uid) || by.includes('@')) {
-    return null;
+    return '';
   }
   return by;
 };
@@ -36,16 +37,12 @@ const fetchAerodromeStatus = async firebase => {
 
   if (arr.length > 0) {
     const status = arr[0]
-    const response = {
+    return {
       status: status.status,
       last_update_date: new Date(status.timestamp).toISOString(),
+      last_update_by: publicAuthor(status),
       message: status.details
     }
-    const author = publicAuthor(status)
-    if (author !== null) {
-      response.last_update_by = author
-    }
-    return response
   }
 
   return {}
