@@ -7,7 +7,9 @@
 // signed in there and error=login_required otherwise (then the login page
 // shows as before). The code is redeemed by the api function
 // (functions/centralSignIn) with the PKCE verifier kept here, which answers
-// a Firebase custom token.
+// a Firebase custom token. Where the environment names the pilot app's
+// profile (centralLogin.profileUrl), the request asks for pilot-profile:read
+// too: the function then takes the pilot's name, phone and aircraft over.
 //
 // Not for kiosk, guest and on-site links (kt, t, guestOnly), not after the
 // pilot signed out here (until the next personal sign-in), not offline and
@@ -20,6 +22,7 @@ export interface CentralSignInConfig {
   jwksUri: string
   clientId: string
   redirectUri: string
+  profileUrl?: string
 }
 
 /** What the api function needs to redeem the login's answer. */
@@ -50,6 +53,8 @@ interface CallbackParams {
 // index.html loads the scripts relative to the path.
 export const CALLBACK_PATH = '/central-sign-in'
 const AUTHORIZATION_PATH = '/oidc/auth'
+// As in functions/centralSignIn: the pilot app's profile for this instance.
+const PILOT_PROFILE_SCOPE = 'pilot-profile:read'
 // sessionStorage: the request this tab sent, and that it tried once.
 const REQUEST_KEY = 'flightbox_centralSignIn'
 const TRIED_KEY = 'flightbox_centralSignIn_tried'
@@ -199,7 +204,7 @@ export async function startCentralSignIn(
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     response_type: 'code',
-    scope: 'openid email',
+    scope: config.profileUrl ? `openid email ${PILOT_PROFILE_SCOPE}` : 'openid email',
     prompt: 'none',
     state,
     nonce,

@@ -66,7 +66,8 @@
         "issuer": "https://app.dev.flightbox.aero",
         "jwksUri": "https://app.dev.flightbox.aero/oidc/jwks",
         "audience": "flightbox-lszm-test",
-        "webClientId": "flightbox-web-lszm-test"
+        "webClientId": "flightbox-web-lszm-test",
+        "profileUrl": "https://app.dev.flightbox.aero/flightbox/profile"
       }
     },
     "production": {

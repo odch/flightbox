@@ -16,8 +16,11 @@ const reject = reason => {
 };
 
 /**
- * verify(idToken, {nonce}) → {sub}, or rejects with CentralSignInRejected
- * (bad token) or another error (the login's keys not reachable).
+ * verify(idToken, {nonce}) → {sub, email, email_verified} (the e-mail
+ * claims as the token has them, undefined otherwise: the login puts them
+ * in only when the access token is not for userinfo), or rejects with
+ * CentralSignInRejected (bad token) or another error (the login's keys not
+ * reachable).
  */
 function createIdTokenVerifier({ issuer, jwksUri, clientId, fetchImpl = (...args) => fetch(...args), now = Date.now }) {
   const getKey = createKeySource({ jwksUri, fetchImpl, now });
@@ -60,7 +63,7 @@ function createIdTokenVerifier({ issuer, jwksUri, clientId, fetchImpl = (...args
     if (typeof payload.sub !== 'string' || !SUBJECT.test(payload.sub)) {
       reject('subject');
     }
-    return { sub: payload.sub };
+    return { sub: payload.sub, email: payload.email, email_verified: payload.email_verified };
   }
 
   return { verify };

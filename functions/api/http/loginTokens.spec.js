@@ -195,6 +195,11 @@ describe('functions', () => {
       expect(validateCentralLogin(CONFIG)).toBe(CONFIG);
       expect(validateCentralLogin({ ...CONFIG, issuer: 'http://localhost:4000', jwksUri: 'http://localhost:4000/jwks' })).toBeTruthy();
       expect(validateCentralLogin({ ...CONFIG, webClientId: 'flightbox-web-lsze-test' })).toBeTruthy();
+      expect(validateCentralLogin({
+        ...CONFIG,
+        webClientId: 'flightbox-web-lsze-test',
+        profileUrl: 'https://login.example.ch/flightbox/profile',
+      })).toBeTruthy();
     });
 
     it.each([
@@ -211,6 +216,10 @@ describe('functions', () => {
       [{ ...CONFIG, audience: 42 }, 'audience'],
       [{ ...CONFIG, webClientId: 'Flightbox LSZE' }, 'webClientId'],
       [{ ...CONFIG, webClientId: null }, 'webClientId'],
+      [{ ...CONFIG, profileUrl: 'https://login.example.ch/flightbox/profile' }, 'profileUrl needs webClientId'],
+      [{ ...CONFIG, webClientId: 'fb-web', profileUrl: 'http://login.example.ch/flightbox/profile' }, 'profileUrl'],
+      [{ ...CONFIG, webClientId: 'fb-web', profileUrl: 'https://login.example.ch/p?x=1' }, 'profileUrl'],
+      [{ ...CONFIG, webClientId: 'fb-web', profileUrl: 42 }, 'profileUrl'],
     ])('rejects %j', (config, message) => {
       expect(() => validateCentralLogin(config)).toThrow(message);
     });

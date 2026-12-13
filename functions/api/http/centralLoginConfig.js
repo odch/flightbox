@@ -19,19 +19,24 @@ function isHttpsUrl(value, { allowPath }) {
     && (allowPath || url.href === `${url.origin}/`);
 }
 
+const REQUIRED_KEYS = ['audience', 'issuer', 'jwksUri'];
+const OPTIONAL_KEYS = ['profileUrl', 'webClientId'];
+
 /**
  * Returns `config` when it is a valid centralLogin config
- * ({issuer, jwksUri, audience} and optionally webClientId, the client of
- * this instance's web app at the login for the silent sign-in), else throws
- * a TypeError naming the problem.
+ * ({issuer, jwksUri, audience}; optionally webClientId, the client of this
+ * instance's web app at the login for the silent sign-in, and with it
+ * profileUrl, where the pilot app answers the signed-in pilot's profile),
+ * else throws a TypeError naming the problem.
  */
 function validateCentralLogin(config) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw new TypeError('must be an object');
   }
-  const keys = Object.keys(config).sort().join();
-  if (keys !== 'audience,issuer,jwksUri' && keys !== 'audience,issuer,jwksUri,webClientId') {
-    throw new TypeError('must have exactly issuer, jwksUri and audience, and optionally webClientId');
+  const keys = Object.keys(config);
+  if (!REQUIRED_KEYS.every(key => keys.includes(key))
+    || !keys.every(key => REQUIRED_KEYS.includes(key) || OPTIONAL_KEYS.includes(key))) {
+    throw new TypeError('must have exactly issuer, jwksUri and audience, and optionally webClientId and profileUrl');
   }
   if (typeof config.issuer !== 'string' || !isHttpsUrl(config.issuer, { allowPath: false }) || config.issuer.endsWith('/')) {
     throw new TypeError('issuer must be an https origin without a trailing slash');
@@ -45,6 +50,14 @@ function validateCentralLogin(config) {
   if (config.webClientId !== undefined
     && (typeof config.webClientId !== 'string' || !AUDIENCE.test(config.webClientId))) {
     throw new TypeError(`webClientId must match ${AUDIENCE}`);
+  }
+  if (config.profileUrl !== undefined) {
+    if (config.webClientId === undefined) {
+      throw new TypeError('profileUrl needs webClientId (the silent sign-in reads the profile)');
+    }
+    if (typeof config.profileUrl !== 'string' || !isHttpsUrl(config.profileUrl, { allowPath: true })) {
+      throw new TypeError('profileUrl must be an https URL');
+    }
   }
   return config;
 }

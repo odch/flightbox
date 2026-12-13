@@ -245,7 +245,8 @@ describe('tasks/generateServerConfig', () => {
           issuer: client.centralLogin.issuer,
           jwksUri: client.centralLogin.jwksUri,
           clientId: client.centralLogin.webClientId,
-          redirectUri: `${client.appUrl || `https://${client.firebaseProjectId}.web.app`}/central-sign-in`
+          redirectUri: `${client.appUrl || `https://${client.firebaseProjectId}.web.app`}/central-sign-in`,
+          ...(client.centralLogin.profileUrl ? { profileUrl: client.centralLogin.profileUrl } : {})
         }
       } : {})
     };
@@ -564,6 +565,16 @@ describe('tasks/generateServerConfig', () => {
         expect(buildServerConfig('lsxy', withTest({ centralLogin: withoutClient }), 'test')).not.toHaveProperty('centralSignIn');
       });
 
+      it('passes on where the pilot app answers the profile', () => {
+        const profileUrl = 'https://login.example.ch/flightbox/profile';
+        const conf = withTest({ centralLogin: { ...centralLogin, profileUrl } });
+        expect(buildServerConfig('lsxy', conf, 'test').centralSignIn.profileUrl).toBe(profileUrl);
+        expect(buildServerConfig('lsxy', conf, 'test').centralLogin).not.toHaveProperty('profileUrl');
+        const { webClientId, ...withoutClient } = centralLogin;
+        expect(() => buildServerConfig('lsxy', withTest({ centralLogin: { ...withoutClient, profileUrl } }), 'test'))
+          .toThrow(/"lsxy".*"test".*centralLogin.*profileUrl needs webClientId/);
+      });
+
       it('returns to the configured appUrl', () => {
         const conf = withTest({ centralLogin, appUrl: 'https://lsxy.flightbox.aero' });
         expect(buildServerConfig('lsxy', conf, 'test').centralSignIn.redirectUri).toBe('https://lsxy.flightbox.aero/central-sign-in');
@@ -598,7 +609,8 @@ describe('tasks/generateServerConfig', () => {
             issuer: 'https://app.dev.flightbox.aero',
             jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
             clientId: `flightbox-web-${project}-test`,
-            redirectUri: `https://${project}-test.web.app/central-sign-in`
+            redirectUri: `https://${project}-test.web.app/central-sign-in`,
+            profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'
           });
         } else {
           expect(centralSignIn).toBeUndefined();

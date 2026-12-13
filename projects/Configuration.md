@@ -424,6 +424,8 @@ departures and arrivals for a pilot at every Flightbox aerodrome: the app exchan
 * `jwksUri`: the login's signing keys (cached for 10 minutes, refetched when a token names an unknown key).
 * `audience`: the name of this instance at the login; a token for another instance is rejected.
 * `webClientId` (optional): the client of this instance's web app at the login, for the silent sign-in (below).
+* `profileUrl` (optional, needs `webClientId`): where the pilot app answers a pilot's profile, `https://<app
+  origin>/flightbox/profile`; the silent sign-in then takes the pilot's name, phone and aircraft over (below).
 
 #### Silent sign-in (`webClientId`)
 
@@ -440,6 +442,16 @@ sign-in does. Not for kiosk, guest and on-site links (`kt`, `t`, `guestOnly`), n
 `email`. The login must register the client with this redirect URI (`FLIGHTBOX_WEB_CLIENTS` in
 `odch/flightbox-app`, services/login), e.g. `flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`;
 LSZE and LSZM have it on test only.
+
+With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
+the ID token (which carries the verified address in that case), an access token for the pilot app's profile
+(5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name
+in the pilot app, it writes them, the phone and the pilot's aircraft (the app's favourites, up to 20) to
+`profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the single-aircraft
+fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the function can set or change it, see
+`firebase-rules-template.json`). A pilot without a profile in the app keeps theirs. Reading or writing the profile
+never fails the sign-in: the function logs a warning (`Central profile not taken over`, without token or profile)
+and signs the pilot in. LSZE and LSZM have it on test only (`https://app.dev.flightbox.aero/flightbox/profile`).
 
 Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
 signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot

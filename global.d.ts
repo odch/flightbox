@@ -53,4 +53,5 @@ declare var __CENTRAL_SIGN_IN__: {
   jwksUri: string;
   clientId: string;
   redirectUri: string;
+  profileUrl?: string;
 } | null;
