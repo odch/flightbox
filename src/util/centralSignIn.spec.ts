@@ -2,6 +2,7 @@ import {webcrypto, createHash} from 'crypto'
 import {
   allowCentralSignIn,
   captureCentralSignInCallback,
+  centralProfileEditUrl,
   CentralSignInConfig,
   exchangeCentralSignInCode,
   shouldStartCentralSignIn,
@@ -71,6 +72,25 @@ function comeBack(from: Window, query: string) {
 }
 
 describe('util/centralSignIn', () => {
+  describe('centralProfileEditUrl', () => {
+    const WITH_PROFILE = {...CONFIG, profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'}
+    const SYNCED = {firstname: 'Erika', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z'}
+
+    it('names the pilot app\'s profile page for a profile taken over from it', () => {
+      expect(centralProfileEditUrl(SYNCED, WITH_PROFILE)).toBe('https://app.dev.flightbox.aero/profil')
+    })
+
+    it('is null for any other profile, and where the instance takes no profile over', () => {
+      expect(centralProfileEditUrl({firstname: 'Erika'}, WITH_PROFILE)).toBeNull()
+      expect(centralProfileEditUrl({centralProfileSyncedAt: 1}, WITH_PROFILE)).toBeNull()
+      expect(centralProfileEditUrl(undefined, WITH_PROFILE)).toBeNull()
+      expect(centralProfileEditUrl(SYNCED, CONFIG)).toBeNull()
+      expect(centralProfileEditUrl(SYNCED, null)).toBeNull()
+      expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'http://app.example.ch/flightbox/profile'})).toBeNull()
+      expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'not a url'})).toBeNull()
+    })
+  })
+
   describe('startCentralSignIn', () => {
     it('asks the login with prompt=none for identity only, with PKCE S256, state and nonce', async () => {
       const win = fakeWindow('https://lsze-test.web.app/#/ppr/new')

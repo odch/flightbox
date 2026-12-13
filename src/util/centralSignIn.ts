@@ -69,6 +69,31 @@ export function centralSignInConfig(): CentralSignInConfig | null {
   return typeof __CENTRAL_SIGN_IN__ !== 'undefined' && __CENTRAL_SIGN_IN__ ? __CENTRAL_SIGN_IN__ : null
 }
 
+// The pilot app's profile page (odch/flightbox-app, apps/web /profil).
+const APP_PROFILE_PATH = '/profil'
+
+/**
+ * Where the pilot changes a profile the silent sign-in took over from the
+ * pilot app (centralProfileSyncedAt, set by functions/centralSignIn): the
+ * pilot app's profile page, on the origin of centralLogin.profileUrl. Null
+ * for any other profile and where the instance takes no profile over; such
+ * a profile is edited here as before.
+ */
+export function centralProfileEditUrl(
+  profile: Record<string, unknown> | null | undefined,
+  config: CentralSignInConfig | null = centralSignInConfig()
+): string | null {
+  if (!config || !config.profileUrl || !profile || typeof profile.centralProfileSyncedAt !== 'string') {
+    return null
+  }
+  try {
+    const url = new URL(APP_PROFILE_PATH, config.profileUrl)
+    return url.protocol === 'https:' ? url.toString() : null
+  } catch (e) {
+    return null
+  }
+}
+
 function readRequest(win: Window): StoredRequest | null {
   try {
     const value = JSON.parse(win.sessionStorage.getItem(REQUEST_KEY) || 'null')
