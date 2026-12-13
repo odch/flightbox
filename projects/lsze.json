@@ -159,7 +159,8 @@
       "centralLogin": {
         "issuer": "https://app.dev.flightbox.aero",
         "jwksUri": "https://app.dev.flightbox.aero/oidc/jwks",
-        "audience": "flightbox-lsze-test"
+        "audience": "flightbox-lsze-test",
+        "webClientId": "flightbox-web-lsze-test"
       }
     },
     "production": {

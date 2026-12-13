@@ -11,6 +11,14 @@ import {
   removePasskey as fbRemovePasskey,
 } from '../../util/webauthn';
 import {get} from 'firebase/database';
+import {
+  allowCentralSignIn,
+  exchangeCentralSignInCode,
+  shouldStartCentralSignIn,
+  startCentralSignIn,
+  takeCentralSignInCallback,
+  turnOffCentralSignIn
+} from '../../util/centralSignIn';
 
 jest.mock('../../util/firebase');
 jest.mock('../../util/webauthn');
@@ -91,6 +99,7 @@ describe('modules', () => {
           ));
 
           expect(generator.next().value).toEqual(call(fbAuth, 'token', false));
+          expect(generator.next().value).toEqual(call(allowCentralSignIn));
 
           expectDoneWithoutReturn(generator);
         });
@@ -100,6 +109,7 @@ describe('modules', () => {
         it('should call firebase authentication', () => {
           const generator = sagas.doLogout();
 
+          expect(generator.next().value).toEqual(call(turnOffCentralSignIn));
           expect(generator.next().value).toEqual(call(fbUnauth));
 
           expectDoneWithoutReturn(generator);
@@ -111,7 +121,7 @@ describe('modules', () => {
           const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication(null));
 
           expect(generator.next().value).toEqual(put(actions.firebaseAuthenticationEvent(null)));
-          expect(generator.next().value).toEqual(put(actions.markAuthenticationInitialized()));
+          expect(generator.next().value).toEqual(call(sagas.signInWithoutSession));
 
           expectDoneWithoutReturn(generator);
         });
@@ -282,6 +292,90 @@ describe('modules', () => {
         });
       });
 
+      describe('the silent sign-in through the central login', () => {
+        const CODE = {code: 'the-code', codeVerifier: 'the-verifier', nonce: 'the-nonce'};
+
+        it('allows it again after a personal sign-in, not a shared (guest, kiosk) or failed one', () => {
+          const personal = sagas.doFirebaseAuthentication(actions.requestFirebaseAuthentication('token'));
+          expect(personal.next().value).toEqual(call(fbAuth, 'token', false));
+          expect(personal.next().value).toEqual(call(allowCentralSignIn));
+          expectDoneWithoutReturn(personal);
+
+          const shared = sagas.doFirebaseAuthentication(actions.requestFirebaseAuthentication('token', undefined, true));
+          expect(shared.next().value).toEqual(call(fbAuth, 'token', true));
+          expectDoneWithoutReturn(shared);
+
+          const failure = actions.usernamePasswordAuthenticationFailure();
+          const failed = sagas.doFirebaseAuthentication(actions.requestFirebaseAuthentication('token', failure));
+          failed.next();
+          expect(failed.throw(new Error('auth/user-disabled')).value).toEqual(put(failure));
+          expectDoneWithoutReturn(failed);
+        });
+
+        it('does not allow it again when a tab merely restores its session', () => {
+          // Another tab may have signed out meanwhile (the reads below take
+          // time): allowing it here would undo that sign-out.
+          const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
+            uid: 'pilot', expires: 1, token: 'validtoken', email: 'pilot@example.com'
+          }));
+          generator.next();
+          expect(generator.next([null, false]).value).toEqual(expect.objectContaining({type: 'PUT'}));
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('redeems the login\'s answer when the page is one', () => {
+          const generator = sagas.signInWithoutSession();
+          expect(generator.next().value).toEqual(call(takeCentralSignInCallback));
+          expect(generator.next(CODE).value).toEqual(call(sagas.doCompleteCentralSignIn, CODE));
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('sends the visitor to the login where it applies', () => {
+          const generator = sagas.signInWithoutSession();
+          generator.next();
+          expect(generator.next(null).value).toEqual(call(shouldStartCentralSignIn));
+          expect(generator.next(true).value).toEqual(call(startCentralSignIn));
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('shows the login page otherwise, or when it cannot start', () => {
+          const plain = sagas.signInWithoutSession();
+          plain.next();
+          plain.next(null);
+          expect(plain.next(false).value).toEqual(put(actions.markAuthenticationInitialized()));
+          expectDoneWithoutReturn(plain);
+
+          const failing = sagas.signInWithoutSession();
+          failing.next();
+          failing.next(null);
+          failing.next(true);
+          expect(failing.throw(new Error('no crypto')).value).toEqual(put(actions.markAuthenticationInitialized()));
+          expectDoneWithoutReturn(failing);
+        });
+
+        it('signs in with the token the api function answers, not on-site', () => {
+          window.localStorage.setItem('isLocalSignIn', 'true');
+          const generator = sagas.doCompleteCentralSignIn(CODE);
+          expect(generator.next().value).toEqual(call(exchangeCentralSignInCode, CODE));
+          expect(window.localStorage.getItem('isLocalSignIn')).toBe('false');
+          expect(generator.next('custom-token').value).toEqual(put(actions.requestFirebaseAuthentication(
+            'custom-token', actions.markAuthenticationInitialized()
+          )));
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('shows the login page when the login signed no one in or the exchange fails', () => {
+          const refused = sagas.doCompleteCentralSignIn({error: 'login_required'});
+          expect(refused.next().value).toEqual(put(actions.markAuthenticationInitialized()));
+          expectDoneWithoutReturn(refused);
+
+          const failing = sagas.doCompleteCentralSignIn(CODE);
+          failing.next();
+          expect(failing.throw(new Error('500')).value).toEqual(put(actions.markAuthenticationInitialized()));
+          expectDoneWithoutReturn(failing);
+        });
+      });
+
       describe('doGuestTokenAuthentication', () => {
         it('should trigger Firebase authentication if guest token found', () => {
           const queryToken = 'guest-query-token';
@@ -401,7 +495,7 @@ describe('modules', () => {
           );
 
           expect(generator.next().value).toEqual(put(actions.firebaseAuthenticationEvent(null)));
-          expect(generator.next().value).toEqual(put(actions.markAuthenticationInitialized()));
+          expect(generator.next().value).toEqual(call(sagas.signInWithoutSession));
 
           expectDoneWithoutReturn(generator);
         });

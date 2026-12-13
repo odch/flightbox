@@ -235,6 +235,44 @@ function buildCentralLogin(project, env, merged) {
   }
 }
 
+// The path of the web app the login sends a pilot back to after the silent
+// sign-in (src/util/centralSignIn.ts, CALLBACK_PATH). One segment only: the
+// page loads its scripts and icons relative to the path (index.html), so
+// under a deeper path they would not load.
+const CENTRAL_SIGN_IN_PATH = '/central-sign-in';
+
+/**
+ * The silent sign-in through the central login, where the environment's
+ * centralLogin names the web app's client there (`webClientId`): a pilot
+ * signed in to the login (e.g. through the pilot app) is signed in to this
+ * instance's web app without a page. {issuer, jwksUri, clientId,
+ * redirectUri}, the redirect URI being <appUrl>/central-sign-in, as the
+ * login's FLIGHTBOX_WEB_CLIENTS registers it; null without webClientId.
+ * Only for personal logins (loginForm "email"): the sign-in is a pilot's
+ * own session. Pure; the web app's build (webpack.config.js) takes the same.
+ */
+function buildCentralSignIn(project, env, merged) {
+  const config = merged.centralLogin;
+  if (!isPlainObject(config) || !hasOwn(config, 'webClientId')) {
+    return null;
+  }
+  try {
+    validateCentralLogin(config);
+  } catch (e) {
+    throw configError(project, env, 'centralLogin', e.message);
+  }
+  if (buildLoginForm(project, env, merged) !== 'email') {
+    throw configError(project, env, 'centralLogin.webClientId', 'needs loginForm "email" (personal logins)');
+  }
+  const appUrl = buildAppUrl(project, env, merged, merged.firebaseProjectId);
+  return {
+    issuer: config.issuer,
+    jwksUri: config.jwksUri,
+    clientId: config.webClientId,
+    redirectUri: `${appUrl}${CENTRAL_SIGN_IN_PATH}`
+  };
+}
+
 // --- the pilot app (GET /app/config, functions/pilotApp) --------------------
 
 const DEFAULT_TIME_ZONE = 'Europe/Zurich';
@@ -718,6 +756,7 @@ function buildServerConfig(project, conf, env) {
   const { ICAO, name, ...aerodromeRest } = buildAerodrome(project, env, merged.aerodrome);
   const movementWritesViaApi = readFlag(project, env, merged, 'movementWritesViaApi');
   const centralLogin = buildCentralLogin(project, env, merged);
+  const centralSignIn = buildCentralSignIn(project, env, merged);
   if (movementWritesViaApi || centralLogin.centralLogin) {
     assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
   }
@@ -757,7 +796,8 @@ function buildServerConfig(project, conf, env) {
     themeColor: buildThemeColor(project, env, merged),
     appUrl: buildAppUrl(project, env, merged, firebaseProjectId),
     departureCommitRequirements: buildCommitRequirements(project, env, merged),
-    ...centralLogin
+    ...centralLogin,
+    ...(centralSignIn ? { centralSignIn } : {})
   };
   if (movementDetectionEnabled) {
     config.movementDetection = movementDetection;
@@ -803,6 +843,8 @@ if (require.main === module) {
 module.exports = {
   buildServerConfig,
   buildServerConfigFor,
+  buildCentralSignIn,
+  CENTRAL_SIGN_IN_PATH,
   buildMovementDetection,
   mergeEnvironment,
   main

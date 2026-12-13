@@ -159,6 +159,11 @@ if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
 if (typeof projectConfig.firebaseProjectId === 'string') {
   require('../pilotApp').registerPilotAppRoutes(api, projectConfig, {loginTokens})
 }
+// The web app's silent sign-in through the central login, where the
+// environment names its client there (centralLogin.webClientId).
+if (projectConfig.centralSignIn) {
+  require('../centralSignIn').registerCentralSignInRoutes(api, projectConfig)
+}
 // The detection job uploads with its service token (functions/api/
 // serviceTokenAuth.js), not with an API key of the admins.
 if (projectConfig.movementDetectionEnabled === true) {

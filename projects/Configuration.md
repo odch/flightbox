@@ -423,6 +423,28 @@ departures and arrivals for a pilot at every Flightbox aerodrome: the app exchan
   as login tokens, all others go through Firebase as before.
 * `jwksUri`: the login's signing keys (cached for 10 minutes, refetched when a token names an unknown key).
 * `audience`: the name of this instance at the login; a token for another instance is rejected.
+* `webClientId` (optional): the client of this instance's web app at the login, for the silent sign-in (below).
+
+#### Silent sign-in (`webClientId`)
+
+With `webClientId`, a pilot who is signed in to the login (e.g. through the pilot app) is signed in to this
+instance's web app without a page. A visitor without a session is sent to the login once per browser tab
+(`<issuer>/oidc/auth` with `prompt=none`, `scope=openid email`, PKCE S256, `state` and `nonce`); the login sends
+them back to `<appUrl>/central-sign-in` at once, with a code if they are signed in there and with
+`error=login_required` otherwise, and the app shows its login page as before. The code is redeemed by the api
+function (`POST /api/auth/central`, `functions/centralSignIn`) with the PKCE verifier the page kept: it checks the
+ID token (ES256, `iss`, `aud` = `webClientId`, `nonce`), reads the verified address from the login's userinfo and
+answers a Firebase custom token for the user with that address, created if needed, exactly as the e-mail code
+sign-in does. Not for kiosk, guest and on-site links (`kt`, `t`, `guestOnly`), not offline, only on the origin of
+`appUrl`, and not after the pilot signed out of this web app (until their next sign-in here). Needs `loginForm`
+`email`. The login must register the client with this redirect URI (`FLIGHTBOX_WEB_CLIENTS` in
+`odch/flightbox-app`, services/login), e.g. `flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`;
+LSZE and LSZM have it on test only.
+
+Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
+signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot
+here, admin rights included. For the same reason, revoking a user's Firebase sessions does not lock them out while
+they are signed in to the login: disable their Firebase user (or their login account) instead.
 
 Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`,
 `email_verified`) and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to

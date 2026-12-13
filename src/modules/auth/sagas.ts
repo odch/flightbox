@@ -18,6 +18,15 @@ import {
 } from '../../util/webauthn';
 import {error as logError} from '../../util/log';
 import {getKioskAuthQueryToken} from '../../util/getAuthQueryToken'
+import {
+  allowCentralSignIn,
+  CentralSignInResult,
+  exchangeCentralSignInCode,
+  shouldStartCentralSignIn,
+  startCentralSignIn,
+  takeCentralSignInCallback,
+  turnOffCentralSignIn
+} from '../../util/centralSignIn'
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams'
 import {emailKey} from '../../util/emailKey'
 import i18n from '../../i18n'
@@ -155,11 +164,20 @@ export function* doKioskTokenAuthentication(action: any) {
 }
 
 export function* doFirebaseAuthentication(action: any) {
+  const shared = !!action.payload.shared;
   try {
-    yield call(fbAuth, action.payload.token, !!action.payload.shared);
+    yield call(fbAuth, action.payload.token, shared);
   } catch (e) {
     logError('Firebase authentication failed', e);
     yield put(action.payload.failureAction);
+    return;
+  }
+  // A personal sign-in (not the shared guest and kiosk sessions): the
+  // silent sign-in may run again after a sign-out. Here and not on every
+  // authentication event: a tab restoring its session while another one
+  // signs out would allow it again and undo the sign-out.
+  if (!shared) {
+    yield call(allowCentralSignIn);
   }
 }
 
@@ -226,8 +244,53 @@ export function* doRemovePasskey(action: any) {
 }
 
 export function* doLogout() {
+  // Signed out on purpose: no silent sign-in through the central login
+  // until the next personal sign-in here.
+  yield call(turnOffCentralSignIn);
   yield call(fbUnauth);
   window.location.href = '/'
+}
+
+/**
+ * The login's answer to the silent sign-in (util/centralSignIn): redeems its
+ * code for a Firebase session (not on-site: no card terminal). Without a
+ * code, or when anything fails, the login page shows as before.
+ */
+export function* doCompleteCentralSignIn(result: CentralSignInResult) {
+  if (!('code' in result)) {
+    yield put(actions.markAuthenticationInitialized());
+    return;
+  }
+  try {
+    window.localStorage.setItem('isLocalSignIn', 'false');
+    const token = yield call(exchangeCentralSignInCode, result);
+    yield put(actions.requestFirebaseAuthentication(token, actions.markAuthenticationInitialized()));
+  } catch (e) {
+    logError('Central sign-in failed', e);
+    yield put(actions.markAuthenticationInitialized());
+  }
+}
+
+/**
+ * No session here: the login's answer if the page is one, else the silent
+ * sign-in once per tab where it applies, else the login page.
+ */
+export function* signInWithoutSession() {
+  const result = yield call(takeCentralSignInCallback);
+  if (result) {
+    yield call(doCompleteCentralSignIn, result);
+    return;
+  }
+  if (yield call(shouldStartCentralSignIn)) {
+    try {
+      // Leaves the page; the login sends the visitor back.
+      yield call(startCentralSignIn);
+      return;
+    } catch (e) {
+      logError('Central sign-in could not start', e);
+    }
+  }
+  yield put(actions.markAuthenticationInitialized());
 }
 
 export function* doListenFirebaseAuthentication(action: any) {
@@ -268,7 +331,7 @@ export function* doListenFirebaseAuthentication(action: any) {
     if (isSignInWithKioskAccessToken()) {
       yield put(actions.authenticateAsKiosk(getKioskAuthQueryToken(window.location)!))
     } else {
-      yield put(actions.markAuthenticationInitialized());
+      yield call(signInWithoutSession);
     }
   }
 }

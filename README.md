@@ -188,12 +188,14 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
+| `POST` | `/api/auth/central` | anyone with the login's code | The app's silent sign-in through the central login: `{code, codeVerifier, nonce}` → `{token}`, a Firebase custom token (`projects/Configuration.md`, `centralLogin.webClientId`) |
 
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
 `reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi`, the counterpart check only on
-projects with `centralLogin` (see `projects/Configuration.md`).
+projects with `centralLogin`, the silent sign-in only where the environment's `centralLogin` has a `webClientId`
+(see `projects/Configuration.md`).
 
 #### Authentication ####
 
