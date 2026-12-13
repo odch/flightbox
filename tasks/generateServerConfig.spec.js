@@ -408,10 +408,10 @@ describe('tasks/generateServerConfig', () => {
     };
 
     it.each([
-      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test' } }],
-      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test' } }],
-      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod' } }],
-      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod' } }]
+      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test' }, privacyPolicyUrl: null }],
+      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test' }, privacyPolicyUrl: null }],
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod' }, privacyPolicyUrl: null }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod' }, privacyPolicyUrl: null }]
     ])('is the expected one for %s / %s', (project, env, expected) => {
       expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
     });
@@ -440,7 +440,7 @@ describe('tasks/generateServerConfig', () => {
       expect(Object.keys(appConfig)).toEqual([
         'version', 'icao', 'name', 'timeZone', 'location', 'themeColor', 'appUrl', 'runways',
         'noRunwayIfHelicopter', 'departureRoutes', 'arrivalRoutes', 'flightTypes', 'aircraftCategories',
-        'paymentMethods', 'departureCommitRequirements', 'centralLogin'
+        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl'
       ]);
       [merged.firebaseApiKey, merged.firebaseDatabaseUrl].filter(Boolean).forEach(secret => {
         expect(JSON.stringify(serverConfig)).not.toContain(secret);

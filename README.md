@@ -354,8 +354,10 @@ What the Flightbox pilot app (`odch/flightbox-app`, `app.flightbox.aero`) reads 
 in `functions/pilotApp`.
 
 `GET /api/app/config` (anyone): the instance's configuration, from the deployed project config
-(`functions/project-config.generated.json`, see `projects/Configuration.md`), on every instance deployed with it.
-Nothing secret and nothing personal. `Cache-Control: public, max-age=300`. Example (`lsze` test, shortened):
+(`functions/project-config.generated.json`, see `projects/Configuration.md`), on every instance deployed with it,
+and the link to the aerodrome's privacy policy its admins set (`/settings/privacyPolicyUrl`; an http(s) URL, else
+`null`: the app then shows no notice, like the movement wizard). Nothing secret and nothing personal.
+`Cache-Control: public, max-age=300`. Example (`lsze` test, shortened):
 
 ```
 {
@@ -374,7 +376,8 @@ Nothing secret and nothing personal. `Cache-Control: public, max-age=300`. Examp
   "aircraftCategories": [ "Flugzeug", "Eigenbauflugzeug", ... ],
   "paymentMethods": [ { "name": "checkout", "authCondition": "notKiosk" }, ..., "invoice" ],
   "departureCommitRequirements": [ { "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }, ... ],
-  "centralLogin": { "audience": "flightbox-lsze-test" }
+  "centralLogin": { "audience": "flightbox-lsze-test" },
+  "privacyPolicyUrl": "https://www.example.ch/datenschutz"
 }
 ```
 
