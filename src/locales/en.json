@@ -531,7 +531,7 @@
       "keyPlaceholder": "YOUR_API_KEY",
       "status": {
         "title": "Aerodrome status",
-        "description": "GET: returns the current status of the aerodrome as JSON (status, message, last_update_date, last_update_by and last_update_user with the name and email address of the person who set the status), or {} if no status is set. Public, no key needed."
+        "description": "GET: returns the current status of the aerodrome as JSON (status, message, last_update_date and last_update_by with the name of the person who set the status), or {} if no status is set. Public, no key needed."
       },
       "errors": {
         "title": "Errors",
