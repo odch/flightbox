@@ -5,8 +5,9 @@
 // (functions/project-config.generated.json, tasks/generateServerConfig.js):
 // the aerodrome, its runways and routes, what a movement may hold, how the
 // landing fee can be paid, what a pilot confirms before a departure and
-// which audience the central login issues tokens for. Public: nothing
-// secret, nothing personal.
+// which audience the central login issues tokens for; and the link to the
+// aerodrome's privacy policy, which its admins set in the settings
+// (/settings/privacyPolicyUrl). Public: nothing secret, nothing personal.
 
 // Of the answer's shape; the pilot app checks it.
 const VERSION = 1;
@@ -62,14 +63,40 @@ function location(referencePoint) {
   return { lat: referencePoint.lat, lon: referencePoint.lon };
 }
 
+// Longer is no link an admin entered.
+const MAX_URL_LENGTH = 2000;
+
+/**
+ * Pure. The privacy policy's address as stored (trimmed) when it is an
+ * http(s) URL without credentials, the rule the app's own notice follows
+ * (src/components/PrivacyConsentText); else null, also when none is set.
+ */
+function privacyPolicyUrlOf(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_URL_LENGTH || !/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch (e) {
+    return null;
+  }
+  return url.username === '' && url.password === '' ? trimmed : null;
+}
+
 const route = (entry, field) => ({ name: string(entry.name, `${field}.name`), label: string(entry.label, `${field}.label`) });
 
 /**
- * Pure. The answer of GET /app/config for the generated project config.
+ * Pure. The answer of GET /app/config for the generated project config and
+ * the aerodrome's settings ({privacyPolicyUrl}: the stored value, any).
  * Throws a TypeError when the config lacks a field (e.g. one generated
  * before these fields existed).
  */
-function appConfigOf(config) {
+function appConfigOf(config, { privacyPolicyUrl = null } = {}) {
   if (!isObject(config) || !isObject(config.aerodrome)) {
     throw configError('aerodrome', 'must be an object');
   }
@@ -106,7 +133,8 @@ function appConfigOf(config) {
         ? { de: string(requirement.de, `${field}.de`) }
         : { de: string(requirement.de, `${field}.de`), en: string(requirement.en, `${field}.en`) })),
     centralLogin,
+    privacyPolicyUrl: privacyPolicyUrlOf(privacyPolicyUrl),
   };
 }
 
-module.exports = { appConfigOf, VERSION };
+module.exports = { appConfigOf, privacyPolicyUrlOf, VERSION };

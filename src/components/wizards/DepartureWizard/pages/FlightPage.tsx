@@ -22,8 +22,7 @@ const FlightPage = (props) => {
     hiddenFields,
     readOnly,
     departureRoute,
-    privacyPolicyUrl,
-    isPersonalLogin
+    privacyPolicyUrl
   } = props;
   return (
     <Form
@@ -72,7 +71,7 @@ const FlightPage = (props) => {
               readOnly={readOnly}
             />
           </FieldSet>
-          {!formValues.key && !isPersonalLogin && (
+          {!formValues.key && (
             <PrivacyConsentText privacyPolicyUrl={privacyPolicyUrl} />
           )}
           <WizardNavigation
@@ -108,7 +107,6 @@ FlightPage.propTypes = {
   departureRoute: PropTypes.string,
   hiddenFields: PropTypes.arrayOf(PropTypes.string),
   privacyPolicyUrl: PropTypes.string,
-  isPersonalLogin: PropTypes.bool,
 };
 
 export default FlightPage;

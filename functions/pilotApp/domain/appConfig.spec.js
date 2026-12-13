@@ -1,6 +1,6 @@
 'use strict';
 
-const { appConfigOf, VERSION } = require('./appConfig');
+const { appConfigOf, privacyPolicyUrlOf, VERSION } = require('./appConfig');
 
 // A generated project config (tasks/generateServerConfig.js), with fields
 // the pilot app must not get.
@@ -71,15 +71,52 @@ describe('functions', () => {
           { de: 'Nur Deutsch' },
         ],
         centralLogin: { audience: 'flightbox-lsxy-test' },
+        privacyPolicyUrl: null,
       });
       expect(VERSION).toBe(1);
+    });
+
+    it('links the privacy policy the aerodrome set', () => {
+      const appConfig = appConfigOf(CONFIG, { privacyPolicyUrl: 'https://lsxy.ch/datenschutz' });
+
+      expect(appConfig.privacyPolicyUrl).toBe('https://lsxy.ch/datenschutz');
+    });
+
+    describe('privacyPolicyUrlOf', () => {
+      it.each([
+        ['https://lsxy.ch/datenschutz', 'https://lsxy.ch/datenschutz'],
+        ['  https://lsxy.ch/datenschutz?lang=de#flightbox \n', 'https://lsxy.ch/datenschutz?lang=de#flightbox'],
+        ['http://lsxy.ch/datenschutz.pdf', 'http://lsxy.ch/datenschutz.pdf'],
+        ['HTTPS://LSXY.CH/Datenschutz', 'HTTPS://LSXY.CH/Datenschutz'],
+      ])('keeps the http(s) URL %j', (value, expected) => {
+        expect(privacyPolicyUrlOf(value)).toBe(expected);
+      });
+
+      it.each([
+        ['none', null],
+        ['undefined', undefined],
+        ['an empty string', ''],
+        ['blanks', '   '],
+        ['a number', 42],
+        ['an object', { url: 'https://lsxy.ch' }],
+        ['a script', 'javascript:alert(1)'],
+        ['a data URL', 'data:text/html,<p>x</p>'],
+        ['a relative path', '/datenschutz'],
+        ['no scheme', 'lsxy.ch/datenschutz'],
+        ['another scheme', 'ftp://lsxy.ch/datenschutz'],
+        ['no host', 'https://'],
+        ['credentials', 'https://user:secret@lsxy.ch/datenschutz'],
+        ['a very long URL', `https://lsxy.ch/${'a'.repeat(2000)}`],
+      ])('answers null for %s', (_, value) => {
+        expect(privacyPolicyUrlOf(value)).toBeNull();
+      });
     });
 
     it('has the fields of the contract in its order', () => {
       expect(Object.keys(appConfigOf(CONFIG))).toEqual([
         'version', 'icao', 'name', 'timeZone', 'location', 'themeColor', 'appUrl', 'runways',
         'noRunwayIfHelicopter', 'departureRoutes', 'arrivalRoutes', 'flightTypes', 'aircraftCategories',
-        'paymentMethods', 'departureCommitRequirements', 'centralLogin',
+        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl',
       ]);
     });
 

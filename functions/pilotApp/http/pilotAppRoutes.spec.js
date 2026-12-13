@@ -96,10 +96,14 @@ function fakeAuth() {
   };
 }
 
-// The database by path: /admins and /profiles.
+// The database by path: /admins, /profiles and /settings; the paths read.
 let data = {};
+let reads = [];
 const fakeDb = () => ({
-  ref: path => ({ once: async () => ({ val: () => data[path.replace(/^\//, '')] ?? null }) }),
+  ref: path => {
+    reads.push(path.replace(/^\//, ''));
+    return { once: async () => ({ val: () => data[path.replace(/^\//, '')] ?? null }) };
+  },
 });
 
 describe('functions', () => {
@@ -142,6 +146,7 @@ describe('functions', () => {
       jest.clearAllMocks();
       auth = fakeAuth();
       data = {};
+      reads = [];
     });
 
     describe('GET /app/config', () => {
@@ -169,11 +174,44 @@ describe('functions', () => {
         expect(JSON.stringify(body)).not.toContain('https://app.example.ch');
       });
 
-      it('answers without reading the database or a login', async () => {
+      it('answers without a login, reading only the privacy policy setting', async () => {
         await server.request('/api/app/config');
 
         expect(auth.verifyIdToken).not.toHaveBeenCalled();
         expect(auth.getUserByEmail).not.toHaveBeenCalled();
+        expect(reads).toEqual(['settings/privacyPolicyUrl']);
+      });
+
+      it('links the privacy policy the aerodrome\'s admins set, as it is now', async () => {
+        const privacyPolicyUrl = async () => (await (await server.request('/api/app/config')).json()).privacyPolicyUrl;
+
+        expect(await privacyPolicyUrl()).toBeNull();
+        data['settings/privacyPolicyUrl'] = ' https://lsxy.ch/datenschutz ';
+        expect(await privacyPolicyUrl()).toBe('https://lsxy.ch/datenschutz');
+        data['settings/privacyPolicyUrl'] = 'javascript:alert(1)';
+        expect(await privacyPolicyUrl()).toBeNull();
+      });
+
+      it('answers 500 when the settings cannot be read, and logs it', async () => {
+        const app = express();
+        registerPilotAppRoutes(app, CONFIG, {
+          auth: () => auth,
+          db: fakeDb,
+          settings: { privacyPolicyUrl: async () => { throw new Error('database down'); } },
+          loginTokens: null,
+        });
+        const failing = await listen(app);
+        try {
+          const response = await failing.request('/api/app/config');
+
+          expect(response.status).toBe(500);
+          expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+          expect(logger.error).toHaveBeenCalledWith('API request failed', expect.objectContaining({
+            error: expect.stringContaining('database down'),
+          }));
+        } finally {
+          await failing.close();
+        }
       });
 
       it('answers 500 for a config without the fields, and logs it', async () => {
