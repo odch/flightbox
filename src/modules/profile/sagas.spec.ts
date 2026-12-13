@@ -228,7 +228,8 @@ describe('modules', () => {
             lastname: 'Meier',
             phone: '+41791234567',
           };
-          expect(generator.next(auth).value).toEqual(call(remote.save, auth.uid, valuesToSave));
+          expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
+          expect(generator.next({ firstname: 'Hans' }).value).toEqual(call(remote.save, auth.uid, valuesToSave));
 
           expect(generator.next().value).toEqual(call(sagas.loadProfile));
 
@@ -258,11 +259,39 @@ describe('modules', () => {
             lastname: 'Meier',
             phone: null,
           };
-          expect(generator.next(auth).value).toEqual(call(remote.save, auth.uid, valuesToSave));
+          expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
+          expect(generator.next({ firstname: 'Hans' }).value).toEqual(call(remote.save, auth.uid, valuesToSave));
 
           expect(generator.next().value).toEqual(call(sagas.loadProfile));
           expect(generator.next().value).toEqual(put(actions.saveProfileSuccess()));
           expect(generator.next().done).toEqual(true);
+        });
+
+        it('saves only the member number of a profile taken over from the pilot app', () => {
+          (global as any).__CENTRAL_SIGN_IN__ = {
+            issuer: 'https://app.dev.flightbox.aero',
+            jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
+            clientId: 'flightbox-web-lsze-test',
+            redirectUri: 'https://lsze-test.web.app/central-sign-in',
+            profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile',
+          };
+          try {
+            const values = {
+              memberNr: 'M123',
+              email: 'erika@verein.swiss',
+              firstname: 'Erika',
+              lastname: 'Muster',
+              phone: null,
+            };
+            const generator = sagas.saveProfile(actions.saveProfile(values));
+            expect(generator.next().value).toEqual(select(sagas.authSelector));
+            const auth = { uid: 'user-123', guest: false, kiosk: false };
+            expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
+            const profile = { firstname: 'Erika', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' };
+            expect(generator.next(profile).value).toEqual(call(remote.save, auth.uid, { memberNr: 'M123' }));
+          } finally {
+            delete (global as any).__CENTRAL_SIGN_IN__;
+          }
         });
 
         it('should put saveProfileFailure when user is a guest', () => {

@@ -453,6 +453,11 @@ fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the fun
 never fails the sign-in: the function logs a warning (`Central profile not taken over`, without token or profile)
 and signs the pilot in. LSZE and LSZM have it on test only (`https://app.dev.flightbox.aero/flightbox/profile`).
 
+In the web app, such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) shows name, e-mail,
+phone and aircraft read only, with «Ändern in der App» linking to the pilot app's profile page (`/profil` on the
+origin of `profileUrl`); the member number stays editable, and saving the profile writes only that. The question
+after a departure or arrival whether to save the aircraft (or the pilot's details) in the profile is not asked.
+
 Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
 signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot
 here, admin rights included. For the same reason, revoking a user's Firebase sessions does not lock them out while

@@ -24,6 +24,8 @@ const FormLayout = styled.div`
 interface ProfilePageProps {
   profile: Record<string, unknown> | undefined;
   saving: boolean;
+  /** A profile taken over from the pilot app: where to change it there. */
+  centralEditUrl?: string | null;
   loadProfile: () => void;
   saveProfile: (values: Record<string, unknown>) => void;
   addAircraft: (aircraft: Aircraft) => void;
@@ -44,6 +46,7 @@ interface ProfilePageProps {
 const ProfilePage: React.FC<ProfilePageProps> = ({
   profile,
   saving,
+  centralEditUrl = null,
   loadProfile,
   saveProfile,
   addAircraft,
@@ -75,9 +78,10 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
       <Content>
         <JumpNavigation/>
         <FormLayout>
-          <ProfileForm profile={profile} saveProfile={saveProfile} saving={saving}/>
+          <ProfileForm profile={profile} saveProfile={saveProfile} saving={saving} centralEditUrl={centralEditUrl}/>
           <AircraftList
             aircrafts={(profile.aircrafts as Aircraft[]) || []}
+            centralEditUrl={centralEditUrl}
             addAircraft={addAircraft}
             updateAircraft={updateAircraft}
             removeAircraft={removeAircraft}

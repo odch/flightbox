@@ -318,6 +318,8 @@
     "addAircraft": "Flugzeug hinzufügen",
     "removeAircraft": "Entfernen",
     "noAircraft": "Noch keine Flugzeuge gespeichert.",
+    "centralProfileHint": "Diese Angaben kommen aus der Flightbox-App.",
+    "centralProfileEdit": "Ändern in der App",
     "saveDetailsPrompt": "Pilotendaten und Flugzeug speichern für das nächste Mal?",
     "saveAircraftPrompt": "{{immatriculation}} im Profil speichern?",
     "updateAircraftPrompt": "{{immatriculation}} im Profil aktualisieren?",

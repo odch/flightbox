@@ -318,6 +318,8 @@
     "addAircraft": "Add aircraft",
     "removeAircraft": "Remove",
     "noAircraft": "No aircraft saved.",
+    "centralProfileHint": "These details come from the Flightbox app.",
+    "centralProfileEdit": "Change in the app",
     "saveDetailsPrompt": "Save pilot info and aircraft so they're prefilled next time?",
     "saveAircraftPrompt": "Save {{immatriculation}} to your profile?",
     "updateAircraftPrompt": "Update {{immatriculation}} in your profile?",

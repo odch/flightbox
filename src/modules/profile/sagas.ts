@@ -4,6 +4,7 @@ import { migrateProfile, toAircraftsArray } from './migration'
 import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {all, call, put, select, takeEvery} from 'redux-saga/effects'
 import i18n from '../../i18n'
+import { centralProfileEditUrl } from '../../util/centralSignIn'
 
 const str = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value : null;
@@ -12,6 +13,7 @@ const sortAircrafts = (aircrafts: any[]) =>
   [...aircrafts].sort((a, b) => (a.immatriculation || '').localeCompare(b.immatriculation || ''));
 
 export const authSelector = (state: any) => state.auth.data;
+export const profileSelector = (state: any) => state.profile.profile;
 export const privacyPolicyUrlSelector = (state: any) => state.settings.privacyPolicyUrl.url;
 
 export function* loadProfile() {
@@ -68,13 +70,18 @@ export function* saveProfile(action: any) {
       throw new Error('Current user not allowed to save profile');
     }
 
-    const valuesToSave = {
-      memberNr: str(values.memberNr),
-      email: str(values.email),
-      firstname: str(values.firstname),
-      lastname: str(values.lastname),
-      phone: str(values.phone),
-    }
+    // A profile taken over from the pilot app keeps its name, e-mail and
+    // phone (changed there, see util/centralSignIn): only the member number.
+    const profile = yield select(profileSelector);
+    const valuesToSave = centralProfileEditUrl(profile) !== null
+      ? { memberNr: str(values.memberNr) }
+      : {
+        memberNr: str(values.memberNr),
+        email: str(values.email),
+        firstname: str(values.firstname),
+        lastname: str(values.lastname),
+        phone: str(values.phone),
+      }
 
     yield call(remote.save, auth.uid, valuesToSave);
     yield call(loadProfile);

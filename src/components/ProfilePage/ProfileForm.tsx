@@ -6,6 +6,7 @@ import {renderInputField, renderPhoneField} from '../wizards/renderField'
 import React from 'react'
 import Button from '../Button'
 import styled from 'styled-components'
+import CentralProfileHint from './CentralProfileHint'
 
 const StyledForm = styled.form`
   display: flex;
@@ -26,8 +27,13 @@ const StyledSectionTitle = styled.h1`
   margin-bottom: 1em;
 `
 
+// With centralEditUrl (a profile taken over from the pilot app, see
+// util/centralSignIn centralProfileEditUrl) name, e-mail and phone are read
+// only: the next sign-in would overwrite them. The member number stays.
 function ProfileForm(props) {
   const { t } = useTranslation();
+  const central = Boolean(props.centralEditUrl)
+  const memberNrEditable = __CONF__.memberManagement === true
 
   const handleSubmit = (values) => {
     props.saveProfile(values)
@@ -41,8 +47,9 @@ function ProfileForm(props) {
           <div>{t('profile.defaultValuesDesc')}</div>
           <StyledSection>
             <StyledSectionTitle>{t('profile.pilot')}</StyledSectionTitle>
+            {central && <CentralProfileHint editUrl={props.centralEditUrl}/>}
             <FieldSet gutter={false}>
-              {__CONF__.memberManagement === true && (
+              {memberNrEditable && (
                 <Field
                   name="memberNr"
                   type="text"
@@ -57,12 +64,14 @@ function ProfileForm(props) {
                 type="text"
                 label={t('profile.lastname')}
                 component={renderInputField}
+                readOnly={central}
               />
               <Field
                 name="firstname"
                 type="text"
                 label={t('profile.firstname')}
                 component={renderInputField}
+                readOnly={central}
               />
             </FieldSet>
             <FieldSet gutter={false}>
@@ -71,20 +80,24 @@ function ProfileForm(props) {
                 type="email"
                 label={t('profile.email')}
                 component={renderInputField}
+                readOnly={central}
               />
               <Field
                 name="phone"
                 label={t('profile.phone')}
                 component={renderPhoneField}
+                readOnly={central}
               />
             </FieldSet>
-            <Button
-              type="submit"
-              label={t('profile.save')}
-              icon="save"
-              disabled={!dirty || props.saving}
-              loading={props.saving}
-              primary/>
+            {(!central || memberNrEditable) && (
+              <Button
+                type="submit"
+                label={t('profile.save')}
+                icon="save"
+                disabled={!dirty || props.saving}
+                loading={props.saving}
+                primary/>
+            )}
           </StyledSection>
         </StyledForm>
       )}
@@ -95,6 +108,7 @@ function ProfileForm(props) {
 ProfileForm.propTypes = {
   profile: PropTypes.object,
   saving: PropTypes.bool,
+  centralEditUrl: PropTypes.string,
   saveProfile: PropTypes.func.isRequired
 }
 
