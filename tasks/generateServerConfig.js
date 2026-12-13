@@ -247,7 +247,9 @@ const CENTRAL_SIGN_IN_PATH = '/central-sign-in';
  * signed in to the login (e.g. through the pilot app) is signed in to this
  * instance's web app without a page. {issuer, jwksUri, clientId,
  * redirectUri}, the redirect URI being <appUrl>/central-sign-in, as the
- * login's FLIGHTBOX_WEB_CLIENTS registers it; null without webClientId.
+ * login's FLIGHTBOX_WEB_CLIENTS registers it, and profileUrl when
+ * centralLogin has it (the sign-in then takes over the pilot's profile
+ * from the pilot app); null without webClientId.
  * Only for personal logins (loginForm "email"): the sign-in is a pilot's
  * own session. Pure; the web app's build (webpack.config.js) takes the same.
  */
@@ -269,7 +271,8 @@ function buildCentralSignIn(project, env, merged) {
     issuer: config.issuer,
     jwksUri: config.jwksUri,
     clientId: config.webClientId,
-    redirectUri: `${appUrl}${CENTRAL_SIGN_IN_PATH}`
+    redirectUri: `${appUrl}${CENTRAL_SIGN_IN_PATH}`,
+    ...(config.profileUrl ? { profileUrl: config.profileUrl } : {})
   };
 }
 

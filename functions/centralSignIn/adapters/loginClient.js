@@ -27,7 +27,8 @@ async function call(fetchImpl, url, init, what) {
 /**
  * The web app's client at the login (a public client: no secret, the code
  * is bound to the web app's PKCE verifier):
- *  - redeemCode({code, codeVerifier}) → {idToken, accessToken};
+ *  - redeemCode({code, codeVerifier}) → {idToken, accessToken, scope}, the
+ *    scope being the access token's ('' when the response has none);
  *  - userinfo(accessToken) → the claims of /oidc/me.
  * A refusal by the login rejects with CentralSignInRejected (its OAuth
  * error code as the reason, never the code or a token); a login that does
@@ -55,7 +56,11 @@ function createLoginClient({ issuer, clientId, redirectUri, fetchImpl = (...args
     if (typeof body.id_token !== 'string' || typeof body.access_token !== 'string') {
       throw new CentralSignInRejected('token response without ID or access token');
     }
-    return { idToken: body.id_token, accessToken: body.access_token };
+    return {
+      idToken: body.id_token,
+      accessToken: body.access_token,
+      scope: typeof body.scope === 'string' ? body.scope : '',
+    };
   }
 
   async function userinfo(accessToken) {

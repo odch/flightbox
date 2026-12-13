@@ -3,6 +3,7 @@
 
 jest.mock('firebase-functions/logger', () => ({ error: jest.fn(), info: jest.fn(), warn: jest.fn() }));
 jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
+jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const crypto = require('crypto');
 const express = require('express');
@@ -14,6 +15,9 @@ const { signInWithCentralLogin } = require('./application/signInWithCentralLogin
 const { createLoginClient } = require('./adapters/loginClient');
 const { createIdTokenVerifier } = require('./adapters/idTokens');
 const { createFirebaseUsers } = require('./adapters/firebaseUsers');
+const { createAppProfiles } = require('./adapters/appProfiles');
+const { createRtdbProfiles } = require('./adapters/rtdbProfiles');
+const { centralProfileOf } = require('./domain/centralProfile');
 const { registerCentralSignInRoutes, centralSignInConfigOf } = require('./http/centralSignInRoutes');
 const { listen } = require('../api/http/testing/listen');
 
@@ -63,13 +67,14 @@ describe('functions', () => {
   });
 
   describe('centralSignIn/application/signInWithCentralLogin', () => {
+    const usersFake = () => ({ signInFor: jest.fn(async email => ({ uid: 'u1', token: `custom-token-for-${email}` })) });
     const run = ({ userinfo = { sub: SUB, email: ' Pilot@Example.com ', email_verified: true }, sub = SUB } = {}) => {
       const login = {
-        redeemCode: jest.fn(async () => ({ idToken: 'id-token', accessToken: 'access-token' })),
+        redeemCode: jest.fn(async () => ({ idToken: 'id-token', accessToken: 'access-token', scope: '' })),
         userinfo: jest.fn(async () => userinfo),
       };
       const idTokens = { verify: jest.fn(async () => ({ sub })) };
-      const users = { customTokenFor: jest.fn(async email => `custom-token-for-${email}`) };
+      const users = usersFake();
       return { login, idTokens, users, result: signInWithCentralLogin({ request: REQUEST, login, idTokens, users }) };
     };
 
@@ -79,7 +84,7 @@ describe('functions', () => {
       expect(login.redeemCode).toHaveBeenCalledWith({ code: CODE, codeVerifier: VERIFIER });
       expect(idTokens.verify).toHaveBeenCalledWith('id-token', { nonce: NONCE });
       expect(login.userinfo).toHaveBeenCalledWith('access-token');
-      expect(users.customTokenFor).toHaveBeenCalledWith('pilot@example.com');
+      expect(users.signInFor).toHaveBeenCalledWith('pilot@example.com');
     });
 
     it.each([
@@ -91,16 +96,220 @@ describe('functions', () => {
     ])('signs no one in for userinfo of %s', async (label, options) => {
       const { users, result } = run(options);
       await expect(result).rejects.toBeInstanceOf(CentralSignInRejected);
-      expect(users.customTokenFor).not.toHaveBeenCalled();
+      expect(users.signInFor).not.toHaveBeenCalled();
     });
 
     it('stops when the ID token does not hold', async () => {
-      const login = { redeemCode: jest.fn(async () => ({ idToken: 'x', accessToken: 'y' })), userinfo: jest.fn() };
+      const login = { redeemCode: jest.fn(async () => ({ idToken: 'x', accessToken: 'y', scope: '' })), userinfo: jest.fn() };
       const idTokens = { verify: jest.fn(async () => { throw new CentralSignInRejected('ID token: nonce'); }) };
-      const users = { customTokenFor: jest.fn() };
+      const users = usersFake();
       await expect(signInWithCentralLogin({ request: REQUEST, login, idTokens, users })).rejects.toThrow('nonce');
       expect(login.userinfo).not.toHaveBeenCalled();
-      expect(users.customTokenFor).not.toHaveBeenCalled();
+      expect(users.signInFor).not.toHaveBeenCalled();
+    });
+
+    describe('with the pilot app\'s profile (pilot-profile:read)', () => {
+      const NOW = new Date('2026-12-13T10:00:00.000Z');
+      const APP_PROFILE = {
+        givenName: 'Roland',
+        familyName: 'Muster',
+        phone: '+41 79 123 45 67',
+        aircraft: [{ immatriculation: 'HBPIV' }],
+      };
+      const runWithProfile = ({ claims = { sub: SUB, email: 'Pilot@Example.com', email_verified: true }, appProfile = APP_PROFILE, fetchProfile, takeOver } = {}) => {
+        const login = {
+          redeemCode: jest.fn(async () => ({ idToken: 'id-token', accessToken: 'profile-token', scope: 'pilot-profile:read' })),
+          userinfo: jest.fn(),
+        };
+        const idTokens = { verify: jest.fn(async () => claims) };
+        const users = usersFake();
+        const appProfiles = { fetchProfile: fetchProfile || jest.fn(async () => appProfile) };
+        const profiles = { takeOver: takeOver || jest.fn(async () => {}) };
+        const onProfileFailure = jest.fn();
+        const result = signInWithCentralLogin({
+          request: REQUEST, login, idTokens, users, appProfiles, profiles,
+          aircraftCategories: ['Flugzeug'], now: () => NOW, onProfileFailure,
+        });
+        return { login, users, appProfiles, profiles, onProfileFailure, result };
+      };
+
+      it('takes the address from the ID token and the profile over into this user\'s', async () => {
+        const { login, users, appProfiles, profiles, onProfileFailure, result } = runWithProfile();
+        await expect(result).resolves.toBe('custom-token-for-pilot@example.com');
+        expect(login.userinfo).not.toHaveBeenCalled();
+        expect(users.signInFor).toHaveBeenCalledWith('pilot@example.com');
+        expect(appProfiles.fetchProfile).toHaveBeenCalledWith('profile-token');
+        expect(profiles.takeOver).toHaveBeenCalledWith('u1', {
+          firstname: 'Roland',
+          lastname: 'Muster',
+          phone: '+41 79 123 45 67',
+          aircrafts: [{ immatriculation: 'HBPIV' }],
+        }, { email: 'pilot@example.com', now: expect.any(Function) });
+        expect(profiles.takeOver.mock.calls[0][2].now()).toBe(NOW);
+        expect(onProfileFailure).not.toHaveBeenCalled();
+      });
+
+      it('signs no one in without a verified address in the ID token', async () => {
+        for (const claims of [
+          { sub: SUB, email: 'pilot@example.com', email_verified: false },
+          { sub: SUB, email: 'pilot@example.com' },
+          { sub: SUB, email_verified: true },
+        ]) {
+          const { users, appProfiles, result } = runWithProfile({ claims });
+          await expect(result).rejects.toBeInstanceOf(CentralSignInRejected);
+          expect(users.signInFor).not.toHaveBeenCalled();
+          expect(appProfiles.fetchProfile).not.toHaveBeenCalled();
+        }
+      });
+
+      it('keeps this profile when the pilot app has none or one without a name', async () => {
+        for (const appProfile of [null, { givenName: 'Roland', aircraft: [{ immatriculation: 'HBPIV' }] }]) {
+          const { profiles, result } = runWithProfile({ appProfile });
+          await expect(result).resolves.toBe('custom-token-for-pilot@example.com');
+          expect(profiles.takeOver).not.toHaveBeenCalled();
+        }
+      });
+
+      it('signs in all the same when the profile cannot be taken over', async () => {
+        const failure = new Error('Profile request answered 503');
+        const fetching = runWithProfile({ fetchProfile: jest.fn(async () => { throw failure; }) });
+        await expect(fetching.result).resolves.toBe('custom-token-for-pilot@example.com');
+        expect(fetching.onProfileFailure).toHaveBeenCalledWith(failure);
+        expect(fetching.profiles.takeOver).not.toHaveBeenCalled();
+
+        const writing = runWithProfile({ takeOver: jest.fn(async () => { throw new Error('permission denied'); }) });
+        await expect(writing.result).resolves.toBe('custom-token-for-pilot@example.com');
+        expect(writing.onProfileFailure).toHaveBeenCalledTimes(1);
+      });
+
+      it('reads no profile where the instance has no profileUrl', async () => {
+        const login = {
+          redeemCode: jest.fn(async () => ({ idToken: 'id-token', accessToken: 'profile-token', scope: 'pilot-profile:read' })),
+          userinfo: jest.fn(),
+        };
+        const idTokens = { verify: jest.fn(async () => ({ sub: SUB, email: 'pilot@example.com', email_verified: true })) };
+        const users = usersFake();
+        const profiles = { takeOver: jest.fn() };
+        await expect(signInWithCentralLogin({ request: REQUEST, login, idTokens, users, profiles }))
+          .resolves.toBe('custom-token-for-pilot@example.com');
+        expect(profiles.takeOver).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('centralSignIn/domain/centralProfile', () => {
+    const categories = { aircraftCategories: ['Flugzeug', 'Helikopter'] };
+
+    it('takes name, phone and aircraft, trimmed, in the pilot\'s order', () => {
+      expect(centralProfileOf({
+        givenName: ' Roland ',
+        familyName: 'Muster',
+        phone: '+41 79 123 45 67',
+        aircraft: [
+          { immatriculation: 'hbpiv', aircraftType: 'P28A', aircraftCategory: 'Flugzeug', mtow: 1157 },
+          { immatriculation: 'HBXYZ' },
+        ],
+      }, categories)).toEqual({
+        firstname: 'Roland',
+        lastname: 'Muster',
+        phone: '+41 79 123 45 67',
+        aircrafts: [
+          { immatriculation: 'HBPIV', aircraftType: 'P28A', aircraftCategory: 'Flugzeug', mtow: 1157 },
+          { immatriculation: 'HBXYZ' },
+        ],
+      });
+    });
+
+    it('removes what the pilot app has not: phone and aircraft null', () => {
+      expect(centralProfileOf({ givenName: 'Roland', familyName: 'Muster', aircraft: [] }, categories))
+        .toEqual({ firstname: 'Roland', lastname: 'Muster', phone: null, aircrafts: null });
+    });
+
+    it('keeps to the limits of the database rules', () => {
+      const profile = centralProfileOf({
+        givenName: 'Roland',
+        familyName: 'Muster',
+        phone: '+41 79 123 45 67 / +41 44 123 45 67 (Büro)',
+        aircraft: [
+          { immatriculation: 'X'.repeat(21) },
+          { immatriculation: 'HBPIV', aircraftType: 'T'.repeat(21), aircraftCategory: 'Rakete', mtow: -1 },
+          { immatriculation: 'HBPIV', aircraftType: 'P28A' },
+          'HBABC',
+          null,
+          ...Array.from({ length: 30 }, (_, i) => ({ immatriculation: `HB${i}` })),
+        ],
+      }, categories);
+      expect(profile.phone).toBeNull();
+      expect(profile.aircrafts[0]).toEqual({ immatriculation: 'HBPIV' });
+      expect(profile.aircrafts).toHaveLength(20);
+      expect(new Set(profile.aircrafts.map(a => a.immatriculation)).size).toBe(20);
+    });
+
+    it('takes nothing over without first and last name', () => {
+      for (const appProfile of [null, 'x', [], {}, { givenName: 'Roland' }, { givenName: 'Roland', familyName: ' ' }, { givenName: 'R'.repeat(101), familyName: 'M' }]) {
+        expect(centralProfileOf(appProfile, categories)).toBeNull();
+      }
+    });
+  });
+
+  describe('centralSignIn/adapters/appProfiles', () => {
+    const PROFILE_URL = 'https://app.example.ch/flightbox/profile';
+
+    it('reads the profile with the access token', async () => {
+      const fetchImpl = jest.fn(async () => jsonResponse(200, { profile: { givenName: 'Roland' } }));
+      await expect(createAppProfiles({ profileUrl: PROFILE_URL, fetchImpl }).fetchProfile('at'))
+        .resolves.toEqual({ givenName: 'Roland' });
+      expect(fetchImpl).toHaveBeenCalledWith(PROFILE_URL, expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer at' }),
+      }));
+      const none = createAppProfiles({ profileUrl: PROFILE_URL, fetchImpl: async () => jsonResponse(200, { profile: null }) });
+      await expect(none.fetchProfile('at')).resolves.toBeNull();
+    });
+
+    it('fails on any other answer, without the token in the message', async () => {
+      for (const fetchImpl of [
+        async () => jsonResponse(401, { error: 'invalid_token' }),
+        async () => jsonResponse(500, {}),
+        async () => jsonResponse(200, { other: 1 }),
+        async () => ({ status: 200, json: async () => { throw new SyntaxError('x'); } }),
+        async () => { throw new TypeError('fetch failed'); },
+      ]) {
+        const error = await createAppProfiles({ profileUrl: PROFILE_URL, fetchImpl }).fetchProfile('secret-token').catch(e => e);
+        expect(error).toBeInstanceOf(Error);
+        expect(error.message).not.toContain('secret-token');
+      }
+    });
+  });
+
+  describe('centralSignIn/adapters/rtdbProfiles', () => {
+    it('sets the fields, the address and the time, and drops the single-aircraft fields', async () => {
+      const update = jest.fn(async () => {});
+      const ref = jest.fn(() => ({ update }));
+      const profiles = createRtdbProfiles({ db: () => ({ ref }) });
+      await profiles.takeOver('u1', { firstname: 'Roland', lastname: 'Muster', phone: null, aircrafts: [{ immatriculation: 'HBPIV' }] }, {
+        email: 'pilot@example.com',
+        now: () => new Date('2026-12-13T10:00:00.000Z'),
+      });
+      expect(ref).toHaveBeenCalledWith('profiles/u1');
+      expect(update).toHaveBeenCalledWith({
+        immatriculation: null,
+        aircraftType: null,
+        mtow: null,
+        aircraftCategory: null,
+        firstname: 'Roland',
+        lastname: 'Muster',
+        phone: null,
+        aircrafts: [{ immatriculation: 'HBPIV' }],
+        email: 'pilot@example.com',
+        centralProfileSyncedAt: '2026-12-13T10:00:00.000Z',
+      });
+    });
+
+    it('refuses a uid that is no database key', async () => {
+      const profiles = createRtdbProfiles({ db: () => ({ ref: jest.fn() }) });
+      for (const uid of ['', 'a/b', 'a.b', 42]) {
+        await expect(profiles.takeOver(uid, {}, { email: 'x@example.com', now: () => new Date() })).rejects.toThrow('Invalid uid');
+      }
     });
   });
 
@@ -108,7 +317,9 @@ describe('functions', () => {
     it('redeems the code as the public web client with the verifier', async () => {
       const fetchImpl = jest.fn(async () => jsonResponse(200, { id_token: 'id', access_token: 'at', token_type: 'Bearer' }));
       const client = createLoginClient({ ...CONFIG, fetchImpl });
-      await expect(client.redeemCode({ code: CODE, codeVerifier: VERIFIER })).resolves.toEqual({ idToken: 'id', accessToken: 'at' });
+      await expect(client.redeemCode({ code: CODE, codeVerifier: VERIFIER })).resolves.toEqual({ idToken: 'id', accessToken: 'at', scope: '' });
+      fetchImpl.mockResolvedValueOnce(jsonResponse(200, { id_token: 'id', access_token: 'at', scope: 'pilot-profile:read' }));
+      await expect(client.redeemCode({ code: CODE, codeVerifier: VERIFIER })).resolves.toEqual({ idToken: 'id', accessToken: 'at', scope: 'pilot-profile:read' });
       const [url, init] = fetchImpl.mock.calls[0];
       expect(url).toBe('https://app.example.ch/oidc/token');
       expect(init.method).toBe('POST');
@@ -169,7 +380,10 @@ describe('functions', () => {
     });
 
     it('accepts an ID token of the login for this client with the nonce', async () => {
-      await expect(verifier.verify(signIdToken(keys.privateKey), { nonce: NONCE })).resolves.toEqual({ sub: SUB });
+      await expect(verifier.verify(signIdToken(keys.privateKey), { nonce: NONCE }))
+        .resolves.toEqual({ sub: SUB, email: undefined, email_verified: undefined });
+      await expect(verifier.verify(signIdToken(keys.privateKey, { email: 'pilot@example.com', email_verified: true }), { nonce: NONCE }))
+        .resolves.toEqual({ sub: SUB, email: 'pilot@example.com', email_verified: true });
     });
 
     it.each([
@@ -203,7 +417,7 @@ describe('functions', () => {
         createCustomToken: jest.fn(async () => 'custom'),
       };
       const users = createFirebaseUsers({ auth: () => auth });
-      await expect(users.customTokenFor('pilot@example.com')).resolves.toBe('custom');
+      await expect(users.signInFor('pilot@example.com')).resolves.toEqual({ uid: 'u1', token: 'custom' });
       expect(auth.createCustomToken).toHaveBeenCalledWith('u1', { email: 'pilot@example.com' });
     });
 
@@ -213,7 +427,7 @@ describe('functions', () => {
         createUser: jest.fn(async ({ email }) => ({ uid: 'new', email, emailVerified: true })),
         createCustomToken: jest.fn(async () => 'custom'),
       };
-      await createFirebaseUsers({ auth: () => auth }).customTokenFor('new@example.com');
+      await createFirebaseUsers({ auth: () => auth }).signInFor('new@example.com');
       expect(auth.createUser).toHaveBeenCalledWith({ email: 'new@example.com', emailVerified: true });
       expect(auth.createCustomToken).toHaveBeenCalledWith('new', { email: 'new@example.com' });
     });

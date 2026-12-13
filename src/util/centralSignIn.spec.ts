@@ -55,8 +55,8 @@ function fakeWindow(href = 'https://lsze-test.web.app/#/', {online = true, sessi
 }
 
 // The tab is sent to the login; returns the authorization request.
-async function start(win: Window & {assigned: string | null}) {
-  await startCentralSignIn(win, CONFIG, 1_000_000)
+async function start(win: Window & {assigned: string | null}, config: CentralSignInConfig = CONFIG) {
+  await startCentralSignIn(win, config, 1_000_000)
   return new URL(win.assigned!)
 }
 
@@ -89,6 +89,12 @@ describe('util/centralSignIn', () => {
         code_challenge_method: 'S256',
       })
       expect(params.state).not.toBe(params.nonce)
+    })
+
+    it('asks for the pilot app\'s profile too where the instance takes it over', async () => {
+      const url = await start(fakeWindow(), {...CONFIG, profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'})
+      expect(url.searchParams.get('scope')).toBe('openid email pilot-profile:read')
+      expect(url.searchParams.has('resource')).toBe(false)
     })
 
     it('comes back to the route the pilot was on and hands over the code with verifier and nonce', async () => {

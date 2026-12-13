@@ -576,6 +576,9 @@
         "language": {
           ".validate": "newData.isString() && newData.val().matches(/^(de|en)$/)"
         },
+        "centralProfileSyncedAt": {
+          ".validate": "newData.isString() && newData.val() === data.val()"
+        },
         "$other": {
           ".validate": false
         }
