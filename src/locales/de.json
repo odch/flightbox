@@ -531,7 +531,7 @@
       "keyPlaceholder": "IHR_API_SCHLUESSEL",
       "status": {
         "title": "Flugplatzstatus",
-        "description": "GET: liefert den aktuellen Status des Flugplatzes als JSON (status, message, last_update_date, last_update_by und last_update_user mit Name und E-Mail-Adresse der Person, die den Status gesetzt hat), oder {}, wenn kein Status gesetzt ist. Öffentlich, ohne Schlüssel."
+        "description": "GET: liefert den aktuellen Status des Flugplatzes als JSON (status, message, last_update_date und last_update_by mit dem Namen der Person, die den Status gesetzt hat), oder {}, wenn kein Status gesetzt ist. Öffentlich, ohne Schlüssel."
       },
       "errors": {
         "title": "Fehler",
