@@ -228,7 +228,7 @@ Returns (example):
 ```
 
 `last_update_by` is the name of the admin who set the status (first and last name of their profile, or the
-name stored with older statuses) and is left out when no name is known. The answer never holds the user id or
+name stored with older statuses), or `""` when no name is known. The answer never holds the user id or
 an e-mail address (until 2026-12 it had them in `last_update_user`, and `last_update_by` could be the user id).
 If no status is set, `{}` is returned. The answer is never cached (`Cache-Control: no-cache, no-store,
 must-revalidate`).

@@ -54,22 +54,24 @@ describe('functions/api/fetchAerodromeStatus', () => {
     expect(result.last_update_by).toBe('Hans Meier');
   });
 
-  it('leaves last_update_by out when by is the uid', async () => {
+  it('answers an empty last_update_by when by is the uid', async () => {
     const result = await fetchWith({ by: 'uid-123', uid: 'uid-123', firstname: null, lastname: null, email: null });
 
     expect(result).toEqual({
       status: 'open',
       last_update_date: '2026-01-15T10:00:00.000Z',
+      last_update_by: '',
       message: 'All clear',
     });
   });
 
-  it('leaves last_update_by out when by is an e-mail address (older records)', async () => {
+  it('answers an empty last_update_by when by is an e-mail address (older records)', async () => {
     const result = await fetchWith({ by: 'pilot@example.com' });
 
     expect(result).toEqual({
       status: 'open',
       last_update_date: '2026-01-15T10:00:00.000Z',
+      last_update_by: '',
       message: 'All clear',
     });
   });
