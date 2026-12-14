@@ -443,6 +443,12 @@ sign-in does. Not for kiosk, guest and on-site links (`kt`, `t`, `guestOnly`), n
 `odch/flightbox-app`, services/login), e.g. `flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`;
 LSZE and LSZM have it on test only.
 
+A link with `?signIn=central` (the pilot app's «Flightbox … öffnen») asks for the sign-in: the request goes
+without `prompt=none`, also after the pilot signed out here and in a tab that tried already. A pilot signed in to
+the login is signed in at once; anyone else sees the login's page (passkey or e-mail code) and comes back signed
+in, or to the login page here when they cancel. The parameter is removed from the URL first, so a reload does not
+ask again. Not for kiosk, guest and on-site links, not offline; a visitor signed in here stays signed in as is.
+
 With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
 the ID token (which carries the verified address in that case), an access token for the pilot app's profile
 (5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name
@@ -466,7 +472,7 @@ after a departure or arrival whether to save the aircraft (or the pilot's detail
 
 Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
 signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot
-here, admin rights included. For the same reason, revoking a user's Firebase sessions does not lock them out while
+here, admin rights included, on other instances and here through a link with `?signIn=central`. For the same reason, revoking a user's Firebase sessions does not lock them out while
 they are signed in to the login: disable their Firebase user (or their login account) instead.
 
 Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`,

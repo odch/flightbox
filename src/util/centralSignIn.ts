@@ -14,6 +14,13 @@
 // Not for kiosk, guest and on-site links (kt, t, guestOnly), not after the
 // pilot signed out here (until the next personal sign-in), not offline and
 // only on the origin the login sends back to.
+//
+// A link with ?signIn=central (the pilot app's "Open Flightbox") asks for
+// the sign-in: it is sent without prompt=none, also after a sign-out here
+// and in a tab that tried already, so the login signs a pilot signed in
+// there in at once and shows its page to anyone else. The parameter is
+// taken from the URL before the history reads it, so a reload does not ask
+// again.
 
 import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
 
@@ -60,10 +67,14 @@ const REQUEST_KEY = 'flightbox_centralSignIn'
 const TRIED_KEY = 'flightbox_centralSignIn_tried'
 // localStorage: the pilot signed out here.
 const OFF_KEY = 'flightbox_centralSignIn_off'
+// ?signIn=central: the visitor asks to be signed in with the account.
+const REQUEST_PARAM = 'signIn'
+const REQUEST_VALUE = 'central'
 // The login keeps its codes for a minute; a request older than this is stale.
 const MAX_REQUEST_AGE_MS = 10 * 60 * 1000
 
 let captured: CallbackParams | null = null
+let requested = false
 
 export function centralSignInConfig(): CentralSignInConfig | null {
   return typeof __CENTRAL_SIGN_IN__ !== 'undefined' && __CENTRAL_SIGN_IN__ ? __CENTRAL_SIGN_IN__ : null
@@ -119,6 +130,22 @@ function removeRequest(win: Window): void {
 const hashRoute = (value: string): string => (/^#\/[^\s]*$/.test(value) ? value : '')
 
 /**
+ * Takes ?signIn=central from the URL before the history reads it
+ * (history.ts): remembers for this page that the visitor asked to be
+ * signed in, and removes it, keeping the rest of the URL.
+ */
+export function captureCentralSignInRequest(win: Window = window): void {
+  const params = new URLSearchParams(win.location.search)
+  requested = params.get(REQUEST_PARAM) === REQUEST_VALUE
+  if (!requested) {
+    return
+  }
+  params.delete(REQUEST_PARAM)
+  const search = params.toString()
+  win.history.replaceState(win.history.state, '', `${win.location.pathname}${search ? `?${search}` : ''}${win.location.hash}`)
+}
+
+/**
  * Takes the login's answer from the URL before the history reads it
  * (history.ts): on CALLBACK_PATH, keeps code, state, error and iss for
  * takeCentralSignInCallback and replaces the URL with the route the pilot
@@ -170,20 +197,25 @@ export function takeCentralSignInCallback(
   return {code: callback.code, codeVerifier: request.verifier, nonce: request.nonce}
 }
 
-/** Whether to send this visitor to the login (see the top of this file). */
+/**
+ * Whether to send this visitor to the login (see the top of this file);
+ * `asked`: the page was opened with ?signIn=central.
+ */
 export function shouldStartCentralSignIn(
   win: Window = window,
-  config: CentralSignInConfig | null = centralSignInConfig()
+  config: CentralSignInConfig | null = centralSignInConfig(),
+  asked: boolean = requested
 ): boolean {
   if (!config) {
     return false
   }
   try {
+    const tried = win.sessionStorage.getItem(TRIED_KEY) !== null
+    const off = win.localStorage.getItem(OFF_KEY) !== null
     if (win.location.origin !== new URL(config.redirectUri).origin
       || win.navigator.onLine === false
       || !win.crypto || !win.crypto.subtle
-      || win.sessionStorage.getItem(TRIED_KEY) !== null
-      || win.localStorage.getItem(OFF_KEY) !== null) {
+      || (!asked && (tried || off))) {
       return false
     }
   } catch (e) {
@@ -205,14 +237,16 @@ function base64url(bytes: Uint8Array): string {
 const randomString = (win: Window): string => base64url(win.crypto.getRandomValues(new Uint8Array(32)))
 
 /**
- * Sends the visitor to the login (prompt=none), keeping state, nonce, the
- * PKCE verifier and the current route for the answer. Marks the tab as
- * tried first, so a failing login cannot loop.
+ * Sends the visitor to the login (prompt=none unless `asked`: then the
+ * login shows its page to a visitor not signed in there), keeping state,
+ * nonce, the PKCE verifier and the current route for the answer. Marks the
+ * tab as tried first, so a failing login cannot loop.
  */
 export async function startCentralSignIn(
   win: Window = window,
   config: CentralSignInConfig | null = centralSignInConfig(),
-  now: number = Date.now()
+  now: number = Date.now(),
+  asked: boolean = requested
 ): Promise<void> {
   if (!config) {
     throw new Error('No central sign-in configured')
@@ -230,7 +264,7 @@ export async function startCentralSignIn(
     redirect_uri: config.redirectUri,
     response_type: 'code',
     scope: config.profileUrl ? `openid email ${PILOT_PROFILE_SCOPE}` : 'openid email',
-    prompt: 'none',
+    ...(asked ? {} : {prompt: 'none'}),
     state,
     nonce,
     code_challenge: base64url(new Uint8Array(digest)),
