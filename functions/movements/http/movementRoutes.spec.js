@@ -57,6 +57,7 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
   return {
     movements,
     findMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
+    readMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
     loadWriteSettings: jest.fn(async () => ({
       lockDate: null, lockDateIso: null, customsBaseUrl: null, ...settings,
     })),
@@ -684,6 +685,72 @@ describe('functions', () => {
       });
     });
 
+    describe('GET /api/app/movements/:type/:key', () => {
+      const get = (path, uid = 'pilot-uid') => send('GET', path, { uid });
+      const NOT_FOUND = { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } };
+
+      beforeEach(() => {
+        associations = new Map();
+      });
+
+      it('gives the pilot their own movement, with its associated movement', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
+        associations = new Map([[`departure/${KEY}`, { key: 'a-own', type: 'arrival' }]]);
+        repository.findMovementOwners.mockResolvedValue(new Map([['arrival/a-own', 'pilot@example.com']]));
+
+        const response = await get(`/api/app/movements/departures/${KEY}`);
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        const { movement } = await response.json();
+        expect(movement).toMatchObject({
+          type: 'departure', key: KEY, own: true, dateTime: DATE_TIME, firstname: 'Hans',
+          associatedMovement: { type: 'arrival', key: 'a-own' },
+        });
+        expect(movement).not.toHaveProperty('negativeTimestamp');
+        expect(repository.readMovement).toHaveBeenCalledWith(
+          'departure', KEY, { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+      });
+
+      it('gives a login with read access another\'s movement without personal data', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
+
+        const response = await get(`/app/movements/arrivals/${KEY}`, 'other-uid');
+
+        expect(response.status).toBe(200);
+        const { movement } = await response.json();
+        expect(movement).toMatchObject({ type: 'arrival', key: KEY, own: false, dateTime: DATE_TIME });
+        expect(movement).not.toHaveProperty('firstname');
+        expect(movement).not.toHaveProperty('createdBy');
+      });
+
+      it('answers 404 alike for another pilot\'s movement and for none', async () => {
+        storeArrival(KEY, { createdBy: 'other@example.com' });
+
+        await expectError(await get(`/api/app/movements/arrivals/${KEY}`), 404, NOT_FOUND);
+        await expectError(await get(`/api/app/movements/departures/${KEY}`), 404, NOT_FOUND);
+        expect(repository.loadMovementAssociations).not.toHaveBeenCalled();
+      });
+
+      it('answers 404 for an unknown type or a malformed key, without reading', async () => {
+        await expectError(await get(`/api/app/movements/landings/${KEY}`), 404,
+          { code: 'not-found', message: 'Unknown movement type', details: { reason: 'unknown-movement-type' } });
+        await expectError(await get('/api/app/movements/departures/a.b'), 404, NOT_FOUND);
+        expect(repository.readMovement).not.toHaveBeenCalled();
+      });
+
+      it('gives a caller without e-mail none', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+
+        await expectError(await get(`/api/app/movements/departures/${KEY}`, 'guest'), 404, NOT_FOUND);
+        expect(repository.readMovement).not.toHaveBeenCalled();
+      });
+
+      it('answers 401 without a token', async () => {
+        expect((await get(`/api/app/movements/departures/${KEY}`, null)).status).toBe(401);
+      });
+    });
+
     describe('GET/POST /api/app/movements/arrivals/:key/payment', () => {
       const priced = { createdBy: 'pilot@example.com', landingFeeSingle: 27.75, landingFeeTotal: 27.75, feeTotalGross: 30 };
 
@@ -944,6 +1011,11 @@ describe('functions', () => {
         const read = await login.request(query, { headers: { Authorization: `Bearer ${readOnly}` } });
         expect(read.status).toBe(200);
         expect(repository.loadReaderFacts).toHaveBeenCalledWith(loginActorOf('pilot@example.com', ['movements:read']));
+
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+        const one = `/api/app/movements/departures/${KEY}`;
+        expect((await login.request(one, { headers: { Authorization: `Bearer ${writeOnly}` } })).status).toBe(403);
+        expect((await login.request(one, { headers: { Authorization: `Bearer ${readOnly}` } })).status).toBe(200);
       });
 
       it('lets a token with profile:read only reach no movement route', async () => {
@@ -953,6 +1025,7 @@ describe('functions', () => {
           ['POST', '/api/app/movements/departures', departureInput(policy)],
           ['PATCH', `/api/app/movements/arrivals/${KEY}`, { landingCount: 2 }],
           ['GET', '/api/app/movements?from=2026-11-20T00:00:00.000Z&to=2026-11-20T23:59:59.999Z'],
+          ['GET', `/api/app/movements/arrivals/${KEY}`],
           ['GET', `/api/app/movements/arrivals/${KEY}/payment`],
           ['POST', `/api/app/movements/arrivals/${KEY}/payment`, { method: 'invoice' }],
           ['POST', '/app/movements/arrivals', arrivalInput(policy)],

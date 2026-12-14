@@ -145,13 +145,14 @@ describe('functions', () => {
         [['post'], ['/app/movements/:type', '/api/app/movements/:type']],
         [['patch'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
         [['get'], ['/app/movements', '/api/app/movements']],
+        [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
         [['get'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
         [['post'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
       ]);
       // Writes: requestId, appAuth, requireScope, JSON body, handler; the
-      // list: requestId, appAuth, requireScope, handler.
+      // list and one movement: requestId, appAuth, requireScope, handler.
       // Payment: requestId, appAuth, requireScope, (JSON body,) handler.
-      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 5]);
+      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 4, 5]);
     });
 
     it('serves the movement API to central login clients when the tenant sets centralLogin', () => {

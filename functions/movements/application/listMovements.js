@@ -6,7 +6,7 @@ const { associatedRefOf, associatedMovementView, refId } = require('../domain/as
 
 // Use case: the movements of a period for a caller (GET /app/movements),
 // for API clients such as the Open Digital MCP hub; the app reads the
-// database directly.
+// database directly. viewsOf also gives getMovement.js its view.
 //
 // Repository port (functions/movements/adapters/rtdbMovementRepository.js):
 //   loadReaderFacts(actor)    -> {appUid, admin, onReadAccessList}
@@ -67,20 +67,28 @@ async function listMovements({
       .map(([key, movement]) => ({ type, key, movement }));
   }));
 
-  const listed = lists.flat();
-  const associations = listed.length > 0
-    ? await repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key })), caller)
-    : new Map();
-  const owners = reader.all ? null : await associatedOwners(repository, listed, associations, caller);
-  const movements = listed
-    .map(({ type, key, movement }) => {
-      const view = toReadView(type, key, movement, actor.email);
-      const associatedMovement = associatedMovementView(
-        associations.get(refId({ type, key })), { reader, email: actor.email, owners });
-      return associatedMovement === null ? view : { ...view, associatedMovement };
-    })
+  const movements = (await viewsOf({ repository, reader, actor, caller, listed: lists.flat() }))
     .sort((a, b) => String(a.dateTime).localeCompare(String(b.dateTime)));
   return { movements, truncated };
+}
+
+/**
+ * The read views (domain/readView.js) of `listed` ([{type, key, movement}],
+ * movements the caller may read: `reader` from domain/readAccess.js), each
+ * with its associatedMovement, in the order given.
+ */
+async function viewsOf({ repository, reader, actor, caller, listed }) {
+  if (listed.length === 0) {
+    return [];
+  }
+  const associations = await repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key })), caller);
+  const owners = reader.all ? null : await associatedOwners(repository, listed, associations, caller);
+  return listed.map(({ type, key, movement }) => {
+    const view = toReadView(type, key, movement, actor.email);
+    const associatedMovement = associatedMovementView(
+      associations.get(refId({ type, key })), { reader, email: actor.email, owners });
+    return associatedMovement === null ? view : { ...view, associatedMovement };
+  });
 }
 
 // For a caller who may not see all: who created the associated movements
@@ -104,4 +112,4 @@ async function associatedOwners(repository, listed, associations, caller) {
   return owners;
 }
 
-module.exports = { listMovements, MAX_PER_TYPE, TYPES };
+module.exports = { listMovements, viewsOf, MAX_PER_TYPE, TYPES };

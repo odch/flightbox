@@ -446,6 +446,12 @@ movements of a period the caller may see, `{from, to, movements, truncated}` (at
 own, read by owner like a pilot's list, so an admin's own list is complete too; the pilot app pairs its flights
 from it.
 
+`GET /api/app/movements/<type>/<key>` (`departures` or `arrivals`, scope `movements:read`): one of these movements
+by its key, `{movement}`, as the list would give it to the caller (`functions/movements/application/getMovement.js`),
+read as the caller; `404 not-found` when there is none the caller may read, the same answer for another pilot's
+movement as for none. The pilot app opens a flight's page by the key of its movement and learns from it when the
+flight was.
+
 `GET /api/app/movements/counterpart?type=<departure|arrival>&immatriculation=<registration>&location=<ICAO>&from=<ISO>&to=<ISO>`
 (only where the project sets `centralLogin`; an access token of the central login with the scope `movements:read`):
 whether this instance holds the counterpart of a flight, e.g. the arrival here of a departure the pilot recorded at
