@@ -14,7 +14,7 @@ const TO = Date.parse('2026-11-20T23:59:59.999Z');
 // findMovementOwners and times what findMovementTimes answers ('type/key'
 // -> stored entry / createdBy / ms).
 function repositoryWith({
-  all = false, listed = false, departures = [], arrivals = [], associations = {}, owners = {}, times = {},
+  all = false, listed = false, departures = [], arrivals = [], associations = {}, owners = {}, times = {}, based = [],
 } = {}) {
   const lists = { departure: departures, arrival: arrivals };
   return {
@@ -23,6 +23,7 @@ function repositoryWith({
     loadMovementAssociations: jest.fn(async () => new Map(Object.entries(associations))),
     findMovementOwners: jest.fn(async () => new Map(Object.entries(owners))),
     findMovementTimes: jest.fn(async () => new Map(Object.entries(times))),
+    loadBasedAircraft: jest.fn(async () => new Set(based)),
   };
 }
 
@@ -66,7 +67,7 @@ describe('functions', () => {
       expect(repository.listMovements).toHaveBeenCalledWith(
         'arrival', expect.objectContaining({ owner: null }), { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
       expect(movements).toEqual([
-        { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF' },
+        { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF', homeBase: false },
         expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' }),
       ]);
     });
@@ -81,7 +82,7 @@ describe('functions', () => {
 
       expect(repository.listMovements).toHaveBeenCalledWith(
         'arrival', expect.objectContaining({ owner: null }), { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
-      expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z' }]);
+      expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', homeBase: false }]);
     });
 
     describe('mine', () => {
@@ -148,6 +149,20 @@ describe('functions', () => {
 
       expect(result.truncated).toBe(true);
       expect(result.movements).toHaveLength(2);
+    });
+
+    it('says of each movement whether its aircraft is based at the aerodrome, reading the list once', async () => {
+      const own = (iso, immatriculation) => ({ ...at(iso), createdBy: 'pilot@example.com', immatriculation });
+      const repository = repositoryWith({
+        departures: [['d1', own('2026-11-20T08:00:00.000Z', 'HBKOF')], ['d2', own('2026-11-20T09:00:00.000Z', 'HBSGT')]],
+        arrivals: [['a1', { ...at('2026-11-20T10:00:00.000Z'), createdBy: 'pilot@example.com' }]],
+        based: ['HBKOF', 'HBPIV'],
+      });
+
+      const { movements } = await list(repository);
+
+      expect(movements.map(m => [m.key, m.homeBase])).toEqual([['d1', true], ['d2', false], ['a1', false]]);
+      expect(repository.loadBasedAircraft).toHaveBeenCalledTimes(1);
     });
 
     describe('associatedMovement', () => {
@@ -286,6 +301,7 @@ describe('functions', () => {
 
         expect(repository.loadMovementAssociations).not.toHaveBeenCalled();
         expect(repository.findMovementTimes).not.toHaveBeenCalled();
+        expect(repository.loadBasedAircraft).not.toHaveBeenCalled();
       });
     });
 

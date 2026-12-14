@@ -281,6 +281,16 @@ async function main() {
     ]);
   });
 
+  await check('each movement says whether its aircraft is based here', async () => {
+    const before = await get('admin-uid');
+    assert.ok(before.every(m => m.homeBase === false));
+    const registration = before[0].immatriculation;
+    await db.ref('settings/aircrafts/club').set({ [registration]: true });
+    const after = await get('admin-uid');
+    assert.ok(after.every(m => m.homeBase === (m.immatriculation === registration)));
+    await db.ref('settings/aircrafts/club').set(null);
+  });
+
   await check('the server reads the times of associated movements, whoever created them', async () => {
     const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
     const times = await repo.findMovementTimes([{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'gone' }]);

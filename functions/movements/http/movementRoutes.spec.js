@@ -68,6 +68,7 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
     })),
     listMovements: jest.fn(async () => listed),
     loadMovementAssociations: jest.fn(async () => associations),
+    loadBasedAircraft: jest.fn(async () => new Set()),
     findMovementOwners: jest.fn(async () => new Map()),
     findMovementTimes: jest.fn(async () => new Map()),
     loadPaymentFacts: jest.fn(async () => ({ invoiceRecipientNames: [], isHomeBase: false })),
@@ -583,6 +584,7 @@ describe('functions', () => {
           truncated: false,
           movements: [{
             type: 'departure', key: 'k1', own: true, dateTime: '2026-11-20T09:00:00.000Z', createdBy: 'pilot@example.com', firstname: 'Hans',
+            homeBase: false,
           }],
         });
         expect(repository.listMovements).toHaveBeenCalledTimes(1);
@@ -598,7 +600,7 @@ describe('functions', () => {
 
         expect(response.status).toBe(200);
         expect((await response.json()).movements).toEqual([
-          { type: 'departure', key: 'k1', own: false, dateTime: '2026-11-20T09:00:00.000Z' },
+          { type: 'departure', key: 'k1', own: false, dateTime: '2026-11-20T09:00:00.000Z', homeBase: false },
         ]);
         expect(repository.loadReaderFacts).toHaveBeenCalledWith(actor('other-uid'));
         expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: null }), {

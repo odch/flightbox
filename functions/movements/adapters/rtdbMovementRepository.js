@@ -47,6 +47,19 @@ async function readValue(db, path) {
   return snapshot.val();
 }
 
+// The registrations of the aerodrome's club and home-base aircraft
+// (/settings/aircrafts/club, /homeBase: registration -> true).
+async function readBasedAircraft(db) {
+  const [club, homeBase] = await Promise.all([
+    readValue(db, 'settings/aircrafts/club'),
+    readValue(db, 'settings/aircrafts/homeBase'),
+  ]);
+  const registrations = list => Object.entries(list && typeof list === 'object' ? list : {})
+    .filter(([, value]) => value === true)
+    .map(([registration]) => registration);
+  return new Set([...registrations(club), ...registrations(homeBase)]);
+}
+
 const LOGIN_UID_PREFIX = 'login:';
 // How many single reads (associations, owners) run at once.
 const READ_CONCURRENCY = 10;
@@ -103,15 +116,23 @@ function createRtdbMovementRepository({
      */
     async loadPaymentFacts(actor, arrival) {
       const database = db();
-      const [invoiceRecipientNames, club, homeBase] = await Promise.all([
+      const [invoiceRecipientNames, based] = await Promise.all([
         fetchUserInvoiceRecipients(database, actor.email),
-        readValue(database, 'settings/aircrafts/club'),
-        readValue(database, 'settings/aircrafts/homeBase'),
+        readBasedAircraft(database),
       ]);
       const registration = arrival.immatriculation;
-      const isHomeBase = typeof registration === 'string'
-        && ((club || {})[registration] === true || (homeBase || {})[registration] === true);
+      const isHomeBase = typeof registration === 'string' && based.has(registration);
       return { invoiceRecipientNames, isHomeBase };
+    },
+
+    /**
+     * The registrations of the aerodrome's club and home-base aircraft, a
+     * Set, read with the Admin SDK (any signed-in user may read them in the
+     * web app too): the movement list says of each movement whether its
+     * aircraft is based here.
+     */
+    async loadBasedAircraft() {
+      return readBasedAircraft(db());
     },
 
     // push() of an online payment to /card-payments as the actor; the key.
