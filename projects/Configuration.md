@@ -460,7 +460,7 @@ sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README)
 must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`).
 
 In the web app, such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) shows name, e-mail,
-phone and aircraft read only, with «Ändern in der App» linking to the pilot app's profile page (`/profil` on the
+phone and aircraft read only, with «Ändern in der App» linking to the pilot app's profile page (`/profile` on the
 origin of `profileUrl`); the member number stays editable, and saving the profile writes only that. The question
 after a departure or arrival whether to save the aircraft (or the pilot's details) in the profile is not asked.
 
