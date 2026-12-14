@@ -96,13 +96,21 @@ function fakeAuth() {
   };
 }
 
-// The database by path: /admins, /profiles and /settings; the paths read.
+// The database by path: /admins, /profiles and /settings; the paths read
+// and the updates written.
 let data = {};
 let reads = [];
+let updates = [];
 const fakeDb = () => ({
   ref: path => {
-    reads.push(path.replace(/^\//, ''));
-    return { once: async () => ({ val: () => data[path.replace(/^\//, '')] ?? null }) };
+    const key = path.replace(/^\//, '');
+    reads.push(key);
+    return {
+      once: async () => ({ val: () => data[key] ?? null }),
+      update: async value => {
+        updates.push({ path: key, value });
+      },
+    };
   },
 });
 
@@ -147,6 +155,7 @@ describe('functions', () => {
       auth = fakeAuth();
       data = {};
       reads = [];
+      updates = [];
     });
 
     describe('GET /app/config', () => {
@@ -167,10 +176,10 @@ describe('functions', () => {
         expect((await response.json()).icao).toBe('LSXY');
       });
 
-      it('gives of centralLogin only the audience', async () => {
+      it('gives of centralLogin only the audience and whether the app sends profile changes', async () => {
         const body = await (await server.request('/api/app/config')).json();
 
-        expect(body.centralLogin).toEqual({ audience: 'flightbox-lsxy-test' });
+        expect(body.centralLogin).toEqual({ audience: 'flightbox-lsxy-test', profileSync: false });
         expect(JSON.stringify(body)).not.toContain('https://app.example.ch');
       });
 
@@ -375,6 +384,174 @@ describe('functions', () => {
         const failing = await listen(app);
         try {
           await expectError(await get('token-pilot-uid', failing), 500, { code: 'internal', message: 'Internal error' });
+          expect(logger.error).toHaveBeenCalledWith('API request failed', expect.objectContaining({
+            error: expect.stringContaining('database down'),
+          }));
+        } finally {
+          await failing.close();
+        }
+      });
+    });
+    describe('PUT /app/profile', () => {
+      const LINKED = Object.freeze({ ...ANNA, centralProfileSyncedAt: '2026-12-01T08:00:00.000Z' });
+      const APP_PROFILE = Object.freeze({
+        givenName: 'Anna',
+        familyName: 'Neu',
+        phone: '+41 79 765 43 21',
+        aircraft: [{ immatriculation: 'hbxyz', aircraftCategory: 'Motorsegler', mtow: 850 }],
+      });
+      const writeToken = (claims = {}) => loginToken({ scope: 'profile:write', ...claims });
+
+      const put = (token, body = { profile: APP_PROFILE }, { target = server, path = '/api/app/profile', type } = {}) =>
+        target.request(path, {
+          method: 'PUT',
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            'Content-Type': type || 'application/json',
+          },
+          body: typeof body === 'string' ? body : JSON.stringify(body),
+        });
+
+      const expectAnswer = async (response, body) => {
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(await response.json()).toStrictEqual(body);
+      };
+
+      const expectError = async (response, status, error) => {
+        expect(response.status).toBe(status);
+        expect(await response.json()).toEqual({ error });
+      };
+
+      it.each(['/api/app/profile', '/app/profile'])('takes the app\'s profile over on %s', async path => {
+        data = { 'profiles/pilot-uid': LINKED };
+
+        await expectAnswer(await put(writeToken(), undefined, { path }), { applied: true });
+        expect(auth.getUserByEmail).toHaveBeenCalledWith('pilot@example.com');
+        expect(updates).toEqual([{
+          path: 'profiles/pilot-uid',
+          value: {
+            immatriculation: null,
+            aircraftType: null,
+            mtow: null,
+            aircraftCategory: null,
+            firstname: 'Anna',
+            lastname: 'Neu',
+            phone: '+41 79 765 43 21',
+            aircrafts: [{ immatriculation: 'HBXYZ', aircraftCategory: 'Motorsegler', mtow: 850 }],
+            email: 'pilot@example.com',
+            centralProfileSyncedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+          },
+        }]);
+        expect(logger.info).toHaveBeenCalledWith('Profile from the pilot app', expect.objectContaining({ applied: true }));
+      });
+
+      it('takes only categories of this instance', async () => {
+        data = { 'profiles/pilot-uid': LINKED };
+        const profile = { ...APP_PROFILE, aircraft: [{ immatriculation: 'HBXYZ', aircraftCategory: 'Rakete' }] };
+
+        await expectAnswer(await put(writeToken(), { profile }), { applied: true });
+        expect(updates[0].value.aircrafts).toEqual([{ immatriculation: 'HBXYZ' }]);
+      });
+
+      it('leaves a profile alone that the sign-in did not take over', async () => {
+        data = { 'profiles/pilot-uid': ANNA };
+
+        await expectAnswer(await put(writeToken()), { applied: false, reason: 'not-linked' });
+        await expectAnswer(await put(writeToken({ email: 'other@example.com' })), { applied: false, reason: 'not-linked' });
+        expect(updates).toEqual([]);
+      });
+
+      it('answers no-user when there is no usable app user with the e-mail', async () => {
+        data = { 'profiles/unverified-uid': { ...LINKED } };
+
+        await expectAnswer(await put(writeToken({ email: 'stranger@example.com' })), { applied: false, reason: 'no-user' });
+        await expectAnswer(await put(writeToken({ email: 'unverified@example.com' })), { applied: false, reason: 'no-user' });
+        expect(updates).toEqual([]);
+      });
+
+      it('keeps the profile when the app\'s has no names', async () => {
+        data = { 'profiles/pilot-uid': LINKED };
+
+        await expectAnswer(await put(writeToken(), { profile: { phone: '+41 79 765 43 21', aircraft: [] } }),
+          { applied: false, reason: 'incomplete' });
+        expect(updates).toEqual([]);
+      });
+
+      it('answers 403 insufficient-scope to a token without profile:write', async () => {
+        data = { 'profiles/pilot-uid': LINKED };
+
+        await expectError(await put(loginToken({ scope: 'movements:write movements:read profile:read' })), 403, {
+          code: 'permission-denied',
+          message: 'The token does not allow profile:write',
+          details: { reason: 'insufficient-scope' },
+        });
+        expect(auth.getUserByEmail).not.toHaveBeenCalled();
+        expect(updates).toEqual([]);
+      });
+
+      it.each(['pilot-uid', 'guest', 'kiosk'])('answers 403 central-login-required to the Firebase user %s', async uid => {
+        data = { [`profiles/${uid}`]: LINKED };
+
+        await expectError(await put(`token-${uid}`), 403, {
+          code: 'permission-denied',
+          message: 'Only for the pilot app',
+          details: { reason: 'central-login-required' },
+        });
+        expect(updates).toEqual([]);
+      });
+
+      it('answers 401 without a valid token and where centralLogin is not configured', async () => {
+        data = { 'profiles/pilot-uid': LINKED };
+
+        await expectError(await put(null), 401, { code: 'unauthenticated', message: 'Authentication required' });
+        expect((await put(loginToken({ scope: 'profile:write' }, 'flightbox-lszt-prod'))).status).toBe(401);
+        expect((await put(writeToken(), undefined, { target: withoutLogin })).status).toBe(401);
+        expect(updates).toEqual([]);
+      });
+
+      it.each([
+        ['no profile', {}],
+        ['a null profile', { profile: null }],
+        ['a profile that is a list', { profile: [APP_PROFILE] }],
+        ['a list', [APP_PROFILE]],
+      ])('answers 400 to a body with %s', async (_, body) => {
+        data = { 'profiles/pilot-uid': LINKED };
+
+        const response = await put(writeToken(), body);
+
+        expect(response.status).toBe(400);
+        expect((await response.json()).error).toMatchObject({ code: 'invalid-argument', details: { reason: 'invalid-body' } });
+        expect(updates).toEqual([]);
+      });
+
+      it('answers 400 to a body that is no JSON', async () => {
+        const response = await put(writeToken(), 'profile=Anna', { type: 'application/x-www-form-urlencoded' });
+
+        expect(response.status).toBe(400);
+        expect(updates).toEqual([]);
+      });
+
+      it('answers 500 when the write fails, and logs it', async () => {
+        const app = express();
+        registerPilotAppRoutes(app, CONFIG, {
+          auth: () => auth,
+          db: fakeDb,
+          profileStore: {
+            appUserUidOf: async () => 'pilot-uid',
+            loadProfile: async () => LINKED,
+            takeOver: async () => { throw new Error('database down'); },
+          },
+          loginTokens: createLoginTokenVerifier(CONFIG.centralLogin, {
+            fetchImpl: async () => ({ ok: true, status: 200, json: async () => jwks }),
+          }),
+        });
+        const failing = await listen(app);
+        try {
+          await expectError(await put(writeToken(), undefined, { target: failing }), 500, {
+            code: 'internal',
+            message: 'Internal error',
+          });
           expect(logger.error).toHaveBeenCalledWith('API request failed', expect.objectContaining({
             error: expect.stringContaining('database down'),
           }));

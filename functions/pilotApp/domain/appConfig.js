@@ -4,8 +4,9 @@
 // (GET /app/config), built from the generated project config
 // (functions/project-config.generated.json, tasks/generateServerConfig.js):
 // the aerodrome, its runways and routes, what a movement may hold, how the
-// landing fee can be paid, what a pilot confirms before a departure and
-// which audience the central login issues tokens for; and the link to the
+// landing fee can be paid, what a pilot confirms before a departure, which
+// audience the central login issues tokens for and whether the pilot app
+// sends the pilot's profile changes here; and the link to the
 // aerodrome's privacy policy, which its admins set in the settings
 // (/settings/privacyPolicyUrl). Public: nothing secret, nothing personal.
 
@@ -102,7 +103,13 @@ function appConfigOf(config, { privacyPolicyUrl = null } = {}) {
   }
   const { aerodrome } = config;
   const centralLogin = isObject(config.centralLogin)
-    ? { audience: string(config.centralLogin.audience, 'centralLogin.audience') }
+    ? {
+      audience: string(config.centralLogin.audience, 'centralLogin.audience'),
+      // The web app's sign-in takes the pilot's profile over from the pilot
+      // app (centralSignIn.profileUrl), which then sends its changes here
+      // (PUT /app/profile).
+      profileSync: isObject(config.centralSignIn) && typeof config.centralSignIn.profileUrl === 'string',
+    }
     : null;
   return {
     version: VERSION,

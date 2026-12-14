@@ -190,10 +190,12 @@ describe('functions', () => {
       expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
         [['get'], ['/app/config', '/api/app/config']],
         [['get'], ['/app/profile', '/api/app/profile']],
+        [['put'], ['/app/profile', '/api/app/profile']],
       ]);
       // Config: requestId, handler (no login); profile: requestId, appAuth,
-      // requireScope, handler.
-      expect(layers.map(layer => layer.route.stack.length)).toEqual([2, 4]);
+      // requireScope, handler; its update also requireCentralLogin and
+      // jsonBody.
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([2, 4, 6]);
     });
 
     it('serves the movement API and the pilot app routes to central login clients', () => {

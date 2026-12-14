@@ -124,7 +124,7 @@ describe('functions', () => {
       expect(await rejection(sign(keys.privateKey, { email_verified: false }))).toBe('no verified e-mail');
       expect(await rejection(sign(keys.privateKey, { sub: 'a/b' }))).toBe('subject');
       expect(await rejection(sign(keys.privateKey, { scope: 'openid email' }))).toBe('scope');
-      expect(await rejection(sign(keys.privateKey, { scope: 'profile:write profile movements' }))).toBe('scope');
+      expect(await rejection(sign(keys.privateKey, { scope: 'profile:delete profile movements' }))).toBe('scope');
     });
 
     it('accepts movements:read and returns only the scopes of this instance', async () => {
@@ -141,7 +141,12 @@ describe('functions', () => {
         .resolves.toEqual({
           sub: SUB, email: 'pilot@example.com', scopes: ['movements:write', 'movements:read', 'profile:read'],
         });
-      expect(ACCEPTED_SCOPES).toEqual(['movements:write', 'movements:read', 'profile:read']);
+      expect(ACCEPTED_SCOPES).toEqual(['movements:write', 'movements:read', 'profile:read', 'profile:write']);
+    });
+
+    it('accepts profile:write, the pilot app\'s own', async () => {
+      await expect(verifier.verify(sign(keys.privateKey, { scope: 'profile:write' })))
+        .resolves.toEqual({ sub: SUB, email: 'pilot@example.com', scopes: ['profile:write'] });
     });
 
     it('caches the keys and refetches for an unknown kid, rate limited', async () => {
