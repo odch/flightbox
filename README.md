@@ -187,6 +187,7 @@ with it. All routes answer CORS requests from any origin.
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
+| `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
 | `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
 | `POST` | `/api/auth/central` | anyone with the login's code | The app's silent sign-in through the central login: `{code, codeVerifier, nonce}` → `{token}`, a Firebase custom token; with `centralLogin.profileUrl` it takes the pilot's profile over from the pilot app (`projects/Configuration.md`, `centralLogin.webClientId`) |
 
@@ -374,7 +375,7 @@ and the link to the aerodrome's privacy policy its admins set (`/settings/privac
   "aircraftCategories": [ "Flugzeug", "Eigenbauflugzeug", ... ],
   "paymentMethods": [ { "name": "checkout", "authCondition": "notKiosk" }, ..., "invoice" ],
   "departureCommitRequirements": [ { "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }, ... ],
-  "centralLogin": { "audience": "flightbox-lsze-test" },
+  "centralLogin": { "audience": "flightbox-lsze-test", "profileSync": true },
   "privacyPolicyUrl": "https://www.example.ch/datenschutz"
 }
 ```
@@ -392,8 +393,10 @@ and the link to the aerodrome's privacy policy its admins set (`/settings/privac
 * `aircraftCategories`: the category names movements are stored with (`src/util/aircraftCategoriesData.js`).
 * `paymentMethods`: a name, or `{name, authCondition}` with `authCondition` `kiosk` or `notKiosk`.
 * `departureCommitRequirements`: what a pilot confirms before a departure, `{de, en?}` each, `[]` when there are none.
-* `centralLogin`: `{audience}` of the environment's `centralLogin` (the name of this instance at the login), or
-  `null` where it is not set.
+* `centralLogin`: `{audience, profileSync}`: `audience` of the environment's `centralLogin` (the name of this
+  instance at the login); `profileSync` whether the silent sign-in takes the pilot's profile over from the pilot app
+  (`centralLogin.profileUrl`), which then sends the pilot's changes here (`PUT /api/app/profile`). `null` where
+  `centralLogin` is not set.
 
 `500 internal` (JSON, as for the [movement writes](#movement-writes)) when the deployed config lacks these fields.
 
@@ -422,6 +425,19 @@ aircraft's fields at its top level, from before `aircrafts`) comes converted as 
 language or privacy settings. Errors are JSON as for the [movement writes](#movement-writes): `401 unauthenticated`,
 `403 permission-denied` with the reason `insufficient-scope` (a token of the login without `profile:read`) or
 `shared-session` (guest and kiosk), `500 internal`.
+
+`PUT /api/app/profile` (only an access token of the central login with the scope `profile:write`, which the login
+gives the pilot app's own sign-in, not AI clients): the pilot app sends the pilot's profile after the pilot changed it
+there, `{"profile": {"givenName", "familyName", "phone", "aircraft"}}` as its profile endpoint for Flightbox answers
+it. Where the silent sign-in took the profile of the app's user with the token's verified e-mail over
+(`centralProfileSyncedAt` set, see `centralLogin.profileUrl` in `projects/Configuration.md`), it is written as on
+the sign-in: name, phone and aircraft replaced, `centralProfileSyncedAt` set anew
+(`functions/pilotApp/application/updateOwnProfile.js`). Answers `200 {"applied": true}`, or
+`{"applied": false, "reason": ...}` with `not-linked` (a profile the sign-in did not take over stays as it is),
+`no-user` (no such user here) or `incomplete` (no first and last name in the app: the profile stays);
+`Cache-Control: no-store`. Errors: `400 invalid-argument` (no JSON object with `profile`, at most 16 KB),
+`401 unauthenticated`, `403 permission-denied` with `central-login-required` (a Firebase ID token) or
+`insufficient-scope`, `500 internal`.
 
 `GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival][&mine=true]` (scope `movements:read`): the
 movements of a period the caller may see, `{from, to, movements, truncated}` (at most 200 per type, newest first;

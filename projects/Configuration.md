@@ -453,6 +453,12 @@ fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the fun
 never fails the sign-in: the function logs a warning (`Central profile not taken over`, without token or profile)
 and signs the pilot in. LSZE and LSZM have it on test only (`https://app.dev.flightbox.aero/flightbox/profile`).
 
+After that the pilot app keeps the profile the same: when the pilot changes name, phone or aircraft in the app, it
+sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README) to each instance whose
+`GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with `profileUrl`). Only profiles with
+`centralProfileSyncedAt` follow; where that fails, the next silent sign-in takes the profile over again. The login
+must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`).
+
 In the web app, such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) shows name, e-mail,
 phone and aircraft read only, with «Ändern in der App» linking to the pilot app's profile page (`/profil` on the
 origin of `profileUrl`); the member number stays editable, and saving the profile writes only that. The question

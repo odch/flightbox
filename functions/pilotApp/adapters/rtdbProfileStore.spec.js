@@ -6,10 +6,15 @@ jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const { createRtdbProfileStore } = require('./rtdbProfileStore');
 
-// Values by path, as the Admin SDK reads them.
-function fakeDb(data) {
+// Values by path, as the Admin SDK reads them; updates recorded by path.
+function fakeDb(data, updates = []) {
   return {
-    ref: jest.fn(path => ({ once: async () => ({ val: () => data[path] ?? null }) })),
+    ref: jest.fn(path => ({
+      once: async () => ({ val: () => data[path] ?? null }),
+      update: async value => {
+        updates.push({ path, value });
+      },
+    })),
   };
 }
 
@@ -74,6 +79,30 @@ describe('functions', () => {
         expect(await store.loadProfile(uid)).toBeNull();
       }
       expect(db.ref).not.toHaveBeenCalled();
+    });
+
+    it('writes as the central sign-in takes the pilot app\'s profile over', async () => {
+      const updates = [];
+      const store = createRtdbProfileStore({ db: () => fakeDb({}, updates), auth: () => fakeAuth({}) });
+      const fields = { firstname: 'Anna', lastname: 'Muster', phone: null, aircrafts: [{ immatriculation: 'HBKOF' }] };
+
+      await store.takeOver('pilot-uid', fields, {
+        email: 'pilot@example.com',
+        now: () => new Date('2026-12-14T09:30:00.000Z'),
+      });
+
+      expect(updates).toEqual([{
+        path: 'profiles/pilot-uid',
+        value: {
+          immatriculation: null,
+          aircraftType: null,
+          mtow: null,
+          aircraftCategory: null,
+          ...fields,
+          email: 'pilot@example.com',
+          centralProfileSyncedAt: '2026-12-14T09:30:00.000Z',
+        },
+      }]);
     });
   });
 });

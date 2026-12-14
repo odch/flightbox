@@ -70,7 +70,7 @@ describe('functions', () => {
           { de: 'Meine Ausweise sind gültig.', en: 'My documents are valid.' },
           { de: 'Nur Deutsch' },
         ],
-        centralLogin: { audience: 'flightbox-lsxy-test' },
+        centralLogin: { audience: 'flightbox-lsxy-test', profileSync: false },
         privacyPolicyUrl: null,
       });
       expect(VERSION).toBe(1);
@@ -121,11 +121,31 @@ describe('functions', () => {
     });
 
     it('gives nothing else of the config away, of centralLogin only the audience', () => {
-      const json = JSON.stringify(appConfigOf(CONFIG));
+      const json = JSON.stringify(appConfigOf(withConfig({
+        centralSignIn: {
+          issuer: 'https://app.example.ch',
+          jwksUri: 'https://app.example.ch/oidc/jwks',
+          clientId: 'flightbox-web-lsxy-test',
+          redirectUri: 'https://lsxy-test.web.app/central-sign-in',
+          profileUrl: 'https://app.example.ch/flightbox/profile',
+        },
+      })));
 
       ['issuer', 'jwksUri', 'https://app.example.ch', 'firebaseProjectId', 'reportApiEnabled', 'memberManagement',
-        'movementDetection', 'retentionDays', 'loginForm', 'homebasePayment', 'lockOnDateTime', 'project']
+        'movementDetection', 'retentionDays', 'loginForm', 'homebasePayment', 'lockOnDateTime', 'project',
+        'flightbox-web-lsxy-test', 'central-sign-in', 'profileUrl']
         .forEach(text => expect(json).not.toContain(text));
+    });
+
+    it('answers profileSync true only where the sign-in takes the pilot app\'s profile over', () => {
+      const signIn = { issuer: 'https://app.example.ch', clientId: 'flightbox-web-lsxy-test' };
+      const profileSync = changes => appConfigOf(withConfig(changes)).centralLogin.profileSync;
+
+      expect(profileSync({})).toBe(false);
+      expect(profileSync({ centralSignIn: signIn })).toBe(false);
+      expect(profileSync({ centralSignIn: { ...signIn, profileUrl: 'https://app.example.ch/flightbox/profile' } }))
+        .toBe(true);
+      expect(profileSync({ centralSignIn: null })).toBe(false);
     });
 
     it('answers null for centralLogin and location where they are not configured', () => {
