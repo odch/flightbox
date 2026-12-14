@@ -2,6 +2,7 @@ import {webcrypto, createHash} from 'crypto'
 import {
   allowCentralSignIn,
   captureCentralSignInCallback,
+  captureCentralSignInRequest,
   centralProfileEditUrl,
   CentralSignInConfig,
   exchangeCentralSignInCode,
@@ -56,8 +57,8 @@ function fakeWindow(href = 'https://lsze-test.web.app/#/', {online = true, sessi
 }
 
 // The tab is sent to the login; returns the authorization request.
-async function start(win: Window & {assigned: string | null}, config: CentralSignInConfig = CONFIG) {
-  await startCentralSignIn(win, config, 1_000_000)
+async function start(win: Window & {assigned: string | null}, config: CentralSignInConfig = CONFIG, asked = false) {
+  await startCentralSignIn(win, config, 1_000_000, asked)
   return new URL(win.assigned!)
 }
 
@@ -109,6 +110,13 @@ describe('util/centralSignIn', () => {
         code_challenge_method: 'S256',
       })
       expect(params.state).not.toBe(params.nonce)
+    })
+
+    it('asks the login without prompt=none when the pilot asked to be signed in', async () => {
+      const url = await start(fakeWindow(), CONFIG, true)
+      expect(url.searchParams.has('prompt')).toBe(false)
+      expect(url.searchParams.get('client_id')).toBe('flightbox-web-lsze-test')
+      expect(url.searchParams.get('code_challenge_method')).toBe('S256')
     })
 
     it('asks for the pilot app\'s profile too where the instance takes it over', async () => {
@@ -171,6 +179,33 @@ describe('util/centralSignIn', () => {
     })
   })
 
+  describe('captureCentralSignInRequest', () => {
+    // Back to a page opened without the request.
+    afterEach(() => captureCentralSignInRequest(fakeWindow()))
+
+    it('takes ?signIn=central from the URL, keeping the rest, and asks for the sign-in on this page', async () => {
+      const win = fakeWindow('https://lsze-test.web.app/?signIn=central&lang=de#/ppr/new')
+      turnOffCentralSignIn(win)
+      expect(shouldStartCentralSignIn(win, CONFIG)).toBe(false)
+
+      captureCentralSignInRequest(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/?lang=de#/ppr/new')
+      expect(shouldStartCentralSignIn(win, CONFIG)).toBe(true)
+      await startCentralSignIn(win, CONFIG, 1_000_000)
+      expect(new URL(win.assigned!).searchParams.has('prompt')).toBe(false)
+    })
+
+    it('leaves other URLs alone', () => {
+      for (const href of ['https://lsze-test.web.app/#/', 'https://lsze-test.web.app/?signIn=other#/']) {
+        const win = fakeWindow(href)
+        turnOffCentralSignIn(win)
+        captureCentralSignInRequest(win)
+        expect(win.location.href).toBe(href)
+        expect(shouldStartCentralSignIn(win, CONFIG)).toBe(false)
+      }
+    })
+  })
+
   describe('shouldStartCentralSignIn', () => {
     it('starts once per tab on the configured origin', async () => {
       const win = fakeWindow()
@@ -201,6 +236,29 @@ describe('util/centralSignIn', () => {
       expect(shouldStartCentralSignIn(win, CONFIG)).toBe(false)
       allowCentralSignIn(win)
       expect(shouldStartCentralSignIn(win, CONFIG)).toBe(true)
+    })
+
+    it('starts when asked (?signIn=central), also after a sign-out and in a tab that tried', async () => {
+      const win = fakeWindow()
+      await start(win)
+      turnOffCentralSignIn(win)
+      expect(shouldStartCentralSignIn(win, CONFIG, false)).toBe(false)
+      expect(shouldStartCentralSignIn(win, CONFIG, true)).toBe(true)
+    })
+
+    it.each([
+      'https://lsze-test.web.app/#/?kt=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f',
+      'https://lsze-test.web.app/#/?guestOnly=true',
+      'https://lsze-test.firebaseapp.com/#/',
+    ])('does not start when asked on kiosk and guest links or elsewhere: %s', href => {
+      expect(shouldStartCentralSignIn(fakeWindow(href), CONFIG, true)).toBe(false)
+    })
+
+    it('does not start when asked offline, without config or with the storage blocked', () => {
+      const blocked = {getItem: () => { throw new Error('SecurityError') }, setItem: () => {}, removeItem: () => {}}
+      expect(shouldStartCentralSignIn(fakeWindow(undefined, {online: false}), CONFIG, true)).toBe(false)
+      expect(shouldStartCentralSignIn(fakeWindow(), null, true)).toBe(false)
+      expect(shouldStartCentralSignIn(fakeWindow(undefined, {localStorage: blocked as any}), CONFIG, true)).toBe(false)
     })
 
     it('does not start when the storage is blocked', () => {
