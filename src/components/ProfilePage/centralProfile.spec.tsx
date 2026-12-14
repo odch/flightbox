@@ -14,7 +14,7 @@ jest.mock('../AircraftCategoryDropdown', () => () => null);
 import ProfileForm from './ProfileForm';
 import AircraftList from './AircraftList';
 
-const EDIT_URL = 'https://app.dev.flightbox.aero/profil';
+const EDIT_URL = 'https://app.dev.flightbox.aero/profile';
 
 const PROFILE = {
   firstname: 'Erika',

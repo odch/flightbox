@@ -69,8 +69,8 @@ export function centralSignInConfig(): CentralSignInConfig | null {
   return typeof __CENTRAL_SIGN_IN__ !== 'undefined' && __CENTRAL_SIGN_IN__ ? __CENTRAL_SIGN_IN__ : null
 }
 
-// The pilot app's profile page (odch/flightbox-app, apps/web /profil).
-const APP_PROFILE_PATH = '/profil'
+// The pilot app's profile page (odch/flightbox-app, apps/web /profile).
+const APP_PROFILE_PATH = '/profile'
 
 /**
  * Where the pilot changes a profile the silent sign-in took over from the

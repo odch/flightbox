@@ -77,7 +77,7 @@ describe('util/centralSignIn', () => {
     const SYNCED = {firstname: 'Erika', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z'}
 
     it('names the pilot app\'s profile page for a profile taken over from it', () => {
-      expect(centralProfileEditUrl(SYNCED, WITH_PROFILE)).toBe('https://app.dev.flightbox.aero/profil')
+      expect(centralProfileEditUrl(SYNCED, WITH_PROFILE)).toBe('https://app.dev.flightbox.aero/profile')
     })
 
     it('is null for any other profile, and where the instance takes no profile over', () => {
