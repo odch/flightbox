@@ -2,7 +2,7 @@
 
 const { toReadView, isOwnMovement } = require('../domain/readView');
 const { readAccess } = require('../domain/readAccess');
-const { associatedRefOf, associatedMovementView, refId } = require('../domain/associatedMovementView');
+const { associatedRefOf, associatedMovementView, refId, timeOf } = require('../domain/associatedMovementView');
 
 // Use case: the movements of a period for a caller (GET /app/movements),
 // for API clients such as the Open Digital MCP hub; the app reads the
@@ -19,13 +19,17 @@ const { associatedRefOf, associatedMovementView, refId } = require('../domain/as
 //   findMovementOwners([{type, key}], caller)
 //                             -> Map refId -> createdBy, of those the
 //                                caller may read (others left out)
+//   findMovementTimes([{type, key}])
+//                             -> Map refId -> time (ms since the epoch),
+//                                read by the server for the order alone
+//                                (missing ones left out)
 //
 // As in the app: pilots get their own movements; admins and the logins
 // with read access (and everyone where access is shared) all of them, those
 // of others without personal data (domain/readView.js). Each with its
 // `associatedMovement` (domain/associatedMovementView.js): whether
 // Flightbox paired it, and with which movement if the caller may read
-// that one. With `mine`, everyone gets only their own movements (the
+// that one, and whether it lies before or after it. With `mine`, everyone gets only their own movements (the
 // pilot app pairs its flights from them): an admin's list is then read by
 // owner like a pilot's, so it is complete and small.
 
@@ -82,13 +86,42 @@ async function viewsOf({ repository, reader, actor, caller, listed }) {
     return [];
   }
   const associations = await repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key })), caller);
-  const owners = reader.all ? null : await associatedOwners(repository, listed, associations, caller);
+  const [owners, times] = await Promise.all([
+    reader.all ? null : associatedOwners(repository, listed, associations, caller),
+    associatedTimes(repository, listed, associations),
+  ]);
   return listed.map(({ type, key, movement }) => {
     const view = toReadView(type, key, movement, actor.email);
     const associatedMovement = associatedMovementView(
-      associations.get(refId({ type, key })), { reader, email: actor.email, owners });
+      associations.get(refId({ type, key })), { reader, email: actor.email, owners, at: timeOf(movement), times });
     return associatedMovement === null ? view : { ...view, associatedMovement };
   });
+}
+
+// The associated movements not in `listed` ({type, key} by refId).
+function unlistedRefs(listed, associations) {
+  const ids = new Set(listed.map(({ type, key }) => refId({ type, key })));
+  const missing = new Map();
+  associations.forEach(stored => {
+    const ref = associatedRefOf(stored);
+    if (ref !== null && !ids.has(refId(ref))) {
+      missing.set(refId(ref), ref);
+    }
+  });
+  return [...missing.values()];
+}
+
+// When the associated movements of the listed ones were: those in the list
+// are known; the others are read by the server (the caller learns only
+// whether each lies before or after, domain/associatedMovementView.js).
+async function associatedTimes(repository, listed, associations) {
+  const times = new Map(listed.map(({ type, key, movement }) => [refId({ type, key }), timeOf(movement)]));
+  const missing = unlistedRefs(listed, associations);
+  if (missing.length > 0) {
+    const found = await repository.findMovementTimes(missing);
+    found.forEach((ms, id) => times.set(id, ms));
+  }
+  return times;
 }
 
 // For a caller who may not see all: who created the associated movements
@@ -98,15 +131,9 @@ async function viewsOf({ repository, reader, actor, caller, listed }) {
 // unknown, which the domain takes as not readable.
 async function associatedOwners(repository, listed, associations, caller) {
   const owners = new Map(listed.map(({ type, key, movement }) => [refId({ type, key }), movement.createdBy]));
-  const missing = new Map();
-  associations.forEach(stored => {
-    const ref = associatedRefOf(stored);
-    if (ref !== null && !owners.has(refId(ref))) {
-      missing.set(refId(ref), ref);
-    }
-  });
-  if (missing.size > 0) {
-    const found = await repository.findMovementOwners([...missing.values()], caller);
+  const missing = unlistedRefs(listed, associations);
+  if (missing.length > 0) {
+    const found = await repository.findMovementOwners(missing, caller);
     found.forEach((createdBy, id) => owners.set(id, createdBy));
   }
   return owners;

@@ -69,6 +69,7 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
     listMovements: jest.fn(async () => listed),
     loadMovementAssociations: jest.fn(async () => associations),
     findMovementOwners: jest.fn(async () => new Map()),
+    findMovementTimes: jest.fn(async () => new Map()),
     loadPaymentFacts: jest.fn(async () => ({ invoiceRecipientNames: [], isHomeBase: false })),
     createCardPayment: jest.fn(async () => '-Npay1'),
     waitForCheckout: jest.fn(async () => ({ url: 'https://pay.example.com/c/1' })),

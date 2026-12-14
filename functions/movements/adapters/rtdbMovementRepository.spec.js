@@ -432,6 +432,51 @@ describe('functions', () => {
       });
     });
 
+    describe('findMovementTimes', () => {
+      it('reads the times with the Admin SDK, whoever created the movements', async () => {
+        const db = fakeDb({ 'arrivals/a1/negativeTimestamp': -1700000000000, 'departures/d1/negativeTimestamp': 'x' });
+        const rest = { read: jest.fn() };
+        const repository = createRtdbMovementRepository({ db: () => db, rest });
+
+        const times = await repository.findMovementTimes([
+          { type: 'arrival', key: 'a1' }, { type: 'departure', key: 'd1' }, { type: 'arrival', key: 'gone' },
+        ]);
+
+        expect(times).toEqual(new Map([['arrival/a1', 1700000000000]]));
+        expect(db.ref).toHaveBeenCalledWith('arrivals/a1/negativeTimestamp');
+        expect(rest.read).not.toHaveBeenCalled();
+      });
+
+      it('leaves out what fails to read, never reads a key that is no push key, and bounds parallel reads', async () => {
+        let running = 0;
+        let most = 0;
+        const db = {
+          ref: jest.fn(path => ({
+            once: async () => {
+              running += 1;
+              most = Math.max(most, running);
+              await new Promise(resolve => setImmediate(resolve));
+              running -= 1;
+              if (path.startsWith('departures/broken')) {
+                throw new Error('network');
+              }
+              return { val: () => -1700000000000 };
+            },
+          })),
+        };
+        const repository = createRtdbMovementRepository({ db: () => db, rest: {} });
+        const refs = Array.from({ length: 25 }, (_, i) => ({ type: 'arrival', key: `k${i}` }));
+
+        const times = await repository.findMovementTimes([
+          ...refs, { type: 'departure', key: 'broken' }, { type: 'arrival', key: '../admins' }, { type: 'x', key: 'k' },
+        ]);
+
+        expect(times.size).toBe(25);
+        expect(db.ref).toHaveBeenCalledTimes(26);
+        expect(most).toBeLessThanOrEqual(10);
+      });
+    });
+
     describe('payments', () => {
       it('loads the invoice recipients of the actor and whether the aircraft is home-based', async () => {
         const repository = createRtdbMovementRepository({

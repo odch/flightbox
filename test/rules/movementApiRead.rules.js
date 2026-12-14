@@ -18,7 +18,8 @@
  *  - the associated movement (from /movementAssociations) comes with its
  *    key to a pilot only when it is their own (also outside the period,
  *    read as the pilot), otherwise with its type only; admins get every
- *    key; 'none' as stored, nothing while not determined.
+ *    key; 'none' as stored, nothing while not determined; with whether it
+ *    lies before or after (its time read by the server, for anyone's).
  * Only ID token verification and the app user lookup are faked.
  */
 'use strict';
@@ -248,7 +249,7 @@ async function main() {
   await check('a pilot gets the own associated movement with key; none and undetermined as stored', async () => {
     const movements = await get('pilot-uid');
     assert.deepStrictEqual(associated(movements), [
-      ['pilotArr', { type: 'departure', key: 'pilotOld' }],
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
       ['pilotDep', undefined],
     ]);
     assert.ok(!('associatedMovement' in movements[1]));
@@ -259,25 +260,31 @@ async function main() {
   await check('another pilot\'s associated movement comes with its type only', async () => {
     const movements = await get('pilot-uid');
     assert.deepStrictEqual(associated(movements), [
-      ['pilotArr', { type: 'departure', key: 'pilotOld' }],
-      ['pilotDep', { type: 'arrival' }],
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
+      ['pilotDep', { type: 'arrival', position: 'after' }],
     ]);
     assert.ok(!JSON.stringify(movements).includes('otherArr'));
   });
 
   await check('so for a pilot with a token of the central login', async () => {
     assert.deepStrictEqual(associated(await listFor(login('sub-1', 'pilot@example.com'))), [
-      ['pilotArr', { type: 'departure', key: 'pilotOld' }],
-      ['pilotDep', { type: 'arrival' }],
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
+      ['pilotDep', { type: 'arrival', position: 'after' }],
     ]);
   });
 
   await check('an admin gets every associated movement with key', async () => {
     assert.deepStrictEqual(associated(await get('admin-uid')), [
-      ['pilotArr', { type: 'departure', key: 'pilotOld' }],
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
       ['otherDep', { type: 'none' }],
-      ['pilotDep', { type: 'arrival', key: 'otherArr' }],
+      ['pilotDep', { type: 'arrival', key: 'otherArr', position: 'after' }],
     ]);
+  });
+
+  await check('the server reads the times of associated movements, whoever created them', async () => {
+    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const times = await repo.findMovementTimes([{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'gone' }]);
+    assert.deepStrictEqual([...times], [['arrival/otherArr', Date.parse('2026-11-21T09:00:00.000Z')]]);
   });
 
   await check('the rules deny a pilot the owner of another pilot\'s movement', async () => {
