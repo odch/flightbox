@@ -13,6 +13,7 @@ const { buildMovementPolicy } = require('../domain');
 const { TYPES: COUNTERPART_TYPES, registrationOf, icaoCodeOf } = require('../domain/counterpart');
 const { saveMovement, OUTCOMES } = require('../application/saveMovement');
 const { listMovements } = require('../application/listMovements');
+const { getMovement } = require('../application/getMovement');
 const { getArrivalPayment, payArrival } = require('../application/payArrival');
 const { checkCounterpart } = require('../application/checkCounterpart');
 const { createRtdbMovementRepository } = require('../adapters/rtdbMovementRepository');
@@ -22,12 +23,14 @@ const { RulesRejectedError } = require('../adapters/databaseRest');
 // App API for movement writes (flag movementWritesViaApi): the web app's
 // replacement for writing departures and arrivals to the database directly.
 // And, for API clients (the Open Digital MCP hub, the pilot app), the
-// movements of a period, and for the pilot app whether a counterpart of a
-// pilot's movement elsewhere is recorded here.
+// movements of a period and one movement by its key, and for the pilot app
+// whether a counterpart of a pilot's movement elsewhere is recorded here.
 
 const CREATE_PATHS = ['/app/movements/:type', '/api/app/movements/:type'];
 const UPDATE_PATHS = ['/app/movements/:type/:key', '/api/app/movements/:type/:key'];
 const LIST_PATHS = ['/app/movements', '/api/app/movements'];
+// GET of one movement: the paths of its update.
+const MOVEMENT_PATHS = UPDATE_PATHS;
 const PAYMENT_PATHS = ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment'];
 const COUNTERPART_PATHS = ['/app/movements/counterpart', '/api/app/movements/counterpart'];
 
@@ -217,6 +220,21 @@ function listHandler({ repository, policy }) {
   });
 }
 
+// GET /app/movements/<type>/<key>: {movement}, or 404 when the caller may
+// read none by that key.
+function getHandler({ repository, policy }) {
+  return asyncRoute(async (req, res) => {
+    const type = movementTypeOf(req);
+    const key = movementKeyOf(req);
+    const result = await getMovement({ repository, policy: policy(), actor: req.actor, type, key });
+    res.set('Cache-Control', 'no-store');
+    if (result === null) {
+      throw new ApiError('not-found', MESSAGES[OUTCOMES.NOT_FOUND], { reason: OUTCOMES.NOT_FOUND });
+    }
+    res.status(200).json(result);
+  });
+}
+
 // GET ?type=departure|arrival&immatriculation=<registration>&location=<ICAO>
 // &from=<ISO>&to=<ISO>, all required. The window rules are the use case's.
 function counterpartQueryOf(req) {
@@ -347,9 +365,11 @@ function paymentHandlers({ repository, policy }) {
  * functions/api/http/errors.js. And GET /app/movements?from=&to=[&type=]
  * [&mine=true] (also under /api): the movements of a period the caller may
  * see (with mine=true only the caller's own),
- * {from, to, movements, truncated} (application/listMovements.js). Tokens of
- * the central login need the scope movements:write to write and
- * movements:read to list. And GET/POST /app/movements/arrivals/:key/payment:
+ * {from, to, movements, truncated} (application/listMovements.js). And GET
+ * /app/movements/:type/:key (also under /api): one of them by its key,
+ * {movement}, 404 when the caller may read none by that key
+ * (application/getMovement.js). Tokens of the central login need the scope
+ * movements:write to write and movements:read to read. And GET/POST /app/movements/arrivals/:key/payment:
  * how the caller may pay the landing fee of an arrival, and paying it
  * (application/payArrival.js), with movements:write. And, only where the
  * config sets centralLogin, for the pilot app GET
@@ -375,6 +395,7 @@ function registerMovementRoutes(app, config, {
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
   app.get(LIST_PATHS, requestId, authenticate, requireScope('movements:read'), listHandler({ repository, policy }));
+  app.get(MOVEMENT_PATHS, requestId, authenticate, requireScope('movements:read'), getHandler({ repository, policy }));
   if (loginTokens) {
     app.get(COUNTERPART_PATHS, requestId, authenticate, requireCentralLogin, requireScope('movements:read'),
       counterpartHandler({ repository, limiter: counterpartLimiter }));
@@ -385,5 +406,5 @@ function registerMovementRoutes(app, config, {
 }
 
 module.exports = {
-  registerMovementRoutes, CREATE_PATHS, UPDATE_PATHS, LIST_PATHS, PAYMENT_PATHS, COUNTERPART_PATHS,
+  registerMovementRoutes, CREATE_PATHS, UPDATE_PATHS, LIST_PATHS, MOVEMENT_PATHS, PAYMENT_PATHS, COUNTERPART_PATHS,
 };

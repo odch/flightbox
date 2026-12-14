@@ -1,7 +1,7 @@
 'use strict';
 
 const { getDatabase } = require('firebase-admin/database');
-const { createDatabaseRestClient } = require('./databaseRest');
+const { createDatabaseRestClient, RulesRejectedError } = require('./databaseRest');
 const { toOrderKey } = require('../domain/orderKey');
 const { refId } = require('../domain/associatedMovementView');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
@@ -182,6 +182,24 @@ function createRtdbMovementRepository({
       const answer = await rest.read(pathOf(type), query, authOverrideFor(caller));
       const entries = answer && typeof answer === 'object' ? Object.entries(answer) : [];
       return entries.filter(([, movement]) => movement && typeof movement === 'object').sort(byNewest);
+    },
+
+    /**
+     * The movement `type`/`key`, read as `caller` (so the item read rules
+     * decide, as for a list), or null when there is none or the rules deny
+     * it; other failures are passed on. `key` must already be a valid key.
+     */
+    async readMovement(type, key, caller) {
+      let movement;
+      try {
+        movement = await rest.read(`${pathOf(type)}/${key}`, null, authOverrideFor(caller));
+      } catch (error) {
+        if (error instanceof RulesRejectedError) {
+          return null;
+        }
+        throw error;
+      }
+      return movement && typeof movement === 'object' ? movement : null;
     },
 
     /**

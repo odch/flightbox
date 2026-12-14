@@ -275,6 +275,40 @@ describe('functions', () => {
       });
     });
 
+    describe('one movement', () => {
+      const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
+
+      it('reads it as the caller', async () => {
+        const rest = { read: jest.fn(async () => ({ dateTime: '2026-11-20T09:15:00.000Z' })) };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+
+        expect(await repository.readMovement('arrival', 'a1', CALLER)).toEqual({ dateTime: '2026-11-20T09:15:00.000Z' });
+        expect(rest.read).toHaveBeenCalledWith('arrivals/a1', null, PILOT_AUTH);
+      });
+
+      it('answers null for none and for what the rules deny, and passes other failures on', async () => {
+        const { RulesRejectedError } = require('./databaseRest');
+        const failure = new Error('network');
+        const rest = {
+          read: jest.fn(async path => {
+            if (path === 'arrivals/denied') {
+              throw new RulesRejectedError(path, 'read');
+            }
+            if (path === 'arrivals/broken') {
+              throw failure;
+            }
+            return null;
+          }),
+        };
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+
+        expect(await repository.readMovement('arrival', 'gone', CALLER)).toBeNull();
+        expect(await repository.readMovement('arrival', 'denied', CALLER)).toBeNull();
+        await expect(repository.readMovement('arrival', 'broken', CALLER)).rejects.toBe(failure);
+        await expect(repository.readMovement('landing', 'a1', CALLER)).rejects.toThrow(TypeError);
+      });
+    });
+
     describe('associated movements', () => {
       const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
 

@@ -487,6 +487,8 @@ without personal data, only their operational fields (`functions/movements/domai
 location, route, runway, counts, fees, payment method and status; not the pilot's name, e-mail, phone, member
 number, remarks, route description, customs form or invoice recipient). The API reads as the caller
 (`auth_variable_override`; for an admin as their app user), so the read rules apply as in the app.
+One movement by its key (`GET /api/app/movements/<departures|arrivals>/<key>`, scope `movements:read`) follows the
+same rules: `{movement}` as the list would give it, `404` when the caller may read none by that key.
 
 Each movement has `associatedMovement`, a view of what Flightbox stores for it in `/movementAssociations`
 (`functions/associatedMovements`: the movement of the same aircraft it paired it with, the arrival of a
