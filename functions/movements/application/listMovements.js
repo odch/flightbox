@@ -23,13 +23,17 @@ const { associatedRefOf, associatedMovementView, refId, timeOf } = require('../d
 //                             -> Map refId -> time (ms since the epoch),
 //                                read by the server for the order alone
 //                                (missing ones left out)
+//   loadBasedAircraft()       -> Set of the registrations of the club and
+//                                home-base aircraft (/settings/aircrafts)
 //
 // As in the app: pilots get their own movements; admins and the logins
 // with read access (and everyone where access is shared) all of them, those
 // of others without personal data (domain/readView.js). Each with its
 // `associatedMovement` (domain/associatedMovementView.js): whether
 // Flightbox paired it, and with which movement if the caller may read
-// that one, and whether it lies before or after it. With `mine`, everyone gets only their own movements (the
+// that one, and whether it lies before or after it; and `homeBase`, whether
+// its aircraft is based at the aerodrome (a club or home-base aircraft, as
+// the landing fee and the pairing see it). With `mine`, everyone gets only their own movements (the
 // pilot app pairs its flights from them): an admin's list is then read by
 // owner like a pilot's, so it is complete and small.
 
@@ -85,18 +89,25 @@ async function viewsOf({ repository, reader, actor, caller, listed }) {
   if (listed.length === 0) {
     return [];
   }
-  const associations = await repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key })), caller);
+  const [associations, based] = await Promise.all([
+    repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key })), caller),
+    repository.loadBasedAircraft(),
+  ]);
   const [owners, times] = await Promise.all([
     reader.all ? null : associatedOwners(repository, listed, associations, caller),
     associatedTimes(repository, listed, associations),
   ]);
   return listed.map(({ type, key, movement }) => {
-    const view = toReadView(type, key, movement, actor.email);
+    const view = { ...toReadView(type, key, movement, actor.email), homeBase: isBasedHere(movement, based) };
     const associatedMovement = associatedMovementView(
       associations.get(refId({ type, key })), { reader, email: actor.email, owners, at: timeOf(movement), times });
     return associatedMovement === null ? view : { ...view, associatedMovement };
   });
 }
+
+// The movement's aircraft is a club or home-base aircraft of the aerodrome.
+const isBasedHere = (movement, based) =>
+  typeof movement.immatriculation === 'string' && based.has(movement.immatriculation);
 
 // The associated movements not in `listed` ({type, key} by refId).
 function unlistedRefs(listed, associations) {

@@ -490,6 +490,11 @@ number, remarks, route description, customs form or invoice recipient). The API 
 One movement by its key (`GET /api/app/movements/<departures|arrivals>/<key>`, scope `movements:read`) follows the
 same rules: `{movement}` as the list would give it, `404` when the caller may read none by that key.
 
+Each movement has `homeBase`: whether its aircraft is a club or home-base aircraft of the aerodrome
+(`/settings/aircrafts/club`, `/homeBase`, which any signed-in user may read in the app; read once per list with
+the Admin SDK), as the landing fee and the pairing below see it. A client that suggests the flight back after a
+departure expects it only for an aircraft based there.
+
 Each movement has `associatedMovement`, a view of what Flightbox stores for it in `/movementAssociations`
 (`functions/associatedMovements`: the movement of the same aircraft it paired it with, the arrival of a
 departure or the reverse), filtered by whether the caller may read that movement

@@ -432,6 +432,26 @@ describe('functions', () => {
       });
     });
 
+    describe('loadBasedAircraft', () => {
+      it('gives the club and home-base aircraft, with the Admin SDK', async () => {
+        const repository = createRtdbMovementRepository({
+          db: () => fakeDb({
+            'settings/aircrafts/club': { HBKOF: true, HBOLD: false },
+            'settings/aircrafts/homeBase': { HBPIV: true },
+          }),
+          rest: {},
+        });
+
+        expect(await repository.loadBasedAircraft()).toEqual(new Set(['HBKOF', 'HBPIV']));
+      });
+
+      it('gives none without settings', async () => {
+        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest: {} });
+
+        expect(await repository.loadBasedAircraft()).toEqual(new Set());
+      });
+    });
+
     describe('findMovementTimes', () => {
       it('reads the times with the Admin SDK, whoever created the movements', async () => {
         const db = fakeDb({ 'arrivals/a1/negativeTimestamp': -1700000000000, 'departures/d1/negativeTimestamp': 'x' });

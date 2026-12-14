@@ -15,6 +15,7 @@ function repositoryWith({ all = false, listed = false, stored = null, associatio
     loadReaderFacts: jest.fn(async () => ({ appUid: all ? 'reader' : null, admin: all, onReadAccessList: listed })),
     readMovement: jest.fn(async () => stored),
     loadMovementAssociations: jest.fn(async () => new Map(Object.entries(associations))),
+    loadBasedAircraft: jest.fn(async () => new Set()),
     findMovementOwners: jest.fn(async () => new Map(Object.entries(owners))),
     findMovementTimes: jest.fn(async () => new Map()),
   };
@@ -40,7 +41,7 @@ describe('functions', () => {
       expect(result).toEqual({
         movement: {
           type: 'arrival', key: 'a1', own: true, dateTime: DATE_TIME, createdBy: 'pilot@example.com', firstname: 'Hans',
-          associatedMovement: { type: 'departure', key: 'd1' },
+          homeBase: false, associatedMovement: { type: 'departure', key: 'd1' },
         },
       });
       expect(repository.readMovement).toHaveBeenCalledWith(
@@ -63,7 +64,7 @@ describe('functions', () => {
       const result = await get(repository);
 
       expect(result).toEqual({
-        movement: { type: 'arrival', key: 'a1', own: false, dateTime: DATE_TIME, immatriculation: 'HBKOF' },
+        movement: { type: 'arrival', key: 'a1', own: false, dateTime: DATE_TIME, immatriculation: 'HBKOF', homeBase: false },
       });
       expect(repository.readMovement).toHaveBeenCalledWith('arrival', 'a1', expect.objectContaining({ uid: 'reader' }));
       expect(repository.findMovementOwners).not.toHaveBeenCalled();
