@@ -10,10 +10,11 @@ const TO = Date.parse('2026-11-20T23:59:59.999Z');
 
 // all: the reader is an admin; listed: the reader's address is on the read
 // access list.
-// associations: what loadMovementAssociations answers and owners what
-// findMovementOwners answers ('type/key' -> stored entry / createdBy).
+// associations: what loadMovementAssociations answers, owners what
+// findMovementOwners and times what findMovementTimes answers ('type/key'
+// -> stored entry / createdBy / ms).
 function repositoryWith({
-  all = false, listed = false, departures = [], arrivals = [], associations = {}, owners = {},
+  all = false, listed = false, departures = [], arrivals = [], associations = {}, owners = {}, times = {},
 } = {}) {
   const lists = { departure: departures, arrival: arrivals };
   return {
@@ -21,6 +22,7 @@ function repositoryWith({
     listMovements: jest.fn(async (type, query) => lists[type].slice(0, query.limit)),
     loadMovementAssociations: jest.fn(async () => new Map(Object.entries(associations))),
     findMovementOwners: jest.fn(async () => new Map(Object.entries(owners))),
+    findMovementTimes: jest.fn(async () => new Map(Object.entries(times))),
   };
 }
 
@@ -193,10 +195,43 @@ describe('functions', () => {
         const { movements } = await list(repository);
 
         expect(associated(movements)).toEqual([
-          ['d1', { type: 'arrival', key: 'a1' }],
-          ['a1', { type: 'departure', key: 'd1' }],
+          ['d1', { type: 'arrival', key: 'a1', position: 'after' }],
+          ['a1', { type: 'departure', key: 'd1', position: 'before' }],
         ]);
         expect(repository.findMovementOwners).not.toHaveBeenCalled();
+        expect(repository.findMovementTimes).not.toHaveBeenCalled();
+      });
+
+      it('says whether an associated movement outside the list lies before or after, also another pilot\'s', async () => {
+        // A visiting aircraft: Flightbox pairs its departure with the arrival before it.
+        const repository = repositoryWith({
+          departures: [
+            ['d1', own('2026-11-20T08:00:00.000Z')],
+            ['d2', own('2026-11-20T09:00:00.000Z')],
+            ['d3', own('2026-11-20T10:00:00.000Z')],
+          ],
+          associations: {
+            'departure/d1': { key: 'a-before', type: 'arrival' },
+            'departure/d2': { key: 'a-after', type: 'arrival' },
+            'departure/d3': { key: 'a-gone', type: 'arrival' },
+          },
+          owners: { 'arrival/a-before': 'other@example.com', 'arrival/a-after': 'pilot@example.com' },
+          times: {
+            'arrival/a-before': Date.parse('2026-11-19T15:00:00.000Z'),
+            'arrival/a-after': Date.parse('2026-11-21T08:30:00.000Z'),
+          },
+        });
+
+        const { movements } = await list(repository, { types: ['departure'] });
+
+        expect(associated(movements)).toEqual([
+          ['d1', { type: 'arrival', position: 'before' }],
+          ['d2', { type: 'arrival', key: 'a-after', position: 'after' }],
+          ['d3', { type: 'arrival' }],
+        ]);
+        expect(repository.findMovementTimes).toHaveBeenCalledTimes(1);
+        expect(repository.findMovementTimes).toHaveBeenCalledWith(
+          [{ type: 'arrival', key: 'a-before' }, { type: 'arrival', key: 'a-after' }, { type: 'arrival', key: 'a-gone' }]);
       });
 
       it('reads the others once each, as the caller, and names only the own', async () => {
@@ -241,6 +276,7 @@ describe('functions', () => {
 
         expect(associated(movements)).toEqual([['d1', { type: 'arrival', key: 'a1' }]]);
         expect(repository.findMovementOwners).not.toHaveBeenCalled();
+        expect(repository.findMovementTimes).toHaveBeenCalledWith([{ type: 'arrival', key: 'a1' }]);
       });
 
       it('reads no associations for an empty list', async () => {
@@ -249,6 +285,7 @@ describe('functions', () => {
         await list(repository);
 
         expect(repository.loadMovementAssociations).not.toHaveBeenCalled();
+        expect(repository.findMovementTimes).not.toHaveBeenCalled();
       });
     });
 

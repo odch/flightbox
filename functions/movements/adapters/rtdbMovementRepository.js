@@ -13,7 +13,8 @@ const { appUserUid } = require('../../api/appUser');
 // functions/movements/application/saveMovement.js).
 //
 // Reads for the server's own checks use the Admin SDK; they never reach the
-// caller (of the counterpart check's read only a yes or no does). Writes,
+// caller (of the counterpart check's read only a yes or no does, of
+// findMovementTimes only whether a movement lies before or after another). Writes,
 // and the movement lists returned to the caller
 // (listMovements), go through the REST API as the caller
 // (auth_variable_override), so the database rules apply to them exactly as
@@ -263,6 +264,33 @@ function createRtdbMovementRepository({
         }
       });
       return owners;
+    },
+
+    /**
+     * When each of the movements `refs` ([{type, key}]) was (ms since the
+     * epoch, from its negativeTimestamp), read with the Admin SDK, at most
+     * READ_CONCURRENCY at once, whoever created them: the movement list
+     * gives the caller only whether an associated movement lies before or
+     * after the listed one. Resolves with a Map of refId -> time; a
+     * movement that does not exist, has no time or whose read fails is
+     * left out.
+     */
+    async findMovementTimes(refs) {
+      const times = new Map();
+      const database = db();
+      const valid = refs.filter(ref => MOVEMENT_KEY.test(ref.key) && Object.prototype.hasOwnProperty.call(PATHS, ref.type));
+      await forEachBounded(valid, READ_CONCURRENCY, async (ref) => {
+        let negativeTimestamp;
+        try {
+          negativeTimestamp = await readValue(database, `${pathOf(ref.type)}/${ref.key}/negativeTimestamp`);
+        } catch (error) {
+          return;
+        }
+        if (typeof negativeTimestamp === 'number' && Number.isFinite(negativeTimestamp)) {
+          times.set(refId(ref), -negativeTimestamp);
+        }
+      });
+      return times;
     },
 
     /**

@@ -496,10 +496,16 @@ departure or the reverse), filtered by whether the caller may read that movement
 (`functions/movements/domain/associatedMovementView.js`): absent while not determined (nothing or something
 malformed stored); `{"type": "none"}` when there is none; `{"type", "key"}` as stored when the associated
 movement is readable by the rules above (the caller's own, or any for admins and the logins with read access);
-`{"type"}` without the key when it is another pilot's. The associations are read as the caller, per type one
-query of the key range of the listed movements (the few it does not return one by one). For a pilot, an
-associated movement not in the list itself is checked with one read of its `createdBy`, as the caller (at most
-10 reads at once); a read the rules deny or that fails counts as not readable.
+`{"type"}` without the key when it is another pilot's. Both with `"position"`: `"before"` or `"after"`, where the
+associated movement lies in time (left out when a time is unknown or both are the same). Flightbox pairs a departure
+with the next arrival for circuits and for an aircraft based at the aerodrome (its flight), but a visiting aircraft's
+departure with the arrival before it and that arrival with the departure after it (its stay at the aerodrome, not a
+flight): clients that show flights take a departure's associated arrival as its flight's only when it lies `after`.
+The associations are read as the caller, per type one query of the key range of the listed movements (the few it
+does not return one by one). For a pilot, an associated movement not in the list itself is checked with one read of
+its `createdBy`, as the caller (at most 10 reads at once); a read the rules deny or that fails counts as not
+readable. The time of an associated movement not in the list is read by the server (its `negativeTimestamp`, at most
+10 reads at once), also for another pilot's: only `position` reaches the caller.
 
 Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`): the API
 offers exactly what the app's arrival wizard offers the caller (`functions/movements/domain/paymentOptions.js`,

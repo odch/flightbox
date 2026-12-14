@@ -16,6 +16,7 @@ function repositoryWith({ all = false, listed = false, stored = null, associatio
     readMovement: jest.fn(async () => stored),
     loadMovementAssociations: jest.fn(async () => new Map(Object.entries(associations))),
     findMovementOwners: jest.fn(async () => new Map(Object.entries(owners))),
+    findMovementTimes: jest.fn(async () => new Map()),
   };
 }
 

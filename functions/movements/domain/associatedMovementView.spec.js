@@ -1,6 +1,8 @@
 'use strict';
 
-const { associationOf, associatedRefOf, associatedMovementView, refId } = require('./associatedMovementView');
+const {
+  associationOf, associatedRefOf, associatedMovementView, positionOf, refId, timeOf,
+} = require('./associatedMovementView');
 
 const PAIRED = Object.freeze({ key: '-Narr1', type: 'arrival' });
 
@@ -66,6 +68,36 @@ describe('functions', () => {
 
     it('gives type and key to a caller who may see all', () => {
       expect(associatedMovementView(PAIRED, { ...ADMIN, owners: null })).toEqual({ type: 'arrival', key: '-Narr1' });
+    });
+
+    describe('position', () => {
+      const AT = Date.parse('2026-12-14T13:08:00.000Z');
+      const times = ms => new Map([['arrival/-Narr1', ms]]);
+
+      it('says whether the associated movement lies before or after, readable or not', () => {
+        // A visiting aircraft: its departure with the arrival before it (its stay)
+        expect(associatedMovementView(PAIRED, { ...PILOT, owners: owned('other@example.com'), at: AT, times: times(AT - 1) }))
+          .toEqual({ type: 'arrival', position: 'before' });
+        expect(associatedMovementView(PAIRED, { ...ADMIN, owners: null, at: AT, times: times(AT + 60000) }))
+          .toEqual({ type: 'arrival', key: '-Narr1', position: 'after' });
+      });
+
+      it('is left out when a time is unknown or both are the same', () => {
+        expect(associatedMovementView(PAIRED, { ...ADMIN, owners: null, at: AT, times: new Map() }))
+          .toEqual({ type: 'arrival', key: '-Narr1' });
+        expect(associatedMovementView(PAIRED, { ...ADMIN, owners: null, times: times(AT) }))
+          .toEqual({ type: 'arrival', key: '-Narr1' });
+        expect(associatedMovementView(PAIRED, { ...ADMIN, owners: null, at: AT, times: times(AT) }))
+          .toEqual({ type: 'arrival', key: '-Narr1' });
+        expect(positionOf(AT, NaN)).toBeNull();
+        expect(positionOf(NaN, AT)).toBeNull();
+      });
+
+      it('takes a movement\'s time from its negative timestamp', () => {
+        expect(timeOf({ negativeTimestamp: -AT })).toBe(AT);
+        expect(timeOf({})).toBeNaN();
+        expect(timeOf(null)).toBeNaN();
+      });
     });
 
     it('keys maps by type and key', () => {
