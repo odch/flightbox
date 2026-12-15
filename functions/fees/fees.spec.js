@@ -256,7 +256,134 @@ describe('functions/fees: tariff data identical to the client', () => {
   const path = require('path');
   const clientData = name => require(path.join(__dirname, '../../src/util/landingFeeStrategies', `${name}_data.json`));
 
-  it.each(['lspl', 'lsze', 'lszm'])('%s_data.json', name => {
+  it.each(['lspl', 'lsze', 'lszm', 'lszo'])('%s_data.json', name => {
     expect(require(`./landingFeeStrategies/${name}_data.json`)).toEqual(clientData(name));
+  });
+});
+
+describe('functions/fees (lszo strategy)', () => {
+  it('computeFees: 1157 kg plane, 1 landing is CHF 19.00 gross', () => {
+    expect(computeFees({
+      strategy: 'lszo',
+      mtow: 1157,
+      flightType: 'private',
+      aircraftOrigin: AircraftOrigin.OTHER,
+      aircraftCategory: 'Flugzeug',
+      landingCount: 1,
+    })).toEqual({
+      landingFeeSingle: 17.58,
+      landingFeeTotal: 17.58,
+      feeTotalNet: 17.58,
+      feeVat: 1.42, // round(17.58 * 0.081 = 1.42398, 1c)
+      feeRoundingDifference: 0,
+      feeTotalGross: 19,
+    });
+  });
+
+  it('computeFees: instruction with a club aircraft, without VAT', () => {
+    expect(computeFees({
+      strategy: 'lszo',
+      mtow: 1157,
+      flightType: 'instruction',
+      aircraftOrigin: AircraftOrigin.CLUB,
+      aircraftCategory: 'Flugzeug',
+      landingCount: 2,
+    })).toEqual({
+      landingFeeSingle: 9,
+      landingFeeTotal: 18,
+      feeTotalNet: 18,
+      feeVat: 0,
+      feeRoundingDifference: 0,
+      feeTotalGross: 18,
+    });
+  });
+});
+
+describe('functions/fees (default strategy: the project\'s fee tables)', () => {
+  const FEE_TABLES = {
+    landingFees: {
+      instruction: {
+        club: [{ mtowMin: 0, mtowMax: 750, fee: 11 }, { mtowMin: 751, fee: 15 }],
+        default: [{ billingProduct: 'prod_x', mtowMin: 0, fee: 16 }],
+      },
+      default: {
+        default: [{ billingProduct: 'prod_x', mtowMin: 0, mtowMax: 1499, fee: 20 }, { mtowMin: 1500, fee: 50 }],
+      },
+    },
+    goAroundFees: {
+      default: { default: [{ mtowMin: 0, fee: 10 }] },
+    },
+  };
+
+  it('prices by flight type, aircraft origin and weight band, fees including VAT', () => {
+    expect(computeFees({
+      strategy: 'default',
+      feeTables: FEE_TABLES,
+      mtow: 1157,
+      flightType: 'private',
+      aircraftOrigin: AircraftOrigin.OTHER,
+      aircraftCategory: 'Flugzeug',
+      landingCount: 2,
+      goAroundCount: 1,
+    })).toEqual({
+      landingFeeSingle: 20,
+      landingFeeCode: 'prod_x',
+      landingFeeTotal: 40,
+      goAroundFeeSingle: 10,
+      goAroundFeeTotal: 10,
+      feeTotalNet: 50,
+      feeVat: 0,
+      feeRoundingDifference: 0,
+      feeTotalGross: 50,
+    });
+    expect(computeFees({
+      strategy: 'default',
+      feeTables: FEE_TABLES,
+      mtow: 700,
+      flightType: 'instruction',
+      aircraftOrigin: AircraftOrigin.CLUB,
+      aircraftCategory: 'Flugzeug',
+      landingCount: 1,
+    }).landingFeeSingle).toBe(11);
+  });
+
+  it('has no go-around fee without its table', () => {
+    const fees = computeFees({
+      strategy: 'default',
+      feeTables: { landingFees: FEE_TABLES.landingFees },
+      mtow: 2000,
+      flightType: 'private',
+      aircraftOrigin: AircraftOrigin.OTHER,
+      aircraftCategory: 'Flugzeug',
+      landingCount: 1,
+      goAroundCount: 2,
+    });
+    expect(fees.landingFeeSingle).toBe(50);
+    expect(fees.goAroundFeeSingle).toBeUndefined();
+    expect(fees.feeTotalGross).toBe(50);
+  });
+
+  it('throws, as the app does, when no weight band holds the MTOW', () => {
+    expect(() => computeFees({
+      strategy: 'default',
+      feeTables: FEE_TABLES,
+      mtow: 750.5,
+      flightType: 'instruction',
+      aircraftOrigin: AircraftOrigin.CLUB,
+      aircraftCategory: 'Flugzeug',
+      landingCount: 1,
+    })).toThrow("No fees defined for MTOW 750.5 and flight type 'instruction'");
+  });
+
+  it('is not available without a landing fee table', () => {
+    const args = { mtow: 1000, flightType: 'private', aircraftOrigin: AircraftOrigin.OTHER, aircraftCategory: 'Flugzeug' };
+    expect(() => computeFees({ strategy: 'default', ...args })).toThrow("Unknown landing-fee strategy 'default'");
+    expect(() => computeFees({ strategy: 'default', feeTables: { goAroundFees: FEE_TABLES.goAroundFees }, ...args }))
+      .toThrow("Unknown landing-fee strategy 'default'");
+  });
+
+  it('knows no strategy by an inherited name', () => {
+    const args = { mtow: 1000, flightType: 'private', aircraftOrigin: AircraftOrigin.OTHER, aircraftCategory: 'Flugzeug' };
+    expect(() => computeFees({ strategy: 'constructor', ...args })).toThrow("Unknown landing-fee strategy 'constructor'");
   });
 });

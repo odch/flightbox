@@ -231,8 +231,11 @@ when the database holds the strategy under `/settings/landingFeesStrategy` (set 
 function `computeArrivalFeesOnWrite` then recomputes the fee fields of every arrival that is written, from the app or
 the API, with MTOW and category from the aircraft register where the registration is known, and records where they came
 from in `aircraftDataSource` (`registry` or `manual`). Only strategies ported to `functions/fees/landingFeeStrategies`
-can be used this way: `lspl`, `lsze` and `lszm` (each with a parity test against the app's tariff). Arrivals stored
-before are priced at their next change.
+can be used this way: `lspl`, `lsze`, `lszm` and `lszo`, and `default` for a project without a strategy of its own:
+its `landingFees` and `goAroundFees` (top level, as the app has them; e.g. `lszt`), which the functions get with the
+generated config (`feeTables`, validated by `tasks/generateServerConfig.js`). Each has a parity test against the app's
+tariff. `default` without `landingFees` prices nothing (logged, like an unknown strategy). Arrivals stored before are
+priced at their next change.
 
 ### `environments`
 

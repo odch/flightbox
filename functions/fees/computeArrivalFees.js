@@ -5,6 +5,7 @@ const { logger } = require('firebase-functions/v2');
 const { defineString } = require('firebase-functions/params');
 const { getDatabase } = require('firebase-admin/database');
 const { computeFees, getAircraftOrigin } = require('./index');
+const { loadProjectConfig } = require('../projectConfig');
 
 const RTDB_INSTANCE = defineString('RTDB_INSTANCE');
 const RTDB_REGION = defineString('RTDB_REGION', { default: 'europe-west1' });
@@ -26,14 +27,6 @@ const FEE_FIELDS = [
 const normalizeRegistration = (immatriculation) =>
   String(immatriculation || '').replace(/[-\s]/g, '').toUpperCase();
 
-/**
- * Recompute the authoritative fee for an arrival and write it back.
- *
- * Gated per project by `/settings/landingFeesStrategy`: absent → no-op (the
- * project is not on server-owned fees, e.g. every currently-live project during
- * the lspl pilot). Only strategies ported into functions/fees are honoured; an
- * unrecognised strategy fails closed (logs, writes nothing).
- */
 /**
  * A pilot may only bill an invoice recipient they are authorized for — one
  * whose configured `emails` include the arrival author's authenticated e-mail.
@@ -65,7 +58,16 @@ async function authorizeInvoiceRecipient(after, arrival, db) {
   }
 }
 
-async function recomputeArrivalFees(event) {
+/**
+ * Recompute the authoritative fee for an arrival and write it back.
+ *
+ * Gated per project by `/settings/landingFeesStrategy`: absent → no-op (the
+ * project is not on server-owned fees). Only strategies ported into
+ * functions/fees are honoured, `default` with the fee tables of the project
+ * config (`feeTables`); an unrecognised strategy, or `default` without a
+ * landing fee table, fails closed (logs, writes nothing).
+ */
+async function recomputeArrivalFees(event, { loadConfig = loadProjectConfig } = {}) {
   const after = event.data.after;
   if (!after.exists()) {
     return; // deleted
@@ -117,6 +119,7 @@ async function recomputeArrivalFees(event) {
   try {
     fees = computeFees({
       strategy,
+      feeTables: loadConfig().feeTables,
       mtow,
       flightType: arrival.flightType,
       aircraftOrigin,
