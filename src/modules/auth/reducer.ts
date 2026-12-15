@@ -36,6 +36,8 @@ interface AuthState {
   passkeyLogin: PasskeyLoginState;
   passkeyRemoval: PasskeyRemovalState;
   passkeys: Passkey[];
+  // The pilot app's sign-in token waits for the visitor to continue as this.
+  centralSignInConfirmation?: { email: string } | null;
   data?: unknown;
 }
 
@@ -58,7 +60,8 @@ const INITIAL_STATE: AuthState = {
   passkeyRegistration: INITIAL_PASSKEY_REGISTRATION,
   passkeyLogin: INITIAL_PASSKEY_LOGIN,
   passkeyRemoval: INITIAL_PASSKEY_REMOVAL,
-  passkeys: []
+  passkeys: [],
+  centralSignInConfirmation: null
 };
 
 const ACTION_HANDLERS = {
@@ -132,6 +135,18 @@ const ACTION_HANDLERS = {
     }
     return INITIAL_STATE;
   },
+  [actions.ASK_CENTRAL_SIGN_IN_CONFIRMATION]: (state: AuthState, action: AuthAction & { type: typeof actions.ASK_CENTRAL_SIGN_IN_CONFIRMATION }) => ({
+    ...state,
+    centralSignInConfirmation: { email: action.payload.email }
+  }),
+  [actions.CONFIRM_CENTRAL_SIGN_IN]: (state: AuthState) => ({
+    ...state,
+    centralSignInConfirmation: null
+  }),
+  [actions.DECLINE_CENTRAL_SIGN_IN]: (state: AuthState) => ({
+    ...state,
+    centralSignInConfirmation: null
+  }),
   [actions.OTP_VERIFICATION_FAILURE]: (state: AuthState) => {
     return {
       ...state,

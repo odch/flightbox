@@ -33,6 +33,10 @@ jest.mock(
   () => ({ __esModule: true, default: () => <div>login-page</div> })
 );
 jest.mock(
+  '../../containers/CentralSignInConfirmationContainer',
+  () => ({ __esModule: true, default: () => <div>central-sign-in-confirmation</div> })
+);
+jest.mock(
   '../../containers/MessagePageContainer',
   () => ({ __esModule: true, default: () => <div>message-page</div> })
 );
@@ -99,7 +103,7 @@ const theme: any = {
   colors: { main: '#003863', background: '#fafafa', danger: '#e00f00' },
 };
 
-type AuthProps = { initialized: boolean; authenticated?: boolean; data?: object };
+type AuthProps = { initialized: boolean; authenticated?: boolean; data?: object; centralSignInConfirmation?: { email: string } | null };
 
 const renderApp = (auth: AuthProps, initialEntries: string[] = ['/']) => {
   const history = createMemoryHistory({ initialEntries });
@@ -194,6 +198,16 @@ describe('<App>', () => {
     it('renders loading indicator when auth is not initialized', () => {
       const { container } = renderApp({ initialized: false });
       expect(container.textContent).toContain('common.loading');
+    });
+
+    it('asks to continue with the pilot app\'s sign-in token while it waits, on any route', () => {
+      const confirmation = { email: 'pilot@example.com' };
+      expect(renderApp({ initialized: false, centralSignInConfirmation: confirmation }).container.textContent)
+        .toBe('central-sign-in-confirmation');
+      expect(renderApp({ initialized: false, centralSignInConfirmation: confirmation }, ['/aerodrome-status'])
+        .container.textContent).toBe('central-sign-in-confirmation');
+      expect(renderApp({ initialized: false, centralSignInConfirmation: null }).container.textContent)
+        .toContain('common.loading');
     });
 
     it('renders login page when unauthenticated on a protected route', () => {

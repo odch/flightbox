@@ -1,4 +1,4 @@
-import {all, call, put, select} from 'redux-saga/effects';
+import {all, call, put, select, take} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
@@ -14,8 +14,11 @@ import {get} from 'firebase/database';
 import {
   allowCentralSignIn,
   exchangeCentralSignInCode,
+  isRememberedAccount,
   redeemCentralSignInToken,
+  rememberSignedInAccount,
   shouldStartCentralSignIn,
+  signInTokenEmail,
   startCentralSignIn,
   takeCentralSignInCallback,
   takeCentralSignInToken,
@@ -289,6 +292,7 @@ describe('modules', () => {
             kiosk: false,
             local: false
           })));
+          expect(generator.next().value).toEqual(call(rememberSignedInAccount, 'viewer@example.com'));
 
           expectDoneWithoutReturn(generator);
         });
@@ -336,8 +340,80 @@ describe('modules', () => {
           const generator = sagas.signInWithoutSession();
           generator.next();
           expect(generator.next(null).value).toEqual(call(takeCentralSignInToken));
-          expect(generator.next('a.b.c').value).toEqual(call(sagas.doSignInWithCentralToken, 'a.b.c'));
+          expect(generator.next('a.b.c').value).toEqual(call(sagas.signInWithCentralToken, 'a.b.c'));
           expectDoneWithoutReturn(generator, true);
+        });
+
+        describe('the account of the sign-in token', () => {
+          const answers = (generator: Generator) => {
+            expect(generator.next().value).toEqual(call(signInTokenEmail, 'a.b.c'));
+            expect(generator.next('pilot@example.com').value).toEqual(call(isRememberedAccount, 'pilot@example.com'));
+            expect(generator.next(false).value).toEqual(put(actions.askCentralSignInConfirmation('pilot@example.com')));
+            const waiting = generator.next().value as any;
+            expect(waiting.type).toBe('RACE');
+            expect(Object.keys(waiting.payload).sort()).toEqual(['confirmed', 'declined', 'signedIn']);
+            expect(waiting.payload.confirmed).toEqual(take(actions.CONFIRM_CENTRAL_SIGN_IN));
+            expect(waiting.payload.declined).toEqual(take(actions.DECLINE_CENTRAL_SIGN_IN));
+            const signedIn = waiting.payload.signedIn.payload.pattern;
+            expect(signedIn(actions.firebaseAuthenticationEvent({uid: 'pilot'}))).toBe(true);
+            expect(signedIn(actions.firebaseAuthenticationEvent(null))).toBe(false);
+            expect(signedIn(actions.confirmCentralSignIn())).toBe(false);
+          };
+
+          it('signs in at once when this device last signed in with it', () => {
+            const generator = sagas.signInWithCentralToken('a.b.c');
+            generator.next();
+            generator.next('pilot@example.com');
+            expect(generator.next(true).value).toEqual(call(sagas.doSignInWithCentralToken, 'a.b.c'));
+            expect(generator.next(true)).toEqual({done: true, value: true});
+          });
+
+          it('asks first otherwise, and signs in when the visitor continues', () => {
+            const generator = sagas.signInWithCentralToken('a.b.c');
+            answers(generator);
+            expect(generator.next({confirmed: actions.confirmCentralSignIn()}).value)
+              .toEqual(call(sagas.doSignInWithCentralToken, 'a.b.c'));
+            expect(generator.next(false)).toEqual({done: true, value: false});
+          });
+
+          it('shows the login page when the visitor declines, without redeeming it', () => {
+            const generator = sagas.signInWithCentralToken('a.b.c');
+            answers(generator);
+            expect(generator.next({declined: actions.declineCentralSignIn()}).value)
+              .toEqual(put(actions.markAuthenticationInitialized()));
+            expect(generator.next()).toEqual({done: true, value: true});
+          });
+
+          it('stops asking when a session comes up meanwhile', () => {
+            const generator = sagas.signInWithCentralToken('a.b.c');
+            answers(generator);
+            expect(generator.next({signedIn: actions.firebaseAuthenticationEvent({uid: 'pilot'})}))
+              .toEqual({done: true, value: true});
+          });
+
+          it('leaves a token without a usable address to the sign-in through the login', () => {
+            const generator = sagas.signInWithCentralToken('a.b.c');
+            generator.next();
+            expect(generator.next(null)).toEqual({done: true, value: false});
+          });
+        });
+
+        it('remembers a personal account with a verified address, not a shared or unverified one', () => {
+          const listen = (authData: object) => {
+            const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
+              expires: 1, token: 'validtoken', ...authData
+            }));
+            generator.next();
+            generator.next([null, false]);
+            return generator;
+          };
+          const verified = listen({uid: 'pilot', email: 'Pilot@Example.com', emailVerified: true});
+          expect(verified.next().value).toEqual(call(rememberSignedInAccount, 'Pilot@Example.com'));
+          expectDoneWithoutReturn(verified);
+
+          expectDoneWithoutReturn(listen({uid: 'pilot', email: 'pilot@example.com', emailVerified: false}));
+          expectDoneWithoutReturn(listen({uid: 'guest', email: 'guest@example.com', emailVerified: true}));
+          expectDoneWithoutReturn(listen({uid: 'kiosk', email: 'kiosk@example.com', emailVerified: true}));
         });
 
         it('falls back to the login when the sign-in token does not hold', () => {

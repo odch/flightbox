@@ -61,7 +61,11 @@
     "otpChangeEmail": "Falsche E-Mail-Adresse? Hier ändern",
     "signInWithPasskey": "Mit Passkey anmelden",
     "passkeyFailure": "Anmeldung mit Passkey fehlgeschlagen",
-    "useEmailCodeInstead": "Stattdessen E-Mail-Code verwenden"
+    "useEmailCodeInstead": "Stattdessen E-Mail-Code verwenden",
+    "centralConfirmTitle": "Mit der Flightbox-App anmelden",
+    "centralConfirmText": "Sie werden angemeldet als <bold>{{email}}</bold>.",
+    "centralConfirmHint": "Fahren Sie nur fort, wenn das Ihre E-Mail-Adresse ist.",
+    "centralConfirmButton": "Fortfahren"
   },
   "hints": {
     "departureBeforeStart_text": "Abflug immer vor dem Start",

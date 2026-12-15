@@ -6,7 +6,10 @@ import {
   centralProfileEditUrl,
   CentralSignInConfig,
   exchangeCentralSignInCode,
+  isRememberedAccount,
   redeemCentralSignInToken,
+  rememberSignedInAccount,
+  signInTokenEmail,
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
@@ -260,6 +263,75 @@ describe('util/centralSignIn', () => {
       captureCentralSignInRequest(win)
       expect(win.location.href).toBe('https://lsze-test.web.app/#/movements')
       expect(takeCentralSignInToken(win, CONFIG)).toBeNull()
+    })
+  })
+
+  describe('the account of the pilot app\'s sign-in token', () => {
+    const tokenWith = (claims: object) =>
+      `eyJhbGciOiJFUzI1NiJ9.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.c2lnbmF0dXJl`
+
+    it('reads the verified address it signs in, as the api function normalizes it', () => {
+      expect(signInTokenEmail(tokenWith({email: ' Pilot@Example.COM ', email_verified: true, sub: 'p'})))
+        .toBe('pilot@example.com')
+      // base64url beyond the base64 alphabet and without padding
+      const token = tokenWith({email: 'a?b+c@example.com', email_verified: true, n: '~~~>>>???'})
+      expect(token.split('.')[1]).toMatch(/[-_]/)
+      expect(token.split('.')[1].length % 4).not.toBe(0)
+      expect(signInTokenEmail(token)).toBe('a?b+c@example.com')
+    })
+
+    it.each([
+      ['no verified address', tokenWith({email: 'pilot@example.com'})],
+      ['an unverified address', tokenWith({email: 'pilot@example.com', email_verified: 'true'})],
+      ['no address', tokenWith({email_verified: true})],
+      ['no usable address', tokenWith({email: 'pilot', email_verified: true})],
+      ['an address too long', tokenWith({email: `${'a'.repeat(250)}@example.com`, email_verified: true})],
+      ['no JSON', 'eyJhbGciOiJFUzI1NiJ9.bm8tanNvbg.c2lnbmF0dXJl'],
+      ['no payload', 'eyJhbGciOiJFUzI1NiJ9'],
+    ])('reads none from a token with %s', (label, token) => {
+      expect(signInTokenEmail(token)).toBeNull()
+    })
+
+    it('remembers the account last signed in on this device, as a digest', async () => {
+      const win = fakeWindow()
+      expect(await isRememberedAccount('pilot@example.com', win)).toBe(false)
+
+      await rememberSignedInAccount('Pilot@Example.com', win)
+      const stored = (win as any).localStorage.getItem('flightbox_centralSignIn_account')
+      expect(stored).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      expect(stored).not.toContain('example')
+      expect(await isRememberedAccount('pilot@example.com', win)).toBe(true)
+      expect(await isRememberedAccount('other@example.com', win)).toBe(false)
+
+      await rememberSignedInAccount('other@example.com', win)
+      expect(await isRememberedAccount('pilot@example.com', win)).toBe(false)
+      expect(await isRememberedAccount('other@example.com', win)).toBe(true)
+    })
+
+    it('keeps it after a sign-out and ignores what is no address', async () => {
+      const win = fakeWindow()
+      await rememberSignedInAccount('pilot@example.com', win)
+      turnOffCentralSignIn(win)
+      await rememberSignedInAccount(undefined, win)
+      await rememberSignedInAccount('not an address', win)
+      expect(await isRememberedAccount('pilot@example.com', win)).toBe(true)
+    })
+
+    it('remembers none where storage or crypto is blocked: then it asks', async () => {
+      const blocked = {
+        getItem: () => { throw new Error('blocked') },
+        setItem: () => { throw new Error('blocked') },
+        removeItem: () => { throw new Error('blocked') },
+      }
+      const noStorage = fakeWindow('https://lsze-test.web.app/#/', {localStorage: blocked as any})
+      await rememberSignedInAccount('pilot@example.com', noStorage)
+      expect(await isRememberedAccount('pilot@example.com', noStorage)).toBe(false)
+
+      const noCrypto: any = fakeWindow()
+      noCrypto.crypto = {}
+      await rememberSignedInAccount('pilot@example.com', noCrypto)
+      expect(noCrypto.localStorage.getItem('flightbox_centralSignIn_account')).toBeNull()
+      expect(await isRememberedAccount('pilot@example.com', noCrypto)).toBe(false)
     })
   })
 

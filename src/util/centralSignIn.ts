@@ -29,7 +29,12 @@
 // in without the login's session, which an installed pilot app (its own
 // cookies) or a browser blocking them does not have. Taken from the URL
 // before the history (and Sentry) reads it; when it fails, the sign-in
-// above follows.
+// above follows. Anyone with an account can have such a token for
+// themselves and send the link to someone else, who would be signed in to
+// that account (login CSRF): unless this browser last signed in here with
+// the token's account (rememberSignedInAccount, a digest of the address), the
+// page first asks the visitor to continue as that address, as Google's
+// "Continue as" does the first time on a browser.
 
 import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
 
@@ -85,6 +90,13 @@ const MAX_REQUEST_AGE_MS = 10 * 60 * 1000
 const TOKEN_FRAGMENT_PREFIX = '#signInToken='
 const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 const MAX_TOKEN_LENGTH = 4096
+// localStorage: the account last signed in here, a digest of its address.
+const ACCOUNT_KEY = 'flightbox_centralSignIn_account'
+const ACCOUNT_DIGEST_PREFIX = 'flightbox-account:'
+// As normalizeEmail in functions/auth/signInEmail.js, which the api
+// function signs the token's address in with.
+const MAX_EMAIL_LENGTH = 254
+const EMAIL_PATTERN = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@([a-z0-9-]+\.)+[a-z]{2,}$/
 
 let captured: CallbackParams | null = null
 let requested = false
@@ -187,6 +199,63 @@ export function takeCentralSignInToken(
   }
   const location = win.location
   return getKioskAuthQueryToken(location) || getAuthQueryToken(location) || getGuestOnly(location) ? null : token
+}
+
+function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const email = value.trim().toLowerCase()
+  return email.length <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.test(email) ? email : null
+}
+
+/**
+ * The address the pilot app's sign-in token signs in, to ask the visitor
+ * before redeeming it; null without a verified, usable one. Read without
+ * checking the signature, which the api function does: a forged token
+ * shows an address here but signs no one in.
+ */
+export function signInTokenEmail(token: string): string | null {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    // The address is ASCII (EMAIL_PATTERN): no need to decode UTF-8.
+    const claims = JSON.parse(atob(payload))
+    return claims && claims.email_verified === true ? normalizeEmail(claims.email) : null
+  } catch (e) {
+    return null
+  }
+}
+
+async function accountDigest(email: string, win: Window): Promise<string> {
+  const data = new TextEncoder().encode(`${ACCOUNT_DIGEST_PREFIX}${email}`)
+  return base64url(new Uint8Array(await win.crypto.subtle.digest('SHA-256', data)))
+}
+
+/**
+ * A personal sign-in here (also a restored session): remembers its account
+ * in this browser, so the pilot app's sign-in token for it signs in without
+ * asking. Kept after a sign-out.
+ */
+export async function rememberSignedInAccount(email: unknown, win: Window = window): Promise<void> {
+  const normalized = normalizeEmail(email)
+  if (!normalized) {
+    return
+  }
+  try {
+    win.localStorage.setItem(ACCOUNT_KEY, await accountDigest(normalized, win))
+  } catch (e) {
+    // Storage or crypto blocked: the sign-in token then asks each time.
+  }
+}
+
+/** Whether this browser last signed in here with the account of this address. */
+export async function isRememberedAccount(email: string, win: Window = window): Promise<boolean> {
+  try {
+    const remembered = win.localStorage.getItem(ACCOUNT_KEY)
+    return remembered !== null && remembered === await accountDigest(email, win)
+  } catch (e) {
+    return false
+  }
 }
 
 /**
