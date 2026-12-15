@@ -36,7 +36,11 @@ const PROFILE_MESSAGES = Object.freeze({
 function configHandler(config, settings) {
   return asyncRoute(async (req, res) => {
     appConfigOf(config); // a config without the fields fails as such
-    const body = appConfigOf(config, { privacyPolicyUrl: await settings.privacyPolicyUrl() });
+    const [privacyPolicyUrl, aerodromeStatus] = await Promise.all([
+      settings.privacyPolicyUrl(),
+      settings.aerodromeStatus(),
+    ]);
+    const body = appConfigOf(config, { privacyPolicyUrl, aerodromeStatus });
     res.set('Cache-Control', CONFIG_CACHE_CONTROL);
     res.status(200).json(body);
   });

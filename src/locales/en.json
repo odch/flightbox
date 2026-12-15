@@ -377,7 +377,7 @@
     "closed": "Closed",
     "unavailable": "Aerodrome status unavailable",
     "active": "Active",
-    "showOnStartPage": "Show status bar on the start page"
+    "showToPilots": "Show the status to pilots (start page and pilot app)"
   },
   "airstatReport": {
     "includeInternal": "Include additional information (for internal use only)",

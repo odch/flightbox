@@ -30,7 +30,7 @@ const AerodromeStatusBannerToggle = (props: any) => {
           disabled={disabled}
           onChange={e => setAerodromeStatusBannerEnabled(e.target.checked)}
         />
-        {t('aerodromeStatus.showOnStartPage')}
+        {t('aerodromeStatus.showToPilots')}
       </Label>
     </Wrapper>
   );

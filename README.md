@@ -233,8 +233,9 @@ Returns (example):
 `last_update_by` is the name of the admin who set the status (first and last name of their profile, or the
 name stored with older statuses), or `""` when no name is known. The answer never holds the user id or
 an e-mail address (until 2026-12 it had them in `last_update_user`, and `last_update_by` could be the user id).
-If no status is set, `{}` is returned. The answer is never cached (`Cache-Control: no-cache, no-store,
-must-revalidate`).
+If no status is set, `{}` is returned. The answer is the last status set also where the admins do not show the
+status to pilots (`aerodromeStatus` in `GET /api/app/config`, which the pilot app follows). The answer is never
+cached (`Cache-Control: no-cache, no-store, must-revalidate`).
 
 #### Airstat report ####
 
@@ -356,8 +357,9 @@ in `functions/pilotApp`.
 
 `GET /api/app/config` (anyone): the instance's configuration, from the deployed project config
 (`functions/project-config.generated.json`, see `projects/Configuration.md`), on every instance deployed with it,
-and the link to the aerodrome's privacy policy its admins set (`/settings/privacyPolicyUrl`; an http(s) URL, else
-`null`: the app then shows no notice, like the movement wizard). Nothing secret and nothing personal.
+and what the aerodrome's admins set: the link to its privacy policy (`/settings/privacyPolicyUrl`; an http(s) URL,
+else `null`: the app then shows no notice, like the movement wizard) and whether pilots see the aerodrome status
+(`aerodromeStatus`, below). Nothing secret and nothing personal.
 `Cache-Control: public, max-age=300`. Example (`lsze` test, shortened):
 
 ```
@@ -378,7 +380,8 @@ and the link to the aerodrome's privacy policy its admins set (`/settings/privac
   "paymentMethods": [ { "name": "checkout", "authCondition": "notKiosk" }, ..., "invoice" ],
   "departureCommitRequirements": [ { "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }, ... ],
   "centralLogin": { "audience": "flightbox-lsze-test", "profileSync": true, "signIn": true, "profileToken": true },
-  "privacyPolicyUrl": "https://www.example.ch/datenschutz"
+  "privacyPolicyUrl": "https://www.example.ch/datenschutz",
+  "aerodromeStatus": true
 }
 ```
 
@@ -401,6 +404,10 @@ and the link to the aerodrome's privacy policy its admins set (`/settings/privac
   /api/app/profile`); `signIn` whether the web app takes the pilot app's sign-in tokens (`centralLogin.webClientId`,
   `POST /api/auth/central/token`); `profileToken` whether it takes the pilot app's profile tokens
   (`centralLogin.profileUrl`, `POST /api/auth/central/profile`). `null` where `centralLogin` is not set.
+* `aerodromeStatus`: whether pilots see the [aerodrome status](#aerodrome-status): the switch «Status den Piloten
+  anzeigen» on the admins' status page (`/settings/aerodromeStatusBannerEnabled`), which also shows it on the start
+  page here; `false` until an admin switches it on. Where it is `false` the pilot app shows no status, not even the
+  last one set; the public status API answers as before (a website showing it decides on its own).
 
 `500 internal` (JSON, as for the [movement writes](#movement-writes)) when the deployed config lacks these fields.
 

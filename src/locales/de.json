@@ -377,7 +377,7 @@
     "closed": "Geschlossen",
     "unavailable": "Flugplatzstatus nicht verfügbar",
     "active": "Aktiv",
-    "showOnStartPage": "Statusleiste auf der Startseite anzeigen"
+    "showToPilots": "Status den Piloten anzeigen (Startseite und Piloten-App)"
   },
   "airstatReport": {
     "includeInternal": "Zusätzliche Informationen inkludieren (nur für internen Gebrauch)",

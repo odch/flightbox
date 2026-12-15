@@ -6,11 +6,12 @@ const { getDatabase } = require('firebase-admin/database');
 // admins stored them in the Realtime Database; domain/appConfig.js checks
 // them.
 function createRtdbSettings({ db = getDatabase } = {}) {
+  const read = async path => (await db().ref(path).once('value')).val();
   return {
-    async privacyPolicyUrl() {
-      const snapshot = await db().ref('/settings/privacyPolicyUrl').once('value');
-      return snapshot.val();
-    },
+    privacyPolicyUrl: () => read('/settings/privacyPolicyUrl'),
+    // Whether pilots see the aerodrome status: the switch on the admins'
+    // status page, which also shows it on the start page here.
+    aerodromeStatus: () => read('/settings/aerodromeStatusBannerEnabled'),
   };
 }
 
