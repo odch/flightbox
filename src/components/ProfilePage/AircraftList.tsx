@@ -7,7 +7,6 @@ import { renderAircraftDropdown, renderAircraftCategoryDropdown, renderInputFiel
 import FieldSet from '../wizards/FieldSet';
 import Button from '../Button';
 import MaterialIcon from '../MaterialIcon';
-import CentralProfileHint from './CentralProfileHint';
 
 const Section = styled.div`
   padding: 1em;
@@ -40,15 +39,15 @@ const Item = styled.div`
   background-color: #fff;
 `;
 
-const ItemHeader = styled.div<{ $readOnly?: boolean }>`
+const ItemHeader = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0.75em 1em;
-  cursor: ${props => (props.$readOnly ? 'default' : 'pointer')};
+  cursor: pointer;
 
   &:hover {
-    background-color: ${props => (props.$readOnly ? 'transparent' : '#fafafa')};
+    background-color: #fafafa;
   }
 `;
 
@@ -171,17 +170,9 @@ interface AircraftListProps {
   addAircraft: (aircraft: Aircraft) => void;
   updateAircraft: (index: number, aircraft: Aircraft) => void;
   removeAircraft: (index: number) => void;
-  /** A profile taken over from the pilot app: the list is read only. */
-  centralEditUrl?: string | null;
 }
 
-const AircraftList: React.FC<AircraftListProps> = ({
-  aircrafts,
-  addAircraft,
-  updateAircraft,
-  removeAircraft,
-  centralEditUrl = null,
-}) => {
+const AircraftList: React.FC<AircraftListProps> = ({ aircrafts, addAircraft, updateAircraft, removeAircraft }) => {
   const { t } = useTranslation();
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
 
@@ -210,9 +201,8 @@ const AircraftList: React.FC<AircraftListProps> = ({
   return (
     <Section>
       <SectionTitle>{t('profile.aircraft')}</SectionTitle>
-      {centralEditUrl && <CentralProfileHint editUrl={centralEditUrl}/>}
 
-      {!centralEditUrl && <AddForm>
+      <AddForm>
         <Form onSubmit={handleAdd}>
           {({ handleSubmit, form }) => (
             <form onSubmit={handleSubmit}>
@@ -226,25 +216,22 @@ const AircraftList: React.FC<AircraftListProps> = ({
             </form>
           )}
         </Form>
-      </AddForm>}
+      </AddForm>
 
       <List>
         {aircrafts.length === 0 && (
           <EmptyMessage>{t('profile.noAircraft')}</EmptyMessage>
         )}
         {aircrafts.map((aircraft, index) => (
-          <Item key={`${aircraft.immatriculation}-${index}`} data-cy="profile-aircraft">
-            <ItemHeader
-              $readOnly={Boolean(centralEditUrl)}
-              onClick={centralEditUrl ? undefined : () => setEditingIndex(editingIndex === index ? null : index)}
-            >
+          <Item key={`${aircraft.immatriculation}-${index}`}>
+            <ItemHeader onClick={() => setEditingIndex(editingIndex === index ? null : index)}>
               <ItemInfo>
                 <Registration>{aircraft.immatriculation}</Registration>
                 {aircraft.aircraftType && <Detail>{aircraft.aircraftType}</Detail>}
                 {aircraft.mtow != null && <Detail>{aircraft.mtow} kg</Detail>}
                 {aircraft.aircraftCategory && <Detail>{aircraft.aircraftCategory}</Detail>}
               </ItemInfo>
-              {!centralEditUrl && <ItemActions>
+              <ItemActions>
                 <EditIcon
                   onClick={e => { e.stopPropagation(); setEditingIndex(editingIndex === index ? null : index); }}
                   title={t('common.edit')}
@@ -257,9 +244,9 @@ const AircraftList: React.FC<AircraftListProps> = ({
                 >
                   <MaterialIcon icon="delete"/>
                 </IconButton>
-              </ItemActions>}
+              </ItemActions>
             </ItemHeader>
-            {!centralEditUrl && editingIndex === index && (
+            {editingIndex === index && (
               <ItemBody>
                 <Form onSubmit={handleUpdate(index)} initialValues={aircraft}>
                   {({ handleSubmit, dirty, form }) => (

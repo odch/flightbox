@@ -37,7 +37,8 @@
 // minutes. Once the pilot is signed in here with the token's account (by
 // the link or before), the api function reads the pilot app's profile
 // with it and takes it over (POST /auth/central/profile), as the silent
-// sign-in does: read only here from then on (centralProfileEditUrl).
+// sign-in does: changed in the pilot app from then on, whose profile page
+// opens in place of the one here (centralProfileEditUrl).
 //
 // Anyone with an account can have a sign-in token for themselves and send
 // the link to someone else, who would be signed in to that account (login
@@ -123,11 +124,12 @@ export function centralSignInConfig(): CentralSignInConfig | null {
 const APP_PROFILE_PATH = '/profile'
 
 /**
- * Where the pilot changes a profile the silent sign-in took over from the
- * pilot app (centralProfileSyncedAt, set by functions/centralSignIn): the
- * pilot app's profile page, on the origin of centralLogin.profileUrl. Null
- * for any other profile and where the instance takes no profile over; such
- * a profile is edited here as before.
+ * Where the pilot changes a profile the silent sign-in or the link took
+ * over from the pilot app (centralProfileSyncedAt, set by
+ * functions/centralSignIn): the pilot app's profile page, on the origin of
+ * centralLogin.profileUrl, which opens in place of the profile page here
+ * (openCentralProfile). Null for any other profile and where the instance
+ * takes no profile over; such a profile is edited here as before.
  */
 export function centralProfileEditUrl(
   profile: Record<string, unknown> | null | undefined,
@@ -142,6 +144,14 @@ export function centralProfileEditUrl(
   } catch (e) {
     return null
   }
+}
+
+/**
+ * Opens the pilot app's profile page (centralProfileEditUrl) in place of
+ * the profile page here: back leads to where the pilot opened it from.
+ */
+export function openCentralProfile(url: string, win: Window = window): void {
+  win.location.replace(url)
 }
 
 function readRequest(win: Window): StoredRequest | null {

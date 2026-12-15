@@ -96,6 +96,14 @@ jest.mock('../components/CustomsSyncStatus', () => {
   };
 });
 
+jest.mock('../components/PostLoginPasskeyPrompt', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'passkey-prompt'})),
+  };
+});
+
 jest.mock('../components/AdminPage', () => {
   const React = require('react');
   return {
@@ -945,5 +953,59 @@ describe('movement detection containers', () => {
       'MOVEMENT_DETECTIONS_RECORD_FROM_ROW',
       'MOVEMENT_DETECTIONS_EDIT_FROM_ROW',
     ]);
+  });
+});
+
+describe('PostLoginPasskeyPromptContainer', () => {
+  const CENTRAL_SIGN_IN = {
+    issuer: 'https://app.dev.flightbox.aero',
+    jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
+    clientId: 'flightbox-web-lsze-test',
+    redirectUri: 'https://lsze-test.web.app/central-sign-in',
+    profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile',
+  };
+  const conf = (global as any).__CONF__;
+
+  beforeEach(() => {
+    (global as any).__CONF__ = { ...conf, passkeysEnabled: true };
+    (global as any).__CENTRAL_SIGN_IN__ = CENTRAL_SIGN_IN;
+  });
+
+  afterEach(() => {
+    (global as any).__CONF__ = conf;
+    delete (global as any).__CENTRAL_SIGN_IN__;
+  });
+
+  const shows = (profile: Record<string, unknown> | undefined): boolean => {
+    const Container = require('./PostLoginPasskeyPromptContainer').default;
+    const Component = require('../components/PostLoginPasskeyPrompt').default;
+    const store = makeStore({
+      auth: {
+        authenticated: true,
+        data: { uid: 'user-123', email: 'erika@example.ch', guest: false, kiosk: false },
+        passkeys: [],
+        passkeyRegistration: { submitting: false, failure: false },
+      },
+      profile: { profile, saving: false },
+    });
+    render(wrap(store, <Container />));
+    return lastPropsOf(Component).show;
+  };
+
+  it('offers a passkey to a pilot with a profile of their own', () => {
+    expect(shows({ firstname: 'Erika' })).toBe(true);
+  });
+
+  it('offers none to a pilot whose profile is the pilot app\'s', () => {
+    expect(shows({ firstname: 'Erika', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' })).toBe(false);
+  });
+
+  it('waits for the profile', () => {
+    expect(shows(undefined)).toBe(false);
+  });
+
+  it('offers one without the profile where the instance keeps none', () => {
+    (global as any).__CONF__ = { ...conf, passkeysEnabled: true, profileEnabled: false };
+    expect(shows(undefined)).toBe(true);
   });
 });

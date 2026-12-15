@@ -10,6 +10,7 @@ import {
   redeemCentralSignInToken,
   rememberSignedInAccount,
   linkTokenEmail,
+  openCentralProfile,
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
@@ -97,6 +98,15 @@ describe('util/centralSignIn', () => {
       expect(centralProfileEditUrl(SYNCED, null)).toBeNull()
       expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'http://app.example.ch/flightbox/profile'})).toBeNull()
       expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'not a url'})).toBeNull()
+    })
+  })
+
+  describe('openCentralProfile', () => {
+    it('replaces the page with the pilot app\'s profile page', () => {
+      const replace = jest.fn()
+      const win: any = {location: {replace}}
+      openCentralProfile('https://app.dev.flightbox.aero/profile', win)
+      expect(replace).toHaveBeenCalledWith('https://app.dev.flightbox.aero/profile')
     })
   })
 

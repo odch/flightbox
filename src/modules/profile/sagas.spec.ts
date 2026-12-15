@@ -177,24 +177,14 @@ describe('modules', () => {
         const tokenFor = (email: string) =>
           `e30.${Buffer.from(JSON.stringify({email, email_verified: true})).toString('base64url')}.c2ln`;
 
-        it('takes the pilot app\'s profile over with the link\'s token and loads it again', () => {
+        it('takes the pilot app\'s profile over with the link\'s token', () => {
           const token = tokenFor('Pilot@Example.com');
           expect(isLinkTokenFor(token, PILOT.email)).toBe(true);
           const generator = sagas.takeOverLinkedProfile(PILOT);
           expect(generator.next().value).toEqual(call(takeCentralProfileToken));
           expect(generator.next(token).value).toEqual(call(getIdToken));
           expect(generator.next('id-token').value).toEqual(call(takeOverCentralProfile, 'id-token', token));
-          expect(generator.next(true).value).toEqual(call(sagas.loadProfile));
-          expect(generator.next().done).toBe(true);
-        });
-
-        it('loads nothing again when the pilot app has no profile', () => {
-          const token = tokenFor('pilot@example.com');
-          const generator = sagas.takeOverLinkedProfile(PILOT);
-          generator.next();
-          generator.next(token);
-          generator.next('id-token');
-          expect(generator.next(false).done).toBe(true);
+          expect(generator.next(true).done).toBe(true);
         });
 
         it('does nothing without a token, or with one for another account', () => {
@@ -217,14 +207,14 @@ describe('modules', () => {
       });
 
       describe('onAuthentication', () => {
-        it('should call loadProfile for personal login', () => {
+        it('loads the profile for a personal login once the link\'s profile is taken over', () => {
           const action = {
             payload: { authData: { uid: 'user-123', guest: false, kiosk: false } }
           };
           const generator = sagas.onAuthentication(action);
 
-          expect(generator.next().value).toEqual(call(sagas.loadProfile));
           expect(generator.next().value).toEqual(call(sagas.takeOverLinkedProfile, action.payload.authData));
+          expect(generator.next().value).toEqual(call(sagas.loadProfile));
           expect(generator.next().done).toEqual(true);
         });
 
@@ -278,8 +268,7 @@ describe('modules', () => {
             lastname: 'Meier',
             phone: '+41791234567',
           };
-          expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
-          expect(generator.next({ firstname: 'Hans' }).value).toEqual(call(remote.save, auth.uid, valuesToSave));
+          expect(generator.next(auth).value).toEqual(call(remote.save, auth.uid, valuesToSave));
 
           expect(generator.next().value).toEqual(call(sagas.loadProfile));
 
@@ -309,39 +298,11 @@ describe('modules', () => {
             lastname: 'Meier',
             phone: null,
           };
-          expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
-          expect(generator.next({ firstname: 'Hans' }).value).toEqual(call(remote.save, auth.uid, valuesToSave));
+          expect(generator.next(auth).value).toEqual(call(remote.save, auth.uid, valuesToSave));
 
           expect(generator.next().value).toEqual(call(sagas.loadProfile));
           expect(generator.next().value).toEqual(put(actions.saveProfileSuccess()));
           expect(generator.next().done).toEqual(true);
-        });
-
-        it('saves only the member number of a profile taken over from the pilot app', () => {
-          (global as any).__CENTRAL_SIGN_IN__ = {
-            issuer: 'https://app.dev.flightbox.aero',
-            jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
-            clientId: 'flightbox-web-lsze-test',
-            redirectUri: 'https://lsze-test.web.app/central-sign-in',
-            profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile',
-          };
-          try {
-            const values = {
-              memberNr: 'M123',
-              email: 'erika@verein.swiss',
-              firstname: 'Erika',
-              lastname: 'Muster',
-              phone: null,
-            };
-            const generator = sagas.saveProfile(actions.saveProfile(values));
-            expect(generator.next().value).toEqual(select(sagas.authSelector));
-            const auth = { uid: 'user-123', guest: false, kiosk: false };
-            expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
-            const profile = { firstname: 'Erika', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' };
-            expect(generator.next(profile).value).toEqual(call(remote.save, auth.uid, { memberNr: 'M123' }));
-          } finally {
-            delete (global as any).__CENTRAL_SIGN_IN__;
-          }
         });
 
         it('should put saveProfileFailure when user is a guest', () => {
