@@ -463,7 +463,9 @@ The page takes the token from the URL before anything reads it (Sentry redacts `
 sends it to the api function (`POST /api/auth/central/token`, `{token}`), which accepts only a JWT (`typ`
 `at+jwt`, ES256, a key of the login's JWKS) with `iss` = `issuer`, `aud` exactly `audience` (this instance),
 `scope` exactly `sign-in` (no other scope: API tokens are no sign-in tokens, and the API accepts no sign-in token),
-a verified address, a `jti`, at most 5 minutes from `iat` to `exp` (the login issues them for 2) and not expired.
+the pilot app acting for itself (`act` = `{client_id}` of the token's `client_id`, no nested `act` as a token of
+an MCP client would carry), a verified address, a `jti`, at most 2 minutes from `iat` to `exp` (as the login
+issues them) and not expired.
 Each `jti` signs in once: the function takes it in `centralSignInTokens/<jti>` (`{expiry}`, a database
 transaction, before the sign-in; no client may read or write there, see `firebase-rules-template.json`) and
 removes entries a minute after their token expired. It then answers a Firebase custom token for the user with that
