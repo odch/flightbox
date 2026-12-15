@@ -28,7 +28,7 @@ import {
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
-  signInTokenEmail,
+  linkTokenEmail,
   takeCentralSignInToken,
   turnOffCentralSignIn
 } from '../../util/centralSignIn'
@@ -307,7 +307,7 @@ const signedInMeanwhile = (action: any) =>
  * it.
  */
 export function* signInWithCentralToken(signInToken: string) {
-  const email = yield call(signInTokenEmail, signInToken);
+  const email = yield call(linkTokenEmail, signInToken);
   if (!email) {
     return false;
   }

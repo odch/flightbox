@@ -4,7 +4,14 @@ import { migrateProfile, toAircraftsArray } from './migration'
 import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {all, call, put, select, takeEvery} from 'redux-saga/effects'
 import i18n from '../../i18n'
-import { centralProfileEditUrl } from '../../util/centralSignIn'
+import {
+  centralProfileEditUrl,
+  isLinkTokenFor,
+  takeCentralProfileToken,
+  takeOverCentralProfile,
+} from '../../util/centralSignIn'
+import {getIdToken} from '../../util/firebase'
+import {error as logError} from '../../util/log'
 
 const str = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value : null;
@@ -185,6 +192,29 @@ export function* saveLanguage(action: any) {
   }
 }
 
+/**
+ * The pilot app's link brought the pilot here with a profile token
+ * (util/centralSignIn): signed in with the token's account (by the link or
+ * before), the pilot app's profile becomes this one (POST
+ * /auth/central/profile), loaded again: read only here from then on. The
+ * token is taken at the first personal session and dropped for another
+ * account. A failure is logged only: the profile stays as it was.
+ */
+export function* takeOverLinkedProfile(authData: any) {
+  const token = yield call(takeCentralProfileToken);
+  if (!token || !isLinkTokenFor(token, authData.email)) {
+    return;
+  }
+  try {
+    const idToken = yield call(getIdToken);
+    if (yield call(takeOverCentralProfile, idToken, token)) {
+      yield call(loadProfile);
+    }
+  } catch (e) {
+    logError('Taking the pilot app\'s profile over failed', e);
+  }
+}
+
 export function* onAuthentication(action: any) {
   if (typeof __CONF__ !== 'undefined' && __CONF__.profileEnabled === false) {
     return;
@@ -192,6 +222,7 @@ export function* onAuthentication(action: any) {
   const authData = action.payload.authData;
   if (authData && authData.guest === false && authData.kiosk === false) {
     yield call(loadProfile);
+    yield call(takeOverLinkedProfile, authData);
   }
 }
 

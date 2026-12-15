@@ -7,13 +7,16 @@ const { requestId } = require('../../api/http/requestId');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { jsonBody } = require('../../api/http/jsonBody');
 const { ApiError } = require('../../api/http/errors');
+const { appAuth } = require('../../api/http/appAuth');
 const { validateCentralLogin } = require('../../api/http/centralLoginConfig');
 const { signInRequestOf } = require('../domain/signInRequest');
 const { signInTokenRequestOf, MAX_LENGTH: MAX_TOKEN_LENGTH } = require('../domain/signInTokenRequest');
 const { CentralSignInRejected } = require('../domain/errors');
 const { signInWithCentralLogin } = require('../application/signInWithCentralLogin');
 const { signInWithAppToken } = require('../application/signInWithAppToken');
+const { takeOverAppProfile } = require('../application/takeOverAppProfile');
 const { createSignInTokenVerifier } = require('../adapters/signInTokens');
+const { createProfileTokenVerifier } = require('../adapters/profileTokens');
 const { createUsedSignInTokens } = require('../adapters/usedSignInTokens');
 const { createLoginClient } = require('../adapters/loginClient');
 const { createIdTokenVerifier } = require('../adapters/idTokens');
@@ -23,6 +26,7 @@ const { createRtdbProfiles } = require('../adapters/rtdbProfiles');
 
 const PATHS = ['/auth/central', '/api/auth/central'];
 const TOKEN_PATHS = ['/auth/central/token', '/api/auth/central/token'];
+const PROFILE_PATHS = ['/auth/central/profile', '/api/auth/central/profile'];
 const BODY_LIMIT_BYTES = 2048;
 const TOKEN_BODY_LIMIT_BYTES = MAX_TOKEN_LENGTH + 64;
 
@@ -98,6 +102,55 @@ function createTokenSignIn(config, { auth = getAuth, db = getDatabase, fetchImpl
   };
 }
 
+function createProfileTakeOver(config, loginConfig, { db = getDatabase, fetchImpl, aircraftCategories = [] } = {}) {
+  const profileTokens = createProfileTokenVerifier({
+    issuer: loginConfig.issuer,
+    jwksUri: loginConfig.jwksUri,
+    profileUrl: config.profileUrl,
+    ...(fetchImpl ? { fetchImpl } : {}),
+  });
+  const appProfiles = createAppProfiles({ profileUrl: config.profileUrl, ...(fetchImpl ? { fetchImpl } : {}) });
+  const profiles = createRtdbProfiles({ db });
+  return (request, session) => takeOverAppProfile({
+    request,
+    session,
+    profileTokens,
+    appProfiles,
+    profiles,
+    aircraftCategories,
+  });
+}
+
+function profileHandler(takeOver) {
+  return asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const { actor } = req;
+    if (!actor || actor.isGuest || actor.isKiosk) {
+      throw new ApiError('permission-denied', 'Personal sessions only', { reason: 'personal-session-required' });
+    }
+    const request = signInTokenRequestOf(req.body);
+    if (!request) {
+      throw new ApiError('invalid-argument', 'Invalid profile request', { reason: 'invalid-body' });
+    }
+    let result;
+    try {
+      result = await takeOver(request, { uid: actor.uid, email: actor.email, emailVerified: actor.emailVerified });
+    } catch (error) {
+      if (error instanceof CentralSignInRejected) {
+        // The reason names the check, never the token or an address.
+        logger.warn('Profile token rejected', { requestId: req.requestId, reason: error.message });
+        throw new ApiError('permission-denied', 'Profile not taken over', { reason: 'profile-token-rejected' });
+      }
+      throw error;
+    }
+    logger.info(result.applied ? 'Profile taken over from the pilot app' : 'Pilot app has no profile to take over', {
+      requestId: req.requestId,
+      uid: actor.uid,
+    });
+    res.status(200).json(result);
+  });
+}
+
 function signInHandler(signIn, requestOf = signInRequestOf) {
   return asyncRoute(async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -139,6 +192,19 @@ function signInHandler(signIn, requestOf = signInRequestOf) {
  * 400 for a malformed body, 401 for a token that is not such a token, has
  * expired or was used, 500 when the login's keys or the database cannot be
  * reached.
+ *
+ * POST /auth/central/profile (also under /api), where centralLogin is valid
+ * and centralSignIn has a profileUrl: the pilot app's link also carries a
+ * profile token (adapters/profileTokens.js); once the pilot is signed in
+ * here, the web app sends it ({token}) with the session's Firebase ID token
+ * (`Authorization: Bearer`), and the pilot app's profile becomes the
+ * session user's profile, as with the silent sign-in
+ * (application/takeOverAppProfile.js). Answers {applied: true} or
+ * {applied: false, reason: 'no-profile'}. 401 without a valid ID token, 403
+ * for guest and kiosk sessions and for a token that is not such a token,
+ * has expired or names another address than the session's, 400 for a
+ * malformed body, 500 when the login's keys, the pilot app or the database
+ * fail.
  */
 function registerCentralSignInRoutes(app, projectConfig, options = {}) {
   const config = centralSignInConfigOf(projectConfig.centralSignIn);
@@ -156,8 +222,13 @@ function registerCentralSignInRoutes(app, projectConfig, options = {}) {
     const tokenSignIn = options.tokenSignIn || createTokenSignIn(loginConfig, options);
     app.post(TOKEN_PATHS, requestId, jsonBody({ limit: TOKEN_BODY_LIMIT_BYTES }),
       signInHandler(tokenSignIn, signInTokenRequestOf));
+    if (config.profileUrl) {
+      const takeOver = options.profileTakeOver || createProfileTakeOver(config, loginConfig, { aircraftCategories, ...options });
+      const authenticate = appAuth({ ...(options.auth ? { auth: options.auth } : {}), ...(options.db ? { db: options.db } : {}) });
+      app.post(PROFILE_PATHS, requestId, authenticate, jsonBody({ limit: TOKEN_BODY_LIMIT_BYTES }), profileHandler(takeOver));
+    }
   }
   return true;
 }
 
-module.exports = { registerCentralSignInRoutes, centralSignInConfigOf, PATHS, TOKEN_PATHS };
+module.exports = { registerCentralSignInRoutes, centralSignInConfigOf, PATHS, TOKEN_PATHS, PROFILE_PATHS };

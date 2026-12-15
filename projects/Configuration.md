@@ -459,7 +459,8 @@ allows the scope `sign-in` for this instance (`EXCHANGE_TARGETS` in `odch/flight
 client. `GET /api/app/config` answers `centralLogin.signIn: true` where this works (the instances with
 `webClientId`).
 
-The page takes the token from the URL before anything reads it (Sentry redacts `signInToken=` all the same) and
+The page takes the token from the URL before anything reads it (Sentry redacts `signInToken=` and `profileToken=`
+all the same) and
 sends it to the api function (`POST /api/auth/central/token`, `{token}`), which accepts only a JWT (`typ`
 `at+jwt`, ES256, a key of the login's JWKS) with `iss` = `issuer`, `aud` exactly `audience` (this instance),
 `scope` exactly `sign-in` (no other scope: API tokens are no sign-in tokens, and the API accepts no sign-in token),
@@ -469,7 +470,7 @@ issues them) and not expired.
 Each `jti` signs in once: the function takes it in `centralSignInTokens/<jti>` (`{expiry}`, a database
 transaction, before the sign-in; no client may read or write there, see `firebase-rules-template.json`) and
 removes entries a minute after their token expired. It then answers a Firebase custom token for the user with that
-address, as the silent sign-in does (the profile is not taken over on this way). A token that does not hold is
+address, as the silent sign-in does (the profile comes with the profile token, below). A token that does not hold is
 answered `401` and logged with the reason, never the token; the page then asks the login as above. Not for kiosk,
 guest and on-site links; a visitor signed in here stays signed in as is.
 
@@ -494,8 +495,25 @@ and signs the pilot in. LSZE and LSZM have it on test only (`https://app.dev.fli
 After that the pilot app keeps the profile the same: when the pilot changes name, phone or aircraft in the app, it
 sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README) to each instance whose
 `GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with `profileUrl`). Only profiles with
-`centralProfileSyncedAt` follow; where that fails, the next silent sign-in takes the profile over again. The login
-must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`).
+`centralProfileSyncedAt` follow; where that fails, the next silent sign-in or link of the pilot app (below) takes
+the profile over again. The login must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in
+`odch/flightbox-app`).
+
+A pilot the pilot app's link signs in (sign-in token, above) or finds signed in here has not passed the silent
+sign-in, so the link carries a profile token next to the sign-in token (`#signInToken=<jwt>&profileToken=<jwt>`)
+where `GET /api/app/config` answers `centralLogin.profileToken: true` (the instances with `profileUrl`). The pilot
+app gets it from the login by token exchange with its own sign-in: an access token for its profile endpoint
+(`profileUrl`) with the scope `pilot-profile:read` alone, for 2 minutes, never for an MCP client. The page takes it
+from the URL with the sign-in token and keeps it in memory only. At the first personal session (signed in by the
+link or before), it sends it with the session's Firebase ID token to the api function (`POST
+/api/auth/central/profile`, `Authorization: Bearer <ID token>`, `{token}`) where the session's address is the token's
+(read without checking the token), and drops it otherwise. The function accepts it only as for a
+sign-in token, with `aud` exactly `profileUrl` and `scope` exactly `pilot-profile:read`, and only for a session with
+a verified address equal to the token's (`403` otherwise, logged with the reason, never the token; no guest or
+kiosk session). It then reads the profile at `profileUrl` with the token and takes it over as the silent sign-in
+does (`{applied: true}`; `{applied: false}` where the pilot has no profile in the app, keeping theirs), and the page
+loads the profile again. A link of one pilot thus never changes another's profile. The token is not redeemed once:
+within its 2 minutes it reads the same pilot's profile again, no more.
 
 In the web app, such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) shows name, e-mail,
 phone and aircraft read only, with «Ändern in der App» linking to the pilot app's profile page (`/profile` on the
