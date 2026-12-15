@@ -195,7 +195,14 @@
     "test": {
       "firebaseProjectId": "mfgt-flights",
       "firebaseApiKey": "AIzaSyDy63Y8GP6GExoP07KWJ6qneAeQalu9pK8",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "centralLogin": {
+        "issuer": "https://app.dev.flightbox.aero",
+        "jwksUri": "https://app.dev.flightbox.aero/oidc/jwks",
+        "audience": "flightbox-lszt-test",
+        "webClientId": "flightbox-web-lszt-test",
+        "profileUrl": "https://app.dev.flightbox.aero/flightbox/profile"
+      }
     },
     "production": {
       "firebaseProjectId": "project-8979611309653332047",

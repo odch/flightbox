@@ -281,14 +281,21 @@ describe('tasks/generateServerConfig', () => {
   // with the flag (same Firebase project as cypress-testing).
   // Test with the dev environment of the pilot app, production with its
   // production; each instance under its own audience.
-  it('accepts central login tokens on lsze and lszm only, test and production', () => {
+  // With the pilot app: lsze and lszm in test and production, lspl, lszo
+  // and lszt in test only.
+  const CENTRAL_LOGIN = {
+    test: ['lsze', 'lszm', 'lspl', 'lszo', 'lszt'],
+    production: ['lsze', 'lszm'],
+  };
+
+  it('accepts central login tokens where the pilot app is connected', () => {
     const LOGINS = {
       test: { issuer: 'https://app.dev.flightbox.aero', jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks' },
       production: { issuer: 'https://app.flightbox.aero', jwksUri: 'https://app.flightbox.aero/oidc/jwks' }
     };
     CASES.forEach(([project, env]) => {
       const { centralLogin } = buildServerConfigFor(project, env);
-      if (['lsze', 'lszm'].includes(project)) {
+      if (CENTRAL_LOGIN[env].includes(project)) {
         const audience = `flightbox-${project}-${env === 'production' ? 'prod' : 'test'}`;
         expect(centralLogin).toEqual({ ...LOGINS[env], audience });
       } else {
@@ -601,15 +608,17 @@ describe('tasks/generateServerConfig', () => {
       expect(CENTRAL_SIGN_IN_PATH).toMatch(/^\/[a-z-]+$/);
     });
 
-    it('signs in silently on lsze and lszm test only', () => {
+    it('signs in silently on the test instances with the pilot app only', () => {
+      // Lommis test is the Firebase project mfgt-flights.
+      const APP_URLS = { lszt: 'https://mfgt-flights.web.app' };
       CASES.forEach(([project, env]) => {
         const { centralSignIn } = buildServerConfigFor(project, env);
-        if (['lsze', 'lszm'].includes(project) && env === 'test') {
+        if (['lsze', 'lszm', 'lspl', 'lszo', 'lszt'].includes(project) && env === 'test') {
           expect(centralSignIn).toEqual({
             issuer: 'https://app.dev.flightbox.aero',
             jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
             clientId: `flightbox-web-${project}-test`,
-            redirectUri: `https://${project}-test.web.app/central-sign-in`,
+            redirectUri: `${APP_URLS[project] || `https://${project}-test.web.app`}/central-sign-in`,
             profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'
           });
         } else {
