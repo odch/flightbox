@@ -441,7 +441,7 @@ sign-in does. Not for kiosk, guest and on-site links (`kt`, `t`, `guestOnly`), n
 `appUrl`, and not after the pilot signed out of this web app (until their next sign-in here). Needs `loginForm`
 `email`. The login must register the client with this redirect URI (`FLIGHTBOX_WEB_CLIENTS` in
 `odch/flightbox-app`, services/login), e.g. `flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`;
-LSZE and LSZM have it on test only.
+LSZE, LSZM, LSPL, LSZO and LSZT have it on test only.
 
 A link with `?signIn=central` (the pilot app's «Flightbox … öffnen») asks for the sign-in: the request goes
 without `prompt=none`, also after the pilot signed out here and in a tab that tried already. A pilot signed in to
@@ -583,13 +583,15 @@ the arrival paid as for the app.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.
-Set on `lsze` and `lszm`:
+Set on:
 
-* `test`, with the dev environment of the pilot app: issuer `https://app.dev.flightbox.aero`, keys
-  `https://app.dev.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-test` and `flightbox-lszm-test`;
-* `production`, with the pilot app's production: issuer `https://app.flightbox.aero`, keys
-  `https://app.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-prod` and `flightbox-lszm-prod`. The app of
-  these instances keeps writing to the database directly (`movementWritesViaApi` is on `lsze` test only).
+* `test` of `lsze`, `lszm`, `lspl`, `lszo` and `lszt`, with the dev environment of the pilot app: issuer
+  `https://app.dev.flightbox.aero`, keys `https://app.dev.flightbox.aero/oidc/jwks`, audiences
+  `flightbox-<project>-test` (e.g. `flightbox-lspl-test`);
+* `production` of `lsze` and `lszm`, with the pilot app's production: issuer `https://app.flightbox.aero`, keys
+  `https://app.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-prod` and `flightbox-lszm-prod`.
+
+The app of these instances keeps writing to the database directly (`movementWritesViaApi` is on `lsze` test only).
 
 The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
 arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see
