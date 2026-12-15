@@ -70,6 +70,7 @@ function signSignInToken(privateKey, claims = {}, { kid = 'k1', alg = 'ES256', t
     iat,
     exp: iat + lifetime,
     client_id: 'flightbox-app',
+    act: { client_id: 'flightbox-app' },
     ...claims,
   };
   Object.keys(payload).forEach(key => payload[key] === undefined && delete payload[key]);
@@ -491,7 +492,13 @@ describe('functions', () => {
     it.each([
       ['an expired token', () => signSignInToken(keys.privateKey, {}, { iat: NOW / 1000 - 130 })],
       ['a token issued in the future', () => signSignInToken(keys.privateKey, {}, { iat: NOW / 1000 + 60 })],
-      ['a token that lives longer than 5 minutes', () => signSignInToken(keys.privateKey, {}, { lifetime: 301 })],
+      ['a token that lives longer than 2 minutes', () => signSignInToken(keys.privateKey, {}, { lifetime: 121 })],
+      ['a token of an MCP client exchanged by the pilot app', () => signSignInToken(keys.privateKey, {
+        act: { client_id: 'flightbox-app', act: { client_id: 'mcp-client' } },
+      })],
+      ['a token of another client', () => signSignInToken(keys.privateKey, { act: { client_id: 'mcp-client' } })],
+      ['a token without actor', () => signSignInToken(keys.privateKey, { act: undefined })],
+      ['a token without client_id', () => signSignInToken(keys.privateKey, { client_id: undefined })],
       ['a token without iat', () => signSignInToken(keys.privateKey, { iat: undefined })],
       ['a token without exp', () => signSignInToken(keys.privateKey, { exp: undefined })],
       ['another instance', () => signSignInToken(keys.privateKey, { aud: 'flightbox-lszz-test' })],

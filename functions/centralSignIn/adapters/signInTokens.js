@@ -9,18 +9,21 @@ const { CentralSignInRejected } = require('../domain/errors');
 // exactly this instance (aud = centralLogin.audience) with the scope
 // `sign-in` alone, for 2 minutes, with a jti (services/login,
 // tokenExchange.js). Only the pilot app's own sign-in gets them, never an
-// MCP client. The API routes accept none of them (functions/api/http/
-// loginTokens.js knows no `sign-in`), and this check accepts no other token
-// of the login: not one with further scopes, nor one for another instance
-// or the web client, nor one that lives longer than MAX_LIFETIME_SECONDS.
+// MCP client: the token names the pilot app acting for itself
+// (act = {client_id} of its client_id, no nested act, which a token of an
+// MCP client exchanged by the pilot app would carry). The API routes
+// accept none of them (functions/api/http/loginTokens.js knows no
+// `sign-in`), and this check accepts no other token of the login: not one
+// with further scopes, nor one for another instance or the web client, nor
+// one that lives longer than the login issues them.
 
 const ALGORITHMS = ['ES256'];
 const TOKEN_TYPES = new Set(['at+jwt', 'application/at+jwt']);
 const SIGN_IN_SCOPE = 'sign-in';
 // Google's clocks: a few seconds are plenty.
 const CLOCK_TOLERANCE_SECONDS = 5;
-// The login issues them for 2 minutes.
-const MAX_LIFETIME_SECONDS = 5 * 60;
+// As the login issues them (SIGN_IN_TOKEN_TTL_SECONDS).
+const MAX_LIFETIME_SECONDS = 2 * 60;
 const SUBJECT = /^[A-Za-z0-9-]{1,128}$/;
 // oidc-provider's token ids; also a valid database key.
 const TOKEN_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -84,6 +87,12 @@ function createSignInTokenVerifier({ issuer, jwksUri, audience, fetchImpl = (...
     }
     if (typeof payload.jti !== 'string' || !TOKEN_ID.test(payload.jti)) {
       reject('token id');
+    }
+    const { act } = payload;
+    if (typeof payload.client_id !== 'string' || payload.client_id === ''
+      || act === null || typeof act !== 'object' || Array.isArray(act)
+      || act.client_id !== payload.client_id || act.act !== undefined) {
+      reject('actor');
     }
     if (typeof payload.sub !== 'string' || !SUBJECT.test(payload.sub)) {
       reject('subject');
