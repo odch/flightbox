@@ -582,7 +582,10 @@ state}` (`state`: `open`, `pending`, `paid`, `arranged`); `POST {method, invoice
 the arrival like any change (ownership, lock), and for `checkout` also pushes the `/card-payments` entry the app writes
 (amount = the arrival's `feeTotalGross` in cents), waits up to 10 seconds for the payment service's checkout URL and
 answers `{method, checkoutUrl}` (`null` when the service did not answer in time). `updateArrivalPaymentStatus` marks
-the arrival paid as for the app.
+the arrival paid as for the app. For a caller of the central login (the pilot app and its MCP) the entry carries
+`returnTo: 'app'` (the only value the rules accept): the payment service (odch/flightbox-stripe) then sends the pilot
+back from the checkout to the pilot app's page of the arrival (its `APP_RETURN_URL`) instead of this web app, where
+the pilot is mostly not signed in; without `APP_RETURN_URL` as before.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.

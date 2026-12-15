@@ -1,6 +1,6 @@
 'use strict';
 
-const { paymentOptions, paymentState, paymentCaller, checkoutPayment } = require('./paymentOptions');
+const { paymentOptions, paymentState, paymentCaller, checkoutPayment, checkoutReturn } = require('./paymentOptions');
 
 const POLICY = {
   paymentMethods: [{ name: 'checkout', authCondition: 'notKiosk' }, { name: 'card_external', authCondition: 'kiosk' }, { name: 'invoice' }, { name: 'card' }],
@@ -64,6 +64,16 @@ describe('movement domain', () => {
       });
       expect(checkoutPayment('k', { ...arrival, feeTotalGross: 36.15, goAroundCount: 1, goAroundFeeSingle: 5, goAroundFeeTotal: 5 }, { now: 1 }))
         .toMatchObject({ amount: 3615, goArounds: 1, goAroundFeeTotal: 5 });
+    });
+
+    it('marks where the pilot returns to: the pilot app for its pilots, else nothing', () => {
+      const arrival = { feeTotalGross: 30, email: 'pilot@example.com', immatriculation: 'HBPIV', landingCount: 1 };
+      expect(checkoutPayment('k', arrival, { now: 1, returnTo: 'app' })).toMatchObject({ returnTo: 'app' });
+      expect(checkoutPayment('k', arrival, { now: 1 })).not.toHaveProperty('returnTo');
+      expect(checkoutReturn({ uid: 'login:s1' })).toBe('app');
+      expect(checkoutReturn({ uid: 'firebase-uid-1' })).toBeUndefined();
+      expect(checkoutReturn({ uid: 'kiosk', isKiosk: true })).toBeUndefined();
+      expect(checkoutReturn({})).toBeUndefined();
     });
   });
 });

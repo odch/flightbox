@@ -89,7 +89,16 @@ function paymentOptions({ arrival, policy, caller, isHomeBase, invoiceRecipientN
  * status. The amount is the arrival's fee in cents, which
  * updateArrivalPaymentStatus.js checks before it marks the arrival paid.
  */
-function checkoutPayment(key, arrival, { owner, now }) {
+// Where the payment service sends the pilot after the checkout page:
+// 'app' for a pilot of the pilot app (a token of the central login, uid
+// login:<account>), whom the service sends to the pilot app's page
+// (its APP_RETURN_URL); for anyone else nothing, and the service sends
+// them to this instance's web app, as for a payment started there.
+function checkoutReturn(actor) {
+  return typeof actor.uid === 'string' && actor.uid.startsWith('login:') ? 'app' : undefined;
+}
+
+function checkoutPayment(key, arrival, { owner, now, returnTo }) {
   const payment = {
     amount: Math.round(arrival.feeTotalGross * 100),
     currency: 'CHF',
@@ -107,6 +116,9 @@ function checkoutPayment(key, arrival, { owner, now }) {
   if (owner) {
     payment.owner = owner;
   }
+  if (returnTo) {
+    payment.returnTo = returnTo;
+  }
   if (arrival.landingFeeCode) {
     payment.landingFeeCode = arrival.landingFeeCode;
   }
@@ -119,4 +131,4 @@ function checkoutPayment(key, arrival, { owner, now }) {
   return Object.fromEntries(Object.entries(payment).filter(([, value]) => value !== undefined && value !== null));
 }
 
-module.exports = { paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutPayment, referenceNumber };
+module.exports = { paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutPayment, checkoutReturn, referenceNumber };
