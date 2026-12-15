@@ -185,12 +185,22 @@ describe('functions', () => {
         expect(JSON.stringify(body)).not.toContain('https://app.example.ch');
       });
 
-      it('answers without a login, reading only the privacy policy setting', async () => {
+      it('answers without a login, reading only the privacy policy and status settings', async () => {
         await server.request('/api/app/config');
 
         expect(auth.verifyIdToken).not.toHaveBeenCalled();
         expect(auth.getUserByEmail).not.toHaveBeenCalled();
-        expect(reads).toEqual(['settings/privacyPolicyUrl']);
+        expect(reads.sort()).toEqual(['settings/aerodromeStatusBannerEnabled', 'settings/privacyPolicyUrl']);
+      });
+
+      it('shows pilots the aerodrome status as the admins switched it, as it is now', async () => {
+        const aerodromeStatus = async () => (await (await server.request('/api/app/config')).json()).aerodromeStatus;
+
+        expect(await aerodromeStatus()).toBe(false);
+        data['settings/aerodromeStatusBannerEnabled'] = true;
+        expect(await aerodromeStatus()).toBe(true);
+        data['settings/aerodromeStatusBannerEnabled'] = false;
+        expect(await aerodromeStatus()).toBe(false);
       });
 
       it('links the privacy policy the aerodrome\'s admins set, as it is now', async () => {
@@ -208,7 +218,10 @@ describe('functions', () => {
         registerPilotAppRoutes(app, CONFIG, {
           auth: () => auth,
           db: fakeDb,
-          settings: { privacyPolicyUrl: async () => { throw new Error('database down'); } },
+          settings: {
+            privacyPolicyUrl: async () => { throw new Error('database down'); },
+            aerodromeStatus: async () => true,
+          },
           loginTokens: null,
         });
         const failing = await listen(app);

@@ -423,10 +423,10 @@ describe('tasks/generateServerConfig', () => {
     };
 
     it.each([
-      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null }],
-      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null }],
-      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod', profileSync: false, signIn: false, profileToken: false }, privacyPolicyUrl: null }],
-      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod', profileSync: false, signIn: false, profileToken: false }, privacyPolicyUrl: null }]
+      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
+      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod', profileSync: false, signIn: false, profileToken: false }, privacyPolicyUrl: null, aerodromeStatus: false }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod', profileSync: false, signIn: false, profileToken: false }, privacyPolicyUrl: null, aerodromeStatus: false }]
     ])('is the expected one for %s / %s', (project, env, expected) => {
       expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
     });
@@ -455,7 +455,7 @@ describe('tasks/generateServerConfig', () => {
       expect(Object.keys(appConfig)).toEqual([
         'version', 'icao', 'name', 'timeZone', 'location', 'themeColor', 'appUrl', 'runways',
         'noRunwayIfHelicopter', 'departureRoutes', 'arrivalRoutes', 'flightTypes', 'aircraftCategories',
-        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl'
+        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl', 'aerodromeStatus'
       ]);
       [merged.firebaseApiKey, merged.firebaseDatabaseUrl].filter(Boolean).forEach(secret => {
         expect(JSON.stringify(serverConfig)).not.toContain(secret);

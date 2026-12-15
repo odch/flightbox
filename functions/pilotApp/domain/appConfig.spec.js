@@ -72,8 +72,16 @@ describe('functions', () => {
         ],
         centralLogin: { audience: 'flightbox-lsxy-test', profileSync: false, signIn: false, profileToken: false },
         privacyPolicyUrl: null,
+        aerodromeStatus: false,
       });
       expect(VERSION).toBe(1);
+    });
+
+    it('shows pilots the aerodrome status only where the admins switched it on', () => {
+      expect(appConfigOf(CONFIG, { aerodromeStatus: true }).aerodromeStatus).toBe(true);
+      [false, null, undefined, 'true', 1].forEach(value => {
+        expect(appConfigOf(CONFIG, { aerodromeStatus: value }).aerodromeStatus).toBe(false);
+      });
     });
 
     it('links the privacy policy the aerodrome set', () => {
@@ -116,7 +124,7 @@ describe('functions', () => {
       expect(Object.keys(appConfigOf(CONFIG))).toEqual([
         'version', 'icao', 'name', 'timeZone', 'location', 'themeColor', 'appUrl', 'runways',
         'noRunwayIfHelicopter', 'departureRoutes', 'arrivalRoutes', 'flightTypes', 'aircraftCategories',
-        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl',
+        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl', 'aerodromeStatus',
       ]);
     });
 

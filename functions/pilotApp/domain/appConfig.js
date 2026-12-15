@@ -6,9 +6,11 @@
 // the aerodrome, its runways and routes, what a movement may hold, how the
 // landing fee can be paid, what a pilot confirms before a departure, which
 // audience the central login issues tokens for and whether the pilot app
-// sends the pilot's profile changes here; and the link to the
-// aerodrome's privacy policy, which its admins set in the settings
-// (/settings/privacyPolicyUrl). Public: nothing secret, nothing personal.
+// sends the pilot's profile changes here; and what the aerodrome's admins
+// set in the settings: the link to its privacy policy
+// (/settings/privacyPolicyUrl) and whether pilots see the aerodrome status
+// (/settings/aerodromeStatusBannerEnabled). Public: nothing secret,
+// nothing personal.
 
 // Of the answer's shape; the pilot app checks it.
 const VERSION = 1;
@@ -93,11 +95,11 @@ const route = (entry, field) => ({ name: string(entry.name, `${field}.name`), la
 
 /**
  * Pure. The answer of GET /app/config for the generated project config and
- * the aerodrome's settings ({privacyPolicyUrl}: the stored value, any).
- * Throws a TypeError when the config lacks a field (e.g. one generated
- * before these fields existed).
+ * the aerodrome's settings ({privacyPolicyUrl, aerodromeStatus}: the
+ * stored values, any). Throws a TypeError when the config lacks a field
+ * (e.g. one generated before these fields existed).
  */
-function appConfigOf(config, { privacyPolicyUrl = null } = {}) {
+function appConfigOf(config, { privacyPolicyUrl = null, aerodromeStatus = null } = {}) {
   if (!isObject(config) || !isObject(config.aerodrome)) {
     throw configError('aerodrome', 'must be an object');
   }
@@ -148,6 +150,10 @@ function appConfigOf(config, { privacyPolicyUrl = null } = {}) {
         : { de: string(requirement.de, `${field}.de`), en: string(requirement.en, `${field}.en`) })),
     centralLogin,
     privacyPolicyUrl: privacyPolicyUrlOf(privacyPolicyUrl),
+    // Whether pilots see the aerodrome status (GET /v1/aerodrome/status):
+    // only where the admins switched it on, as for the banner on the start
+    // page here. Off, the pilot app shows none, not even an old one.
+    aerodromeStatus: aerodromeStatus === true,
   };
 }
 

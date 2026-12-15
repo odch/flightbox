@@ -22,5 +22,12 @@ describe('functions', () => {
     it('answers null when none is set', async () => {
       expect(await createRtdbSettings(dbWith(null)).privacyPolicyUrl()).toBeNull();
     });
+
+    it('reads whether the admins show pilots the aerodrome status', async () => {
+      const { db, ref } = dbWith(true);
+
+      expect(await createRtdbSettings({ db }).aerodromeStatus()).toBe(true);
+      expect(ref).toHaveBeenCalledWith('/settings/aerodromeStatusBannerEnabled');
+    });
   });
 });
