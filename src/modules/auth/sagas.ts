@@ -1,4 +1,4 @@
-import {all, call, fork, put, select, takeEvery} from 'redux-saga/effects'
+import {all, call, fork, put, race, select, take, takeEvery} from 'redux-saga/effects'
 import {get} from 'firebase/database';
 import * as actions from './actions';
 import {Passkey} from './actions';
@@ -22,10 +22,13 @@ import {
   allowCentralSignIn,
   CentralSignInResult,
   exchangeCentralSignInCode,
+  isRememberedAccount,
   redeemCentralSignInToken,
+  rememberSignedInAccount,
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
+  signInTokenEmail,
   takeCentralSignInToken,
   turnOffCentralSignIn
 } from '../../util/centralSignIn'
@@ -290,6 +293,42 @@ export function* doSignInWithCentralToken(signInToken: string) {
   }
 }
 
+// A session came up meanwhile, e.g. signed in in another tab.
+const signedInMeanwhile = (action: any) =>
+  action.type === actions.FIREBASE_AUTHENTICATION_EVENT && !!action.payload.authData;
+
+/**
+ * The pilot app's sign-in token (util/centralSignIn): signs in at once when
+ * this browser last signed in here with the token's account; else asks the
+ * visitor first to continue as its address, as a link with someone else's
+ * token would sign them in to that account. Whether the visitor is dealt
+ * with: signed in, declined (then the login page shows) or signed in
+ * meanwhile; false when the token holds no address or the function refused
+ * it.
+ */
+export function* signInWithCentralToken(signInToken: string) {
+  const email = yield call(signInTokenEmail, signInToken);
+  if (!email) {
+    return false;
+  }
+  if (!(yield call(isRememberedAccount, email))) {
+    yield put(actions.askCentralSignInConfirmation(email));
+    const answer = yield race({
+      confirmed: take(actions.CONFIRM_CENTRAL_SIGN_IN),
+      declined: take(actions.DECLINE_CENTRAL_SIGN_IN),
+      signedIn: take(signedInMeanwhile),
+    });
+    if (answer.declined) {
+      yield put(actions.markAuthenticationInitialized());
+      return true;
+    }
+    if (!answer.confirmed) {
+      return true;
+    }
+  }
+  return yield call(doSignInWithCentralToken, signInToken);
+}
+
 /**
  * No session here: the login's answer if the page is one, else the pilot
  * app's sign-in token if the page was opened with one, else (or when that
@@ -303,7 +342,7 @@ export function* signInWithoutSession() {
     return;
   }
   const signInToken = yield call(takeCentralSignInToken);
-  if (signInToken && (yield call(doSignInWithCentralToken, signInToken))) {
+  if (signInToken && (yield call(signInWithCentralToken, signInToken))) {
     return;
   }
   if (yield call(shouldStartCentralSignIn)) {
@@ -351,6 +390,12 @@ export function* doListenFirebaseAuthentication(action: any) {
   }
 
   yield put(actions.firebaseAuthenticationEvent(authData));
+
+  // A personal account with a verified address: the pilot app's sign-in
+  // token for it signs in without asking in this browser.
+  if (authData && !authData.guest && !authData.kiosk && action.payload.authData.emailVerified === true) {
+    yield call(rememberSignedInAccount, authData.email);
+  }
 
   if (!authenticated) {
     if (isSignInWithKioskAccessToken()) {

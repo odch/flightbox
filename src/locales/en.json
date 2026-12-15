@@ -61,7 +61,11 @@
     "otpChangeEmail": "Wrong email address? Change it here",
     "signInWithPasskey": "Sign in with passkey",
     "passkeyFailure": "Passkey sign-in failed",
-    "useEmailCodeInstead": "Use email code instead"
+    "useEmailCodeInstead": "Use email code instead",
+    "centralConfirmTitle": "Sign in with the Flightbox app",
+    "centralConfirmText": "You will be signed in as <bold>{{email}}</bold>.",
+    "centralConfirmHint": "Only continue if this is your email address.",
+    "centralConfirmButton": "Continue"
   },
   "hints": {
     "departureBeforeStart_text": "departure before takeoff",

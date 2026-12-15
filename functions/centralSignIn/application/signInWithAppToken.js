@@ -7,7 +7,7 @@ const { CentralSignInRejected } = require('../domain/errors');
  * Signs the pilot in whom the pilot app sent with a sign-in token
  * ("Flightbox … öffnen"):
  *  1. checks the token (signInTokens.js: the login's, for this instance,
- *     scope sign-in alone, not expired, at most 5 minutes);
+ *     scope sign-in alone, not expired, at most 2 minutes);
  *  2. takes its jti, once only (usedSignInTokens.js): a token used before,
  *     also at the same moment in another tab, is refused;
  *  3. returns a Firebase custom token for the user with the token's

@@ -473,6 +473,14 @@ address, as the silent sign-in does (the profile is not taken over on this way).
 answered `401` and logged with the reason, never the token; the page then asks the login as above. Not for kiosk,
 guest and on-site links; a visitor signed in here stays signed in as is.
 
+Anyone with an account can have such a token for themselves and send the link to someone else, who would be
+signed in to that account (login CSRF). So the page redeems a token at once only for the account last signed in
+here in this browser (any personal sign-in with a verified address, also a restored session; kept in `localStorage` as
+a SHA-256 digest of the address, also after a sign-out). For any other account it first asks the visitor to
+continue as the token's address (read from the token without checking it; the function checks it): «Fortfahren»
+redeems the token, «Abbrechen» shows the login page without redeeming it. Like Google's «Continue as», this asks
+once per browser (and instance: each has its own origin) and again only for another account.
+
 With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
 the ID token (which carries the verified address in that case), an access token for the pilot app's profile
 (5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name

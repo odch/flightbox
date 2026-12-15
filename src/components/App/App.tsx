@@ -3,6 +3,7 @@ import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {matchPath, Navigate, Route, Routes, useLocation, useNavigationType} from 'react-router-dom';
 import LoginPage from '../../containers/LoginPageContainer';
+import CentralSignInConfirmation from '../../containers/CentralSignInConfirmationContainer';
 import Centered from '../Centered';
 import MaterialIcon from '../MaterialIcon';
 import MessagePage from "../../containers/MessagePageContainer";
@@ -82,6 +83,11 @@ const App = (props: any) => {
     // also trigger scroll (matching the previous cWRP behavior), and
     // unrelated re-renders (auth refresh, showLogin toggle) do not.
   }, [location.key]);
+
+  // The pilot app's sign-in token waits for the visitor (modules/auth).
+  if (props.auth.centralSignInConfirmation) {
+    return <CentralSignInConfirmation/>;
+  }
 
   if (props.auth.initialized !== true) {
     return <Centered><MaterialIcon icon="sync" rotate="left"/> {t('common.loading')}</Centered>;

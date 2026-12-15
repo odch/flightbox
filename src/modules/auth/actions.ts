@@ -26,6 +26,9 @@ export const LOAD_PASSKEYS_SUCCESS = 'LOAD_PASSKEYS_SUCCESS' as const;
 export const REMOVE_PASSKEY = 'REMOVE_PASSKEY' as const;
 export const REMOVE_PASSKEY_SUCCESS = 'REMOVE_PASSKEY_SUCCESS' as const;
 export const REMOVE_PASSKEY_FAILURE = 'REMOVE_PASSKEY_FAILURE' as const;
+export const ASK_CENTRAL_SIGN_IN_CONFIRMATION = 'ASK_CENTRAL_SIGN_IN_CONFIRMATION' as const;
+export const CONFIRM_CENTRAL_SIGN_IN = 'CONFIRM_CENTRAL_SIGN_IN' as const;
+export const DECLINE_CENTRAL_SIGN_IN = 'DECLINE_CENTRAL_SIGN_IN' as const;
 
 export interface Passkey {
   credentialId: string;
@@ -61,7 +64,10 @@ export type AuthAction =
   | { type: typeof LOAD_PASSKEYS_SUCCESS; payload: { passkeys: Passkey[] } }
   | { type: typeof REMOVE_PASSKEY; payload: { credentialId: string } }
   | { type: typeof REMOVE_PASSKEY_SUCCESS; payload: { credentialId: string } }
-  | { type: typeof REMOVE_PASSKEY_FAILURE; payload: { credentialId: string; message?: string } };
+  | { type: typeof REMOVE_PASSKEY_FAILURE; payload: { credentialId: string; message?: string } }
+  | { type: typeof ASK_CENTRAL_SIGN_IN_CONFIRMATION; payload: { email: string } }
+  | { type: typeof CONFIRM_CENTRAL_SIGN_IN }
+  | { type: typeof DECLINE_CENTRAL_SIGN_IN };
 
 export function markAuthenticationInitialized() {
   return {
@@ -252,5 +258,30 @@ export function removePasskeyFailure(credentialId: string, message?: string) {
   return {
     type: REMOVE_PASSKEY_FAILURE,
     payload: { credentialId, message },
+  };
+}
+
+/**
+ * The pilot app's sign-in token is for an account this browser did not
+ * last sign in with: ask the visitor to continue as its address.
+ */
+export function askCentralSignInConfirmation(email: string) {
+  return {
+    type: ASK_CENTRAL_SIGN_IN_CONFIRMATION,
+    payload: {
+      email,
+    },
+  };
+}
+
+export function confirmCentralSignIn() {
+  return {
+    type: CONFIRM_CENTRAL_SIGN_IN,
+  };
+}
+
+export function declineCentralSignIn() {
+  return {
+    type: DECLINE_CENTRAL_SIGN_IN,
   };
 }
