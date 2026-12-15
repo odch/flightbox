@@ -5,7 +5,6 @@ import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {all, call, put, select, takeEvery} from 'redux-saga/effects'
 import i18n from '../../i18n'
 import {
-  centralProfileEditUrl,
   isLinkTokenFor,
   takeCentralProfileToken,
   takeOverCentralProfile,
@@ -20,7 +19,6 @@ const sortAircrafts = (aircrafts: any[]) =>
   [...aircrafts].sort((a, b) => (a.immatriculation || '').localeCompare(b.immatriculation || ''));
 
 export const authSelector = (state: any) => state.auth.data;
-export const profileSelector = (state: any) => state.profile.profile;
 export const privacyPolicyUrlSelector = (state: any) => state.settings.privacyPolicyUrl.url;
 
 export function* loadProfile() {
@@ -77,18 +75,13 @@ export function* saveProfile(action: any) {
       throw new Error('Current user not allowed to save profile');
     }
 
-    // A profile taken over from the pilot app keeps its name, e-mail and
-    // phone (changed there, see util/centralSignIn): only the member number.
-    const profile = yield select(profileSelector);
-    const valuesToSave = centralProfileEditUrl(profile) !== null
-      ? { memberNr: str(values.memberNr) }
-      : {
-        memberNr: str(values.memberNr),
-        email: str(values.email),
-        firstname: str(values.firstname),
-        lastname: str(values.lastname),
-        phone: str(values.phone),
-      }
+    const valuesToSave = {
+      memberNr: str(values.memberNr),
+      email: str(values.email),
+      firstname: str(values.firstname),
+      lastname: str(values.lastname),
+      phone: str(values.phone),
+    }
 
     yield call(remote.save, auth.uid, valuesToSave);
     yield call(loadProfile);
@@ -196,9 +189,10 @@ export function* saveLanguage(action: any) {
  * The pilot app's link brought the pilot here with a profile token
  * (util/centralSignIn): signed in with the token's account (by the link or
  * before), the pilot app's profile becomes this one (POST
- * /auth/central/profile), loaded again: read only here from then on. The
- * token is taken at the first personal session and dropped for another
- * account. A failure is logged only: the profile stays as it was.
+ * /auth/central/profile), changed in the pilot app from then on
+ * (centralProfileEditUrl). The token is taken at the first personal session
+ * and dropped for another account. A failure is logged only: the profile
+ * stays as it was.
  */
 export function* takeOverLinkedProfile(authData: any) {
   const token = yield call(takeCentralProfileToken);
@@ -207,22 +201,22 @@ export function* takeOverLinkedProfile(authData: any) {
   }
   try {
     const idToken = yield call(getIdToken);
-    if (yield call(takeOverCentralProfile, idToken, token)) {
-      yield call(loadProfile);
-    }
+    yield call(takeOverCentralProfile, idToken, token);
   } catch (e) {
     logError('Taking the pilot app\'s profile over failed', e);
   }
 }
 
+// The profile is loaded once the link's profile is taken over: the page
+// never shows the one it replaces.
 export function* onAuthentication(action: any) {
   if (typeof __CONF__ !== 'undefined' && __CONF__.profileEnabled === false) {
     return;
   }
   const authData = action.payload.authData;
   if (authData && authData.guest === false && authData.kiosk === false) {
-    yield call(loadProfile);
     yield call(takeOverLinkedProfile, authData);
+    yield call(loadProfile);
   }
 }
 

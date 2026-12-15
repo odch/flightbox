@@ -511,14 +511,15 @@ link or before), it sends it with the session's Firebase ID token to the api fun
 sign-in token, with `aud` exactly `profileUrl` and `scope` exactly `pilot-profile:read`, and only for a session with
 a verified address equal to the token's (`403` otherwise, logged with the reason, never the token; no guest or
 kiosk session). It then reads the profile at `profileUrl` with the token and takes it over as the silent sign-in
-does (`{applied: true}`; `{applied: false}` where the pilot has no profile in the app, keeping theirs), and the page
-loads the profile again. A link of one pilot thus never changes another's profile. The token is not redeemed once:
+does (`{applied: true}`; `{applied: false}` where the pilot has no profile in the app, keeping theirs); the page
+loads the profile only after that. A link of one pilot thus never changes another's profile. The token is not redeemed once:
 within its 2 minutes it reads the same pilot's profile again, no more.
 
-In the web app, such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) shows name, e-mail,
-phone and aircraft read only, with «Ändern in der App» linking to the pilot app's profile page (`/profile` on the
-origin of `profileUrl`); the member number stays editable, and saving the profile writes only that. The question
-after a departure or arrival whether to save the aircraft (or the pilot's details) in the profile is not asked.
+In the web app, for such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) «Profil» opens
+the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. The question after
+a departure or arrival whether to save the aircraft (or the pilot's details) in the profile is not asked, nor, after
+the sign-in, whether to add a passkey (`passkeysEnabled`): the pilot signs in with the pilot app's account, which has
+its passkeys. Passkeys added here before keep working at the login page here.
 
 Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
 signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot
