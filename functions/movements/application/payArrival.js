@@ -2,7 +2,7 @@
 
 const { CODES, REASONS } = require('../domain');
 const { isOwnMovement } = require('../domain/readView');
-const { checkoutPayment, paymentCaller, paymentOptions } = require('../domain/paymentOptions');
+const { checkoutPayment, checkoutReturn, paymentCaller, paymentOptions } = require('../domain/paymentOptions');
 const { saveMovement } = require('./saveMovement');
 
 // Use cases: how the caller may pay the landing fee of an arrival, and
@@ -11,6 +11,8 @@ const { saveMovement } = require('./saveMovement');
 // only record the method, as the app does; an online payment also writes
 // the /card-payments entry the payment service answers with the checkout
 // URL, and updateArrivalPaymentStatus.js marks the arrival paid afterwards.
+// A pilot of the pilot app comes back from the checkout to the pilot app
+// (returnTo, domain/paymentOptions.js checkoutReturn).
 //
 // Repository port (adapters/rtdbMovementRepository.js), besides saveMovement's:
 //   loadPaymentFacts(actor, arrival)   -> {invoiceRecipientNames, isHomeBase}
@@ -95,7 +97,8 @@ async function payArrival({ repository, policy, actor, key, choice, now = Date.n
     return { ok: true, method: offered.method, ...(offered.invoiceRecipientName ? { invoiceRecipientName: offered.invoiceRecipientName } : {}) };
   }
 
-  const paymentId = await repository.createCardPayment(checkoutPayment(key, arrival, { owner: actor.uid, now: now() }), actor);
+  const paymentId = await repository.createCardPayment(
+    checkoutPayment(key, arrival, { owner: actor.uid, now: now(), returnTo: checkoutReturn(actor) }), actor);
   const checkout = await repository.waitForCheckout(paymentId);
   if (checkout.failed) {
     return reject(CODES.FAILED_PRECONDITION, 'checkout-failed');
