@@ -225,6 +225,36 @@ describe('functions/fees/computeArrivalFees', () => {
     expect(mockLogger.error).toHaveBeenCalled();
   });
 
+  it('prices an LSZT arrival from the fee tables of the project config (strategy default)', async () => {
+    mockAdmin.getDatabase.mockReturnValue(makeDb({ '/settings/landingFeesStrategy': 'default' }));
+    const feeTables = {
+      landingFees: { default: { default: [{ billingProduct: 'prod_x', mtowMin: 0, mtowMax: 1499, fee: 20 }] } },
+    };
+    const event = makeEvent({
+      immatriculation: 'HBUNK', mtow: 1157, flightType: 'private',
+      aircraftCategory: 'Flugzeug', landingCount: 1
+    });
+    await _test.recomputeArrivalFees(event, { loadConfig: () => ({ feeTables }) });
+
+    const update = event._update.mock.calls[0][0];
+    expect(update.landingFeeSingle).toBe(20);
+    expect(update.landingFeeCode).toBe('prod_x');
+    expect(update.feeVat).toBe(0);
+    expect(update.feeTotalGross).toBe(20);
+    expect(update.goAroundFeeSingle).toBeNull();
+  });
+
+  it('fails closed (writes nothing) with strategy default and no fee tables in the project config', async () => {
+    mockAdmin.getDatabase.mockReturnValue(makeDb({ '/settings/landingFeesStrategy': 'default' }));
+    const event = makeEvent({
+      immatriculation: 'HBUNK', mtow: 1157, flightType: 'private',
+      aircraftCategory: 'Flugzeug', landingCount: 1
+    });
+    await _test.recomputeArrivalFees(event, { loadConfig: () => ({ movementWritesViaApi: false }) });
+    expect(event._update).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalled();
+  });
+
   it('clears an unauthorized invoice recipient during recompute (integration)', async () => {
     mockAdmin.getDatabase.mockReturnValue(makeDb({
       '/settings/landingFeesStrategy': 'lspl',

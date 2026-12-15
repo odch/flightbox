@@ -324,6 +324,59 @@ function buildAerodromeLocation(project, env, aerodrome, movementDetection) {
   return { timeZone, referencePoint };
 }
 
+const FEE_TABLE_ENTRY_KEYS = ['billingProduct', 'fee', 'mtowMax', 'mtowMin'];
+const isFeeAmount = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+// One fee table of the default tariff (src/util/landingFeeStrategies/
+// default.ts): {<flight type>|default: {<aircraft origin>|default:
+// [{mtowMin?, mtowMax?, fee, billingProduct?}, ...]}}.
+function readFeeTable(project, env, field, table) {
+  const fail = (path, problem) => configError(project, env, path, problem);
+  if (!isPlainObject(table) || Object.keys(table).length === 0) {
+    throw fail(field, 'must be a non-empty object by flight type');
+  }
+  for (const [flightType, byOrigin] of Object.entries(table)) {
+    if (!isPlainObject(byOrigin) || Object.keys(byOrigin).length === 0) {
+      throw fail(`${field}.${flightType}`, 'must be a non-empty object by aircraft origin');
+    }
+    for (const [origin, ranges] of Object.entries(byOrigin)) {
+      const path = `${field}.${flightType}.${origin}`;
+      if (!Array.isArray(ranges) || ranges.length === 0) {
+        throw fail(path, 'must be a non-empty list of weight bands');
+      }
+      ranges.forEach((range, i) => {
+        const ok = isPlainObject(range)
+          && Object.keys(range).every(key => FEE_TABLE_ENTRY_KEYS.includes(key))
+          && isFeeAmount(range.fee)
+          && (!hasOwn(range, 'mtowMin') || isFeeAmount(range.mtowMin))
+          && (!hasOwn(range, 'mtowMax') || isFeeAmount(range.mtowMax))
+          && (!hasOwn(range, 'billingProduct') || isNonEmptyString(range.billingProduct));
+        if (!ok) {
+          throw fail(`${path}[${i}]`,
+            `must be {fee, mtowMin?, mtowMax?, billingProduct?} with amounts of at least 0: ${JSON.stringify(range)}`);
+        }
+      });
+    }
+  }
+  return table;
+}
+
+/**
+ * The fee tables of the default tariff, for the server's fees
+ * (functions/fees, strategy `default`): `aerodrome.landingFees` and
+ * `aerodrome.goAroundFees` of the top level, which the app's wizard uses
+ * too (webpack.config.js). Only in the output when one is set.
+ */
+function buildFeeTables(project, env, aerodrome) {
+  const tables = {};
+  for (const name of ['landingFees', 'goAroundFees']) {
+    if (isPlainObject(aerodrome) && isSet(aerodrome[name])) {
+      tables[name] = readFeeTable(project, env, `aerodrome.${name}`, aerodrome[name]);
+    }
+  }
+  return Object.keys(tables).length > 0 ? { feeTables: tables } : {};
+}
+
 // The main colour of the theme as configured (null if not), with the check
 // of the PPR config: a hex colour or a colour name.
 function buildThemeColor(project, env, { themeColor }) {
@@ -799,6 +852,7 @@ function buildServerConfig(project, conf, env) {
     themeColor: buildThemeColor(project, env, merged),
     appUrl: buildAppUrl(project, env, merged, firebaseProjectId),
     departureCommitRequirements: buildCommitRequirements(project, env, merged),
+    ...buildFeeTables(project, env, conf.aerodrome),
     ...centralLogin,
     ...(centralSignIn ? { centralSignIn } : {})
   };

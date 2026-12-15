@@ -8,6 +8,8 @@
 const lspl = require('./landingFeeStrategies/lspl');
 const lsze = require('./landingFeeStrategies/lsze');
 const lszm = require('./landingFeeStrategies/lszm');
+const lszo = require('./landingFeeStrategies/lszo');
+const { tableStrategy } = require('./landingFeeStrategies/default');
 
 const AircraftOrigin = Object.freeze({
   CLUB: 'club',
@@ -19,12 +21,27 @@ const strategies = {
   lspl,
   lsze,
   lszm,
+  lszo,
 };
+
+// The app's tariff where the project names none: the fee tables of the
+// project config (src/util/landingFeeStrategies/default.ts).
+const DEFAULT_STRATEGY = 'default';
 
 const roundToFiveCents = (val) => Math.round(val * 20) / 20;
 const roundToOneCent = (val) => Math.round(val * 100) / 100;
 
-const getStrategy = (name) => strategies[name];
+/**
+ * The strategy of that name; `default` from the project's fee tables
+ * (`feeTables`, the generated server config's), only where it has a
+ * landing fee table. Undefined for any other name.
+ */
+const getStrategy = (name, feeTables) => {
+  if (name === DEFAULT_STRATEGY) {
+    return feeTables && feeTables.landingFees ? tableStrategy(feeTables) : undefined;
+  }
+  return Object.prototype.hasOwnProperty.call(strategies, name) ? strategies[name] : undefined;
+};
 
 // Mirrors src getAircraftOrigin: club/home-base from settings, otherwise OTHER.
 // An unknown/absent registration yields OTHER (no discount), so a faked
@@ -48,12 +65,14 @@ const getAircraftOrigin = (immatriculation, aircraftSettings) => {
 /**
  * Compute the full set of fee fields for a movement. Returns the same field
  * shape the client writes today (landingFee*, goAroundFee*, feeTotal*), or an
- * empty object when the fee-determining inputs are incomplete.
+ * empty object when the fee-determining inputs are incomplete. `feeTables`:
+ * the project's fee tables, for the strategy `default`.
  *
  * @throws if the named strategy is not available server-side.
  */
 const computeFees = ({
   strategy,
+  feeTables,
   mtow,
   flightType,
   aircraftOrigin,
@@ -61,7 +80,7 @@ const computeFees = ({
   landingCount = 0,
   goAroundCount = 0,
 }) => {
-  const strat = getStrategy(strategy);
+  const strat = getStrategy(strategy, feeTables);
   if (!strat) {
     throw new Error(`Unknown landing-fee strategy '${strategy}'`);
   }

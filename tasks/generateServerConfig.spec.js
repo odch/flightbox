@@ -201,6 +201,14 @@ describe('tasks/generateServerConfig', () => {
   // client of the silent sign-in).
   const centralLoginOf = ({ issuer, jwksUri, audience }) => ({ issuer, jwksUri, audience });
 
+  // The fee tables the wizard gets (webpack.config.js __LANDING_FEES__ and
+  // __GO_AROUND_FEES__: those of the top-level aerodrome).
+  const wizardFeeTables = project => {
+    const { landingFees, goAroundFees } = projects.load(project).aerodrome;
+    const tables = { ...(landingFees ? { landingFees } : {}), ...(goAroundFees ? { goAroundFees } : {}) };
+    return Object.keys(tables).length > 0 ? { feeTables: tables } : {};
+  };
+
   // One check per project/env: the whole output (keys included, hence
   // toStrictEqual) must equal what the client reads from __CONF__.
   it.each(CASES)('%s / %s matches the client __CONF__ built by webpack.config.js', (project, env) => {
@@ -239,6 +247,7 @@ describe('tasks/generateServerConfig', () => {
       appUrl: client.appUrl || `https://${client.firebaseProjectId}.web.app`,
       departureCommitRequirements: objectToArray(client.departureCommitRequirements)
         .map(({ de, en }) => (en === undefined ? { de } : { de, en })),
+      ...wizardFeeTables(project),
       ...(client.centralLogin ? { centralLogin: centralLoginOf(client.centralLogin) } : {}),
       ...(client.centralLogin && client.centralLogin.webClientId ? {
         centralSignIn: {
@@ -471,6 +480,44 @@ describe('tasks/generateServerConfig', () => {
       expect(json).not.toMatch(/issuer|jwksUri|landingFees|styles/);
       expect(appConfig.themeColor === null || /^#[0-9a-fA-F]{6}$/.test(appConfig.themeColor)).toBe(true);
       expect(appConfig.appUrl).toMatch(/^https:\/\/[a-z0-9.-]+$/);
+    });
+  });
+
+  describe('fee tables', () => {
+    const TABLE = {
+      instruction: { club: [{ mtowMin: 0, mtowMax: 750, fee: 11 }, { mtowMin: 751, fee: 15 }] },
+      default: { default: [{ billingProduct: 'prod_x', mtowMin: 0, fee: 20 }] }
+    };
+
+    it('hands the top-level fee tables to the server, as the wizard gets them', () => {
+      const conf = makeConf({ aerodrome: makeAerodrome({ landingFees: TABLE, goAroundFees: TABLE }) });
+      expect(buildServerConfig('lszt', conf, 'test').feeTables).toEqual({ landingFees: TABLE, goAroundFees: TABLE });
+      const landingOnly = makeConf({ aerodrome: makeAerodrome({ landingFees: TABLE }) });
+      expect(buildServerConfig('lszt', landingOnly, 'test').feeTables).toEqual({ landingFees: TABLE });
+      expect('feeTables' in buildServerConfig('lszt', makeConf(), 'test')).toBe(false);
+    });
+
+    it('has those of lszt and lspv, the projects with fee tables', () => {
+      CASES.forEach(([project, env]) => {
+        const { feeTables } = buildServerConfigFor(project, env);
+        expect(feeTables !== undefined).toBe(['lszt', 'lspv'].includes(project));
+      });
+    });
+
+    it.each([
+      ['not an object', []],
+      ['empty', {}],
+      ['a flight type without origins', { default: {} }],
+      ['an origin without weight bands', { default: { default: [] } }],
+      ['a band without fee', { default: { default: [{ mtowMin: 0 }] } }],
+      ['a negative fee', { default: { default: [{ fee: -1 }] } }],
+      ['a fee that is no number', { default: { default: [{ fee: '20' }] } }],
+      ['an unknown key', { default: { default: [{ fee: 20, vat: 8.1 }] } }],
+      ['a negative weight', { default: { default: [{ fee: 20, mtowMax: -1 }] } }],
+      ['an empty billing product', { default: { default: [{ fee: 20, billingProduct: '' }] } }],
+    ])('rejects a table with %s', (problem, table) => {
+      const conf = makeConf({ aerodrome: makeAerodrome({ landingFees: table }) });
+      expect(() => buildServerConfig('lszt', conf, 'test')).toThrow(/"lszt".*"test".*aerodrome\.landingFees/);
     });
   });
 
