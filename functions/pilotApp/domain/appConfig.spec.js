@@ -70,7 +70,7 @@ describe('functions', () => {
           { de: 'Meine Ausweise sind gültig.', en: 'My documents are valid.' },
           { de: 'Nur Deutsch' },
         ],
-        centralLogin: { audience: 'flightbox-lsxy-test', profileSync: false },
+        centralLogin: { audience: 'flightbox-lsxy-test', profileSync: false, signIn: false },
         privacyPolicyUrl: null,
       });
       expect(VERSION).toBe(1);
@@ -146,6 +146,14 @@ describe('functions', () => {
       expect(profileSync({ centralSignIn: { ...signIn, profileUrl: 'https://app.example.ch/flightbox/profile' } }))
         .toBe(true);
       expect(profileSync({ centralSignIn: null })).toBe(false);
+    });
+
+    it('answers signIn true where the web app takes sign-in tokens of the pilot app', () => {
+      const signIn = changes => appConfigOf(withConfig(changes)).centralLogin.signIn;
+
+      expect(signIn({})).toBe(false);
+      expect(signIn({ centralSignIn: { issuer: 'https://app.example.ch', clientId: 'flightbox-web-lsxy-test' } })).toBe(true);
+      expect(signIn({ centralSignIn: null })).toBe(false);
     });
 
     it('answers null for centralLogin and location where they are not configured', () => {

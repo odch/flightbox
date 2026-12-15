@@ -18,6 +18,10 @@ const { createFirebaseUsers } = require('./adapters/firebaseUsers');
 const { createAppProfiles } = require('./adapters/appProfiles');
 const { createRtdbProfiles } = require('./adapters/rtdbProfiles');
 const { centralProfileOf } = require('./domain/centralProfile');
+const { signInTokenRequestOf } = require('./domain/signInTokenRequest');
+const { signInWithAppToken } = require('./application/signInWithAppToken');
+const { createSignInTokenVerifier } = require('./adapters/signInTokens');
+const { createUsedSignInTokens } = require('./adapters/usedSignInTokens');
 const { registerCentralSignInRoutes, centralSignInConfigOf } = require('./http/centralSignInRoutes');
 const { listen } = require('../api/http/testing/listen');
 
@@ -41,6 +45,36 @@ function signIdToken(privateKey, claims = {}, { kid = 'k1', alg = 'ES256', audie
   return jwt.sign({ sub: SUB, nonce: NONCE, ...claims }, privateKey, {
     algorithm: alg, issuer, audience, expiresIn, header: { typ: 'JWT', kid, alg },
   });
+}
+
+// The generated config's centralLogin of the same instance.
+const LOGIN = Object.freeze({
+  issuer: CONFIG.issuer,
+  jwksUri: CONFIG.jwksUri,
+  audience: 'flightbox-lsxy-test',
+});
+const JTI = 'Qm9vZ2llV29vZ2llQm9vZ2llV29vZ2ll';
+const NOW = 1_800_000_000_000;
+
+// A sign-in token as the login issues it to the pilot app (services/login,
+// tokenExchange.js): scope sign-in alone, 2 minutes, with a jti.
+function signSignInToken(privateKey, claims = {}, { kid = 'k1', alg = 'ES256', typ = 'at+jwt', iat = Math.floor(NOW / 1000), lifetime = 120 } = {}) {
+  const payload = {
+    iss: LOGIN.issuer,
+    aud: LOGIN.audience,
+    sub: SUB,
+    scope: 'sign-in',
+    email: 'Pilot@Example.com',
+    email_verified: true,
+    jti: JTI,
+    iat,
+    exp: iat + lifetime,
+    client_id: 'flightbox-app',
+    ...claims,
+  };
+  Object.keys(payload).forEach(key => payload[key] === undefined && delete payload[key]);
+  // jsonwebtoken keeps a given iat, and adds one unless told not to.
+  return jwt.sign(payload, privateKey, { algorithm: alg, header: { typ, kid, alg }, noTimestamp: payload.iat === undefined });
 }
 
 const jsonResponse = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -410,6 +444,205 @@ describe('functions', () => {
     });
   });
 
+  describe('centralSignIn/domain/signInTokenRequest', () => {
+    const TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+
+    it('takes a JWT', () => {
+      expect(signInTokenRequestOf({ token: TOKEN })).toEqual({ token: TOKEN });
+    });
+
+    it.each([
+      ['no object', null],
+      ['an array', [TOKEN]],
+      ['no token', {}],
+      ['a number', { token: 1 }],
+      ['no JWT', { token: 'not-a-jwt' }],
+      ['a JWT with a space', { token: `${TOKEN} ` }],
+      ['a token too long', { token: `${TOKEN}${'a'.repeat(4096)}` }],
+    ])('refuses %s', (label, body) => {
+      expect(signInTokenRequestOf(body)).toBeNull();
+    });
+  });
+
+  describe('centralSignIn/adapters/signInTokens', () => {
+    let keys;
+    let fetchImpl;
+    let verifier;
+
+    beforeEach(() => {
+      keys = keyPair();
+      const jwks = { keys: [publicJwk(keys.publicKey, 'k1')] };
+      fetchImpl = jest.fn(async () => jsonResponse(200, jwks));
+      verifier = createSignInTokenVerifier({ ...LOGIN, fetchImpl, now: () => NOW });
+    });
+
+    it('accepts a sign-in token of the login for this instance', async () => {
+      await expect(verifier.verify(signSignInToken(keys.privateKey))).resolves.toEqual({
+        sub: SUB, email: 'Pilot@Example.com', jti: JTI, exp: Math.floor(NOW / 1000) + 120,
+      });
+      expect(fetchImpl).toHaveBeenCalledWith(LOGIN.jwksUri, expect.anything());
+    });
+
+    it('accepts one a few seconds old or from a clock a little ahead', async () => {
+      await expect(verifier.verify(signSignInToken(keys.privateKey, {}, { iat: NOW / 1000 - 100 }))).resolves.toBeTruthy();
+      await expect(verifier.verify(signSignInToken(keys.privateKey, {}, { iat: NOW / 1000 + 4 }))).resolves.toBeTruthy();
+    });
+
+    it.each([
+      ['an expired token', () => signSignInToken(keys.privateKey, {}, { iat: NOW / 1000 - 130 })],
+      ['a token issued in the future', () => signSignInToken(keys.privateKey, {}, { iat: NOW / 1000 + 60 })],
+      ['a token that lives longer than 5 minutes', () => signSignInToken(keys.privateKey, {}, { lifetime: 301 })],
+      ['a token without iat', () => signSignInToken(keys.privateKey, { iat: undefined })],
+      ['a token without exp', () => signSignInToken(keys.privateKey, { exp: undefined })],
+      ['another instance', () => signSignInToken(keys.privateKey, { aud: 'flightbox-lszz-test' })],
+      ['this instance among others', () => signSignInToken(keys.privateKey, { aud: [LOGIN.audience, 'flightbox-lszz-test'] })],
+      ['the web client (an ID token)', () => signSignInToken(keys.privateKey, { aud: CONFIG.clientId })],
+      ['another issuer', () => signSignInToken(keys.privateKey, { iss: 'https://evil.example' })],
+      ['an API token (movements:write)', () => signSignInToken(keys.privateKey, { scope: 'movements:write' })],
+      ['sign-in with other scopes', () => signSignInToken(keys.privateKey, { scope: 'sign-in movements:write' })],
+      ['no scope', () => signSignInToken(keys.privateKey, { scope: undefined })],
+      ['no jti', () => signSignInToken(keys.privateKey, { jti: undefined })],
+      ['a jti that is no database key', () => signSignInToken(keys.privateKey, { jti: 'abc/def.ghi$jkl[mno]' })],
+      ['a short jti', () => signSignInToken(keys.privateKey, { jti: 'abc' })],
+      ['an unverified e-mail', () => signSignInToken(keys.privateKey, { email_verified: false })],
+      ['no e-mail', () => signSignInToken(keys.privateKey, { email: undefined })],
+      ['a malformed subject', () => signSignInToken(keys.privateKey, { sub: 'a b' })],
+      ['an ID token (typ JWT)', () => signSignInToken(keys.privateKey, {}, { typ: 'JWT' })],
+      ['another key', () => signSignInToken(keyPair().privateKey)],
+      ['an unknown kid', () => signSignInToken(keys.privateKey, {}, { kid: 'k2' })],
+      ['no JWT', () => 'not-a-jwt'],
+    ])('rejects %s', async (label, token) => {
+      await expect(verifier.verify(token())).rejects.toBeInstanceOf(CentralSignInRejected);
+    });
+
+    it('rejects HS256 tokens, also with the public key as secret', async () => {
+      const secret = keys.publicKey.export({ format: 'pem', type: 'spki' });
+      const token = jwt.sign({ iss: LOGIN.issuer, aud: LOGIN.audience, sub: SUB, scope: 'sign-in', jti: JTI }, secret, {
+        algorithm: 'HS256', header: { typ: 'at+jwt', kid: 'k1', alg: 'HS256' },
+      });
+      await expect(verifier.verify(token)).rejects.toThrow('algorithm');
+    });
+
+    it('fails as an internal error when the keys cannot be fetched', async () => {
+      const failing = createSignInTokenVerifier({
+        ...LOGIN, fetchImpl: async () => { throw new Error('offline'); }, now: () => NOW,
+      });
+      const error = await failing.verify(signSignInToken(keys.privateKey)).catch(e => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(CentralSignInRejected);
+    });
+  });
+
+  describe('centralSignIn/adapters/usedSignInTokens', () => {
+    // The admin SDK's transaction: runs the update on the stored value.
+    function fakeDb() {
+      const data = {};
+      const ref = path => ({
+        child: key => ref(`${path}/${key}`),
+        transaction: async update => {
+          const key = path.split('/')[1];
+          const next = update(data[key] === undefined ? null : data[key]);
+          if (next === undefined) {
+            return { committed: false };
+          }
+          data[key] = next;
+          return { committed: true };
+        },
+        orderByChild: field => ({
+          endAt: max => ({
+            limitToFirst: () => ({
+              once: async () => ({
+                forEach: visit => Object.entries(data)
+                  .filter(([, value]) => value[field] <= max)
+                  .forEach(([key]) => visit({ key })),
+              }),
+            }),
+          }),
+        }),
+        update: async updates => {
+          Object.entries(updates).forEach(([key, value]) => {
+            if (value === null) {
+              delete data[key];
+            }
+          });
+        },
+      });
+      return { data, db: () => ({ ref }) };
+    }
+
+    it('takes a jti once only, with its expiry', async () => {
+      const { data, db } = fakeDb();
+      const used = createUsedSignInTokens({ db, now: () => NOW });
+      await expect(used.takeOnce(JTI, 1_800_000_120)).resolves.toBe(true);
+      await expect(used.takeOnce(JTI, 1_800_000_120)).resolves.toBe(false);
+      await expect(used.takeOnce('other-token-id-0000', 1_800_000_120)).resolves.toBe(true);
+      expect(data[JTI]).toEqual({ expiry: 1_800_000_120_000 });
+    });
+
+    it('removes entries a minute after their token expired', async () => {
+      const { data, db } = fakeDb();
+      const used = createUsedSignInTokens({ db, now: () => NOW });
+      await used.takeOnce('expired-long-ago-0000', NOW / 1000 - 61);
+      await used.takeOnce('expired-just-now-0000', NOW / 1000 - 30);
+      await used.takeOnce(JTI, NOW / 1000 + 120);
+      await used.removeExpired();
+      expect(Object.keys(data).sort()).toEqual([JTI, 'expired-just-now-0000'].sort());
+    });
+  });
+
+  describe('centralSignIn/application/signInWithAppToken', () => {
+    const CLAIMS = Object.freeze({ sub: SUB, email: ' Pilot@Example.com ', jti: JTI, exp: 1_800_000_120 });
+    let tokens;
+    let usedTokens;
+    let users;
+
+    beforeEach(() => {
+      tokens = { verify: jest.fn(async () => CLAIMS) };
+      usedTokens = { takeOnce: jest.fn(async () => true), removeExpired: jest.fn(async () => {}) };
+      users = { signInFor: jest.fn(async () => ({ uid: 'u1', token: 'custom' })) };
+    });
+
+    it('checks the token, takes it and signs in the user with its address', async () => {
+      await expect(signInWithAppToken({ request: { token: 't' }, tokens, usedTokens, users }))
+        .resolves.toEqual({ token: 'custom', sub: SUB });
+      expect(tokens.verify).toHaveBeenCalledWith('t');
+      expect(usedTokens.takeOnce).toHaveBeenCalledWith(JTI, CLAIMS.exp);
+      expect(users.signInFor).toHaveBeenCalledWith('pilot@example.com');
+      expect(usedTokens.takeOnce.mock.invocationCallOrder[0]).toBeLessThan(users.signInFor.mock.invocationCallOrder[0]);
+      expect(usedTokens.removeExpired).toHaveBeenCalled();
+    });
+
+    it('signs no one in with a token used before', async () => {
+      usedTokens.takeOnce.mockResolvedValue(false);
+      await expect(signInWithAppToken({ request: { token: 't' }, tokens, usedTokens, users }))
+        .rejects.toThrow(new CentralSignInRejected('sign-in token: used before'));
+      expect(users.signInFor).not.toHaveBeenCalled();
+    });
+
+    it('takes nothing when the token does not hold', async () => {
+      tokens.verify.mockRejectedValue(new CentralSignInRejected('sign-in token: expired'));
+      await expect(signInWithAppToken({ request: { token: 't' }, tokens, usedTokens, users }))
+        .rejects.toBeInstanceOf(CentralSignInRejected);
+      expect(usedTokens.takeOnce).not.toHaveBeenCalled();
+      expect(users.signInFor).not.toHaveBeenCalled();
+    });
+
+    it('signs no one in with an address that is none', async () => {
+      tokens.verify.mockResolvedValue({ ...CLAIMS, email: 'not an address' });
+      await expect(signInWithAppToken({ request: { token: 't' }, tokens, usedTokens, users }))
+        .rejects.toBeInstanceOf(CentralSignInRejected);
+      expect(usedTokens.takeOnce).not.toHaveBeenCalled();
+    });
+
+    it('signs in all the same when the cleanup fails', async () => {
+      usedTokens.removeExpired.mockRejectedValue(new Error('offline'));
+      const onCleanupFailure = jest.fn();
+      await expect(signInWithAppToken({ request: { token: 't' }, tokens, usedTokens, users, onCleanupFailure }))
+        .resolves.toEqual({ token: 'custom', sub: SUB });
+      expect(onCleanupFailure).toHaveBeenCalledWith(new Error('offline'));
+    });
+  });
+
   describe('centralSignIn/adapters/firebaseUsers', () => {
     it('signs in the existing verified user with the address as claim', async () => {
       const auth = {
@@ -490,6 +723,95 @@ describe('functions', () => {
       const response = await post('/auth/central', REQUEST);
       expect(response.status).toBe(500);
       expect((await response.json()).error.message).toBe('Internal error');
+    });
+
+    describe('POST /auth/central/token', () => {
+      const TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+
+      const startWithToken = async tokenSignIn => {
+        const app = express();
+        registerCentralSignInRoutes(app, { centralSignIn: CONFIG, centralLogin: LOGIN }, { signIn: jest.fn(), tokenSignIn });
+        server = await listen(app);
+      };
+
+      it('answers the custom token, also under /api, never cached', async () => {
+        const tokenSignIn = jest.fn(async () => 'custom-token');
+        await startWithToken(tokenSignIn);
+        for (const path of ['/auth/central/token', '/api/auth/central/token']) {
+          const response = await post(path, { token: TOKEN });
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ token: 'custom-token' });
+        }
+        expect(tokenSignIn).toHaveBeenCalledWith({ token: TOKEN });
+      });
+
+      it('answers 400 to a malformed body', async () => {
+        const tokenSignIn = jest.fn();
+        await startWithToken(tokenSignIn);
+        expect((await post('/auth/central/token', { token: 'x' })).status).toBe(400);
+        expect((await post('/auth/central/token', REQUEST)).status).toBe(400);
+        expect((await post('/auth/central/token', { token: `${TOKEN}${'a'.repeat(5000)}` })).status).toBe(400);
+        expect(tokenSignIn).not.toHaveBeenCalled();
+      });
+
+      it('answers 401 without details to a token that does not hold, and logs neither it nor the reason\'s token', async () => {
+        await startWithToken(async () => { throw new CentralSignInRejected('sign-in token: used before'); });
+        const response = await post('/auth/central/token', { token: TOKEN });
+        expect(response.status).toBe(401);
+        expect((await response.json()).error.details).toEqual({ reason: 'sign-in-rejected' });
+        expect(logger.warn).toHaveBeenCalledWith('Central sign-in rejected', expect.objectContaining({ reason: 'sign-in token: used before' }));
+        expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(TOKEN);
+      });
+
+      it('signs in end to end once with a token of the login', async () => {
+        const keys = keyPair();
+        const jwks = { keys: [publicJwk(keys.publicKey, 'k1')] };
+        const stored = {};
+        const db = () => ({
+          ref: () => ({
+            child: key => ({
+              transaction: async update => {
+                const next = update(stored[key] === undefined ? null : stored[key]);
+                if (next === undefined) {
+                  return { committed: false };
+                }
+                stored[key] = next;
+                return { committed: true };
+              },
+            }),
+            orderByChild: () => ({ endAt: () => ({ limitToFirst: () => ({ once: async () => ({ forEach: () => {} }) }) }) }),
+          }),
+        });
+        const auth = {
+          getUserByEmail: jest.fn(async () => ({ uid: 'u1', email: 'pilot@example.com', emailVerified: true })),
+          createCustomToken: jest.fn(async () => 'custom'),
+        };
+        const app = express();
+        registerCentralSignInRoutes(app, { centralSignIn: CONFIG, centralLogin: LOGIN }, {
+          signIn: jest.fn(), auth: () => auth, db, fetchImpl: async () => jsonResponse(200, jwks),
+        });
+        server = await listen(app);
+        const token = signSignInToken(keys.privateKey, {}, { iat: Math.floor(Date.now() / 1000) });
+
+        const first = await post('/auth/central/token', { token });
+        expect(first.status).toBe(200);
+        expect(await first.json()).toEqual({ token: 'custom' });
+        expect(auth.createCustomToken).toHaveBeenCalledWith('u1', { email: 'pilot@example.com' });
+        expect(logger.info).toHaveBeenCalledWith('Signed in with a sign-in token of the pilot app', { sub: SUB });
+
+        const again = await post('/auth/central/token', { token });
+        expect(again.status).toBe(401);
+        expect(auth.createCustomToken).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls])).not.toContain(token);
+      });
+
+      it('exists only where centralLogin is valid too', async () => {
+        await start(jest.fn());
+        expect((await post('/auth/central/token', { token: TOKEN })).status).toBe(404);
+        expect(registerCentralSignInRoutes(express(), { centralSignIn: CONFIG, centralLogin: { ...LOGIN, audience: 'X' } })).toBe(true);
+        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('sign-in tokens disabled'));
+      });
     });
 
     it('exists only with a complete centralSignIn config', () => {

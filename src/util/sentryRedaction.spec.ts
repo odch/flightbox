@@ -1,35 +1,41 @@
-import { redactBreadcrumb, redactEvent, redactPprStatusLinks } from './sentryRedaction';
+import { redactBreadcrumb, redactEvent, redactUrlSecrets } from './sentryRedaction';
 
 const TOKEN = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJ-_0123';
 
 describe('util', () => {
   describe('sentryRedaction', () => {
-    describe('redactPprStatusLinks', () => {
+    describe('redactUrlSecrets', () => {
       it('cuts the key and the token out of a status link', () => {
-        expect(redactPprStatusLinks(`https://lspl-test.web.app/#/ppr/status/-Nabc_123/${TOKEN}`))
+        expect(redactUrlSecrets(`https://lspl-test.web.app/#/ppr/status/-Nabc_123/${TOKEN}`))
           .toBe('https://lspl-test.web.app/#/ppr/status/[Filtered]');
       });
 
       it('keeps what follows the path', () => {
-        expect(redactPprStatusLinks(`/#/ppr/status/-Nabc/${TOKEN}?x=1`)).toBe('/#/ppr/status/[Filtered]?x=1');
-        expect(redactPprStatusLinks(`/#/ppr/status/-Nabc/${TOKEN} failed`)).toBe('/#/ppr/status/[Filtered] failed');
+        expect(redactUrlSecrets(`/#/ppr/status/-Nabc/${TOKEN}?x=1`)).toBe('/#/ppr/status/[Filtered]?x=1');
+        expect(redactUrlSecrets(`/#/ppr/status/-Nabc/${TOKEN} failed`)).toBe('/#/ppr/status/[Filtered] failed');
       });
 
       it('also cuts incomplete links and the API calls of the status page', () => {
-        expect(redactPprStatusLinks('/#/ppr/status/-Nabc')).toBe('/#/ppr/status/[Filtered]');
-        expect(redactPprStatusLinks('https://europe-west1-x.cloudfunctions.net/api/ppr/status/-Nabc/withdraw'))
+        expect(redactUrlSecrets('/#/ppr/status/-Nabc')).toBe('/#/ppr/status/[Filtered]');
+        expect(redactUrlSecrets('https://europe-west1-x.cloudfunctions.net/api/ppr/status/-Nabc/withdraw'))
           .toBe('https://europe-west1-x.cloudfunctions.net/api/ppr/status/[Filtered]');
       });
 
       it('finds every link, in any case', () => {
-        expect(redactPprStatusLinks(`from /#/PPR/Status/-Nabc/${TOKEN} to /#/ppr/status/-Ndef/${TOKEN}`))
+        expect(redactUrlSecrets(`from /#/PPR/Status/-Nabc/${TOKEN} to /#/ppr/status/-Ndef/${TOKEN}`))
           .toBe('from /#/PPR/Status/[Filtered] to /#/ppr/status/[Filtered]');
+      });
+
+      it('cuts the pilot app\'s sign-in token out', () => {
+        expect(redactUrlSecrets('https://lsze-test.web.app/?signIn=central#signInToken=eyJh.eyJz.c2ln'))
+          .toBe('https://lsze-test.web.app/?signIn=central#signInToken=[Filtered]');
+        expect(redactUrlSecrets('from /#SignInToken=eyJh.eyJz.c2ln&x=1 to /#/')).toBe('from /#SignInToken=[Filtered]&x=1 to /#/');
       });
 
       it.each(['https://lspl-test.web.app/#/ppr/new', '/#/admin?tab=ppr&request=-Nabc', '/#/ppr'])(
         'leaves %s alone',
         url => {
-          expect(redactPprStatusLinks(url)).toBe(url);
+          expect(redactUrlSecrets(url)).toBe(url);
         }
       );
     });

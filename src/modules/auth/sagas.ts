@@ -22,9 +22,11 @@ import {
   allowCentralSignIn,
   CentralSignInResult,
   exchangeCentralSignInCode,
+  redeemCentralSignInToken,
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
+  takeCentralSignInToken,
   turnOffCentralSignIn
 } from '../../util/centralSignIn'
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams'
@@ -272,13 +274,36 @@ export function* doCompleteCentralSignIn(result: CentralSignInResult) {
 }
 
 /**
- * No session here: the login's answer if the page is one, else the silent
- * sign-in once per tab where it applies, else the login page.
+ * The pilot app's sign-in token (util/centralSignIn): redeems it for a
+ * Firebase session (not on-site). Whether it got a token to sign in with;
+ * false when the function refused it or could not be reached.
+ */
+export function* doSignInWithCentralToken(signInToken: string) {
+  try {
+    const token = yield call(redeemCentralSignInToken, signInToken);
+    window.localStorage.setItem('isLocalSignIn', 'false');
+    yield put(actions.requestFirebaseAuthentication(token, actions.markAuthenticationInitialized()));
+    return true;
+  } catch (e) {
+    logError('Sign-in with the pilot app\'s token failed', e);
+    return false;
+  }
+}
+
+/**
+ * No session here: the login's answer if the page is one, else the pilot
+ * app's sign-in token if the page was opened with one, else (or when that
+ * fails) the silent sign-in once per tab where it applies, else the login
+ * page.
  */
 export function* signInWithoutSession() {
   const result = yield call(takeCentralSignInCallback);
   if (result) {
     yield call(doCompleteCentralSignIn, result);
+    return;
+  }
+  const signInToken = yield call(takeCentralSignInToken);
+  if (signInToken && (yield call(doSignInWithCentralToken, signInToken))) {
     return;
   }
   if (yield call(shouldStartCentralSignIn)) {

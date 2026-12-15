@@ -109,6 +109,10 @@ function appConfigOf(config, { privacyPolicyUrl = null } = {}) {
       // app (centralSignIn.profileUrl), which then sends its changes here
       // (PUT /app/profile).
       profileSync: isObject(config.centralSignIn) && typeof config.centralSignIn.profileUrl === 'string',
+      // The web app signs a pilot in with a sign-in token of the pilot app
+      // (POST /auth/central/token, functions/centralSignIn): the pilot app
+      // puts one into its link to the web app.
+      signIn: isObject(config.centralSignIn),
     }
     : null;
   return {

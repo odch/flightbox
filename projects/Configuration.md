@@ -449,6 +449,28 @@ the login is signed in at once; anyone else sees the login's page (passkey or e-
 in, or to the login page here when they cancel. The parameter is removed from the URL first, so a reload does not
 ask again. Not for kiosk, guest and on-site links, not offline; a visitor signed in here stays signed in as is.
 
+#### Sign-in tokens of the pilot app
+
+The pilot app's link also carries a sign-in token in the fragment (`<appUrl>/?signIn=central#signInToken=<jwt>`,
+so it reaches no server, log or `Referer`): it signs the pilot in without the login's session, which an installed
+pilot app (iOS keeps its cookies apart from the browser's) or a browser blocking cookies does not have. The
+pilot app gets it from the login by token exchange with its own sign-in, for this instance only, where the login
+allows the scope `sign-in` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`); never for an MCP
+client. `GET /api/app/config` answers `centralLogin.signIn: true` where this works (the instances with
+`webClientId`).
+
+The page takes the token from the URL before anything reads it (Sentry redacts `signInToken=` all the same) and
+sends it to the api function (`POST /api/auth/central/token`, `{token}`), which accepts only a JWT (`typ`
+`at+jwt`, ES256, a key of the login's JWKS) with `iss` = `issuer`, `aud` exactly `audience` (this instance),
+`scope` exactly `sign-in` (no other scope: API tokens are no sign-in tokens, and the API accepts no sign-in token),
+a verified address, a `jti`, at most 5 minutes from `iat` to `exp` (the login issues them for 2) and not expired.
+Each `jti` signs in once: the function takes it in `centralSignInTokens/<jti>` (`{expiry}`, a database
+transaction, before the sign-in; no client may read or write there, see `firebase-rules-template.json`) and
+removes entries a minute after their token expired. It then answers a Firebase custom token for the user with that
+address, as the silent sign-in does (the profile is not taken over on this way). A token that does not hold is
+answered `401` and logged with the reason, never the token; the page then asks the login as above. Not for kiosk,
+guest and on-site links; a visitor signed in here stays signed in as is.
+
 With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
 the ID token (which carries the verified address in that case), an access token for the pilot app's profile
 (5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name

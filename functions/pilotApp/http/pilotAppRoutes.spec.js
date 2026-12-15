@@ -179,7 +179,7 @@ describe('functions', () => {
       it('gives of centralLogin only the audience and whether the app sends profile changes', async () => {
         const body = await (await server.request('/api/app/config')).json();
 
-        expect(body.centralLogin).toEqual({ audience: 'flightbox-lsxy-test', profileSync: false });
+        expect(body.centralLogin).toEqual({ audience: 'flightbox-lsxy-test', profileSync: false, signIn: false });
         expect(JSON.stringify(body)).not.toContain('https://app.example.ch');
       });
 
