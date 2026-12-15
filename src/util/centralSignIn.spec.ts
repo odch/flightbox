@@ -6,9 +6,11 @@ import {
   centralProfileEditUrl,
   CentralSignInConfig,
   exchangeCentralSignInCode,
+  redeemCentralSignInToken,
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
+  takeCentralSignInToken,
   turnOffCentralSignIn
 } from './centralSignIn'
 
@@ -206,6 +208,61 @@ describe('util/centralSignIn', () => {
     })
   })
 
+  describe('the pilot app\'s sign-in token (#signInToken)', () => {
+    const TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl'
+    afterEach(() => {
+      captureCentralSignInRequest(fakeWindow())
+      takeCentralSignInToken(fakeWindow(), CONFIG)
+    })
+
+    it('takes it from the URL with ?signIn=central, and hands it out once', () => {
+      const win = fakeWindow(`https://lsze-test.web.app/?signIn=central#signInToken=${TOKEN}`)
+      captureCentralSignInRequest(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/')
+      expect(takeCentralSignInToken(win, CONFIG)).toBe(TOKEN)
+      expect(takeCentralSignInToken(win, CONFIG)).toBeNull()
+    })
+
+    it('takes it alone too, keeping the query', () => {
+      const win = fakeWindow(`https://lsze-test.web.app/?lang=de#signInToken=${TOKEN}`)
+      captureCentralSignInRequest(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/?lang=de')
+      expect(takeCentralSignInToken(win, CONFIG)).toBe(TOKEN)
+    })
+
+    it.each([
+      ['no JWT', 'not-a-jwt'],
+      ['more than a JWT', `${TOKEN}&x=1`],
+      ['a JWT too long', `${TOKEN}${'a'.repeat(4096)}`],
+      ['nothing', ''],
+    ])('removes a malformed one (%s) from the URL and hands out none', (label, value) => {
+      const win = fakeWindow(`https://lsze-test.web.app/#signInToken=${value}`)
+      captureCentralSignInRequest(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/')
+      expect(takeCentralSignInToken(win, CONFIG)).toBeNull()
+    })
+
+    it('hands out none without config, elsewhere and on kiosk, guest and on-site links', () => {
+      const take = (href: string, config: CentralSignInConfig | null = CONFIG) => {
+        captureCentralSignInRequest(fakeWindow(`https://lsze-test.web.app/#signInToken=${TOKEN}`))
+        return takeCentralSignInToken(fakeWindow(href), config)
+      }
+      expect(take('https://lsze-test.web.app/#/')).toBe(TOKEN)
+      expect(take('https://lsze-test.web.app/#/', null)).toBeNull()
+      expect(take('https://lsze-test.firebaseapp.com/#/')).toBeNull()
+      expect(take('https://lsze-test.web.app/?t=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f#/')).toBeNull()
+      expect(take('https://lsze-test.web.app/#/?kt=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f')).toBeNull()
+      expect(take('https://lsze-test.web.app/#/?guestOnly=true')).toBeNull()
+    })
+
+    it('leaves routes alone', () => {
+      const win = fakeWindow('https://lsze-test.web.app/#/movements')
+      captureCentralSignInRequest(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/#/movements')
+      expect(takeCentralSignInToken(win, CONFIG)).toBeNull()
+    })
+  })
+
   describe('shouldStartCentralSignIn', () => {
     it('starts once per tab on the configured origin', async () => {
       const win = fakeWindow()
@@ -296,6 +353,23 @@ describe('util/centralSignIn', () => {
     it('fails when the function refuses', async () => {
       answer(401, {})
       await expect(exchangeCentralSignInCode(CODE)).rejects.toThrow('401')
+    })
+
+    it('posts the pilot app\'s sign-in token to the api function and answers its token', async () => {
+      answer(200, {token: 'custom'})
+      await expect(redeemCentralSignInToken('a.b.c')).resolves.toBe('custom')
+      const [url, init] = fetchSpy.mock.calls[0]
+      expect(url).toBe('https://europe-west1-lsze-test.cloudfunctions.net/api/auth/central/token')
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body)).toEqual({token: 'a.b.c'})
+    })
+
+    it('fails without the sign-in token in the message', async () => {
+      answer(401, {})
+      const error = await redeemCentralSignInToken('the.sign-in.token').catch(e => e)
+      expect(error.message).toBe('Central sign-in answered 401')
+      answer(200, {})
+      await expect(redeemCentralSignInToken('the.sign-in.token')).rejects.toThrow('no token')
     })
   })
 })

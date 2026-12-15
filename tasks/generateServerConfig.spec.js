@@ -423,10 +423,10 @@ describe('tasks/generateServerConfig', () => {
     };
 
     it.each([
-      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true }, privacyPolicyUrl: null }],
-      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true }, privacyPolicyUrl: null }],
-      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod', profileSync: false }, privacyPolicyUrl: null }],
-      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod', profileSync: false }, privacyPolicyUrl: null }]
+      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true, signIn: true }, privacyPolicyUrl: null }],
+      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true, signIn: true }, privacyPolicyUrl: null }],
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod', profileSync: false, signIn: false }, privacyPolicyUrl: null }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod', profileSync: false, signIn: false }, privacyPolicyUrl: null }]
     ])('is the expected one for %s / %s', (project, env, expected) => {
       expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
     });

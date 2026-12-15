@@ -14,9 +14,11 @@ import {get} from 'firebase/database';
 import {
   allowCentralSignIn,
   exchangeCentralSignInCode,
+  redeemCentralSignInToken,
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
+  takeCentralSignInToken,
   turnOffCentralSignIn
 } from '../../util/centralSignIn';
 
@@ -330,9 +332,43 @@ describe('modules', () => {
           expectDoneWithoutReturn(generator);
         });
 
+        it('signs in with the pilot app\'s sign-in token when the page has one', () => {
+          const generator = sagas.signInWithoutSession();
+          generator.next();
+          expect(generator.next(null).value).toEqual(call(takeCentralSignInToken));
+          expect(generator.next('a.b.c').value).toEqual(call(sagas.doSignInWithCentralToken, 'a.b.c'));
+          expectDoneWithoutReturn(generator, true);
+        });
+
+        it('falls back to the login when the sign-in token does not hold', () => {
+          const generator = sagas.signInWithoutSession();
+          generator.next();
+          generator.next(null);
+          generator.next('a.b.c');
+          expect(generator.next(false).value).toEqual(call(shouldStartCentralSignIn));
+          expect(generator.next(true).value).toEqual(call(startCentralSignIn));
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('redeems the sign-in token for a session, not on-site', () => {
+          window.localStorage.setItem('isLocalSignIn', 'true');
+          const generator = sagas.doSignInWithCentralToken('a.b.c');
+          expect(generator.next().value).toEqual(call(redeemCentralSignInToken, 'a.b.c'));
+          expect(generator.next('custom').value).toEqual(put(actions.requestFirebaseAuthentication(
+            'custom', actions.markAuthenticationInitialized()
+          )));
+          expect(window.localStorage.getItem('isLocalSignIn')).toBe('false');
+          expect(generator.next()).toEqual({done: true, value: true});
+
+          const failing = sagas.doSignInWithCentralToken('a.b.c');
+          failing.next();
+          expect(failing.throw(new Error('Central sign-in answered 401'))).toEqual({done: true, value: false});
+        });
+
         it('sends the visitor to the login where it applies', () => {
           const generator = sagas.signInWithoutSession();
           generator.next();
+          generator.next(null);
           expect(generator.next(null).value).toEqual(call(shouldStartCentralSignIn));
           expect(generator.next(true).value).toEqual(call(startCentralSignIn));
           expectDoneWithoutReturn(generator);
@@ -342,11 +378,13 @@ describe('modules', () => {
           const plain = sagas.signInWithoutSession();
           plain.next();
           plain.next(null);
+          plain.next(null);
           expect(plain.next(false).value).toEqual(put(actions.markAuthenticationInitialized()));
           expectDoneWithoutReturn(plain);
 
           const failing = sagas.signInWithoutSession();
           failing.next();
+          failing.next(null);
           failing.next(null);
           failing.next(true);
           expect(failing.throw(new Error('no crypto')).value).toEqual(put(actions.markAuthenticationInitialized()));

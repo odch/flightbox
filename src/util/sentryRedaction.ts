@@ -7,16 +7,23 @@ import type { Breadcrumb, ErrorEvent } from '@sentry/react';
 // page's API calls (/ppr/status/<key>[/withdraw]) are cut the same way.
 const PPR_STATUS_PATH = /(\/ppr\/status\/)[^\s?#"'<>]*/gi;
 
-export const redactPprStatusLinks = (text: string) => text.replace(PPR_STATUS_PATH, '$1[Filtered]');
+// The pilot app's sign-in token (#signInToken=<jwt>, util/centralSignIn)
+// is taken from the URL before Sentry starts; cut out all the same, should
+// it show up anywhere.
+const SIGN_IN_TOKEN = /(signInToken=)[^\s&#"'<>]*/gi;
 
-const redactValue = (value: unknown) => typeof value === 'string' ? redactPprStatusLinks(value) : value;
+export const redactUrlSecrets = (text: string) => text
+  .replace(PPR_STATUS_PATH, '$1[Filtered]')
+  .replace(SIGN_IN_TOKEN, '$1[Filtered]');
+
+const redactValue = (value: unknown) => typeof value === 'string' ? redactUrlSecrets(value) : value;
 
 // The URL of the page the error happened on
 export function redactEvent(event: ErrorEvent): ErrorEvent {
   if (!event.request || typeof event.request.url !== 'string') {
     return event;
   }
-  return { ...event, request: { ...event.request, url: redactPprStatusLinks(event.request.url) } };
+  return { ...event, request: { ...event.request, url: redactUrlSecrets(event.request.url) } };
 }
 
 // The URLs of navigations (data.from, data.to) and of API calls (data.url),
@@ -24,7 +31,7 @@ export function redactEvent(event: ErrorEvent): ErrorEvent {
 export function redactBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
   const redacted = { ...breadcrumb };
   if (typeof breadcrumb.message === 'string') {
-    redacted.message = redactPprStatusLinks(breadcrumb.message);
+    redacted.message = redactUrlSecrets(breadcrumb.message);
   }
   if (breadcrumb.data) {
     redacted.data = Object.fromEntries(

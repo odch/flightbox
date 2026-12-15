@@ -190,6 +190,7 @@ with it. All routes answer CORS requests from any origin.
 | `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
 | `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
 | `POST` | `/api/auth/central` | anyone with the login's code | The app's silent sign-in through the central login: `{code, codeVerifier, nonce}` → `{token}`, a Firebase custom token; with `centralLogin.profileUrl` it takes the pilot's profile over from the pilot app (`projects/Configuration.md`, `centralLogin.webClientId`) |
+| `POST` | `/api/auth/central/token` | anyone with a sign-in token of the pilot app | The app's sign-in from the pilot app's link: `{token}` (for this instance, scope `sign-in`, once) → `{token}`, a Firebase custom token (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
 
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
@@ -375,7 +376,7 @@ and the link to the aerodrome's privacy policy its admins set (`/settings/privac
   "aircraftCategories": [ "Flugzeug", "Eigenbauflugzeug", ... ],
   "paymentMethods": [ { "name": "checkout", "authCondition": "notKiosk" }, ..., "invoice" ],
   "departureCommitRequirements": [ { "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }, ... ],
-  "centralLogin": { "audience": "flightbox-lsze-test", "profileSync": true },
+  "centralLogin": { "audience": "flightbox-lsze-test", "profileSync": true, "signIn": true },
   "privacyPolicyUrl": "https://www.example.ch/datenschutz"
 }
 ```
@@ -393,10 +394,11 @@ and the link to the aerodrome's privacy policy its admins set (`/settings/privac
 * `aircraftCategories`: the category names movements are stored with (`src/util/aircraftCategoriesData.js`).
 * `paymentMethods`: a name, or `{name, authCondition}` with `authCondition` `kiosk` or `notKiosk`.
 * `departureCommitRequirements`: what a pilot confirms before a departure, `{de, en?}` each, `[]` when there are none.
-* `centralLogin`: `{audience, profileSync}`: `audience` of the environment's `centralLogin` (the name of this
-  instance at the login); `profileSync` whether the silent sign-in takes the pilot's profile over from the pilot app
-  (`centralLogin.profileUrl`), which then sends the pilot's changes here (`PUT /api/app/profile`). `null` where
-  `centralLogin` is not set.
+* `centralLogin`: `{audience, profileSync, signIn}`: `audience` of the environment's `centralLogin` (the name of
+  this instance at the login); `profileSync` whether the silent sign-in takes the pilot's profile over from the pilot
+  app (`centralLogin.profileUrl`), which then sends the pilot's changes here (`PUT /api/app/profile`); `signIn`
+  whether the web app takes the pilot app's sign-in tokens (`centralLogin.webClientId`, `POST
+  /api/auth/central/token`). `null` where `centralLogin` is not set.
 
 `500 internal` (JSON, as for the [movement writes](#movement-writes)) when the deployed config lacks these fields.
 

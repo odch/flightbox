@@ -21,6 +21,15 @@
 // there in at once and shows its page to anyone else. The parameter is
 // taken from the URL before the history reads it, so a reload does not ask
 // again.
+//
+// The pilot app's link carries a sign-in token too (#signInToken=<jwt>,
+// in the fragment: it reaches no server, log or Referer): issued by the
+// login to the pilot app for this instance, valid 2 minutes and once
+// (functions/centralSignIn, POST /auth/central/token). It signs the pilot
+// in without the login's session, which an installed pilot app (its own
+// cookies) or a browser blocking them does not have. Taken from the URL
+// before the history (and Sentry) reads it; when it fails, the sign-in
+// above follows.
 
 import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
 
@@ -72,9 +81,14 @@ const REQUEST_PARAM = 'signIn'
 const REQUEST_VALUE = 'central'
 // The login keeps its codes for a minute; a request older than this is stale.
 const MAX_REQUEST_AGE_MS = 10 * 60 * 1000
+// #signInToken=<jwt>: the pilot app's sign-in token.
+const TOKEN_FRAGMENT_PREFIX = '#signInToken='
+const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+const MAX_TOKEN_LENGTH = 4096
 
 let captured: CallbackParams | null = null
 let requested = false
+let signInToken: string | null = null
 
 export function centralSignInConfig(): CentralSignInConfig | null {
   return typeof __CENTRAL_SIGN_IN__ !== 'undefined' && __CENTRAL_SIGN_IN__ ? __CENTRAL_SIGN_IN__ : null
@@ -130,19 +144,49 @@ function removeRequest(win: Window): void {
 const hashRoute = (value: string): string => (/^#\/[^\s]*$/.test(value) ? value : '')
 
 /**
- * Takes ?signIn=central from the URL before the history reads it
- * (history.ts): remembers for this page that the visitor asked to be
- * signed in, and removes it, keeping the rest of the URL.
+ * Takes ?signIn=central and #signInToken=<jwt> from the URL before the
+ * history reads it (history.ts): remembers for this page that the visitor
+ * asked to be signed in and the token, and removes them, keeping the rest
+ * of the URL (the token's fragment entirely, also a malformed one).
  */
 export function captureCentralSignInRequest(win: Window = window): void {
   const params = new URLSearchParams(win.location.search)
   requested = params.get(REQUEST_PARAM) === REQUEST_VALUE
-  if (!requested) {
+  const withToken = win.location.hash.startsWith(TOKEN_FRAGMENT_PREFIX)
+  const token = withToken ? win.location.hash.slice(TOKEN_FRAGMENT_PREFIX.length) : ''
+  signInToken = token.length <= MAX_TOKEN_LENGTH && JWT.test(token) ? token : null
+  if (!requested && !withToken) {
     return
   }
   params.delete(REQUEST_PARAM)
   const search = params.toString()
-  win.history.replaceState(win.history.state, '', `${win.location.pathname}${search ? `?${search}` : ''}${win.location.hash}`)
+  const hash = withToken ? '' : win.location.hash
+  win.history.replaceState(win.history.state, '', `${win.location.pathname}${search ? `?${search}` : ''}${hash}`)
+}
+
+/**
+ * The pilot app's sign-in token this page was opened with, once; null
+ * without one, without config, elsewhere than on the configured origin and
+ * for kiosk, guest and on-site links.
+ */
+export function takeCentralSignInToken(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig()
+): string | null {
+  const token = signInToken
+  signInToken = null
+  if (!token || !config) {
+    return null
+  }
+  try {
+    if (win.location.origin !== new URL(config.redirectUri).origin) {
+      return null
+    }
+  } catch (e) {
+    return null
+  }
+  const location = win.location
+  return getKioskAuthQueryToken(location) || getAuthQueryToken(location) || getGuestOnly(location) ? null : token
 }
 
 /**
@@ -291,19 +335,30 @@ export function allowCentralSignIn(win: Window = window): void {
   }
 }
 
-/** Redeems the login's code at the api function: a Firebase custom token. */
-export async function exchangeCentralSignInCode(code: CentralSignInCode): Promise<string> {
-  const response = await fetch(`https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/auth/central`, {
+// Posts to the api function's sign-in route; its Firebase custom token.
+// The messages name the answer, never what was sent.
+async function postSignIn(path: string, body: object): Promise<string> {
+  const response = await fetch(`https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api${path}`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(code),
+    body: JSON.stringify(body),
   })
   if (!response.ok) {
     throw new Error(`Central sign-in answered ${response.status}`)
   }
-  const body = await response.json()
-  if (!body || typeof body.token !== 'string') {
+  const answer = await response.json()
+  if (!answer || typeof answer.token !== 'string') {
     throw new Error('Central sign-in answered no token')
   }
-  return body.token
+  return answer.token
+}
+
+/** Redeems the login's code at the api function: a Firebase custom token. */
+export function exchangeCentralSignInCode(code: CentralSignInCode): Promise<string> {
+  return postSignIn('/auth/central', code)
+}
+
+/** Redeems the pilot app's sign-in token at the api function, likewise. */
+export function redeemCentralSignInToken(token: string): Promise<string> {
+  return postSignIn('/auth/central/token', {token})
 }
