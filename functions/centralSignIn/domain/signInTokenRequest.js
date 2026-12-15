@@ -1,8 +1,10 @@
 'use strict';
 
-// What the web app sends when the pilot app opened it with a sign-in token
-// (src/util/centralSignIn): {token}. Checked for shape only (a JWT of
-// reasonable length); signInTokens.js decides whether it is valid.
+// What the web app sends with a token of the pilot app's link
+// (src/util/centralSignIn): {token}, a sign-in token (POST
+// /auth/central/token) or a profile token (POST /auth/central/profile).
+// Checked for shape only (a JWT of reasonable length); signInTokens.js and
+// profileTokens.js decide whether it is valid.
 
 const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const MAX_LENGTH = 4096;

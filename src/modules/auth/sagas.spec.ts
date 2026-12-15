@@ -18,7 +18,7 @@ import {
   redeemCentralSignInToken,
   rememberSignedInAccount,
   shouldStartCentralSignIn,
-  signInTokenEmail,
+  linkTokenEmail,
   startCentralSignIn,
   takeCentralSignInCallback,
   takeCentralSignInToken,
@@ -346,7 +346,7 @@ describe('modules', () => {
 
         describe('the account of the sign-in token', () => {
           const answers = (generator: Generator) => {
-            expect(generator.next().value).toEqual(call(signInTokenEmail, 'a.b.c'));
+            expect(generator.next().value).toEqual(call(linkTokenEmail, 'a.b.c'));
             expect(generator.next('pilot@example.com').value).toEqual(call(isRememberedAccount, 'pilot@example.com'));
             expect(generator.next(false).value).toEqual(put(actions.askCentralSignInConfirmation('pilot@example.com')));
             const waiting = generator.next().value as any;

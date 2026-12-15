@@ -9,11 +9,14 @@ import {
   isRememberedAccount,
   redeemCentralSignInToken,
   rememberSignedInAccount,
-  signInTokenEmail,
+  linkTokenEmail,
   shouldStartCentralSignIn,
   startCentralSignIn,
   takeCentralSignInCallback,
+  takeCentralProfileToken,
   takeCentralSignInToken,
+  takeOverCentralProfile,
+  isLinkTokenFor,
   turnOffCentralSignIn
 } from './centralSignIn'
 
@@ -266,18 +269,74 @@ describe('util/centralSignIn', () => {
     })
   })
 
+  describe('the pilot app\'s profile token (&profileToken)', () => {
+    const TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl'
+    const PROFILE_TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzY29wZSI6InBpbG90LXByb2ZpbGU6cmVhZCJ9.c2lnbmF0dXJl'
+    const WITH_PROFILE: CentralSignInConfig = {...CONFIG, profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'}
+    afterEach(() => {
+      captureCentralSignInRequest(fakeWindow())
+      takeCentralSignInToken(fakeWindow(), CONFIG)
+      takeCentralProfileToken(fakeWindow(), WITH_PROFILE)
+    })
+
+    it('takes it after the sign-in token from the URL, and hands each out once', () => {
+      const win = fakeWindow(`https://lsze-test.web.app/?signIn=central#signInToken=${TOKEN}&profileToken=${PROFILE_TOKEN}`)
+      captureCentralSignInRequest(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/')
+      expect(takeCentralSignInToken(win, WITH_PROFILE)).toBe(TOKEN)
+      expect(takeCentralProfileToken(win, WITH_PROFILE)).toBe(PROFILE_TOKEN)
+      expect(takeCentralProfileToken(win, WITH_PROFILE)).toBeNull()
+    })
+
+    it.each([
+      ['a malformed profile token', `${TOKEN}&profileToken=not-a-jwt`, TOKEN],
+      ['a profile token alone', `${PROFILE_TOKEN}&x=1`, null],
+      ['a second profile token', `${TOKEN}&profileToken=${PROFILE_TOKEN}&profileToken=${PROFILE_TOKEN}`, null],
+      ['a profile token too long', `${TOKEN}&profileToken=${PROFILE_TOKEN}${'a'.repeat(4096)}`, TOKEN],
+    ])('hands out no profile token for %s, removing the fragment', (label, value, signInToken) => {
+      const win = fakeWindow(`https://lsze-test.web.app/#signInToken=${value}`)
+      captureCentralSignInRequest(win)
+      expect(win.location.href).toBe('https://lsze-test.web.app/')
+      expect(takeCentralSignInToken(win, WITH_PROFILE)).toBe(signInToken)
+      expect(takeCentralProfileToken(win, WITH_PROFILE)).toBeNull()
+    })
+
+    it('hands out none where the instance takes no profile, elsewhere and on kiosk, guest and on-site links', () => {
+      const take = (href: string, config: CentralSignInConfig | null = WITH_PROFILE) => {
+        captureCentralSignInRequest(fakeWindow(`https://lsze-test.web.app/#signInToken=${TOKEN}&profileToken=${PROFILE_TOKEN}`))
+        return takeCentralProfileToken(fakeWindow(href), config)
+      }
+      expect(take('https://lsze-test.web.app/#/')).toBe(PROFILE_TOKEN)
+      expect(take('https://lsze-test.web.app/#/', CONFIG)).toBeNull()
+      expect(take('https://lsze-test.web.app/#/', null)).toBeNull()
+      expect(take('https://lsze-test.firebaseapp.com/#/')).toBeNull()
+      expect(take('https://lsze-test.web.app/?t=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f#/')).toBeNull()
+      expect(take('https://lsze-test.web.app/#/?kt=0d6c8a43-1f8e-4a7b-9a0e-6a1d3b5c7e9f')).toBeNull()
+      expect(take('https://lsze-test.web.app/#/?guestOnly=true')).toBeNull()
+    })
+
+    it('tells whether a token is for the session\'s account', () => {
+      const tokenWith = (claims: object) => `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.c2ln`
+      expect(isLinkTokenFor(tokenWith({email: 'Pilot@Example.com', email_verified: true}), ' pilot@example.com')).toBe(true)
+      expect(isLinkTokenFor(tokenWith({email: 'pilot@example.com', email_verified: true}), 'other@example.com')).toBe(false)
+      expect(isLinkTokenFor(tokenWith({email: 'pilot@example.com', email_verified: false}), 'pilot@example.com')).toBe(false)
+      expect(isLinkTokenFor(tokenWith({email_verified: true}), null)).toBe(false)
+      expect(isLinkTokenFor('not-a-jwt', null)).toBe(false)
+    })
+  })
+
   describe('the account of the pilot app\'s sign-in token', () => {
     const tokenWith = (claims: object) =>
       `eyJhbGciOiJFUzI1NiJ9.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.c2lnbmF0dXJl`
 
     it('reads the verified address it signs in, as the api function normalizes it', () => {
-      expect(signInTokenEmail(tokenWith({email: ' Pilot@Example.COM ', email_verified: true, sub: 'p'})))
+      expect(linkTokenEmail(tokenWith({email: ' Pilot@Example.COM ', email_verified: true, sub: 'p'})))
         .toBe('pilot@example.com')
       // base64url beyond the base64 alphabet and without padding
       const token = tokenWith({email: 'a?b+c@example.com', email_verified: true, n: '~~~>>>???'})
       expect(token.split('.')[1]).toMatch(/[-_]/)
       expect(token.split('.')[1].length % 4).not.toBe(0)
-      expect(signInTokenEmail(token)).toBe('a?b+c@example.com')
+      expect(linkTokenEmail(token)).toBe('a?b+c@example.com')
     })
 
     it.each([
@@ -289,7 +348,7 @@ describe('util/centralSignIn', () => {
       ['no JSON', 'eyJhbGciOiJFUzI1NiJ9.bm8tanNvbg.c2lnbmF0dXJl'],
       ['no payload', 'eyJhbGciOiJFUzI1NiJ9'],
     ])('reads none from a token with %s', (label, token) => {
-      expect(signInTokenEmail(token)).toBeNull()
+      expect(linkTokenEmail(token)).toBeNull()
     })
 
     it('remembers the account last signed in on this device, as a digest', async () => {
@@ -434,6 +493,24 @@ describe('util/centralSignIn', () => {
       expect(url).toBe('https://europe-west1-lsze-test.cloudfunctions.net/api/auth/central/token')
       expect(init.method).toBe('POST')
       expect(JSON.parse(init.body)).toEqual({token: 'a.b.c'})
+    })
+
+    it('posts the profile token with the session\'s ID token and answers whether it was applied', async () => {
+      answer(200, {applied: true})
+      await expect(takeOverCentralProfile('the-id-token', 'a.b.c')).resolves.toBe(true)
+      const [url, init] = fetchSpy.mock.calls[0]
+      expect(url).toBe('https://europe-west1-lsze-test.cloudfunctions.net/api/auth/central/profile')
+      expect(init.method).toBe('POST')
+      expect(init.headers.Authorization).toBe('Bearer the-id-token')
+      expect(JSON.parse(init.body)).toEqual({token: 'a.b.c'})
+      answer(200, {applied: false, reason: 'no-profile'})
+      await expect(takeOverCentralProfile('the-id-token', 'a.b.c')).resolves.toBe(false)
+    })
+
+    it('fails without a token in the message when the function refuses', async () => {
+      answer(403, {})
+      const error = await takeOverCentralProfile('the-id-token', 'the.profile.token').catch(e => e)
+      expect(error.message).toBe('Profile take-over answered 403')
     })
 
     it('fails without the sign-in token in the message', async () => {

@@ -2,8 +2,12 @@ import {call, put, select} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import * as remote from './remote';
+import {isLinkTokenFor, takeCentralProfileToken, takeOverCentralProfile} from '../../util/centralSignIn';
+import {getIdToken} from '../../util/firebase';
 
 jest.mock('./remote');
+jest.mock('../../util/firebase', () => ({getIdToken: jest.fn()}));
+jest.mock('../../util/log', () => ({error: jest.fn()}));
 
 const mockChangeLanguage = jest.fn();
 jest.mock('../../i18n', () => ({
@@ -167,6 +171,51 @@ describe('modules', () => {
         });
       });
 
+      describe('takeOverLinkedProfile', () => {
+        const PILOT = {uid: 'user-123', email: 'pilot@example.com', guest: false, kiosk: false};
+        // A profile token for the pilot (payload {email, email_verified}).
+        const tokenFor = (email: string) =>
+          `e30.${Buffer.from(JSON.stringify({email, email_verified: true})).toString('base64url')}.c2ln`;
+
+        it('takes the pilot app\'s profile over with the link\'s token and loads it again', () => {
+          const token = tokenFor('Pilot@Example.com');
+          expect(isLinkTokenFor(token, PILOT.email)).toBe(true);
+          const generator = sagas.takeOverLinkedProfile(PILOT);
+          expect(generator.next().value).toEqual(call(takeCentralProfileToken));
+          expect(generator.next(token).value).toEqual(call(getIdToken));
+          expect(generator.next('id-token').value).toEqual(call(takeOverCentralProfile, 'id-token', token));
+          expect(generator.next(true).value).toEqual(call(sagas.loadProfile));
+          expect(generator.next().done).toBe(true);
+        });
+
+        it('loads nothing again when the pilot app has no profile', () => {
+          const token = tokenFor('pilot@example.com');
+          const generator = sagas.takeOverLinkedProfile(PILOT);
+          generator.next();
+          generator.next(token);
+          generator.next('id-token');
+          expect(generator.next(false).done).toBe(true);
+        });
+
+        it('does nothing without a token, or with one for another account', () => {
+          const none = sagas.takeOverLinkedProfile(PILOT);
+          none.next();
+          expect(none.next(null).done).toBe(true);
+
+          const other = sagas.takeOverLinkedProfile(PILOT);
+          other.next();
+          expect(other.next(tokenFor('other@example.com')).done).toBe(true);
+        });
+
+        it('only logs a failure', () => {
+          const generator = sagas.takeOverLinkedProfile(PILOT);
+          generator.next();
+          generator.next(tokenFor('pilot@example.com'));
+          generator.next('id-token');
+          expect(generator.throw(new Error('Profile take-over answered 403')).done).toBe(true);
+        });
+      });
+
       describe('onAuthentication', () => {
         it('should call loadProfile for personal login', () => {
           const action = {
@@ -175,6 +224,7 @@ describe('modules', () => {
           const generator = sagas.onAuthentication(action);
 
           expect(generator.next().value).toEqual(call(sagas.loadProfile));
+          expect(generator.next().value).toEqual(call(sagas.takeOverLinkedProfile, action.payload.authData));
           expect(generator.next().done).toEqual(true);
         });
 

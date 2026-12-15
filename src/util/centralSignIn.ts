@@ -29,12 +29,22 @@
 // in without the login's session, which an installed pilot app (its own
 // cookies) or a browser blocking them does not have. Taken from the URL
 // before the history (and Sentry) reads it; when it fails, the sign-in
-// above follows. Anyone with an account can have such a token for
-// themselves and send the link to someone else, who would be signed in to
-// that account (login CSRF): unless this browser last signed in here with
-// the token's account (rememberSignedInAccount, a digest of the address), the
-// page first asks the visitor to continue as that address, as Google's
-// "Continue as" does the first time on a browser.
+// above follows.
+//
+// Where the instance takes the pilot app's profile (profileUrl), the link
+// carries a profile token after it (#signInToken=<jwt>&profileToken=<jwt>):
+// issued by the login to the pilot app for its profile endpoint, valid 2
+// minutes. Once the pilot is signed in here with the token's account (by
+// the link or before), the api function reads the pilot app's profile
+// with it and takes it over (POST /auth/central/profile), as the silent
+// sign-in does: read only here from then on (centralProfileEditUrl).
+//
+// Anyone with an account can have a sign-in token for themselves and send
+// the link to someone else, who would be signed in to that account (login
+// CSRF): unless this browser last signed in here with the token's account
+// (rememberSignedInAccount, a digest of the address), the page first asks
+// the visitor to continue as that address, as Google's "Continue as" does
+// the first time on a browser.
 
 import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
 
@@ -86,8 +96,10 @@ const REQUEST_PARAM = 'signIn'
 const REQUEST_VALUE = 'central'
 // The login keeps its codes for a minute; a request older than this is stale.
 const MAX_REQUEST_AGE_MS = 10 * 60 * 1000
-// #signInToken=<jwt>: the pilot app's sign-in token.
+// #signInToken=<jwt>: the pilot app's sign-in token, and after it
+// &profileToken=<jwt> where the instance takes the pilot app's profile.
 const TOKEN_FRAGMENT_PREFIX = '#signInToken='
+const PROFILE_TOKEN_SEPARATOR = '&profileToken='
 const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 const MAX_TOKEN_LENGTH = 4096
 // localStorage: the account last signed in here, a digest of its address.
@@ -101,6 +113,7 @@ const EMAIL_PATTERN = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@([a-z0-9-]+\.)+[a-z]{2,}$/
 let captured: CallbackParams | null = null
 let requested = false
 let signInToken: string | null = null
+let profileToken: string | null = null
 
 export function centralSignInConfig(): CentralSignInConfig | null {
   return typeof __CENTRAL_SIGN_IN__ !== 'undefined' && __CENTRAL_SIGN_IN__ ? __CENTRAL_SIGN_IN__ : null
@@ -155,18 +168,23 @@ function removeRequest(win: Window): void {
 // Only a route of the app's hash history.
 const hashRoute = (value: string): string => (/^#\/[^\s]*$/.test(value) ? value : '')
 
+const jwtOrNull = (value: string | undefined): string | null =>
+  value !== undefined && value.length <= MAX_TOKEN_LENGTH && JWT.test(value) ? value : null
+
 /**
- * Takes ?signIn=central and #signInToken=<jwt> from the URL before the
- * history reads it (history.ts): remembers for this page that the visitor
- * asked to be signed in and the token, and removes them, keeping the rest
- * of the URL (the token's fragment entirely, also a malformed one).
+ * Takes ?signIn=central and #signInToken=<jwt>[&profileToken=<jwt>] from
+ * the URL before the history reads it (history.ts): remembers for this
+ * page that the visitor asked to be signed in and the tokens, and removes
+ * them, keeping the rest of the URL (the tokens' fragment entirely, also a
+ * malformed one). A profile token only beside a sign-in token.
  */
 export function captureCentralSignInRequest(win: Window = window): void {
   const params = new URLSearchParams(win.location.search)
   requested = params.get(REQUEST_PARAM) === REQUEST_VALUE
   const withToken = win.location.hash.startsWith(TOKEN_FRAGMENT_PREFIX)
-  const token = withToken ? win.location.hash.slice(TOKEN_FRAGMENT_PREFIX.length) : ''
-  signInToken = token.length <= MAX_TOKEN_LENGTH && JWT.test(token) ? token : null
+  const parts = withToken ? win.location.hash.slice(TOKEN_FRAGMENT_PREFIX.length).split(PROFILE_TOKEN_SEPARATOR) : []
+  signInToken = parts.length <= 2 ? jwtOrNull(parts[0]) : null
+  profileToken = signInToken ? jwtOrNull(parts[1]) : null
   if (!requested && !withToken) {
     return
   }
@@ -174,6 +192,23 @@ export function captureCentralSignInRequest(win: Window = window): void {
   const search = params.toString()
   const hash = withToken ? '' : win.location.hash
   win.history.replaceState(win.history.state, '', `${win.location.pathname}${search ? `?${search}` : ''}${hash}`)
+}
+
+// Whether the link's tokens count on this page: with config, on the
+// configured origin, not on kiosk, guest and on-site links.
+function takesLinkTokens(win: Window, config: CentralSignInConfig | null): config is CentralSignInConfig {
+  if (!config) {
+    return false
+  }
+  try {
+    if (win.location.origin !== new URL(config.redirectUri).origin) {
+      return false
+    }
+  } catch (e) {
+    return false
+  }
+  const location = win.location
+  return !getKioskAuthQueryToken(location) && !getAuthQueryToken(location) && !getGuestOnly(location)
 }
 
 /**
@@ -187,18 +222,21 @@ export function takeCentralSignInToken(
 ): string | null {
   const token = signInToken
   signInToken = null
-  if (!token || !config) {
-    return null
-  }
-  try {
-    if (win.location.origin !== new URL(config.redirectUri).origin) {
-      return null
-    }
-  } catch (e) {
-    return null
-  }
-  const location = win.location
-  return getKioskAuthQueryToken(location) || getAuthQueryToken(location) || getGuestOnly(location) ? null : token
+  return token && takesLinkTokens(win, config) ? token : null
+}
+
+/**
+ * The pilot app's profile token this page was opened with, once; null
+ * without one, where the instance takes no profile (no profileUrl), and
+ * where takeCentralSignInToken hands out none.
+ */
+export function takeCentralProfileToken(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig()
+): string | null {
+  const token = profileToken
+  profileToken = null
+  return token && takesLinkTokens(win, config) && config.profileUrl ? token : null
 }
 
 function normalizeEmail(value: unknown): string | null {
@@ -210,12 +248,14 @@ function normalizeEmail(value: unknown): string | null {
 }
 
 /**
- * The address the pilot app's sign-in token signs in, to ask the visitor
- * before redeeming it; null without a verified, usable one. Read without
- * checking the signature, which the api function does: a forged token
- * shows an address here but signs no one in.
+ * The address a token of the pilot app's link is for: the account the
+ * sign-in token signs in, to ask the visitor before redeeming it; the
+ * account whose profile the profile token hands over. Null without a
+ * verified, usable one. Read without checking the signature, which the api
+ * function does: a forged token shows an address here but signs no one in
+ * and changes no profile.
  */
-export function signInTokenEmail(token: string): string | null {
+export function linkTokenEmail(token: string): string | null {
   try {
     const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
     // The address is ASCII (EMAIL_PATTERN): no need to decode UTF-8.
@@ -224,6 +264,12 @@ export function signInTokenEmail(token: string): string | null {
   } catch (e) {
     return null
   }
+}
+
+/** Whether a token of the pilot app's link is for the account of `email`. */
+export function isLinkTokenFor(token: string, email: unknown): boolean {
+  const tokenEmail = linkTokenEmail(token)
+  return tokenEmail !== null && tokenEmail === normalizeEmail(email)
 }
 
 async function accountDigest(email: string, win: Window): Promise<string> {
@@ -404,10 +450,13 @@ export function allowCentralSignIn(win: Window = window): void {
   }
 }
 
+const apiUrl = (path: string): string =>
+  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api${path}`
+
 // Posts to the api function's sign-in route; its Firebase custom token.
 // The messages name the answer, never what was sent.
 async function postSignIn(path: string, body: object): Promise<string> {
-  const response = await fetch(`https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api${path}`, {
+  const response = await fetch(apiUrl(path), {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(body),
@@ -430,4 +479,24 @@ export function exchangeCentralSignInCode(code: CentralSignInCode): Promise<stri
 /** Redeems the pilot app's sign-in token at the api function, likewise. */
 export function redeemCentralSignInToken(token: string): Promise<string> {
   return postSignIn('/auth/central/token', {token})
+}
+
+/**
+ * Takes the pilot app's profile over for the pilot signed in here with
+ * the profile token of the link (POST /auth/central/profile, with the
+ * session's Firebase ID token): whether the profile is the pilot app's now.
+ * Rejects when the function refuses or cannot be reached; the message
+ * names the answer, never a token.
+ */
+export async function takeOverCentralProfile(idToken: string, token: string): Promise<boolean> {
+  const response = await fetch(apiUrl('/auth/central/profile'), {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${idToken}`},
+    body: JSON.stringify({token}),
+  })
+  if (!response.ok) {
+    throw new Error(`Profile take-over answered ${response.status}`)
+  }
+  const answer = await response.json()
+  return Boolean(answer) && answer.applied === true
 }

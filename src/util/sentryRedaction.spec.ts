@@ -32,6 +32,12 @@ describe('util', () => {
         expect(redactUrlSecrets('from /#SignInToken=eyJh.eyJz.c2ln&x=1 to /#/')).toBe('from /#SignInToken=[Filtered]&x=1 to /#/');
       });
 
+      it('cuts the pilot app\'s profile token out', () => {
+        expect(redactUrlSecrets('https://lsze-test.web.app/#signInToken=eyJh.eyJz.c2ln&profileToken=eyJi.eyJ0.c2lo'))
+          .toBe('https://lsze-test.web.app/#signInToken=[Filtered]&profileToken=[Filtered]');
+        expect(redactUrlSecrets('from /#ProfileToken=eyJi.eyJ0.c2lo to /#/')).toBe('from /#ProfileToken=[Filtered] to /#/');
+      });
+
       it.each(['https://lspl-test.web.app/#/ppr/new', '/#/admin?tab=ppr&request=-Nabc', '/#/ppr'])(
         'leaves %s alone',
         url => {

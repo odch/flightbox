@@ -22,6 +22,8 @@ const { signInTokenRequestOf } = require('./domain/signInTokenRequest');
 const { signInWithAppToken } = require('./application/signInWithAppToken');
 const { createSignInTokenVerifier } = require('./adapters/signInTokens');
 const { createUsedSignInTokens } = require('./adapters/usedSignInTokens');
+const { createProfileTokenVerifier } = require('./adapters/profileTokens');
+const { takeOverAppProfile } = require('./application/takeOverAppProfile');
 const { registerCentralSignInRoutes, centralSignInConfigOf } = require('./http/centralSignInRoutes');
 const { listen } = require('../api/http/testing/listen');
 
@@ -77,6 +79,14 @@ function signSignInToken(privateKey, claims = {}, { kid = 'k1', alg = 'ES256', t
   // jsonwebtoken keeps a given iat, and adds one unless told not to.
   return jwt.sign(payload, privateKey, { algorithm: alg, header: { typ, kid, alg }, noTimestamp: payload.iat === undefined });
 }
+
+const PROFILE_URL = 'https://app.example.ch/flightbox/profile';
+
+// A profile token as the login issues it to the pilot app for its link
+// (services/login, tokenExchange.js): the pilot app's profile endpoint,
+// scope pilot-profile:read alone, 2 minutes.
+const signProfileToken = (privateKey, claims = {}, options = {}) =>
+  signSignInToken(privateKey, { aud: PROFILE_URL, scope: 'pilot-profile:read', ...claims }, options);
 
 const jsonResponse = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -540,6 +550,106 @@ describe('functions', () => {
     });
   });
 
+  describe('centralSignIn/adapters/profileTokens', () => {
+    let keys;
+    let verifier;
+
+    beforeEach(() => {
+      keys = keyPair();
+      const jwks = { keys: [publicJwk(keys.publicKey, 'k1')] };
+      verifier = createProfileTokenVerifier({
+        issuer: LOGIN.issuer, jwksUri: LOGIN.jwksUri, profileUrl: PROFILE_URL,
+        fetchImpl: async () => jsonResponse(200, jwks), now: () => NOW,
+      });
+    });
+
+    it('accepts a profile token of the pilot app\'s link', async () => {
+      await expect(verifier.verify(signProfileToken(keys.privateKey))).resolves.toEqual({
+        sub: SUB, email: 'Pilot@Example.com', jti: JTI, exp: Math.floor(NOW / 1000) + 120,
+      });
+    });
+
+    it.each([
+      ['a sign-in token', () => signSignInToken(keys.privateKey)],
+      ['the web client\'s own token (silent sign-in)', () => signProfileToken(keys.privateKey, {
+        client_id: CONFIG.clientId, act: undefined,
+      })],
+      ['a token of an MCP client exchanged by the pilot app', () => signProfileToken(keys.privateKey, {
+        act: { client_id: 'flightbox-app', act: { client_id: 'mcp-client' } },
+      })],
+      ['another endpoint', () => signProfileToken(keys.privateKey, { aud: 'https://app.example.ch/mcp' })],
+      ['pilot-profile:read with other scopes', () => signProfileToken(keys.privateKey, { scope: 'pilot-profile:read sign-in' })],
+      ['a token that lives longer than 2 minutes', () => signProfileToken(keys.privateKey, {}, { lifetime: 300 })],
+      ['an expired token', () => signProfileToken(keys.privateKey, {}, { iat: NOW / 1000 - 130 })],
+      ['an unverified e-mail', () => signProfileToken(keys.privateKey, { email_verified: false })],
+      ['another key', () => signProfileToken(keyPair().privateKey)],
+    ])('rejects %s', async (label, token) => {
+      const error = await verifier.verify(token()).catch(e => e);
+      expect(error).toBeInstanceOf(CentralSignInRejected);
+      expect(error.message).toMatch(/^profile token: /);
+    });
+  });
+
+  describe('centralSignIn/application/takeOverAppProfile', () => {
+    const CLAIMS = Object.freeze({ sub: SUB, email: 'Pilot@Example.com', jti: JTI, exp: 1_800_000_120 });
+    const SESSION = Object.freeze({ uid: 'u1', email: 'pilot@example.com', emailVerified: true });
+    const APP_PROFILE = Object.freeze({
+      givenName: 'Roland', familyName: 'Muster', phone: '+41 79 000 00 00', aircraft: [{ immatriculation: 'HB-PIV' }],
+    });
+    let profileTokens;
+    let appProfiles;
+    let profiles;
+    const run = (session = SESSION) => takeOverAppProfile({
+      request: { token: 't' }, session, profileTokens, appProfiles, profiles, now: () => new Date(NOW),
+    });
+
+    beforeEach(() => {
+      profileTokens = { verify: jest.fn(async () => CLAIMS) };
+      appProfiles = { fetchProfile: jest.fn(async () => APP_PROFILE) };
+      profiles = { takeOver: jest.fn(async () => {}) };
+    });
+
+    it('reads the pilot app\'s profile with the token and takes it over for the session\'s user', async () => {
+      await expect(run()).resolves.toEqual({ applied: true });
+      expect(profileTokens.verify).toHaveBeenCalledWith('t');
+      expect(appProfiles.fetchProfile).toHaveBeenCalledWith('t');
+      expect(profiles.takeOver).toHaveBeenCalledWith('u1', {
+        firstname: 'Roland', lastname: 'Muster', phone: '+41 79 000 00 00', aircrafts: [{ immatriculation: 'HB-PIV' }],
+      }, expect.objectContaining({ email: 'pilot@example.com' }));
+      expect(profiles.takeOver.mock.calls[0][2].now()).toEqual(new Date(NOW));
+    });
+
+    it.each([
+      ['another account', { ...SESSION, email: 'other@example.com' }],
+      ['an unverified address', { ...SESSION, emailVerified: false }],
+      ['no address', { ...SESSION, email: null }],
+    ])('changes nothing for a session of %s', async (label, session) => {
+      await expect(run(session)).rejects.toThrow(new CentralSignInRejected('profile token: another account'));
+      expect(appProfiles.fetchProfile).not.toHaveBeenCalled();
+      expect(profiles.takeOver).not.toHaveBeenCalled();
+    });
+
+    it('asks the pilot app nothing when the token does not hold', async () => {
+      profileTokens.verify.mockRejectedValue(new CentralSignInRejected('profile token: expired'));
+      await expect(run()).rejects.toBeInstanceOf(CentralSignInRejected);
+      expect(appProfiles.fetchProfile).not.toHaveBeenCalled();
+    });
+
+    it('keeps the profile here when the pilot app has none, or none with a name', async () => {
+      appProfiles.fetchProfile.mockResolvedValue(null);
+      await expect(run()).resolves.toEqual({ applied: false, reason: 'no-profile' });
+      appProfiles.fetchProfile.mockResolvedValue({ phone: '+41 79 000 00 00', aircraft: [] });
+      await expect(run()).resolves.toEqual({ applied: false, reason: 'no-profile' });
+      expect(profiles.takeOver).not.toHaveBeenCalled();
+    });
+
+    it('fails when the pilot app cannot be reached, changing nothing', async () => {
+      appProfiles.fetchProfile.mockRejectedValue(new Error('Profile request answered 503'));
+      await expect(run()).rejects.toThrow('Profile request answered 503');
+      expect(profiles.takeOver).not.toHaveBeenCalled();
+    });
+  });
+
   describe('centralSignIn/adapters/usedSignInTokens', () => {
     // The admin SDK's transaction: runs the update on the stored value.
     function fakeDb() {
@@ -818,6 +928,128 @@ describe('functions', () => {
         expect((await post('/auth/central/token', { token: TOKEN })).status).toBe(404);
         expect(registerCentralSignInRoutes(express(), { centralSignIn: CONFIG, centralLogin: { ...LOGIN, audience: 'X' } })).toBe(true);
         expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('sign-in tokens disabled'));
+      });
+    });
+
+    describe('POST /auth/central/profile', () => {
+      const TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+      const WITH_PROFILE = Object.freeze({ ...CONFIG, profileUrl: PROFILE_URL });
+      // Firebase ID tokens "id-<uid>"; u1 is the pilot, guest the shared session.
+      const fakeAuth = () => ({
+        verifyIdToken: jest.fn(async idToken => {
+          if (!idToken.startsWith('id-')) {
+            throw Object.assign(new Error('bad token'), { code: 'auth/argument-error' });
+          }
+          const uid = idToken.slice('id-'.length);
+          return uid === 'u1' ? { uid, email: 'pilot@example.com', email_verified: true } : { uid };
+        }),
+      });
+      const adminsDb = () => ({ ref: () => ({ once: async () => ({ val: () => null }) }) });
+
+      const startWithProfile = async (profileTakeOver, projectConfig = { centralSignIn: WITH_PROFILE, centralLogin: LOGIN }) => {
+        const app = express();
+        const auth = fakeAuth();
+        registerCentralSignInRoutes(app, projectConfig, {
+          signIn: jest.fn(), tokenSignIn: jest.fn(), profileTakeOver, auth: () => auth, db: adminsDb,
+        });
+        server = await listen(app);
+      };
+      const postAs = (path, idToken, body) => post(path, body, {
+        'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      });
+
+      it('takes the profile over for the session\'s user, also under /api, never cached', async () => {
+        const takeOver = jest.fn(async () => ({ applied: true }));
+        await startWithProfile(takeOver);
+        for (const path of ['/auth/central/profile', '/api/auth/central/profile']) {
+          const response = await postAs(path, 'id-u1', { token: TOKEN });
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ applied: true });
+        }
+        expect(takeOver).toHaveBeenCalledWith({ token: TOKEN }, { uid: 'u1', email: 'pilot@example.com', emailVerified: true });
+        expect(logger.info).toHaveBeenCalledWith('Profile taken over from the pilot app', expect.objectContaining({ uid: 'u1' }));
+      });
+
+      it('answers 401 without a session and 403 to the shared sessions', async () => {
+        const takeOver = jest.fn();
+        await startWithProfile(takeOver);
+        expect((await postAs('/auth/central/profile', null, { token: TOKEN })).status).toBe(401);
+        expect((await postAs('/auth/central/profile', 'forged', { token: TOKEN })).status).toBe(401);
+        const guest = await postAs('/auth/central/profile', 'id-guest', { token: TOKEN });
+        expect(guest.status).toBe(403);
+        expect((await guest.json()).error.details).toEqual({ reason: 'personal-session-required' });
+        expect((await postAs('/auth/central/profile', 'id-kiosk', { token: TOKEN })).status).toBe(403);
+        expect(takeOver).not.toHaveBeenCalled();
+      });
+
+      it('answers 400 to a malformed body', async () => {
+        const takeOver = jest.fn();
+        await startWithProfile(takeOver);
+        expect((await postAs('/auth/central/profile', 'id-u1', { token: 'x' })).status).toBe(400);
+        expect((await postAs('/auth/central/profile', 'id-u1', {})).status).toBe(400);
+        expect(takeOver).not.toHaveBeenCalled();
+      });
+
+      it('answers 403 without details to a token that does not hold, and logs only the reason', async () => {
+        await startWithProfile(async () => { throw new CentralSignInRejected('profile token: another account'); });
+        const response = await postAs('/auth/central/profile', 'id-u1', { token: TOKEN });
+        expect(response.status).toBe(403);
+        expect((await response.json()).error.details).toEqual({ reason: 'profile-token-rejected' });
+        expect(logger.warn).toHaveBeenCalledWith('Profile token rejected', expect.objectContaining({ reason: 'profile token: another account' }));
+        expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(TOKEN);
+      });
+
+      it('takes the profile over end to end with a token of the login', async () => {
+        const keys = keyPair();
+        const jwks = { keys: [publicJwk(keys.publicKey, 'k1')] };
+        const token = signProfileToken(keys.privateKey, {}, { iat: Math.floor(Date.now() / 1000) });
+        const fetchImpl = jest.fn(async (url, init) => {
+          if (url === LOGIN.jwksUri) {
+            return jsonResponse(200, jwks);
+          }
+          expect(url).toBe(PROFILE_URL);
+          expect(init.headers.Authorization).toBe(`Bearer ${token}`);
+          return jsonResponse(200, { profile: { givenName: 'Roland', familyName: 'Muster', aircraft: [] } });
+        });
+        const updates = [];
+        const db = () => ({
+          ref: path => ({
+            once: async () => ({ val: () => null }),
+            update: async value => { updates.push({ path, value }); },
+          }),
+        });
+        const auth = fakeAuth();
+        const app = express();
+        registerCentralSignInRoutes(app, { centralSignIn: WITH_PROFILE, centralLogin: LOGIN }, {
+          signIn: jest.fn(), tokenSignIn: jest.fn(), auth: () => auth, db, fetchImpl,
+        });
+        server = await listen(app);
+
+        const response = await postAs('/auth/central/profile', 'id-u1', { token });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ applied: true });
+        expect(updates).toEqual([{
+          path: 'profiles/u1',
+          value: expect.objectContaining({
+            firstname: 'Roland', lastname: 'Muster', phone: null, aircrafts: null, email: 'pilot@example.com',
+            centralProfileSyncedAt: expect.any(String),
+          }),
+        }]);
+
+        // Not for the session of another pilot.
+        const other = await postAs('/auth/central/profile', 'id-u2', { token });
+        expect(other.status).toBe(403);
+        expect(updates).toHaveLength(1);
+        expect(JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls])).not.toContain(token);
+      });
+
+      it('exists only where centralLogin is valid and centralSignIn has a profileUrl', async () => {
+        await startWithProfile(jest.fn(), { centralSignIn: CONFIG, centralLogin: LOGIN });
+        expect((await postAs('/auth/central/profile', 'id-u1', { token: TOKEN })).status).toBe(404);
+        await server.close();
+        await startWithProfile(jest.fn(), { centralSignIn: WITH_PROFILE });
+        expect((await postAs('/auth/central/profile', 'id-u1', { token: TOKEN })).status).toBe(404);
       });
     });
 
