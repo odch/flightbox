@@ -55,12 +55,23 @@ async function enrichMovementWithAerodromeMetadata(movement, movementType, movem
       // it with only the location fields. The SDK first calls the function
       // with its empty cache (null) and again with the stored value if that
       // differs, so null must yield null, not undefined (which aborts).
-      const { snapshot } = await movementRef.transaction(current =>
-        current === null ? null : { ...current, ...enrichedData }
-      );
+      // A movement whose location changed since this event is left as it
+      // is: the trigger of that change enriches it with the new location.
+      const { snapshot } = await movementRef.transaction(current => {
+        if (current === null || current.location !== movement.location) {
+          return current;
+        }
+        return { ...current, ...enrichedData };
+      });
       if (!snapshot.exists()) {
         logger.info(
           `${movementType} ${movementKey} no longer exists, skipping enrichment`
+        );
+        return;
+      }
+      if (snapshot.val().location !== movement.location) {
+        logger.info(
+          `${movementType} ${movementKey} has another location by now, skipping enrichment`
         );
         return;
       }
