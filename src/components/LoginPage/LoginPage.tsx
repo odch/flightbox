@@ -2,6 +2,7 @@ import React from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import EmailLoginForm from '../../containers/EmailLoginFormContainer'
 import UsernamePasswordLoginForm from '../../containers/UsernamePasswordLoginFormContainer'
+import CentralLoginForm from '../../containers/CentralLoginFormContainer'
 import styled from 'styled-components'
 import {matchPath, useLocation} from 'react-router-dom'
 import getAuthQueryToken, {getGuestOnly} from '../../util/getAuthQueryToken'
@@ -9,6 +10,7 @@ import EntranceLayout from '../EntranceLayout';
 import H1 from '../H1';
 import AerodromeStatusBanner from '../AerodromeStatusBanner';
 import { pprEnabled, pprGuestRequestsEnabled } from '../../modules/ppr/access';
+import { centralLoginOnly } from '../../util/centralSignIn';
 
 const PrivacyText = styled.p`
   margin-top: 2em;
@@ -48,6 +50,9 @@ const LoginPage = ({privacyPolicyUrl, emailSent}: {privacyPolicyUrl?: string | n
   const queryToken = pprLogin && !pprGuestRequestsEnabled() ? null : getAuthQueryToken(location)
   const guestOnly = getGuestOnly(location)
   const aerodrome = __CONF__.aerodrome.name;
+  // The central login alone: its own privacy policy applies to the sign-in,
+  // the aerodrome's is in the footer of the pages after it.
+  const central = centralLoginOnly();
   return (
     <EntranceLayout>
       {pprLogin && (
@@ -57,11 +62,13 @@ const LoginPage = ({privacyPolicyUrl, emailSent}: {privacyPolicyUrl?: string | n
           <StatusBanner/>
         </PprContext>
       )}
-      {__CONF__.loginForm === 'email'
-        ? <EmailLoginForm queryToken={queryToken} guestOnly={guestOnly} ppr={pprLogin}/>
-        : <UsernamePasswordLoginForm/>
+      {central
+        ? <CentralLoginForm queryToken={queryToken} guestOnly={guestOnly} ppr={pprLogin}/>
+        : __CONF__.loginForm === 'email'
+          ? <EmailLoginForm queryToken={queryToken} guestOnly={guestOnly} ppr={pprLogin}/>
+          : <UsernamePasswordLoginForm/>
       }
-      {privacyPolicyUrl && !emailSent && /^https?:\/\//.test(privacyPolicyUrl) && (
+      {!central && privacyPolicyUrl && !emailSent && /^https?:\/\//.test(privacyPolicyUrl) && (
         <PrivacyText>
           <Trans i18nKey="legal.privacyConsent">
             Mit der Anmeldung akzeptieren Sie die <a href={privacyPolicyUrl} target="_blank" rel="noopener noreferrer">Datenschutzerklärung</a>.

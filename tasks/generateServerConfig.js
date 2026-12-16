@@ -276,6 +276,28 @@ function buildCentralSignIn(project, env, merged) {
   };
 }
 
+/**
+ * Whether the web app's login page offers the central login alone
+ * (`centralLoginOnly`): a button to the login in place of the e-mail code
+ * and this instance's passkeys, which sends the request of the silent
+ * sign-in without prompt=none. Needs that sign-in (centralLogin.webClientId)
+ * and passkeysEnabled off: the login keeps the pilots' passkeys, the login
+ * page here offers none. Pure; the web app's build (webpack.config.js)
+ * checks the same, the app reads the flag from its configuration.
+ */
+function buildCentralLoginOnly(project, env, merged) {
+  if (!readFlag(project, env, merged, 'centralLoginOnly')) {
+    return false;
+  }
+  if (buildCentralSignIn(project, env, merged) === null) {
+    throw configError(project, env, 'centralLoginOnly', 'needs centralLogin.webClientId (the silent sign-in)');
+  }
+  if (merged.passkeysEnabled === true) {
+    throw configError(project, env, 'centralLoginOnly', 'needs passkeysEnabled off: the login keeps the passkeys');
+  }
+  return true;
+}
+
 // --- the pilot app (GET /app/config, functions/pilotApp) --------------------
 
 const DEFAULT_TIME_ZONE = 'Europe/Zurich';
@@ -813,6 +835,8 @@ function buildServerConfig(project, conf, env) {
   const movementWritesViaApi = readFlag(project, env, merged, 'movementWritesViaApi');
   const centralLogin = buildCentralLogin(project, env, merged);
   const centralSignIn = buildCentralSignIn(project, env, merged);
+  // Validated only: the functions do not need it.
+  buildCentralLoginOnly(project, env, merged);
   if (movementWritesViaApi || centralLogin.centralLogin) {
     assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
   }
@@ -901,6 +925,7 @@ module.exports = {
   buildServerConfig,
   buildServerConfigFor,
   buildCentralSignIn,
+  buildCentralLoginOnly,
   CENTRAL_SIGN_IN_PATH,
   buildMovementDetection,
   mergeEnvironment,

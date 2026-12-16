@@ -36,6 +36,7 @@ deployed tenant should not use `extends`.
 * `reportApiEnabled`
 * `movementWritesViaApi`
 * `centralLogin`
+* `centralLoginOnly`
 * `customsSelfDeclarationEnabled`
 * `ppr`
 * `pprGuestRequests`
@@ -362,7 +363,7 @@ go to the database directly. Disabled by default; without it the app writes to t
 
 Both the app and the functions read it: the app from its configuration, the functions, like `reportApiEnabled`,
 from `functions/project-config.generated.json`. Set it in an environment to try it on test first
-(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` test.
+(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` and `lspl` test.
 
 In the app (`src/modules/movements/remoteApi.ts`), the writes go to
 `https://europe-west1-<firebaseProjectId>.cloudfunctions.net/api/app/movements/...` with the user's ID token,
@@ -600,11 +601,38 @@ Set on:
 * `production` of `lsze` and `lszm`, with the pilot app's production: issuer `https://app.flightbox.aero`, keys
   `https://app.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-prod` and `flightbox-lszm-prod`.
 
-The app of these instances keeps writing to the database directly (`movementWritesViaApi` is on `lsze` test only).
+The app of these instances keeps writing to the database directly (`movementWritesViaApi` is on `lsze` and `lspl` test
+only).
 
 The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
 arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see
 `landingFeesStrategy`).
+
+### `centralLoginOnly`
+
+The login page offers the central login alone (the Flightbox account of the pilot app, see `centralLogin`): a
+text on the account, a button «Anmelden» and the hint that an account is created at the first sign-in, in place of
+the e-mail code and the passkeys of this instance. The button sends the request of the silent sign-in without
+`prompt=none` (as a link with `?signIn=central`, also after a sign-out here): a pilot signed in to the login is
+signed in at once, anyone else signs in there with a passkey or a code by e-mail and comes back signed in. A
+visitor signed in to the login still gets in without the page (the silent sign-in). Where the answer does not match
+the request or the code cannot be redeemed, the page says the sign-in failed; a visitor who is not signed in there
+or cancelled there sees the page as before.
+
+The guest session of a link with the guest access token (`?t=`, also `guestOnly`) stays, below the button as
+«Als Gast fortfahren»; on the login of a PPR request (`/ppr/new`) the page says what PPR is as before. Kiosk and
+username/password logins are unchanged.
+
+The page does not ask to accept the aerodrome's privacy policy, and the sign-in records no
+`privacyPolicyAcceptedAt` in the profile: the login's own policy applies to the sign-in, the aerodrome's is linked in
+the footer of the pages after it.
+
+Set it per environment. Needs `centralLogin.webClientId` (the silent sign-in, so `loginForm` `email` too) and
+`passkeysEnabled` off: the login keeps the pilots' passkeys. The functions deploy and the build of the app fail
+otherwise (`tasks/generateServerConfig.js`). The functions keep answering the e-mail code and passkey sign-in of this
+instance; only the page no longer offers them. Disabled by default. Enabled on `lspl` test.
+
+Example: `true` (in `environments.test`)
 
 ### `customsSelfDeclarationEnabled`
 

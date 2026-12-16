@@ -135,6 +135,26 @@ describe('modules', () => {
 
           expect(generator.next().done).toEqual(true);
         });
+
+        // Its login page asks nothing: the pilot accepts the login's policy there.
+        it('should not save where the central login is the only one', () => {
+          (global as any).__CONF__ = { centralLoginOnly: true };
+          (global as any).__CENTRAL_SIGN_IN__ = {
+            issuer: 'https://login.example.ch',
+            jwksUri: 'https://login.example.ch/oidc/jwks',
+            clientId: 'flightbox-web-lsxy-test',
+            redirectUri: 'https://lsxy-test.web.app/central-sign-in',
+          };
+          try {
+            const auth = { uid: 'user-123', guest: false, kiosk: false };
+            const generator = sagas.recordPrivacyPolicyAcceptance(auth, { firstname: 'Hans' });
+
+            expect(generator.next().done).toEqual(true);
+          } finally {
+            delete (global as any).__CONF__;
+            delete (global as any).__CENTRAL_SIGN_IN__;
+          }
+        });
       });
 
       describe('saveLanguage', () => {

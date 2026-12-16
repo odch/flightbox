@@ -40,6 +40,11 @@
 // sign-in does: changed in the pilot app from then on, whose profile page
 // opens in place of the one here (centralProfileEditUrl).
 //
+// Where the environment sets centralLoginOnly (tasks/generateServerConfig.js),
+// the login page offers this login alone: its button sends the request as
+// ?signIn=central does (askCentralSignIn), in place of the e-mail code and
+// the passkeys of this instance.
+//
 // Anyone with an account can have a sign-in token for themselves and send
 // the link to someone else, who would be signed in to that account (login
 // CSRF): unless this browser last signed in here with the token's account
@@ -118,6 +123,14 @@ let profileToken: string | null = null
 
 export function centralSignInConfig(): CentralSignInConfig | null {
   return typeof __CENTRAL_SIGN_IN__ !== 'undefined' && __CENTRAL_SIGN_IN__ ? __CENTRAL_SIGN_IN__ : null
+}
+
+/**
+ * Whether the login page offers the central login alone (centralLoginOnly):
+ * only with the silent sign-in configured, whose request its button sends.
+ */
+export function centralLoginOnly(config: CentralSignInConfig | null = centralSignInConfig()): boolean {
+  return config !== null && typeof __CONF__ !== 'undefined' && !!__CONF__ && __CONF__.centralLoginOnly === true
 }
 
 // The pilot app's profile page (odch/flightbox-app, apps/web /profile).
@@ -440,6 +453,19 @@ export async function startCentralSignIn(
     code_challenge_method: 'S256',
   }).toString()
   win.location.assign(url.toString())
+}
+
+/**
+ * The login page's button where the central login is the only one
+ * (centralLoginOnly): the request without prompt=none, also after a
+ * sign-out here and in a tab that tried already, as ?signIn=central.
+ */
+export function askCentralSignIn(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig(),
+  now: number = Date.now()
+): Promise<void> {
+  return startCentralSignIn(win, config, now, true)
 }
 
 /** The pilot signed out here: no silent sign-in until they sign in again. */

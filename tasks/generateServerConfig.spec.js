@@ -13,6 +13,7 @@ const {
   mergeEnvironment,
   main,
   buildCentralSignIn,
+  buildCentralLoginOnly,
   CENTRAL_SIGN_IN_PATH
 } = require('./generateServerConfig');
 
@@ -374,8 +375,8 @@ describe('tasks/generateServerConfig', () => {
     });
   });
 
-  it('enables movementWritesViaApi on lsze test and the Cypress API run only', () => {
-    const enabled = ['lsze/test', 'cypress-testing-api/test'];
+  it('enables movementWritesViaApi on lsze and lspl test and the Cypress API run only', () => {
+    const enabled = ['lsze/test', 'lspl/test', 'cypress-testing-api/test'];
     CASES.forEach(([project, env]) => {
       const expected = enabled.includes(`${project}/${env}`);
       expect(buildServerConfigFor(project, env).movementWritesViaApi).toBe(expected);
@@ -647,6 +648,60 @@ describe('tasks/generateServerConfig', () => {
           .toThrow(/"lsxy".*"test".*centralLogin\.webClientId.*loginForm "email"/);
         expect(() => buildServerConfig('lsxy', withTest({ centralLogin: { ...centralLogin, webClientId: 'Flightbox LSXY' } }), 'test'))
           .toThrow(/"lsxy".*"test".*centralLogin.*webClientId must match/);
+      });
+    });
+
+    describe('the central login alone (centralLoginOnly)', () => {
+      const centralLogin = {
+        issuer: 'https://login.example.ch',
+        jwksUri: 'https://login.example.ch/oidc/jwks',
+        audience: 'flightbox-lsxy-test',
+        webClientId: 'flightbox-web-lsxy-test'
+      };
+      const withTest = test => makeConf({ loginForm: 'email' }, {
+        test: { firebaseProjectId: 'flightbox-test', ...test },
+        production: { firebaseProjectId: 'flightbox-prod' }
+      });
+      const merged = (conf, env) => mergeEnvironment('lsxy', conf, env);
+
+      it('is on where the environment sets it, with the silent sign-in and without passkeys', () => {
+        const conf = withTest({ centralLogin, centralLoginOnly: true, passkeysEnabled: false });
+        expect(buildCentralLoginOnly('lsxy', 'test', merged(conf, 'test'))).toBe(true);
+        expect(buildCentralLoginOnly('lsxy', 'production', merged(conf, 'production'))).toBe(false);
+        // The functions do not need it.
+        expect(buildServerConfig('lsxy', conf, 'test')).not.toHaveProperty('centralLoginOnly');
+      });
+
+      it('is off when absent or false', () => {
+        expect(buildCentralLoginOnly('lsxy', 'test', merged(withTest({ centralLogin }), 'test'))).toBe(false);
+        expect(buildCentralLoginOnly('lsxy', 'test', merged(withTest({ centralLoginOnly: false }), 'test'))).toBe(false);
+      });
+
+      it('needs the silent sign-in, whose request the login page sends', () => {
+        const { webClientId, ...withoutClient } = centralLogin;
+        expect(() => buildServerConfig('lsxy', withTest({ centralLogin: withoutClient, centralLoginOnly: true }), 'test'))
+          .toThrow(/"lsxy".*"test".*centralLoginOnly.*needs centralLogin\.webClientId/);
+        expect(() => buildServerConfig('lsxy', withTest({ centralLoginOnly: true }), 'test'))
+          .toThrow(/"lsxy".*"test".*centralLoginOnly.*needs centralLogin\.webClientId/);
+      });
+
+      it('needs the passkeys of this instance off: the login keeps them', () => {
+        const conf = withTest({ centralLogin, centralLoginOnly: true, passkeysEnabled: true });
+        expect(() => buildServerConfig('lsxy', conf, 'test')).toThrow(/"lsxy".*"test".*centralLoginOnly.*passkeysEnabled/);
+        expect(() => buildCentralLoginOnly('lsxy', 'test', merged(conf, 'test'))).toThrow(/passkeysEnabled/);
+      });
+
+      it('must be a boolean', () => {
+        expect(() => buildServerConfig('lsxy', withTest({ centralLogin, centralLoginOnly: 'yes' }), 'test'))
+          .toThrow(/"lsxy".*"test".*centralLoginOnly.*must be a boolean/);
+      });
+
+      it('is on for lspl test only', () => {
+        CASES.forEach(([project, env]) => {
+          const expected = `${project}/${env}` === 'lspl/test';
+          expect(buildCentralLoginOnly(project, env, mergeEnvironment(project, projects.load(project), env)))
+            .toBe(expected);
+        });
       });
     });
 

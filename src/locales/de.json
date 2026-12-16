@@ -46,6 +46,7 @@
     "tooManyRequests": "Sie haben zu oft einen Code angefordert. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
     "tooManyRequestsMinutes": "Sie haben zu oft einen Code angefordert. Bitte versuchen Sie es in etwa {{minutes}} Minuten erneut.",
     "loginAsGuest": "Als Gast anmelden",
+    "continueAsGuest": "Als Gast fortfahren",
     "username": "Benutzername",
     "password": "Passwort",
     "logout": "Abmelden",
@@ -65,7 +66,10 @@
     "centralConfirmTitle": "Mit der Flightbox-App anmelden",
     "centralConfirmText": "Sie werden angemeldet als <bold>{{email}}</bold>.",
     "centralConfirmHint": "Fahren Sie nur fort, wenn das Ihre E-Mail-Adresse ist.",
-    "centralConfirmButton": "Fortfahren"
+    "centralConfirmButton": "Fortfahren",
+    "centralText": "Mit Ihrem Flightbox-Konto melden Sie sich an allen Flugplätzen mit Flightbox an, mit Passkey oder Code per E-Mail.",
+    "centralHint": "Noch kein Konto? Es entsteht bei der ersten Anmeldung.",
+    "centralGuestHint": "Als Gast erfassen Sie nur Ihre Ankunft und Ihren Abflug. Die erfassten Bewegungen sehen Sie danach nicht mehr."
   },
   "hints": {
     "departureBeforeStart_text": "Abflug immer vor dem Start",

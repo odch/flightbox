@@ -46,6 +46,7 @@
     "tooManyRequests": "You have requested a code too often. Please wait a moment and try again.",
     "tooManyRequestsMinutes": "You have requested a code too often. Please try again in about {{minutes}} minutes.",
     "loginAsGuest": "Log in as guest",
+    "continueAsGuest": "Continue as guest",
     "username": "Username",
     "password": "Password",
     "logout": "Log out",
@@ -65,7 +66,10 @@
     "centralConfirmTitle": "Sign in with the Flightbox app",
     "centralConfirmText": "You will be signed in as <bold>{{email}}</bold>.",
     "centralConfirmHint": "Only continue if this is your email address.",
-    "centralConfirmButton": "Continue"
+    "centralConfirmButton": "Continue",
+    "centralText": "With your Flightbox account you sign in at every aerodrome with Flightbox, with a passkey or a code by email.",
+    "centralHint": "No account yet? It is created when you first sign in.",
+    "centralGuestHint": "As a guest, you only record your arrival and departure. You will not see the recorded movements afterwards."
   },
   "hints": {
     "departureBeforeStart_text": "departure before takeoff",
