@@ -2,45 +2,30 @@ import {all, call, put, select, takeEvery, takeLeading, delay} from 'redux-saga/
 import * as actions from './actions';
 import * as remote from './remote';
 import ImmutableItemsArray from "../../../util/ImmutableItemsArray"
+import {getIdToken} from '../../../util/firebase';
 
 export const authSelector = (state: any) => state.auth.data;
-export const profileSelector = (state: any) =>
-  (state.profile && state.profile.profile) || {};
 
 // How often the public status page / banner refetch the current status. The
 // former Firebase onValue subscription pushed updates instantly; polling trades
 // that for a small, bounded delay in exchange for not reading the DB directly.
 export const POLL_INTERVAL_MS = 60000;
 
+// The last changes through the API (functions/aerodromeStatus), admins
+// only, newest first: the newest is the current status the form shows.
 export function* loadAerodromeStatus() {
   try {
     yield put(actions.aerodromeStatusLoading());
-    const snapshot = yield call(remote.loadLatest);
+    const token: string = yield call(getIdToken);
+    const history: remote.StatusEntry[] = yield call(remote.loadHistory, token);
 
-    const statusArray: any[] = [];
-    snapshot.forEach((item: any) => {
-      const status = item.val();
-      status.key = item.key;
-      statusArray.push(status);
-    })
-
+    const current = history[0];
     const data = {
-      status: null,
-      details: ''
+      status: current ? current.status : null,
+      details: current && typeof current.details === 'string' ? current.details : '',
     };
 
-    statusArray.reverse();
-
-    if (statusArray.length > 0) {
-      const current = statusArray[0];
-
-      data.status = current.status;
-      data.details = current.details;
-    }
-
-    const latest = new ImmutableItemsArray(statusArray);
-
-    yield put(actions.aerodromeStatusLoaded(data, latest));
+    yield put(actions.aerodromeStatusLoaded(data, new ImmutableItemsArray(history)));
   } catch(e) {
     if (console && typeof console.error === 'function') {
       console.error('Failed to load aerodrome status', e);
@@ -48,34 +33,26 @@ export function* loadAerodromeStatus() {
   }
 }
 
+// The server stores who made the change, from the token and the profile
 export function* saveAerodromeStatus(action: any) {
   try {
     yield put(actions.setAerodromeStatusSaving());
 
     const auth = yield select(authSelector);
-    const profile = yield select(profileSelector);
 
     if (!auth || auth.admin !== true) {
       throw new Error('Current user is not authenticated as admin');
     }
 
-    const data = {
-      ...action.payload.data,
-      timestamp: new Date().getTime(),
-      by: auth.name ? auth.name : auth.uid,
-      uid: auth.uid,
-      firstname: profile.firstname || null,
-      lastname: profile.lastname || null,
-      email: auth.email || null,
-    };
-
-    yield call(remote.save, data);
+    const {status, details} = action.payload.data;
+    const token: string = yield call(getIdToken);
+    yield call(remote.save, {status, details}, token);
     yield put(actions.saveAerodromeStatusSuccess());
 
     yield call(loadAerodromeStatus);
   } catch(e) {
     if (console && typeof console.error === 'function') {
-      console.error('Failed to save message', e);
+      console.error('Failed to save aerodrome status', e);
     }
   }
 }

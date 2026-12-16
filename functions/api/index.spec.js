@@ -270,6 +270,41 @@ describe('functions', () => {
       expect(layers.map(layer => layer.route.stack.length)).toEqual([3, 4, 4]);
     });
 
+    it('lets signed-in users send messages and admins read and remove them', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path.startsWith('/api/messages')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/messages', '/api/messages']],
+        [['post'], ['/messages', '/api/messages']],
+        [['delete'], ['/messages/:key', '/api/messages/:key']],
+      ]);
+      // GET, DELETE: requestId, appAuth, requireAdmin, handler;
+      // POST: requestId, appAuth, jsonBody, handler
+      expect(layers.map(layer => layer.route.stack.map(entry => entry.name))).toEqual([
+        ['requestId', expect.any(String), 'requireAdmin', expect.any(String)],
+        ['requestId', expect.any(String), expect.any(String), expect.any(String)],
+        ['requestId', expect.any(String), 'requireAdmin', expect.any(String)],
+      ]);
+    });
+
+    it('lets admins read and change the aerodrome status, everybody read it', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path.startsWith('/api/aerodrome/status')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/v1/aerodrome/status', '/api/v1/aerodrome/status', '/aerodrome/status', '/api/aerodrome/status']],
+        [['get'], ['/aerodrome/status/history', '/api/aerodrome/status/history']],
+        [['post'], ['/aerodrome/status/history', '/api/aerodrome/status/history']],
+      ]);
+      // The current status without a sign-in; the history requestId,
+      // appAuth, requireAdmin, (jsonBody,) handler
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([1, 4, 5]);
+      expect(layers.slice(1).map(layer => layer.route.stack[2].name)).toEqual(['requireAdmin', 'requireAdmin']);
+    });
+
     it('has no movement detection routes without the flag', () => {
       [{ reportApiEnabled: false }, { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
         { reportApiEnabled: false, movementDetectionEnabled: false }, { movementDetectionEnabled: 'true' }]

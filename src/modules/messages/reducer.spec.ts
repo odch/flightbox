@@ -1,7 +1,6 @@
 import messages from './reducer';
 import * as actions from './actions';
 import ImmutableItemsArray from '../../util/ImmutableItemsArray';
-import SS from '../../../test/FakeFirebaseSnapshot';
 
 const INITIAL_STATE = {
   data: new ImmutableItemsArray(),
@@ -45,28 +44,23 @@ describe('modules', () => {
       });
 
       describe('MESSAGES_LOADED', () => {
-        it('should add to initial state', () => {
+        it('should take the messages in their order (newest first)', () => {
           expect(
             messages({
               data: new ImmutableItemsArray(),
               loading: true,
               selected: null,
-            } as any, actions.messagesLoaded(
-              new SS('messages', [
-                new SS('msg1', {
-                  text: 'text 1',
-                }), new SS('msg2', {
-                  text: 'text 2',
-                }),
-              ])
-            ))
+            } as any, actions.messagesLoaded([
+              {key: 'msg2', message: 'text 2'},
+              {key: 'msg1', message: 'text 1'},
+            ]))
           ).toEqual({
             data: new ImmutableItemsArray([{
               key: 'msg2',
-              text: 'text 2',
+              message: 'text 2',
             }, {
               key: 'msg1',
-              text: 'text 1',
+              message: 'text 1',
             }]),
             loading: false,
             selected: null,
@@ -78,30 +72,28 @@ describe('modules', () => {
             messages({
               data: new ImmutableItemsArray([{
                 key: 'anymsg',
-                text: 'anything',
+                message: 'anything',
               }]),
               loading: true,
               selected: null,
-            } as any, actions.messagesLoaded(
-              new SS('messages', [
-                new SS('msg1', {
-                  text: 'text 1',
-                }), new SS('msg2', {
-                  text: 'text 2',
-                }),
-              ])
-            ))
+            } as any, actions.messagesLoaded([{key: 'msg1', message: 'text 1'}]))
           ).toEqual({
             data: new ImmutableItemsArray([{
-              key: 'msg2',
-              text: 'text 2',
-            }, {
               key: 'msg1',
-              text: 'text 1',
+              message: 'text 1',
             }]),
             loading: false,
             selected: null,
           });
+        });
+      });
+
+      describe('LOAD_MESSAGES_FAILED', () => {
+        it('should stop loading and keep the data', () => {
+          const data = new ImmutableItemsArray([{key: 'msg1', message: 'text 1'}]);
+          expect(
+            messages({data, loading: true, selected: null} as any, actions.loadMessagesFailed())
+          ).toEqual({data, loading: false, selected: null});
         });
       });
 

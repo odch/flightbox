@@ -183,11 +183,11 @@ async function testPersonalAccess() {
   await expect('admin reads any movement by key', true, get(ref(admin, 'departures/bob_read')));
   // Admin predicate must require value === true, matching the API layer. A
   // `false` record (e.g. an admin disabled by setting the value instead of
-  // deleting the key) must grant nothing — via the generated see-all rule or a
-  // templated admin-only node rule.
-  await expect('admin reads an admin-only node', true, get(ref(admin, 'messages')));
+  // deleting the key) must grant nothing via the generated see-all rule. The
+  // nodes only admins read (messages, status, settings) are locked and go
+  // through the API, which checks the same (functions/api/http/appAuth.js).
   await expect('disabled (false) admin cannot read all movements', false, get(unboundedQuery(staleAdmin, 'departures')));
-  await expect('disabled (false) admin cannot read an admin-only node', false, get(ref(staleAdmin, 'messages')));
+  await expect('disabled (false) admin cannot read a movement by key', false, get(ref(staleAdmin, 'departures/bob_read')));
   await expect('login with read access reads all (unbounded query)', true, get(unboundedQuery(operator, 'departures')));
   await expect('login with read access reads any movement by key', true, get(ref(operator, 'departures/bob_read')));
   await expect('login with read access, address written otherwise, reads all', true, get(unboundedQuery(flugleiter, 'departures')));
@@ -249,8 +249,10 @@ async function testSharedAccess() {
   await env.cleanup();
 }
 
-// The settings of functions/settings: the app reads and changes them
-// through the API, never in the database.
+// The settings of functions/settings, the registers of
+// functions/referenceData, the messages of functions/messages and the
+// aerodrome status of functions/aerodromeStatus: the app reads and changes
+// them through the API, never in the database.
 const LOCKED_NODES = [
   ['settings/lockDate', 1767225600000],
   ['settings/guestAccessToken', 'guest-secret'],
@@ -271,10 +273,14 @@ const LOCKED_NODES = [
   ['aircrafts', { HBKOF: { type: 'DR40' } }],
   ['aerodromes/LSZT', { name: 'LOMMIS', country: 'CH', timezone: 'Europe/Zurich' }],
   ['aerodromes', { LSZT: { name: 'LOMMIS' } }],
+  ['messages/-M1', { name: 'Max', email: 'max@example.com', message: 'Hallo', timestamp: 1765000000000, negativeTimestamp: -1765000000000 }],
+  ['messages', { '-M1': { name: 'Max', email: 'max@example.com', message: 'Hallo', timestamp: 1, negativeTimestamp: -1 } }],
+  ['status/-S1', { status: 'closed', details: 'Schnee', timestamp: 1765000000000, by: 'admin-uid' }],
+  ['status', { '-S1': { status: 'open', details: '', timestamp: 1, by: 'admin-uid' } }],
 ];
 
 async function testLockedSettings() {
-  console.log('settings and registers through the API (lszm)');
+  console.log('settings, registers, messages and status through the API (lszm)');
   const env = await initializeTestEnvironment({
     projectId: 'demo-locked-settings',
     database: { rules: rulesFor('lszm') },
@@ -301,7 +307,9 @@ async function testLockedSettings() {
     await expect(`pilot cannot read ${path}`, false, get(ref(alice, path)));
     await expect(`pilot cannot write ${path}`, false, set(ref(alice, path), value));
     await expect(`guest cannot read ${path}`, false, get(ref(guest, path)));
+    await expect(`guest cannot write ${path}`, false, set(ref(guest, path), value));
     await expect(`kiosk cannot read ${path}`, false, get(ref(kiosk, path)));
+    await expect(`kiosk cannot write ${path}`, false, set(ref(kiosk, path), value));
     await expect(`unauthenticated cannot read ${path}`, false, get(ref(anon, path)));
   }
 
@@ -316,7 +324,7 @@ async function testLockedSettings() {
     console.error(`\n${failures} rule assertion(s) failed`);
     process.exit(1);
   }
-  console.log('\nAll movement read/write, settings and register rule assertions passed');
+  console.log('\nAll movement read/write, settings, register, message and status rule assertions passed');
 })().catch((e) => {
   console.error(e);
   process.exit(1);

@@ -194,6 +194,11 @@ with it. All routes answer CORS requests from any origin.
 | `PUT`, `DELETE` | `/api/settings/club-aircraft/<registration>`, `/api/settings/home-base-aircraft/<registration>` | admin | Adds or removes an aircraft, see [setting lists](#setting-lists) |
 | `GET` | `/api/aircraft-register` | user | The [aircraft register](#aircraft-register-and-aerodromes) |
 | `GET` | `/api/aerodromes`, `/api/aerodromes/<icao>` | user | The [aerodromes](#aircraft-register-and-aerodromes), or one of them |
+| `POST` | `/api/messages` | user | Sends a message of the contact form, see [Messages](#messages) |
+| `GET` | `/api/messages` | admin | The [messages](#messages), newest first |
+| `DELETE` | `/api/messages/<key>` | admin | Removes a [message](#messages) |
+| `GET` | `/api/aerodrome/status/history` | admin | The last changes of the [aerodrome status](#changes-of-the-aerodrome-status) |
+| `POST` | `/api/aerodrome/status/history` | admin | Sets the [aerodrome status](#changes-of-the-aerodrome-status) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
@@ -224,7 +229,8 @@ projects with `centralLogin`, the silent sign-in only where the environment's `c
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
   [movement writes](#movement-writes), the [help text](#help-text), the [read access](#read-access), the
   [settings](#settings-with-one-value), the [setting lists](#setting-lists), the
-  [aircraft register and aerodromes](#aircraft-register-and-aerodromes) and the [pilot app](#pilot-app) answer
+  [aircraft register and aerodromes](#aircraft-register-and-aerodromes), the [messages](#messages), the
+  [changes of the aerodrome status](#changes-of-the-aerodrome-status) and the [pilot app](#pilot-app) answer
   in their JSON error format instead.
 
 #### Aerodrome status ####
@@ -248,7 +254,42 @@ name stored with older statuses), or `""` when no name is known. The answer neve
 an e-mail address (until 2026-12 it had them in `last_update_user`, and `last_update_by` could be the user id).
 If no status is set, `{}` is returned. The answer is the last status set also where the admins do not show the
 status to pilots (`aerodromeStatus` in `GET /api/app/config`, which the pilot app follows). The answer is never
-cached (`Cache-Control: no-cache, no-store, must-revalidate`).
+cached (`Cache-Control: no-cache, no-store, must-revalidate`). Admins set the status on the admin page, see
+[changes of the aerodrome status](#changes-of-the-aerodrome-status).
+
+#### Changes of the aerodrome status ####
+
+The admin page reads and sets the status through the API; the database node (`/status`) is locked for clients.
+Admins only, Firebase ID tokens; the answers are never cached (`Cache-Control: no-store`).
+
+* `GET /api/aerodrome/status/history`: `200 {"history": [{"key": "...", "status": "closed", "details": "Schnee",
+  "timestamp": 1765000000000, "by": "<uid>", "uid": "<uid>", "firstname": "Hans", "lastname": "Meier", "email":
+  "hans@example.ch"}, ...]}`, the last ten changes, newest first. Fields a change lacks are left out.
+* `POST /api/aerodrome/status/history` with `{"status": "open" | "restricted" | "closed", "details": "..."}`: a
+  new change, which becomes the current status and is posted to the webhook (`settings/webhookUrl`):
+  `201 {"entry": {...}}` as in the history. The text is trimmed, at most 5000 characters (`""` if left out). Who
+  made the change comes from the token (uid, e-mail) and the admin's profile (name), never from the body.
+
+Errors: `400 invalid-argument` (reason `validation-failed`: the field `status` `invalid`, `details` `not-a-string`
+or `too-long`; reason `invalid-body`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`) and
+`500 internal`.
+
+#### Messages ####
+
+The messages of the contact form go through the API; the database node (`/messages`) is locked for clients.
+`scheduledCleanupMessages` removes them after `settings/messageRetentionDays`. Firebase ID tokens; the answers are
+never cached (`Cache-Control: no-store`).
+
+* `POST /api/messages` (user, also guest and kiosk) with `{"name", "email", "phone", "message"}`: `201 {"key":
+  "..."}`. The texts are trimmed; name at most 200 characters, e-mail address 254, phone 30 (may be left out),
+  text 5000. Other fields are ignored; the server adds the time.
+* `GET /api/messages` (admin): `200 {"messages": [{"key": "...", "name": "Max Muster", "email":
+  "max@example.com", "phone": "079 123 45 67", "message": "...", "timestamp": 1765000000000}, ...]}`, newest first.
+* `DELETE /api/messages/<key>` (admin): removes the message, `204` (also if there was none).
+
+Errors: `400 invalid-argument` (reason `validation-failed`: the fields `name`, `email`, `phone`, `message` with
+`required`, `not-a-string`, `too-long` or, for `email` and `key`, `invalid`; reasons `invalid-body`,
+`body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`) and `500 internal`.
 
 #### Airstat report ####
 

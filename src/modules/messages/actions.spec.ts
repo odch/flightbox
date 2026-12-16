@@ -16,12 +16,18 @@ describe('modules', () => {
       });
 
       it('messagesLoaded should create MESSAGES_LOADED action', () => {
-        const snapshot = {};
-        expect(actions.messagesLoaded(snapshot)).toEqual({
+        const messages = [{key: 'msg1', name: 'Max'}];
+        expect(actions.messagesLoaded(messages)).toEqual({
           type: actions.MESSAGES_LOADED,
           payload: {
-            snapshot,
+            messages,
           },
+        });
+      });
+
+      it('loadMessagesFailed should create LOAD_MESSAGES_FAILED action', () => {
+        expect(actions.loadMessagesFailed()).toEqual({
+          type: actions.LOAD_MESSAGES_FAILED,
         });
       });
 
