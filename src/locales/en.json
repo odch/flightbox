@@ -843,13 +843,12 @@
   },
   "legal": {
     "privacyPolicy": "Privacy policy",
-    "privacyConsent": "By logging in you accept the <1>privacy policy</1>.",
-    "movementPrivacyConsent": "By saving you accept the <1>privacy policy</1>."
+    "privacyConsent": "By logging in you accept the <1>privacy policy</1>."
   },
   "privacy": {
     "title": "Privacy settings",
     "privacyPolicyUrl": "Privacy policy link",
-    "privacyPolicyUrlHelp": "Displayed on the login page, in the movement form and in the footer.",
+    "privacyPolicyUrlHelp": "Displayed on the login page and in the footer.",
     "movementRetentionDays": "Movement retention period (days)",
     "movementRetentionDaysHelp": "After expiry, personal data is anonymised. Statistical data is retained.",
     "messageRetentionDays": "Message retention period (days)",

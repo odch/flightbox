@@ -7,7 +7,6 @@ import {renderSingleSelect, renderTextArea} from '../../renderField';
 import FieldSet from '../../FieldSet';
 import WizardNavigation from '../../../WizardNavigation';
 import CircuitsFieldHint from '../../CircuitsFieldHint';
-import PrivacyConsentText from '../../../PrivacyConsentText';
 
 const FlightPage = (props) => {
   const { t } = useTranslation();
@@ -21,8 +20,7 @@ const FlightPage = (props) => {
     formValues,
     hiddenFields,
     readOnly,
-    departureRoute,
-    privacyPolicyUrl
+    departureRoute
   } = props;
   return (
     <Form
@@ -71,9 +69,6 @@ const FlightPage = (props) => {
               readOnly={readOnly}
             />
           </FieldSet>
-          {!formValues.key && (
-            <PrivacyConsentText privacyPolicyUrl={privacyPolicyUrl} />
-          )}
           <WizardNavigation
             previousStep={() => previousPage(form.getState().values)}
             nextLabel={t('wizard.save')}
@@ -106,7 +101,6 @@ FlightPage.propTypes = {
   })).isRequired,
   departureRoute: PropTypes.string,
   hiddenFields: PropTypes.arrayOf(PropTypes.string),
-  privacyPolicyUrl: PropTypes.string,
 };
 
 export default FlightPage;

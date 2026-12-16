@@ -750,7 +750,9 @@ describe('modules', () => {
       });
 
       describe('saveMovement', () => {
-        it('should save movement with consent timestamp when privacyPolicyUrl is set', () => {
+        // The movement records no acceptance of the privacy policy: the
+        // wizard shows none (the footer links the policy).
+        it('should save a new movement with createdBy', () => {
           const generator = sagas.saveMovement();
 
           expect(generator.next().value).toEqual(select(sagas.wizardFormValuesSelector));
@@ -762,70 +764,21 @@ describe('modules', () => {
             time: '16:00',
           };
 
-          const formValuesForFirebase = {
-            immatriculation: 'HBABC',
-            dateTime: '2016-10-09T14:00:00.000Z',
-            negativeTimestamp: -1476021600000,
-          };
-
           expect(generator.next(formValues).value).toEqual(select(sagas.authSelector));
 
           const auth = {
             email: 'pilot@example.com'
           }
 
-          expect(generator.next(auth).value).toEqual(select(sagas.privacyPolicyUrlSelector));
-
           const expectedMovementForFirebase = {
-            ...formValuesForFirebase,
-            createdBy: 'pilot@example.com',
-            createdBy_orderKey: 'pilot@example.com_8523978399999',
-            privacyPolicyAcceptedAt: expect.any(String)
-          };
-
-          expect(generator.next('https://example.com/privacy').value)
-            .toEqual(call(remote.saveMovement, '/departures', undefined, expectedMovementForFirebase));
-
-          const key = 'new-departure-key';
-
-          expect(generator.next(key).value).toEqual(put(actions.saveMovementSuccess(key, formValues)));
-
-          expect(generator.next().done).toEqual(true);
-        });
-
-        it('should save movement without consent timestamp when privacyPolicyUrl is not set', () => {
-          const generator = sagas.saveMovement();
-
-          expect(generator.next().value).toEqual(select(sagas.wizardFormValuesSelector));
-
-          const formValues = {
-            type: 'departure',
-            immatriculation: 'HBABC',
-            date: '2016-10-09',
-            time: '16:00',
-          };
-
-          const formValuesForFirebase = {
             immatriculation: 'HBABC',
             dateTime: '2016-10-09T14:00:00.000Z',
             negativeTimestamp: -1476021600000,
-          };
-
-          expect(generator.next(formValues).value).toEqual(select(sagas.authSelector));
-
-          const auth = {
-            email: 'pilot@example.com'
-          }
-
-          expect(generator.next(auth).value).toEqual(select(sagas.privacyPolicyUrlSelector));
-
-          const expectedMovementForFirebase = {
-            ...formValuesForFirebase,
             createdBy: 'pilot@example.com',
             createdBy_orderKey: 'pilot@example.com_8523978399999',
           };
 
-          expect(generator.next(null).value)
+          expect(generator.next(auth).value)
             .toEqual(call(remote.saveMovement, '/departures', undefined, expectedMovementForFirebase));
 
           const key = 'new-departure-key';
@@ -857,7 +810,6 @@ describe('modules', () => {
             admin: true
           }
 
-          // privacyPolicyUrlSelector is skipped on update (key is set)
           const effect = generator.next(auth).value;
           expect(effect).toEqual(
             call(remote.saveMovement, '/departures', 'existing-departure-key', {
@@ -992,9 +944,7 @@ describe('modules', () => {
 
           const auth = {}
 
-          expect(generator.next(auth).value).toEqual(select(sagas.privacyPolicyUrlSelector));
-
-          const effect = generator.next(null).value;
+          const effect = generator.next(auth).value;
           const savedMovement = (effect as any).payload.args[2];
           expect(savedMovement.createdBy).toBeUndefined();
           expect(savedMovement.createdBy_orderKey).toBeUndefined();
@@ -1166,7 +1116,6 @@ describe('modules', () => {
         const state = {
           ui: {wizard: {values: {type: 'departure', immatriculation: 'HBABC', date: '2016-10-09', time: '16:00'}}},
           auth: {data: {email: 'pilot@example.com'}},
-          settings: {privacyPolicyUrl: {url: null}},
         };
 
         const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -1274,9 +1223,7 @@ describe('modules', () => {
 
           const auth = { email: 'pilot@example.com' };
 
-          expect(generator.next(auth).value).toEqual(select(sagas.privacyPolicyUrlSelector));
-
-          expect(generator.next(null).value).toMatchObject({ type: 'CALL' });
+          expect(generator.next(auth).value).toMatchObject({ type: 'CALL' });
 
           const error = new Error('save failed');
           expect(generator.throw(error).value).toEqual(put(actions.saveMovementFailed(error)));

@@ -358,8 +358,8 @@ in `functions/pilotApp`.
 `GET /api/app/config` (anyone): the instance's configuration, from the deployed project config
 (`functions/project-config.generated.json`, see `projects/Configuration.md`), on every instance deployed with it,
 and what the aerodrome's admins set: the link to its privacy policy (`/settings/privacyPolicyUrl`; an http(s) URL,
-else `null`: the app then shows no notice, like the movement wizard) and whether pilots see the aerodrome status
-(`aerodromeStatus`, below). Nothing secret and nothing personal.
+else `null`: the app then shows no notice, as the footer here shows no link) and whether pilots see the aerodrome
+status (`aerodromeStatus`, below). Nothing secret and nothing personal.
 `Cache-Control: public, max-age=300`. Example (`lsze` test, shortened):
 
 ```

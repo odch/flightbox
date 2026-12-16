@@ -71,8 +71,8 @@ const MAX_URL_LENGTH = 2000;
 
 /**
  * Pure. The privacy policy's address as stored (trimmed) when it is an
- * http(s) URL without credentials, the rule the app's own notice follows
- * (src/components/PrivacyConsentText); else null, also when none is set.
+ * http(s) URL without credentials, the rule the app's own footer link
+ * follows (src/components/MarketingLink); else null, also when none is set.
  */
 function privacyPolicyUrlOf(value) {
   if (typeof value !== 'string') {
