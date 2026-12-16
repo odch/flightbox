@@ -101,6 +101,14 @@ exposed in `src/util/firebase.ts` while Cypress runs), as the signed-in user.
 is shown (`cypress/integration/settings/privacy_settings_spec.js`); the
 retention jobs are not deployed here, as neither deploy enables them.
 
+The lists among the settings go the same way
+(`win.firebase.loadSettingList(path, field)`,
+`win.firebase.changeSettingList(method, path, field)`), e.g. the club
+aircraft (`cypress/integration/settings/aircraft_lists_spec.js`, which adds
+and removes `HBCYP` and leaves `HBKOF` alone). The aircraft register and the
+aerodromes are locked as well; the app reads them through the API
+(`/api/aircraft-register`, `/api/aerodromes`).
+
 ## Aerodrome settings (already in place)
 
 - Runway `36` with `departureRoute` options including `west`
@@ -113,7 +121,9 @@ retention jobs are not deployed here, as neither deploy enables them.
 ### Homebase aircraft — `HBKOF`
 
 Used by the existing `create_departure_spec.js` and the new association tests.
-Must be present under `/settings/aircrafts/club`:
+Must be present under `/settings/aircrafts/club` (the database rules lock the
+node: add it as an admin on the aircraft tab of the admin area, or in the
+Firebase console):
 
 ```json
 /settings/aircrafts/club/HBKOF = true

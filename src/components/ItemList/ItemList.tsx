@@ -46,12 +46,14 @@ const ItemList = props => {
     <div>
       <Form onSubmit={handleSubmit.bind(null, props.addItem, props.newItem)}>
         <Input
+          data-cy={props.dataCy && `${props.dataCy}-input`}
           type={props.newItemInputType}
           value={props.newItem}
           placeholder={props.placeholder}
           onChange={e => props.changeNewItem(e.target.value)}
         />
         <AddButton
+          data-cy={props.dataCy && `${props.dataCy}-add`}
           type="submit"
           disabled={!props.newItem || props.newItem.length === 0}
         >
@@ -64,6 +66,7 @@ const ItemList = props => {
             <Item
               key={index}
               name={item}
+              dataCy={props.dataCy && `${props.dataCy}-item-${item}`}
               onRemoveClick={props.removeItem.bind(null, item)}
             />
           );
@@ -85,6 +88,7 @@ ItemList.propTypes = {
   changeNewItem: PropTypes.func.isRequired,
   addItem: PropTypes.func.isRequired,
   removeItem: PropTypes.func.isRequired,
+  dataCy: PropTypes.string,
 };
 
 export default ItemList;
