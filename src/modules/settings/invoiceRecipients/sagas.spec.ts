@@ -1,164 +1,110 @@
-import {call, select, take} from 'redux-saga/effects';
+import {actionChannel, all, call, put, take, takeLatest} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import firebase from '../../../util/firebase';
-import {set} from 'firebase/database';
+import {getIdToken} from '../../../util/firebase';
+import {changeSettingList, loadSettingList} from '../settingsApi';
+import {error} from '../../../util/log';
+import {reloadCustomsSyncStatus} from '../customsSyncStatus/actions';
 
 jest.mock('../../../util/firebase');
-jest.mock('firebase/database', () => ({
-  onValue: jest.fn(),
-  set: jest.fn(),
-}));
+jest.mock('../../../util/log', () => ({error: jest.fn()}));
+
+const RECIPIENTS = [{name: 'Gruppe A', emails: ['a@x.ch']}];
 
 describe('modules', () => {
   describe('settings', () => {
     describe('invoiceRecipients', () => {
       describe('sagas', () => {
-        describe('invoiceRecipientsSelector', () => {
-          it('should select recipients from state', () => {
-            const recipients = [{name: 'Recipient A'}];
-            const state = {
-              settings: {
-                invoiceRecipients: {
-                  recipients
-                }
-              }
-            };
-            expect(sagas.invoiceRecipientsSelector(state)).toEqual(recipients);
+        beforeEach(() => {
+          jest.clearAllMocks();
+        });
+
+        it('should load on request and change in turn', () => {
+          expect(sagas.default().next().value).toEqual(all([
+            takeLatest(actions.LOAD_INVOICE_RECIPIENT_SETTINGS, sagas.loadRecipients),
+            call(sagas.changeRecipientsInTurn),
+          ]));
+        });
+
+        it('should select recipients from state', () => {
+          const state = {settings: {invoiceRecipients: {recipients: RECIPIENTS}}};
+          expect(sagas.invoiceRecipientsSelector(state)).toEqual(RECIPIENTS);
+        });
+
+        it('should take only recipients with a name from an answer', () => {
+          expect(sagas.recipientsOf([{name: 'A', emails: ['a@x.ch', 7]}, {name: 'B'}, {emails: []}, 'C', null]))
+            .toEqual([{name: 'A', emails: ['a@x.ch']}, {name: 'B', emails: []}]);
+        });
+
+        describe('loadRecipients', () => {
+          it('should load the list through the API', () => {
+            const generator: any = sagas.loadRecipients();
+
+            expect(generator.next().value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value).toEqual(call(loadSettingList, 'invoice-recipients', 'recipients', 'id-token'));
+            expect(generator.next(RECIPIENTS).value).toEqual(put(actions.loadInvoiceRecipientSettingsSuccess(RECIPIENTS)));
+            expect(generator.next().done).toBe(true);
+          });
+
+          it('should log a failure', () => {
+            const generator: any = sagas.loadRecipients();
+            generator.next();
+
+            expect(generator.throw(new Error('offline')).done).toBe(true);
+            expect(error).toHaveBeenCalledWith('Failed to load the invoice recipients', expect.any(Error));
           });
         });
 
-        describe('watchLoadRecipients', () => {
-          it('should wait for load action and call loadRecipients', () => {
-            const channel = {put: jest.fn()};
-            const generator = sagas.watchLoadRecipients(channel);
-
-            expect(generator.next().value).toEqual(take(actions.LOAD_INVOICE_RECIPIENT_SETTINGS));
-            expect(generator.next().value).toEqual(call(sagas.loadRecipients, channel));
-            expect(generator.next().done).toEqual(true);
+        describe('requestOf', () => {
+          it('should address each change by its entry', () => {
+            expect(sagas.requestOf(actions.addInvoiceRecipient('Gruppe / A')))
+              .toEqual({method: 'PUT', path: 'invoice-recipients/Gruppe%20%2F%20A'});
+            expect(sagas.requestOf(actions.removeInvoiceRecipient('A')))
+              .toEqual({method: 'DELETE', path: 'invoice-recipients/A'});
+            expect(sagas.requestOf(actions.addInvoiceRecipientEmail('A', 'a@x.ch')))
+              .toEqual({method: 'PUT', path: 'invoice-recipients/A/emails/a%40x.ch'});
+            expect(sagas.requestOf(actions.removeInvoiceRecipientEmail('A', 'a@x.ch')))
+              .toEqual({method: 'DELETE', path: 'invoice-recipients/A/emails/a%40x.ch'});
           });
         });
 
-        describe('addInvoiceRecipient', () => {
-          it('should add a new recipient and save', () => {
-            const action = actions.addInvoiceRecipient('New Recipient');
-            const generator = sagas.addInvoiceRecipient(action);
+        describe('changeRecipients', () => {
+          it('should change the entry and show the answered list', () => {
+            const generator: any = sagas.changeRecipients(actions.addInvoiceRecipientEmail('Gruppe A', 'a@x.ch'));
 
-            expect(generator.next().value).toEqual(select(sagas.invoiceRecipientsSelector));
+            expect(generator.next().value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value).toEqual(call(changeSettingList, 'PUT',
+              'invoice-recipients/Gruppe%20A/emails/a%40x.ch', 'recipients', 'id-token'));
+            expect(generator.next(RECIPIENTS).value).toEqual(put(actions.loadInvoiceRecipientSettingsSuccess(RECIPIENTS)));
+            expect(generator.next().value).toEqual(put(reloadCustomsSyncStatus()));
+            expect(generator.next().done).toBe(true);
+          });
 
-            const currentRecipients = [{name: 'Existing Recipient'}];
-            const expectedRecipients = [
-              {name: 'Existing Recipient'},
-              {name: 'New Recipient'}
-            ];
+          it('should load the stored list again when a change fails', () => {
+            const generator: any = sagas.changeRecipients(actions.addInvoiceRecipient('A'));
+            generator.next();
+            generator.next('id-token');
 
-            expect(generator.next(currentRecipients).value).toEqual(
-              call(sagas.saveInvoiceRecipients, expectedRecipients)
-            );
-
-            expect(generator.next().done).toEqual(true);
+            expect(generator.throw(new Error('409')).value).toEqual(call(sagas.loadRecipients));
+            expect(error).toHaveBeenCalledWith('Failed to change the invoice recipients', expect.any(Error));
           });
         });
 
-        describe('addInvoiceRecipientEmail', () => {
-          it('should add email to recipient with existing emails', () => {
-            const action = actions.addInvoiceRecipientEmail('Recipient A', 'new@example.com');
-            const generator = sagas.addInvoiceRecipientEmail(action);
+        describe('changeRecipientsInTurn', () => {
+          it('should handle one change after the other', () => {
+            const generator: any = sagas.changeRecipientsInTurn();
+            const channel: any = {};
 
-            expect(generator.next().value).toEqual(select(sagas.invoiceRecipientsSelector));
-
-            const currentRecipients = [
-              {name: 'Recipient A', emails: ['existing@example.com']},
-              {name: 'Recipient B'}
-            ];
-            const expectedRecipients = [
-              {name: 'Recipient A', emails: ['existing@example.com', 'new@example.com']},
-              {name: 'Recipient B'}
-            ];
-
-            expect(generator.next(currentRecipients).value).toEqual(
-              call(sagas.saveInvoiceRecipients, expectedRecipients)
-            );
-
-            expect(generator.next().done).toEqual(true);
-          });
-
-          it('should add email to recipient without existing emails', () => {
-            const action = actions.addInvoiceRecipientEmail('Recipient A', 'first@example.com');
-            const generator = sagas.addInvoiceRecipientEmail(action);
-
-            expect(generator.next().value).toEqual(select(sagas.invoiceRecipientsSelector));
-
-            const currentRecipients = [
-              {name: 'Recipient A'}
-            ];
-            const expectedRecipients = [
-              {name: 'Recipient A', emails: ['first@example.com']}
-            ];
-
-            expect(generator.next(currentRecipients).value).toEqual(
-              call(sagas.saveInvoiceRecipients, expectedRecipients)
-            );
-
-            expect(generator.next().done).toEqual(true);
-          });
-        });
-
-        describe('removeInvoiceRecipient', () => {
-          it('should remove a recipient by name and save', () => {
-            const action = actions.removeInvoiceRecipient('Recipient A');
-            const generator = sagas.removeInvoiceRecipient(action);
-
-            expect(generator.next().value).toEqual(select(sagas.invoiceRecipientsSelector));
-
-            const currentRecipients = [
-              {name: 'Recipient A'},
-              {name: 'Recipient B'}
-            ];
-            const expectedRecipients = [{name: 'Recipient B'}];
-
-            expect(generator.next(currentRecipients).value).toEqual(
-              call(sagas.saveInvoiceRecipients, expectedRecipients)
-            );
-
-            expect(generator.next().done).toEqual(true);
-          });
-        });
-
-        describe('removeInvoiceRecipientEmail', () => {
-          it('should remove an email from recipient and save', () => {
-            const action = actions.removeInvoiceRecipientEmail('Recipient A', 'remove@example.com');
-            const generator = sagas.removeInvoiceRecipientEmail(action);
-
-            expect(generator.next().value).toEqual(select(sagas.invoiceRecipientsSelector));
-
-            const currentRecipients = [
-              {name: 'Recipient A', emails: ['keep@example.com', 'remove@example.com']},
-              {name: 'Recipient B', emails: ['other@example.com']}
-            ];
-            const expectedRecipients = [
-              {name: 'Recipient A', emails: ['keep@example.com']},
-              {name: 'Recipient B', emails: ['other@example.com']}
-            ];
-
-            expect(generator.next(currentRecipients).value).toEqual(
-              call(sagas.saveInvoiceRecipients, expectedRecipients)
-            );
-
-            expect(generator.next().done).toEqual(true);
-          });
-        });
-
-        describe('saveInvoiceRecipients', () => {
-          it('should call set with recipients', async () => {
-            const mockRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (set as jest.Mock).mockResolvedValue(undefined);
-
-            await sagas.saveInvoiceRecipients([{name: 'Recipient A'}]);
-
-            expect(firebase).toHaveBeenCalledWith('/settings/invoiceRecipients');
-            expect(set).toHaveBeenCalledWith(mockRef, [{name: 'Recipient A'}]);
+            expect(generator.next().value).toEqual(actionChannel([
+              actions.ADD_INVOICE_RECIPIENT,
+              actions.ADD_INVOICE_RECIPIENT_EMAIL,
+              actions.REMOVE_INVOICE_RECIPIENT,
+              actions.REMOVE_INVOICE_RECIPIENT_EMAIL,
+            ]));
+            expect(generator.next(channel).value).toEqual(take(channel));
+            const action = actions.removeInvoiceRecipient('A');
+            expect(generator.next(action).value).toEqual(call(sagas.changeRecipients, action));
+            expect(generator.next().value).toEqual(take(channel));
           });
         });
       });

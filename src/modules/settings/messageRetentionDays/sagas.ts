@@ -1,22 +1,21 @@
-import {all, call, fork, put, takeEvery} from 'redux-saga/effects';
-import {set} from 'firebase/database';
+import {all, call, fork, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
-import {watchSettingWhileAdmin} from '../watchSettingWhileAdmin';
-import firebase from '../../../util/firebase';
+import {loadSettingWhileAdmin} from '../loadSettingWhileAdmin';
+import {saveSetting} from '../saveSetting';
 
-export function* setMessageRetentionDays(action: any) {
-  yield put(actions.setMessageRetentionDaysSaving());
-  yield call(saveMessageRetentionDays, action.payload.days);
-  yield put(actions.setMessageRetentionDaysSuccess());
-}
+const SETTING = 'message-retention-days';
 
-export function saveMessageRetentionDays(days: number | null) {
-  return set(firebase('/settings/messageRetentionDays'), days);
+export function* setMessageRetentionDays(action: ReturnType<typeof actions.setMessageRetentionDays>) {
+  yield call(saveSetting, SETTING, action.payload.days, {
+    saving: actions.setMessageRetentionDaysSaving,
+    loaded: actions.messageRetentionDaysLoaded,
+    saved: actions.setMessageRetentionDaysSuccess,
+  });
 }
 
 export default function* sagas() {
   yield all([
-    fork(watchSettingWhileAdmin, '/settings/messageRetentionDays', actions.messageRetentionDaysLoaded),
+    fork(loadSettingWhileAdmin, SETTING, actions.messageRetentionDaysLoaded),
     takeEvery(actions.SET_MESSAGE_RETENTION_DAYS, setMessageRetentionDays),
   ])
 }

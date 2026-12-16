@@ -10,8 +10,9 @@
  *    they just created themselves — admins read/write all;
  *  - shared-access projects (e.g. lspv): any authenticated user reads/writes all.
  *
- * Also covers the admin-only customs settings (self-declaration e-mails and
- * the sync status written by Cloud Functions).
+ * Also covers the settings the app reads and changes through the API
+ * (functions/settings): their nodes are locked for every client, admins
+ * included.
  */
 'use strict';
 
@@ -184,9 +185,9 @@ async function testPersonalAccess() {
   // `false` record (e.g. an admin disabled by setting the value instead of
   // deleting the key) must grant nothing — via the generated see-all rule or a
   // templated admin-only node rule.
-  await expect('admin reads an admin-only settings node', true, get(ref(admin, 'settings/invoiceRecipients')));
+  await expect('admin reads an admin-only settings node', true, get(ref(admin, 'settings/aircrafts/custom')));
   await expect('disabled (false) admin cannot read all movements', false, get(unboundedQuery(staleAdmin, 'departures')));
-  await expect('disabled (false) admin cannot read an admin-only settings node', false, get(ref(staleAdmin, 'settings/invoiceRecipients')));
+  await expect('disabled (false) admin cannot read an admin-only settings node', false, get(ref(staleAdmin, 'settings/aircrafts/custom')));
   await expect('login with read access reads all (unbounded query)', true, get(unboundedQuery(operator, 'departures')));
   await expect('login with read access reads any movement by key', true, get(ref(operator, 'departures/bob_read')));
   await expect('login with read access, address written otherwise, reads all', true, get(unboundedQuery(flugleiter, 'departures')));
@@ -248,57 +249,52 @@ async function testSharedAccess() {
   await env.cleanup();
 }
 
-async function testCustomsSettings() {
-  console.log('customs settings (lszm)');
+// The settings of functions/settings: the app reads and changes them
+// through the API, never in the database.
+const LOCKED_SETTINGS = [
+  ['lockDate', 1767225600000],
+  ['guestAccessToken', 'guest-secret'],
+  ['kioskAccessToken', 'kiosk-secret'],
+  ['invoiceRecipients', [{ name: 'Acme', emails: ['pilot@example.com'] }]],
+  ['customsSelfDeclarationEmails', ['pilot@example.com']],
+  ['customsSyncStatus', { selfDeclarationEmails: { status: 'ok', timestamp: '2026-10-05T12:00:00.000Z' } }],
+  ['privacyPolicyUrl', 'https://example.ch/datenschutz'],
+  ['movementRetentionDays', 365],
+  ['messageRetentionDays', 30],
+  ['aerodromeStatusBannerEnabled', true],
+  ['helpText', 'Hilfe'],
+];
+
+async function testLockedSettings() {
+  console.log('settings through the API (lszm)');
   const env = await initializeTestEnvironment({
-    projectId: 'demo-customs-settings',
+    projectId: 'demo-locked-settings',
     database: { rules: rulesFor('lszm') },
   });
 
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.database();
     await set(ref(db, 'admins/admin-uid'), true);
-    await set(ref(db, 'admins/stale-admin-uid'), false);
-    await set(ref(db, 'settings/customsSelfDeclarationEmails'), ['pilot@example.com']);
-    await set(ref(db, 'settings/customsSyncStatus/selfDeclarationEmails'), {
-      status: 'ok',
-      timestamp: '2026-10-05T12:00:00.000Z',
-    });
+    for (const [node, value] of LOCKED_SETTINGS) {
+      await set(ref(db, `settings/${node}`), value);
+    }
   });
 
-  const admin = env.authenticatedContext('admin-uid').database();
-  const staleAdmin = env.authenticatedContext('stale-admin-uid').database();
-  const alice = env.authenticatedContext('alice-uid', { email: 'alice@example.com' }).database();
+  const admin = env.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).database();
+  const alice = env.authenticatedContext('alice-uid', { email: 'alice@example.com', email_verified: true }).database();
+  const guest = env.authenticatedContext('guest').database();
   const anon = env.unauthenticatedContext().database();
 
-  const EMAILS = 'settings/customsSelfDeclarationEmails';
-  const STATUS = 'settings/customsSyncStatus';
-
-  // self-declaration e-mails: admin-only, validated entries
-  await expect('admin reads the self-declaration e-mails', true, get(ref(admin, EMAILS)));
-  await expect('pilot cannot read the self-declaration e-mails', false, get(ref(alice, EMAILS)));
-  await expect('disabled (false) admin cannot read the self-declaration e-mails', false, get(ref(staleAdmin, EMAILS)));
-  await expect('unauthenticated cannot read the self-declaration e-mails', false, get(ref(anon, EMAILS)));
-  await expect('admin writes a valid list', true, set(ref(admin, EMAILS), ['a@example.com', 'b.c@example.ch']));
-  await expect('admin clears the list', true, set(ref(admin, EMAILS), null));
-  await expect('pilot cannot add themselves', false, set(ref(alice, EMAILS), ['alice@example.com']));
-  await expect('disabled (false) admin cannot write the list', false, set(ref(staleAdmin, EMAILS), ['a@example.com']));
-  await expect('unauthenticated cannot write the list', false, set(ref(anon, EMAILS), ['a@example.com']));
-  await expect('admin cannot store an upper-case e-mail', false, set(ref(admin, EMAILS), ['Alice@example.com']));
-  await expect('admin cannot store an entry without @', false, set(ref(admin, EMAILS), ['alice.example.com']));
-  await expect('admin cannot store an entry with a space', false, set(ref(admin, EMAILS), ['alice @example.com']));
-  await expect('admin cannot store an entry longer than 254 characters', false, set(ref(admin, EMAILS), ['a'.repeat(243) + '@example.com']));
-  await expect('admin stores an entry of 254 characters', true, set(ref(admin, EMAILS), ['a'.repeat(242) + '@example.com']));
-  await expect('admin cannot store a non-string entry', false, set(ref(admin, EMAILS), [42]));
-  await expect('admin cannot store a nested entry', false, set(ref(admin, EMAILS), [{ email: 'a@example.com' }]));
-  await expect('admin cannot store a single string instead of a list', false, set(ref(admin, EMAILS), 'a@example.com'));
-
-  // sync status: read by admins, written only by Cloud Functions (admin SDK)
-  await expect('admin reads the customs sync status', true, get(ref(admin, STATUS)));
-  await expect('pilot cannot read the customs sync status', false, get(ref(alice, STATUS)));
-  await expect('disabled (false) admin cannot read the customs sync status', false, get(ref(staleAdmin, STATUS)));
-  await expect('admin cannot write the customs sync status', false, set(ref(admin, `${STATUS}/selfDeclarationEmails`), { status: 'ok', timestamp: '2026-10-05T13:00:00.000Z' }));
-  await expect('pilot cannot write the customs sync status', false, set(ref(alice, `${STATUS}/invoiceRecipients`), { status: 'ok' }));
+  for (const [node, value] of LOCKED_SETTINGS) {
+    const path = `settings/${node}`;
+    await expect(`admin cannot read ${path}`, false, get(ref(admin, path)));
+    await expect(`admin cannot write ${path}`, false, set(ref(admin, path), value));
+    await expect(`admin cannot remove ${path}`, false, set(ref(admin, path), null));
+    await expect(`pilot cannot read ${path}`, false, get(ref(alice, path)));
+    await expect(`pilot cannot write ${path}`, false, set(ref(alice, path), value));
+    await expect(`guest cannot read ${path}`, false, get(ref(guest, path)));
+    await expect(`unauthenticated cannot read ${path}`, false, get(ref(anon, path)));
+  }
 
   await env.cleanup();
 }
@@ -306,7 +302,7 @@ async function testCustomsSettings() {
 (async () => {
   await testPersonalAccess();
   await testSharedAccess();
-  await testCustomsSettings();
+  await testLockedSettings();
   if (failures > 0) {
     console.error(`\n${failures} rule assertion(s) failed`);
     process.exit(1);

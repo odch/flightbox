@@ -1,15 +1,12 @@
-import {call, put} from 'redux-saga/effects';
+import {all, call, fork, put, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import firebase from '../../../util/firebase';
-import {onValue, set} from 'firebase/database';
-import FakeFirebaseSnapshot from '../../../../test/FakeFirebaseSnapshot';
+import {loadSettingValue} from '../settingsApi';
+import {saveSetting} from '../saveSetting';
+import {error} from '../../../util/log';
 
 jest.mock('../../../util/firebase');
-jest.mock('firebase/database', () => ({
-  onValue: jest.fn(),
-  set: jest.fn(),
-}));
+jest.mock('../../../util/log', () => ({error: jest.fn()}));
 
 describe('modules', () => {
   describe('settings', () => {
@@ -17,59 +14,46 @@ describe('modules', () => {
       describe('sagas', () => {
         beforeEach(() => {
           jest.clearAllMocks();
-          (firebase as jest.Mock).mockReturnValue({});
+        });
+
+        it('should load the flag at the start and save changes', () => {
+          expect(sagas.default().next().value).toEqual(all([
+            fork(sagas.loadAerodromeStatusBannerEnabled),
+            takeEvery(actions.SET_AERODROME_STATUS_BANNER_ENABLED, sagas.setAerodromeStatusBannerEnabled),
+          ]));
         });
 
         describe('loadAerodromeStatusBannerEnabled', () => {
-          it('should register onValue listener', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadAerodromeStatusBannerEnabled(channel);
-            expect(onValue).toHaveBeenCalledWith(expect.anything(), expect.any(Function));
+          it.each([[true, true], [false, false], [null, false]])('should load %p without a token as %p', (value, enabled) => {
+            const generator: any = sagas.loadAerodromeStatusBannerEnabled();
+
+            expect(generator.next().value).toEqual(call(loadSettingValue, 'aerodrome-status-banner', null));
+            expect(generator.next(value).value).toEqual(put(actions.aerodromeStatusBannerEnabledLoaded(enabled)));
+            expect(generator.next().done).toEqual(true);
           });
 
-          it('should put aerodromeStatusBannerEnabledLoaded(true) when value is true', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadAerodromeStatusBannerEnabled(channel);
+          it('should log a failure', () => {
+            const generator: any = sagas.loadAerodromeStatusBannerEnabled();
+            generator.next();
 
-            const callback = (onValue as jest.Mock).mock.calls[0][1];
-            callback(new FakeFirebaseSnapshot('aerodromeStatusBannerEnabled', true));
-
-            expect(channel.put).toHaveBeenCalledWith(actions.aerodromeStatusBannerEnabledLoaded(true));
-          });
-
-          it('should coerce a missing value to false', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadAerodromeStatusBannerEnabled(channel);
-
-            const callback = (onValue as jest.Mock).mock.calls[0][1];
-            callback(new FakeFirebaseSnapshot('aerodromeStatusBannerEnabled', null));
-
-            expect(channel.put).toHaveBeenCalledWith(actions.aerodromeStatusBannerEnabledLoaded(false));
+            expect(generator.throw(new Error('offline')).done).toEqual(true);
+            expect(error).toHaveBeenCalled();
           });
         });
 
         describe('setAerodromeStatusBannerEnabled', () => {
-          it('should dispatch saving, save the value, and dispatch success', () => {
-            const action = actions.setAerodromeStatusBannerEnabled(true);
-            const generator = sagas.setAerodromeStatusBannerEnabled(action);
+          it('should save the flag through the API', () => {
+            const generator: any = sagas.setAerodromeStatusBannerEnabled(actions.setAerodromeStatusBannerEnabled(true));
+            const effect: any = generator.next().value;
 
-            expect(generator.next().value).toEqual(put(actions.setAerodromeStatusBannerEnabledSaving()));
-            expect(generator.next().value).toEqual(call(sagas.saveAerodromeStatusBannerEnabled, true));
-            expect(generator.next().value).toEqual(put(actions.setAerodromeStatusBannerEnabledSuccess()));
+            expect(effect.payload.fn).toBe(saveSetting);
+            const [name, enabled, {saving, loaded, saved}] = effect.payload.args;
+            expect([name, enabled]).toEqual(['aerodrome-status-banner', true]);
+            expect(saving).toBe(actions.setAerodromeStatusBannerEnabledSaving);
+            expect(saved).toBe(actions.setAerodromeStatusBannerEnabledSuccess);
+            expect(loaded(true)).toEqual(actions.aerodromeStatusBannerEnabledLoaded(true));
+            expect(loaded(null)).toEqual(actions.aerodromeStatusBannerEnabledLoaded(false));
             expect(generator.next().done).toEqual(true);
-          });
-        });
-
-        describe('saveAerodromeStatusBannerEnabled', () => {
-          it('calls set with the value', async () => {
-            const mockRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (set as jest.Mock).mockResolvedValue(undefined);
-
-            await sagas.saveAerodromeStatusBannerEnabled(true);
-
-            expect(firebase).toHaveBeenCalledWith('/settings/aerodromeStatusBannerEnabled');
-            expect(set).toHaveBeenCalledWith(mockRef, true);
           });
         });
       });

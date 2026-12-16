@@ -1,22 +1,21 @@
-import {all, call, fork, put, takeEvery} from 'redux-saga/effects';
-import {set} from 'firebase/database';
+import {all, call, fork, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
-import {watchSettingWhileAdmin} from '../watchSettingWhileAdmin';
-import firebase from '../../../util/firebase';
+import {loadSettingWhileAdmin} from '../loadSettingWhileAdmin';
+import {saveSetting} from '../saveSetting';
 
-export function* setMovementRetentionDays(action: any) {
-  yield put(actions.setMovementRetentionDaysSaving());
-  yield call(saveMovementRetentionDays, action.payload.days);
-  yield put(actions.setMovementRetentionDaysSuccess());
-}
+const SETTING = 'movement-retention-days';
 
-export function saveMovementRetentionDays(days: number | null) {
-  return set(firebase('/settings/movementRetentionDays'), days);
+export function* setMovementRetentionDays(action: ReturnType<typeof actions.setMovementRetentionDays>) {
+  yield call(saveSetting, SETTING, action.payload.days, {
+    saving: actions.setMovementRetentionDaysSaving,
+    loaded: actions.movementRetentionDaysLoaded,
+    saved: actions.setMovementRetentionDaysSuccess,
+  });
 }
 
 export default function* sagas() {
   yield all([
-    fork(watchSettingWhileAdmin, '/settings/movementRetentionDays', actions.movementRetentionDaysLoaded),
+    fork(loadSettingWhileAdmin, SETTING, actions.movementRetentionDaysLoaded),
     takeEvery(actions.SET_MOVEMENT_RETENTION_DAYS, setMovementRetentionDays),
   ])
 }
