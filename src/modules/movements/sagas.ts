@@ -30,8 +30,6 @@ export const authSelector = (state: any) => state.auth.data;
 // database rules' CAN_SEE_ALL_MOVEMENTS.
 export const canSeeAllMovements = (auth: any) => !!(auth && (auth.admin || auth.readAccess));
 
-export const privacyPolicyUrlSelector = (state: any) => state.settings.privacyPolicyUrl.url;
-
 export function* getProfileDefaultValues() {
   if (typeof __CONF__ !== 'undefined' && __CONF__.profileEnabled === false) {
     return {}
@@ -663,13 +661,6 @@ export function* saveMovement() {
   }
   if (typeof movement.createdBy === 'string') {
     movement.createdBy_orderKey = toOrderKey(movement.createdBy, movement.negativeTimestamp as number)
-  }
-
-  if (!key) {
-    const privacyPolicyUrl = yield select(privacyPolicyUrlSelector);
-    if (privacyPolicyUrl) {
-      movement.privacyPolicyAcceptedAt = new Date().toISOString()
-    }
   }
 
   try {

@@ -9,7 +9,6 @@ import FieldSet from '../../FieldSet';
 import WizardNavigation from '../../../WizardNavigation';
 import {getAircraftOrigin, updateFeesTotal, updateGoAroundFees, updateLandingFees} from '../../../../util/landingFees';
 import CircuitsFieldHint from '../../CircuitsFieldHint';
-import PrivacyConsentText from '../../../PrivacyConsentText';
 
 const FlightPage = (props) => {
   const { t } = useTranslation();
@@ -24,8 +23,7 @@ const FlightPage = (props) => {
     aircraftSettings,
     readOnly,
     hiddenFields,
-    arrivalRoute,
-    privacyPolicyUrl
+    arrivalRoute
   } = props;
   return (
     <Form
@@ -90,9 +88,6 @@ const FlightPage = (props) => {
               hidden={hiddenFields && hiddenFields.includes('runway')}
             />
           </FieldSet>
-          {!formValues.key && (
-            <PrivacyConsentText privacyPolicyUrl={privacyPolicyUrl} />
-          )}
           <WizardNavigation
             previousStep={() => previousPage(form.getState().values)}
             nextLabel={t('wizard.save')}
@@ -107,7 +102,6 @@ const FlightPage = (props) => {
 
 const mapStateToProps = state => ({
   aircraftSettings: state.settings.aircrafts,
-  privacyPolicyUrl: state.settings.privacyPolicyUrl.url,
 });
 
 FlightPage.propTypes = {
@@ -134,7 +128,6 @@ FlightPage.propTypes = {
     homeBase: PropTypes.objectOf(PropTypes.bool)
   }).isRequired,
   hiddenFields: PropTypes.arrayOf(PropTypes.string),
-  privacyPolicyUrl: PropTypes.string,
 };
 
 export default connect(mapStateToProps)(FlightPage);
