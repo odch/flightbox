@@ -109,6 +109,14 @@ and removes `HBCYP` and leaves `HBKOF` alone). The aircraft register and the
 aerodromes are locked as well; the app reads them through the API
 (`/api/aircraft-register`, `/api/aerodromes`).
 
+Other requests to the app API go through `win.firebase.apiRequest(method,
+path, body)`, e.g. the messages (`/messages` is locked;
+`cypress/integration/messages/messages_spec.js` sends one through the form and
+removes it again with `DELETE messages/<key>`) and the aerodrome status
+(`/status` is locked; `cypress/integration/settings/aerodrome_status_spec.js`
+sets `open` with the text `Cypress`, then changes the text on the admin page,
+so the current status of this project is `open` with a text `Cypress <time>`).
+
 ## Aerodrome settings (already in place)
 
 - Runway `36` with `departureRoute` options including `west`

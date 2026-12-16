@@ -41,7 +41,7 @@ const StatusForm = (props: any) => {
     <AerodromeStatusDropdown value={data.status} onChange={handleStatusChange}/>
   );
   const detailsTextArea = (
-    <TextArea value={data.details} rows={6} onChange={handleDetailsChange}/>
+    <TextArea value={data.details} rows={6} onChange={handleDetailsChange} data-cy="aerodrome-status-details"/>
   );
 
   return (
@@ -57,6 +57,7 @@ const StatusForm = (props: any) => {
           label={t('common.save')}
           icon="save"
           disabled={disabled || !dirty}
+          dataCy="aerodrome-status-save"
           primary/>
       </fieldset>
     </StyledForm>
