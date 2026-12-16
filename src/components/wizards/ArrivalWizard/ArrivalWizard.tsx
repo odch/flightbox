@@ -11,7 +11,7 @@ import FlightPage from '../../../containers/ArrivalFlightPageContainer';
 import Finish from '../../../containers/ArrivalFinishContainer';
 import LocationConfirmationDialog from '../../LocationConfirmationDialog';
 import PassengerCountConfirmationDialog from '../../PassengerCountConfirmationDialog';
-import {exists as aerodromeExists} from '../../../util/aerodromes';
+import {isUnknown as isUnknownAerodrome} from '../../../util/aerodromes';
 import {needsPassengerCountConfirmation} from '../../../util/passengerCount';
 
 const ArrivalWizard = props => {
@@ -39,7 +39,7 @@ const ArrivalWizard = props => {
       component: DepartureArrivalPage,
       label: t('movement.details.flightInfo'),
       dialog: {
-        predicate: data => data.location ? aerodromeExists(data.location) : Promise.resolve(false),
+        predicate: data => data.location ? isUnknownAerodrome(data.location) : Promise.resolve(false),
         name: 'LOCATION_CONFIRMATION',
         component: LocationConfirmationDialog,
       }

@@ -3,7 +3,9 @@
 // options. Both read the same in-memory database, so they see the same
 // query order; the client's creation time is pinned to the engine's `now`.
 // MovementReport reads __CONF__ at module load time, so it is loaded with
-// jest.resetModules() + require() after the global is set.
+// jest.resetModules() + require() after the global is set. The client reads
+// the aircraft lists and the aerodromes through the API: here the answers
+// come from the API's own domain functions over the same database.
 // The client breaks same-minute ties in the default locale, the engine in
 // de-CH. They agree in en, de, fr and it; elsewhere the spec is skipped.
 
@@ -13,6 +15,8 @@ const {createFakeRtdb} = require('../../functions/reports/airstat/testing/fakeRt
 const {mulberry32} = require('../../functions/reports/airstat/testing/mulberry32');
 const {REGISTRATION_LOCALE} = require('../../functions/reports/airstat/movements');
 const {buildServerConfigFor} = require('../../tasks/generateServerConfig');
+const {registrationsFromStore} = require('../../functions/settings/domain/aircraftLists');
+const {aerodromesFromStore} = require('../../functions/referenceData/domain/aerodromes');
 
 const NOW = Date.UTC(2026, 9, 3, 8, 12, 34);
 const MOVEMENTS_PER_CASE = 150;
@@ -191,7 +195,22 @@ describe('util', () => {
     function loadClient(clientConf) {
       global.__CONF__ = clientConf;
       jest.resetModules();
-      jest.doMock('./firebase', () => ({__esModule: true, default: path => currentDb.ref(path)}));
+      const stored = async path => (await currentDb.ref(path).once('value')).val();
+      const AIRCRAFT_LIST_PATHS = {
+        'club-aircraft': '/settings/aircrafts/club',
+        'home-base-aircraft': '/settings/aircrafts/homeBase',
+      };
+      jest.doMock('./firebase', () => ({
+        __esModule: true,
+        default: path => currentDb.ref(path),
+        getIdToken: async () => 'id-token',
+      }));
+      jest.doMock('../modules/settings/settingsApi', () => ({
+        loadSettingList: async path => registrationsFromStore(await stored(AIRCRAFT_LIST_PATHS[path])),
+      }));
+      jest.doMock('./referenceDataApi', () => ({
+        loadAerodromes: async () => aerodromesFromStore(await stored('/aerodromes')),
+      }));
       jest.doMock('firebase/database', () => ({
         get: target => target.once('value'),
         query: (ref, ...constraints) => constraints.reduce((query, constraint) => constraint(query), ref),

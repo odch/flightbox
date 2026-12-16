@@ -146,6 +146,70 @@ describe('functions', () => {
       });
     });
 
+    describe('aircraft lists', () => {
+      it('lists, adds and removes club and home-base aircraft', async () => {
+        store = fakeStore({ 'aircrafts/club': { HBKOF: true } });
+
+        expect(await json(await request('GET', 'club-aircraft'))).toEqual({ registrations: ['HBKOF'] });
+        expect(await json(await request('PUT', 'club-aircraft/hbabc'))).toEqual({ registrations: ['HBABC', 'HBKOF'] });
+        expect(await json(await request('PUT', 'home-base-aircraft/HBXYZ'))).toEqual({ registrations: ['HBXYZ'] });
+        expect(store.values['aircrafts/club']).toEqual({ HBKOF: true, HBABC: true });
+        expect(store.values['aircrafts/homeBase']).toEqual({ HBXYZ: true });
+        expect(await json(await request('DELETE', 'club-aircraft/HBKOF'))).toEqual({ registrations: ['HBABC'] });
+        expect(logger.info).toHaveBeenCalledWith('Aircraft added to a list', expect.objectContaining({
+          uid: 'admin-uid', list: 'club', registration: 'HBABC',
+        }));
+        expect(logger.info).toHaveBeenCalledWith('Aircraft removed from a list', expect.objectContaining({
+          uid: 'admin-uid', list: 'club', registration: 'HBKOF',
+        }));
+      });
+
+      it('removes an entry stored in another shape', async () => {
+        store = fakeStore({ 'aircrafts/homeBase': { 'HB-KOF': true } });
+
+        expect(await json(await request('DELETE', 'home-base-aircraft/HB-KOF'))).toEqual({ registrations: [] });
+      });
+
+      it('lets every signed-in user read the lists, but not change them', async () => {
+        store = fakeStore({ 'aircrafts/homeBase': { HBXYZ: true } });
+
+        for (const uid of ['pilot-uid', 'guest', 'kiosk']) {
+          expect(await json(await request('GET', 'home-base-aircraft', { uid }))).toEqual({ registrations: ['HBXYZ'] });
+          expect((await request('PUT', 'home-base-aircraft/HBABC', { uid })).status).toBe(403);
+          expect((await request('DELETE', 'club-aircraft/HBXYZ', { uid })).status).toBe(403);
+        }
+        expect((await request('GET', 'club-aircraft', { uid: null })).status).toBe(401);
+        expect(store.change).not.toHaveBeenCalled();
+      });
+
+      it('answers 400 for an invalid registration', async () => {
+        const response = await request('PUT', 'club-aircraft/HB-KOF');
+
+        expect(response.status).toBe(400);
+        expect((await response.json()).error.details.validationErrors).toEqual([
+          { field: 'registration', reason: 'invalid' },
+        ]);
+        expect((await request('DELETE', `club-aircraft/${enc('a.b')}`)).status).toBe(400);
+        expect(store.change).not.toHaveBeenCalled();
+      });
+
+      it('answers 409 when the list is full', async () => {
+        store = fakeStore({
+          'aircrafts/club': Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`HB${i}`, true])),
+        });
+
+        const response = await request('PUT', 'club-aircraft/HBNEW');
+
+        expect(response.status).toBe(409);
+        expect((await response.json()).error.details).toEqual({ reason: 'too-many-entries' });
+      });
+
+      it('knows no other aircraft list', async () => {
+        expect((await request('GET', 'custom-aircraft')).status).toBe(404);
+        expect(store.load).not.toHaveBeenCalled();
+      });
+    });
+
     it('answers 403 to everybody but admins and 401 without a sign-in', async () => {
       for (const uid of ['pilot-uid', 'guest', 'kiosk']) {
         for (const [method, path] of [['GET', 'invoice-recipients'], ['PUT', 'invoice-recipients/A'],

@@ -48,7 +48,14 @@ describe('functions', () => {
       expect(db.ref).toHaveBeenCalledWith('/settings/customsSelfDeclarationEmails');
     });
 
-    it.each([['lockDate/x'], [''], ['../admins'], ['lock.date']])('refuses the node %p', async node => {
+    it('reads a node below a settings node', async () => {
+      const db = fakeDb({ HBKOF: true });
+
+      expect(await createRtdbSettingStore({ db: () => db }).load('aircrafts/club')).toEqual({ HBKOF: true });
+      expect(db.ref).toHaveBeenCalledWith('/settings/aircrafts/club');
+    });
+
+    it.each([['lockDate/'], ['a/b/c'], [''], ['../admins'], ['lock.date'], ['/lockDate']])('refuses the node %p', async node => {
       const store = createRtdbSettingStore({ db: () => fakeDb(null) });
       await expect(store.load(node)).rejects.toThrow('Not a settings node');
     });

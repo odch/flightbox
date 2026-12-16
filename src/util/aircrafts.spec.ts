@@ -1,20 +1,15 @@
 jest.mock('./firebase');
-jest.mock('firebase/database', () => ({
-  get: jest.fn(),
-}));
+jest.mock('../modules/settings/settingsApi', () => ({loadSettingList: jest.fn()}));
 
-import firebase from './firebase';
-import {get} from 'firebase/database';
+import {getIdToken} from './firebase';
+import {loadSettingList} from '../modules/settings/settingsApi';
 import {fetch, REGISTRATION_REGEX} from './aircrafts';
 
 describe('util', () => {
   describe('aircrafts', () => {
-    let mockRef;
-
     beforeEach(() => {
-      mockRef = {};
       jest.clearAllMocks();
-      (firebase as jest.Mock).mockReturnValue(mockRef);
+      (getIdToken as jest.Mock).mockResolvedValue('id-token');
     });
 
     describe('REGISTRATION_REGEX', () => {
@@ -28,26 +23,28 @@ describe('util', () => {
     });
 
     describe('fetch', () => {
-      it('returns club and homeBase aircraft maps', async () => {
-        (get as jest.Mock).mockResolvedValue({
-          forEach: fn => {
-            fn({key: 'HBKOF', val: () => ({name: 'Cessna'})});
-          }
-        });
+      it('returns the club and the home-base aircraft as sets, through the settings API', async () => {
+        (loadSettingList as jest.Mock).mockImplementation(async path =>
+          (path === 'club-aircraft' ? ['HBKOF', 7] : ['HBABC', 'HBKOF']));
 
-        const result = await fetch();
-        expect(result).toHaveProperty('club');
-        expect(result).toHaveProperty('homeBase');
-        expect(result.club['HBKOF']).toBe(true);
-        expect(result.homeBase['HBKOF']).toBe(true);
+        expect(await fetch()).toEqual({
+          club: {HBKOF: true},
+          homeBase: {HBABC: true, HBKOF: true},
+        });
+        expect(loadSettingList).toHaveBeenCalledWith('club-aircraft', 'registrations', 'id-token');
+        expect(loadSettingList).toHaveBeenCalledWith('home-base-aircraft', 'registrations', 'id-token');
       });
 
-      it('returns empty maps when no aircraft', async () => {
-        (get as jest.Mock).mockResolvedValue({forEach: () => {}});
+      it('returns empty sets when no aircraft', async () => {
+        (loadSettingList as jest.Mock).mockResolvedValue([]);
 
-        const result = await fetch();
-        expect(result.club).toEqual({});
-        expect(result.homeBase).toEqual({});
+        expect(await fetch()).toEqual({club: {}, homeBase: {}});
+      });
+
+      it('fails when a list cannot be loaded', async () => {
+        (loadSettingList as jest.Mock).mockRejectedValue(new Error('offline'));
+
+        await expect(fetch()).rejects.toThrow('offline');
       });
     });
   });

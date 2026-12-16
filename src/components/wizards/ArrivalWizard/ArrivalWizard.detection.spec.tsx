@@ -16,7 +16,7 @@ jest.mock('./pages/DepartureArrivalPage', () => ({__esModule: true, default: () 
 jest.mock('../../../containers/ArrivalFlightPageContainer', () => ({__esModule: true, default: () => null}));
 jest.mock('../../../containers/ArrivalFinishContainer', () => ({__esModule: true, default: () => null}));
 jest.mock('../../LocationConfirmationDialog', () => ({__esModule: true, default: () => null}));
-jest.mock('../../../util/aerodromes', () => ({exists: jest.fn()}));
+jest.mock('../../../util/aerodromes', () => ({isUnknown: jest.fn()}));
 
 import MovementWizard from '../MovementWizard';
 import ArrivalWizard from './ArrivalWizard';

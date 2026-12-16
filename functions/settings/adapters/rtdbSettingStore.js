@@ -6,8 +6,9 @@ const { getDatabase } = require('firebase-admin/database');
 // SDK). The database rules lock them for clients, which go through the API.
 const SETTINGS_PATH = '/settings';
 
-// Node names come from the domain's fixed tables, never from requests
-const NODE_PATTERN = /^[A-Za-z]+$/;
+// Node names come from the domain's fixed tables, never from requests: a
+// name, or a name and one below it (aircrafts/club)
+const NODE_PATTERN = /^[A-Za-z]+(\/[A-Za-z]+)?$/;
 
 function pathOf(node) {
   if (!NODE_PATTERN.test(node)) {

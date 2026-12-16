@@ -11,6 +11,7 @@ const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
 const {isPprEnabled} = require('../ppr/enabled')
 const {registerSettingsRoutes} = require('../settings')
+const {registerReferenceDataRoutes} = require('../referenceData')
 const {createLoginTokenVerifier} = require('./http/loginTokens')
 
 const api = express()
@@ -131,6 +132,10 @@ api.get(['/users/me/invoice-recipients', '/api/users/me/invoice-recipients'], fb
 // Settings the web app reads and admins change through the API; their
 // database nodes are locked for clients (functions/settings).
 registerSettingsRoutes(api)
+
+// The aircraft register and the aerodromes the web app reads through the
+// API; their database nodes are locked for clients (functions/referenceData).
+registerReferenceDataRoutes(api)
 
 // API features are enabled per tenant (e.g. reportApiEnabled in
 // projects/<name>.json, see functions/projectConfig.js). External programs

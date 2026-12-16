@@ -1,17 +1,12 @@
-import {all, call, put, take} from 'redux-saga/effects';
+import {actionChannel, all, call, put, take, takeLatest} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import firebase from '../../../util/firebase';
-import {onValue, set, remove as fbRemove, child} from 'firebase/database';
+import {getIdToken} from '../../../util/firebase';
+import {changeSettingList, loadSettingList} from '../settingsApi';
+import {error} from '../../../util/log';
 
 jest.mock('../../../util/firebase');
-jest.mock('../../../util/createChannel');
-jest.mock('firebase/database', () => ({
-  onValue: jest.fn(),
-  set: jest.fn(),
-  remove: jest.fn(),
-  child: jest.fn(),
-}));
+jest.mock('../../../util/log', () => ({error: jest.fn()}));
 
 describe('modules', () => {
   describe('settings', () => {
@@ -19,132 +14,98 @@ describe('modules', () => {
       describe('sagas', () => {
         beforeEach(() => {
           jest.clearAllMocks();
-          (firebase as jest.Mock).mockReturnValue({});
         });
 
-        describe('loadByType', () => {
-          it('should register onValue listener', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadByType(channel, 'club');
-            expect(onValue).toHaveBeenCalledWith(expect.anything(), expect.any(Function));
-            expect(firebase).toHaveBeenCalledWith('/settings/aircrafts/club');
-          });
-
-          it('should put loadAircraftSettingsSuccess with snapshot val when callback fires', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadByType(channel, 'homeBase');
-
-            const callback = (onValue as jest.Mock).mock.calls[0][1];
-            const snapshot = {val: () => ({'HB-KOF': true})};
-            callback(snapshot);
-
-            expect(channel.put).toHaveBeenCalledWith(
-              actions.loadAircraftSettingsSuccess('homeBase', {'HB-KOF': true})
-            );
-          });
-
-          it('should put empty object when snapshot val is null', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadByType(channel, 'club');
-
-            const callback = (onValue as jest.Mock).mock.calls[0][1];
-            callback({val: () => null});
-
-            expect(channel.put).toHaveBeenCalledWith(
-              actions.loadAircraftSettingsSuccess('club', {})
-            );
-          });
+        it('should load on request and change in turn', () => {
+          expect(sagas.default().next().value).toEqual(all([
+            takeLatest(actions.LOAD_AIRCRAFT_SETTINGS, sagas.loadAircraftSettings),
+            call(sagas.changeAircraftInTurn),
+          ]));
         });
 
-        describe('add', () => {
-          it('should resolve when set succeeds', async () => {
-            const mockRef = {};
-            const mockChildRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (child as jest.Mock).mockReturnValue(mockChildRef);
-            (set as jest.Mock).mockResolvedValue(undefined);
-
-            await expect(sagas.add('club', 'HB-KOF')).resolves.toBeUndefined();
-            expect(child).toHaveBeenCalledWith(mockRef, 'HB-KOF');
-            expect(set).toHaveBeenCalledWith(mockChildRef, true);
-          });
-
-          it('should reject when set fails', async () => {
-            const mockRef = {};
-            const mockChildRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (child as jest.Mock).mockReturnValue(mockChildRef);
-            (set as jest.Mock).mockRejectedValue(new Error('permission denied'));
-
-            await expect(sagas.add('club', 'HB-KOF')).rejects.toThrow('permission denied');
-          });
+        it('should keep the registrations of an answer as a set', () => {
+          expect(sagas.asSet(['HBABC', 'HBKOF', 7, null])).toEqual({HBABC: true, HBKOF: true});
+          expect(sagas.asSet([])).toEqual({});
         });
 
-        describe('remove', () => {
-          it('should resolve when remove succeeds', async () => {
-            const mockRef = {};
-            const mockChildRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (child as jest.Mock).mockReturnValue(mockChildRef);
-            (fbRemove as jest.Mock).mockResolvedValue(undefined);
-
-            await expect(sagas.remove('club', 'HB-KOF')).resolves.toBeUndefined();
-            expect(child).toHaveBeenCalledWith(mockRef, 'HB-KOF');
-            expect(fbRemove).toHaveBeenCalledWith(mockChildRef);
-          });
-
-          it('should reject when remove fails', async () => {
-            const mockRef = {};
-            const mockChildRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (child as jest.Mock).mockReturnValue(mockChildRef);
-            (fbRemove as jest.Mock).mockRejectedValue(new Error('remove failed'));
-
-            await expect(sagas.remove('club', 'HB-KOF')).rejects.toThrow('remove failed');
-          });
-        });
-
-        describe('watchLoadAircrafts', () => {
-          it('should wait for load action and then call loadByType for both types', () => {
-            const channel = {put: jest.fn()};
-            const generator = sagas.watchLoadAircrafts(channel);
-
-            expect(generator.next().value).toEqual(take(actions.LOAD_AIRCRAFT_SETTINGS));
-
-            expect(generator.next().value).toEqual(all([
-              call(sagas.loadByType, channel, 'club'),
-              call(sagas.loadByType, channel, 'homeBase')
+        describe('loadAircraftSettings', () => {
+          it('should load both lists', () => {
+            expect(sagas.loadAircraftSettings().next().value).toEqual(all([
+              call(sagas.loadList, 'club'),
+              call(sagas.loadList, 'homeBase'),
             ]));
-
-            expect(generator.next().done).toEqual(true);
           });
         });
 
-        describe('addAircraft', () => {
-          it('should call add and dispatch success when name is provided', () => {
-            const action = actions.addAircraft('club', 'HB-KOF');
-            const generator = sagas.addAircraft(action);
+        describe('loadList', () => {
+          it('should load a list through the API', () => {
+            const generator: any = sagas.loadList('homeBase');
 
-            expect(generator.next().value).toEqual(call(sagas.add, 'club', 'HB-KOF'));
-            expect(generator.next().value).toEqual(put(actions.addAircraftSuccess('club', 'HB-KOF')));
-            expect(generator.next().done).toEqual(true);
+            expect(generator.next().value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value)
+              .toEqual(call(loadSettingList, 'home-base-aircraft', 'registrations', 'id-token'));
+            expect(generator.next(['HBKOF']).value)
+              .toEqual(put(actions.loadAircraftSettingsSuccess('homeBase', {HBKOF: true})));
+            expect(generator.next().done).toBe(true);
           });
 
-          it('should do nothing when name is not provided', () => {
-            const action = actions.addAircraft('club', '');
-            const generator = sagas.addAircraft(action);
+          it('should log a failure', () => {
+            const generator: any = sagas.loadList('club');
+            generator.next();
 
-            expect(generator.next().done).toEqual(true);
+            expect(generator.throw(new Error('offline')).done).toBe(true);
+            expect(error).toHaveBeenCalledWith('Failed to load the aircraft list club', expect.any(Error));
           });
         });
 
-        describe('removeAircraft', () => {
-          it('should call remove with type and name', () => {
-            const action = actions.removeAircraft('homeBase', 'HB-KOF');
-            const generator = sagas.removeAircraft(action);
+        describe('changeAircraft', () => {
+          it('should add a registration, show the answered list and clear the input', () => {
+            const generator: any = sagas.changeAircraft(actions.addAircraft('club', 'HBKOF'));
 
-            expect(generator.next().value).toEqual(call(sagas.remove, 'homeBase', 'HB-KOF'));
-            expect(generator.next().done).toEqual(true);
+            expect(generator.next().value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value)
+              .toEqual(call(changeSettingList, 'PUT', 'club-aircraft/HBKOF', 'registrations', 'id-token'));
+            expect(generator.next(['HBABC', 'HBKOF']).value)
+              .toEqual(put(actions.loadAircraftSettingsSuccess('club', {HBABC: true, HBKOF: true})));
+            expect(generator.next().value).toEqual(put(actions.addAircraftSuccess('club', 'HBKOF')));
+            expect(generator.next().done).toBe(true);
+          });
+
+          it('should remove a registration as stored, encoded in the path', () => {
+            const generator: any = sagas.changeAircraft(actions.removeAircraft('homeBase', 'HB-KOF'));
+
+            generator.next();
+            expect(generator.next('id-token').value)
+              .toEqual(call(changeSettingList, 'DELETE', 'home-base-aircraft/HB-KOF', 'registrations', 'id-token'));
+            expect(generator.next([]).value).toEqual(put(actions.loadAircraftSettingsSuccess('homeBase', {})));
+            expect(generator.next().done).toBe(true);
+          });
+
+          it('should do nothing without a registration', () => {
+            expect(sagas.changeAircraft(actions.addAircraft('club', '')).next().done).toBe(true);
+          });
+
+          it('should load the stored list again when a change fails', () => {
+            const generator: any = sagas.changeAircraft(actions.addAircraft('club', 'HBNEW'));
+            generator.next();
+            generator.next('id-token');
+
+            expect(generator.throw(new Error('409')).value).toEqual(call(sagas.loadList, 'club'));
+            expect(error).toHaveBeenCalledWith('Failed to change the aircraft list club', expect.any(Error));
+            expect(generator.next().done).toBe(true);
+          });
+        });
+
+        describe('changeAircraftInTurn', () => {
+          it('should handle one change after the other', () => {
+            const generator: any = sagas.changeAircraftInTurn();
+            const channel: any = {};
+
+            expect(generator.next().value).toEqual(actionChannel([actions.ADD_AIRCRAFT, actions.REMOVE_AIRCRAFT]));
+            expect(generator.next(channel).value).toEqual(take(channel));
+            const action = actions.removeAircraft('club', 'HBKOF');
+            expect(generator.next(action).value).toEqual(call(sagas.changeAircraft, action));
+            expect(generator.next().value).toEqual(take(channel));
           });
         });
       });
