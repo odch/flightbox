@@ -144,6 +144,28 @@ This makes `isHomeBase('HBKOF')` return `true` in the Cloud Function.
 Must **not** be present under `/settings/aircrafts/club` or `/settings/aircrafts/homeBase`.
 No entry needed anywhere — any immatriculation not in those paths is treated as external.
 
+## Aerodromes — `LSZB` only
+
+The enrich triggers (`functions/enrichMovements.js`) add the name, country
+and time zone of the aerodrome in `location` from `/aerodromes/<ICAO>`.
+`cypress/integration/triggers/enrich_movements_spec.js` checks them with the
+one aerodrome this project holds there (set in the Firebase console):
+
+```json
+/aerodromes/LSZB = { "name": "BERN-BELP", "country": "CH", "timezone": "Europe/Zurich" }
+```
+
+Keep everything else out of `/aerodromes`:
+
+- `LSZR`, the location of the other movement specs, must stay unknown: they
+  confirm the "aerodrome not found" dialog.
+- `LSXX` is this project's own aerodrome (local flights).
+- `/settings/updateAerodromesCronJobEnabled` stays unset: the scheduled sync
+  would fill in all European aerodromes, `LSZR` among them.
+
+The spec writes its movements with the aircraft `HBENR` (external, no
+settings entry) and removes them afterwards.
+
 ## Test isolation
 
 The association spec (`associated_movements_spec.js`) writes directly to Firebase
