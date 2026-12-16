@@ -15,6 +15,7 @@ import {
   get,
   push,
   remove,
+  update,
 } from 'firebase/database';
 import { changeSettingList, loadSettingList, loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
 import { appApiRequest } from './appApi';
@@ -134,6 +135,7 @@ if ((window as any).Cypress) {
         once: () => get(dbRef),
         remove: () => remove(dbRef),
         push: (data) => push(dbRef, data),
+        update: (data) => update(dbRef, data),
       };
     },
     // The settings are locked in the database: Cypress reads and changes
