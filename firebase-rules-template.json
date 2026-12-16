@@ -261,16 +261,16 @@
     },
     "settings": {
       "lockDate": {
-        ".read": "auth !== null",
-        ".write":  "auth !== null && root.child('admins/' + auth.uid).val() === true"
+        ".read": false,
+        ".write": false
       },
       "guestAccessToken": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write":  false
+        ".read": false,
+        ".write": false
       },
       "kioskAccessToken": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write":  false
+        ".read": false,
+        ".write": false
       },
       "aircrafts": {
         "homeBase": {
@@ -290,40 +290,32 @@
         }
       },
       "invoiceRecipients": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true"
+        ".read": false,
+        ".write": false
       },
       "customsSelfDeclarationEmails": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.hasChildren()",
-        "$index": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val() === newData.val().toLowerCase() && newData.val().contains('@') && !newData.val().contains(' ')"
-        }
+        ".read": false,
+        ".write": false
       },
       "customsSyncStatus": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+        ".read": false,
         ".write": false
       },
       "privacyPolicyUrl": {
-        ".read": true,
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isString()"
+        ".read": false,
+        ".write": false
       },
       "movementRetentionDays": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isNumber() && newData.val() > 0"
+        ".read": false,
+        ".write": false
       },
       "messageRetentionDays": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isNumber() && newData.val() > 0"
+        ".read": false,
+        ".write": false
       },
       "aerodromeStatusBannerEnabled": {
-        ".read": true,
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isBoolean()"
+        ".read": false,
+        ".write": false
       },
       "helpText": {
         ".read": false,

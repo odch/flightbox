@@ -1,14 +1,15 @@
-import {call, put, take} from 'redux-saga/effects';
+import {all, call, put, select, takeEvery, takeLatest} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import firebase from '../../../util/firebase';
-import {onValue, set} from 'firebase/database';
+import {getIdToken, isSignedIn} from '../../../util/firebase';
+import {loadSettingValue} from '../settingsApi';
+import {saveSetting} from '../saveSetting';
+import {error} from '../../../util/log';
 
 jest.mock('../../../util/firebase');
-jest.mock('firebase/database', () => ({
-  onValue: jest.fn(),
-  set: jest.fn(),
-}));
+jest.mock('../../../util/log', () => ({error: jest.fn()}));
+
+const LOCK_DATE: any = 1767225600000;
 
 describe('modules', () => {
   describe('settings', () => {
@@ -16,54 +17,62 @@ describe('modules', () => {
       describe('sagas', () => {
         beforeEach(() => {
           jest.clearAllMocks();
-          (firebase as jest.Mock).mockReturnValue({});
         });
 
-        describe('watchLoadLockDate', () => {
-          it('should wait for load action, dispatch loading, and register onValue listener', () => {
-            const channel = {put: jest.fn()};
-            const generator = sagas.watchLoadLockDate(channel);
+        it('should select the loaded lock date', () => {
+          expect(sagas.lockDateSelector({settings: {lockDate: {date: 1765843200000}}})).toBe(1765843200000);
+        });
 
-            expect(generator.next().value).toEqual(take(actions.LOAD_LOCK_DATE));
-            expect(generator.next().value).toEqual(put(actions.lockDateLoading()));
+        it('should load on each request and save changes', () => {
+          expect(sagas.default().next().value).toEqual(all([
+            takeLatest(actions.LOAD_LOCK_DATE, sagas.loadLockDate),
+            takeEvery(actions.SET_LOCK_DATE, sagas.setLockDate),
+          ]));
+        });
+
+        describe('loadLockDate', () => {
+          it('should load the lock date through the API', () => {
+            const generator: any = sagas.loadLockDate();
+
+            expect(generator.next().value).toEqual(call(isSignedIn));
+            expect(generator.next(true).value).toEqual(put(actions.lockDateLoading()));
+            expect(generator.next().value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value).toEqual(call(loadSettingValue, 'lock-date', 'id-token'));
+            expect(generator.next(LOCK_DATE).value).toEqual(put(actions.lockDateLoaded(LOCK_DATE)));
             expect(generator.next().done).toEqual(true);
-            expect(onValue).toHaveBeenCalledWith(expect.anything(), expect.any(Function));
+          });
+
+          it('should do nothing while nobody is signed in', () => {
+            const generator: any = sagas.loadLockDate();
+
+            expect(generator.next().value).toEqual(call(isSignedIn));
+            expect(generator.next(false).done).toEqual(true);
+          });
+
+          it('should keep the value loaded before when loading fails', () => {
+            const generator: any = sagas.loadLockDate();
+            generator.next();
+            generator.next(true);
+            generator.next();
+            generator.next('id-token');
+
+            expect(generator.throw(new Error('offline')).value).toEqual(select(sagas.lockDateSelector));
+            expect(error).toHaveBeenCalledWith('Failed to load the lock date', expect.any(Error));
+            expect(generator.next(LOCK_DATE).value).toEqual(put(actions.lockDateLoaded(LOCK_DATE)));
+            expect(generator.next().done).toEqual(true);
           });
         });
 
         describe('setLockDate', () => {
-          it('should dispatch saving, save the date, and dispatch success', () => {
-            const lockDate = '2024-06-01';
-            const action = actions.setLockDate(lockDate);
-            const generator = sagas.setLockDate(action);
+          it.each([[LOCK_DATE], [null]])('should save %p through the API', lockDate => {
+            const generator: any = sagas.setLockDate(actions.setLockDate(lockDate));
 
-            expect(generator.next().value).toEqual(put(actions.setLockDateSaving()));
-            expect(generator.next().value).toEqual(call(sagas.saveLockDate, lockDate));
-            expect(generator.next().value).toEqual(put(actions.setLockDateSuccess()));
+            expect(generator.next().value).toEqual(call(saveSetting, 'lock-date', lockDate, {
+              saving: actions.setLockDateSaving,
+              loaded: actions.lockDateLoaded,
+              saved: actions.setLockDateSuccess,
+            }));
             expect(generator.next().done).toEqual(true);
-          });
-        });
-
-        describe('saveLockDate', () => {
-          it('calls set and resolves', async () => {
-            const mockRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (set as jest.Mock).mockResolvedValue(undefined);
-
-            await sagas.saveLockDate('2024-06-01');
-
-            expect(firebase).toHaveBeenCalledWith('/settings/lockDate');
-            expect(set).toHaveBeenCalledWith(mockRef, '2024-06-01');
-          });
-
-          it('calls set with null and resolves', async () => {
-            const mockRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (set as jest.Mock).mockResolvedValue(undefined);
-
-            await sagas.saveLockDate(null as any);
-
-            expect(set).toHaveBeenCalledWith(mockRef, null);
           });
         });
       });

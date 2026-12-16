@@ -16,6 +16,7 @@ import {
   push,
   remove,
 } from 'firebase/database';
+import { loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
 
 function initialize() {
   if (getApps().length > 0) {
@@ -133,6 +134,10 @@ if ((window as any).Cypress) {
         remove: () => remove(dbRef),
         push: (data) => push(dbRef, data),
       };
-    }
+    },
+    // The settings are locked in the database: Cypress reads and changes
+    // them through the API, as the signed-in user (e.g. 'lock-date').
+    loadSetting: async (name) => loadSettingValue(name, await getIdToken()),
+    saveSetting: async (name, value) => saveSettingValue(name, value, await getIdToken()),
   };
 }

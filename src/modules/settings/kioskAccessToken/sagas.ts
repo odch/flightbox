@@ -1,9 +1,9 @@
 import {all, fork} from 'redux-saga/effects';
 import * as actions from './actions';
-import {watchSettingWhileAdmin} from '../watchSettingWhileAdmin';
+import {loadSettingWhileAdmin} from '../loadSettingWhileAdmin';
 
 export default function* sagas() {
   yield all([
-    fork(watchSettingWhileAdmin, '/settings/kioskAccessToken', actions.kioskAccessTokenLoaded),
+    fork(loadSettingWhileAdmin, 'kiosk-access-token', actions.kioskAccessTokenLoaded),
   ])
 }

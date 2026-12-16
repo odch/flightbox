@@ -45,14 +45,14 @@ const removeAllChildren = (win, path) =>
   });
 
 // Resets the shared cypress-testing database to a clean movement state so an
-// interrupted run cannot wedge later runs. A leftover /settings/lockDate blocks
-// both writing AND deleting movements (see firebase-rules-template.json), which
-// is why it is cleared first — otherwise the movement deletes below would be
-// denied. Deleting the movements triggers onDelete, which clears the matching
+// interrupted run cannot wedge later runs. A leftover lock date blocks both
+// writing AND deleting movements (see firebase-rules-template.json), which is
+// why it is cleared first, through the settings API (the node is locked for
+// the app) — otherwise the movement deletes below would be denied. Deleting the movements triggers onDelete, which clears the matching
 // /movementAssociations records (that path is .write:false for clients).
 Cypress.Commands.add('resetMovementsTestData', () => {
   cy.window().then(win =>
-    win.firebase.getRef('/settings/lockDate').remove()
+    win.firebase.saveSetting('lock-date', null)
       .then(() => removeAllChildren(win, '/departures'))
       .then(() => removeAllChildren(win, '/arrivals'))
   );

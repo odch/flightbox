@@ -128,8 +128,8 @@ api.get(['/users/me/invoice-recipients', '/api/users/me/invoice-recipients'], fb
   }
 })
 
-// Settings the web app reads and admins change through the API, so far
-// the help text (functions/settings).
+// Settings the web app reads and admins change through the API; their
+// database nodes are locked for clients (functions/settings).
 registerSettingsRoutes(api)
 
 // API features are enabled per tenant (e.g. reportApiEnabled in

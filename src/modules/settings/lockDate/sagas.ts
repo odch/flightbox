@@ -1,32 +1,45 @@
-import {all, call, fork, put, take, takeEvery} from 'redux-saga/effects';
-import {onValue, set} from 'firebase/database';
+import {all, call, put, select, takeEvery, takeLatest} from 'redux-saga/effects';
 import * as actions from './actions';
-import createChannel, {monitor} from '../../../util/createChannel';
-import firebase from '../../../util/firebase';
+import {getIdToken, isSignedIn} from '../../../util/firebase';
+import {error} from '../../../util/log';
+import {loadSettingValue} from '../settingsApi';
+import {saveSetting} from '../saveSetting';
 
-export function* watchLoadLockDate(channel: any) {
-  yield take(actions.LOAD_LOCK_DATE);
+const SETTING = 'lock-date';
+
+export const lockDateSelector = (state: any) => state.settings.lockDate.date;
+
+// Loaded each time a page that needs it opens (movement list, wizards,
+// admin form), for every signed-in session. A failure keeps the value
+// loaded before; the server checks the lock on every write anyway.
+export function* loadLockDate() {
+  const signedIn: boolean = yield call(isSignedIn);
+  if (!signedIn) {
+    return;
+  }
   yield put(actions.lockDateLoading());
-  onValue(firebase('/settings/lockDate'), (snapshot) => {
-    channel.put(actions.lockDateLoaded(snapshot.val()));
+  try {
+    const token: string = yield call(getIdToken);
+    const lockDate: any = yield call(loadSettingValue, SETTING, token);
+    yield put(actions.lockDateLoaded(lockDate));
+  } catch (e) {
+    error('Failed to load the lock date', e);
+    const current: any = yield select(lockDateSelector);
+    yield put(actions.lockDateLoaded(current));
+  }
+}
+
+export function* setLockDate(action: ReturnType<typeof actions.setLockDate>) {
+  yield call(saveSetting, SETTING, action.payload.lockDate, {
+    saving: actions.setLockDateSaving,
+    loaded: actions.lockDateLoaded,
+    saved: actions.setLockDateSuccess,
   });
 }
 
-export function* setLockDate(action: any) {
-  yield put(actions.setLockDateSaving());
-  yield call(saveLockDate, action.payload.lockDate);
-  yield put(actions.setLockDateSuccess());
-}
-
-export function saveLockDate(date: string) {
-  return set(firebase('/settings/lockDate'), date);
-}
-
 export default function* sagas() {
-  const channel = createChannel();
   yield all([
-    fork(monitor, channel),
-    fork(watchLoadLockDate, channel),
+    takeLatest(actions.LOAD_LOCK_DATE, loadLockDate),
     takeEvery(actions.SET_LOCK_DATE, setLockDate),
   ])
 }

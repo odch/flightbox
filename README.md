@@ -183,6 +183,13 @@ with it. All routes answer CORS requests from any origin.
 | `PUT` | `/api/settings/help-text` | admin | Sets or removes the [help text](#help-text) |
 | `GET` | `/api/settings/read-access` | admin | The logins with [read access](#read-access) |
 | `PUT`, `DELETE` | `/api/settings/read-access/<email>` | admin | Grants or revokes [read access](#read-access) |
+| `GET` | `/api/settings/<name>` | anyone, user or admin, by setting | A [setting with one value](#settings-with-one-value) |
+| `PUT` | `/api/settings/<name>` | admin | Changes a [setting with one value](#settings-with-one-value) |
+| `GET` | `/api/settings/customs-self-declaration-emails` | admin | The [customs self-declaration](#customs) logins, see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/customs-self-declaration-emails/<email>` | admin | Adds or removes one, see [setting lists](#setting-lists) |
+| `GET` | `/api/settings/invoice-recipients` | admin | The [invoice recipients](#invoice-recipients), see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/invoice-recipients/<name>` | admin | Adds or removes a recipient, see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/invoice-recipients/<name>/emails/<email>` | admin | Adds or removes a recipient's address, see [setting lists](#setting-lists) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
@@ -211,8 +218,9 @@ projects with `centralLogin`, the silent sign-in only where the environment's `c
   unrevoked token the answer is `401 Unauthorized`. Routes for admins answer `403 Forbidden: Admins only` to
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
-  [movement writes](#movement-writes), the [help text](#help-text), the [read access](#read-access) and the
-  [pilot app](#pilot-app) answer in their JSON error format instead.
+  [movement writes](#movement-writes), the [help text](#help-text), the [read access](#read-access), the
+  [settings](#settings-with-one-value), the [setting lists](#setting-lists) and the [pilot app](#pilot-app) answer
+  in their JSON error format instead.
 
 #### Aerodrome status ####
 
@@ -554,3 +562,48 @@ Both changes may be repeated. Errors as for the [help text](#help-text): `400 in
 (`details.validationErrors` with the reason `invalid` for the field `email`), `401 unauthenticated`,
 `403 permission-denied` (reason `admin-required`), `409 failed-precondition` (reason `too-many-entries`) and
 `500 internal`.
+
+#### Settings with one value ####
+
+The settings below are stored under `/settings`, which the database rules lock for clients: the app reads and
+changes them here. The database rules still read `/settings/lockDate` for the movement lock.
+
+| Name | Node | Read by | Value |
+|------|------|---------|-------|
+| `lock-date` | `lockDate` | user | Movements up to this time (ms since 1970) are locked; `null` without a lock |
+| `privacy-policy-url` | `privacyPolicyUrl` | anyone | The aerodrome's privacy policy, see [pilot app](#pilot-app); `null` or `""` removes it |
+| `aerodrome-status-banner` | `aerodromeStatusBannerEnabled` | anyone | `true` shows the [aerodrome status](#aerodrome-status) on the start page |
+| `movement-retention-days` | `movementRetentionDays` | admin | Days until movements are anonymised (1 to 36500); `null` keeps them |
+| `message-retention-days` | `messageRetentionDays` | admin | Days until messages are deleted (1 to 36500); `null` keeps them |
+| `customs-sync-status` | `customsSyncStatus` | admin | The outcome of the last pushes to the [customs](#customs) app; read only |
+| `guest-access-token` | `guestAccessToken` | admin | The token of the guest link; read only (set in the Firebase console) |
+| `kiosk-access-token` | `kioskAccessToken` | admin | The token of the kiosk link; read only (set in the Firebase console) |
+
+* `GET /api/settings/<name>`: `200 {"value": ...}`, `{"value": null}` when unset.
+* `PUT /api/settings/<name>` (admin, not the read-only ones) with `{"value": ...}`: stores the value, `null`
+  removes it. `200` with the stored value, as `GET` answers it.
+
+Errors as for the [help text](#help-text): `400 invalid-argument` (`details.validationErrors` with the reason
+`required` or `invalid` for the field `value`, or `details.reason` `invalid-body`, `malformed-body` or
+`body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`) and `500 internal`.
+
+#### Setting lists ####
+
+The lists of the admin area that change entry by entry, locked for clients like the
+[settings](#settings-with-one-value). Each change answers the whole list and may be repeated; the Cloud Functions
+push the list to the [customs](#customs) app as before.
+
+* `GET /api/settings/customs-self-declaration-emails` (admin): `200 {"emails": ["pilot@example.com", ...]}`
+  (`/settings/customsSelfDeclarationEmails`).
+* `PUT` and `DELETE /api/settings/customs-self-declaration-emails/<email>` (admin): adds or removes the address,
+  URL-encoded in the path, lower-cased; at most 100. `200` with the list.
+* `GET /api/settings/invoice-recipients` (admin): `200 {"recipients": [{"name": "...", "emails": [...]}, ...]}`
+  (`/settings/invoiceRecipients`).
+* `PUT` and `DELETE /api/settings/invoice-recipients/<name>` (admin): adds the recipient without addresses, or
+  removes it with them; the name trimmed, 1 to 200 characters; at most 100 recipients. `200` with the list.
+* `PUT` and `DELETE /api/settings/invoice-recipients/<name>/emails/<email>` (admin): adds or removes an address of
+  the recipient, compared without case; at most 100 per recipient. `200` with the list.
+
+Errors as for the [read access](#read-access): `400 invalid-argument` (`details.validationErrors` with the reason
+`invalid` for the field `email` or `name`), `401 unauthenticated`, `403 permission-denied`, `404 not-found`
+(reason `recipient-not-found`), `409 failed-precondition` (reason `too-many-entries`) and `500 internal`.
