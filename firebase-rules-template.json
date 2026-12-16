@@ -320,35 +320,11 @@
       }
     },
     "messages": {
-      ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+      ".read": false,
+      ".write": false,
       ".indexOn": [
         "negativeTimestamp"
-      ],
-      "$message_id": {
-        ".write": "auth !== null && !data.exists() && newData.exists()",
-        ".validate": "newData.hasChildren(['name', 'email', 'message', 'timestamp', 'negativeTimestamp'])",
-        "name": {
-          ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length > 0"
-        },
-        "email": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().matches(/^(([^<>()\\[\\]\\.,;:\\s@\"]+(\\.[^<>()\\[\\]\\.,;:\\s@\"]+)*)|(\".+\"))@((\\[[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}])|(([a-zA-Z\\-0-9]+\\.)+[a-zA-Z]{2,}))$/)"
-        },
-        "phone": {
-          ".validate": "newData.isString() && newData.val().length <= 30"
-        },
-        "message": {
-          ".validate": "newData.isString() && newData.val().length <= 5000 && newData.val().length > 0"
-        },
-        "timestamp": {
-          ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() === newData.parent().child('negativeTimestamp').val() * -1"
-        },
-        "negativeTimestamp": {
-          ".validate": "newData.isNumber() && newData.val() < 0 && newData.val() === newData.parent().child('timestamp').val() * -1"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ]
     },
     "logins": {
       ".write": false,
@@ -366,41 +342,11 @@
       }
     },
     "status": {
-      ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+      ".read": false,
+      ".write": false,
       ".indexOn": [
         "timestamp"
-      ],
-      "$status_id": {
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true && !data.exists() && newData.exists()",
-        ".validate": "newData.hasChildren(['status', 'details', 'timestamp', 'by'])",
-        "status": {
-          ".validate": "newData.val() === 'open' || newData.val() === 'restricted' || newData.val() === 'closed'"
-        },
-        "details": {
-          ".validate": "newData.isString()"
-        },
-        "timestamp": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "by": {
-          ".validate": "newData.isString() && newData.val().length > 0"
-        },
-        "uid": {
-          ".validate": "newData.isString() && newData.val().length > 0"
-        },
-        "firstname": {
-          ".validate": "newData.isString()"
-        },
-        "lastname": {
-          ".validate": "newData.isString()"
-        },
-        "email": {
-          ".validate": "newData.isString()"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ]
     },
     "card-payments": {
       "$card_payment_id": {

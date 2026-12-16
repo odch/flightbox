@@ -1,48 +1,63 @@
-jest.mock('../../util/firebase');
-jest.mock('firebase/database', () => ({
-  get: jest.fn(),
-  query: jest.fn(r => r),
-  orderByKey: jest.fn(),
-  push: jest.fn(),
-}));
+jest.mock('../../util/appApi', () => ({appApiRequest: jest.fn()}));
 
-import firebase from '../../util/firebase';
-import {get, push} from 'firebase/database';
+import {appApiRequest} from '../../util/appApi';
 import {loadAll, save} from './remote';
 
 describe('modules', () => {
   describe('messages/remote', () => {
-    let mockRef;
-
     beforeEach(() => {
-      mockRef = {};
       jest.clearAllMocks();
-      (firebase as jest.Mock).mockReturnValue(mockRef);
     });
 
     describe('loadAll', () => {
-      it('resolves with snapshot', async () => {
-        const snapshot = {val: () => ({})};
-        (get as jest.Mock).mockResolvedValue(snapshot);
-        const result = await loadAll();
-        expect(result).toBe(snapshot);
-        expect(firebase).toHaveBeenCalledWith('/messages');
+      it('loads the messages through the API', async () => {
+        (appApiRequest as jest.Mock).mockResolvedValue({
+          messages: [{key: 'msg2', name: 'Erika'}, {key: 'msg1', name: 'Max'}],
+        });
+
+        expect(await loadAll('id-token')).toEqual([{key: 'msg2', name: 'Erika'}, {key: 'msg1', name: 'Max'}]);
+        expect(appApiRequest).toHaveBeenCalledWith('GET', 'messages', 'id-token');
+      });
+
+      it('leaves out entries without a key', async () => {
+        (appApiRequest as jest.Mock).mockResolvedValue({messages: [null, {name: 'Max'}, {key: 'msg1'}]});
+        expect(await loadAll('id-token')).toEqual([{key: 'msg1'}]);
+      });
+
+      it('answers no messages if the answer has none', async () => {
+        (appApiRequest as jest.Mock).mockResolvedValue({});
+        expect(await loadAll('id-token')).toEqual([]);
+      });
+
+      it('rejects when the request fails', async () => {
+        (appApiRequest as jest.Mock).mockRejectedValue(new Error('403'));
+        await expect(loadAll('id-token')).rejects.toThrow('403');
       });
     });
 
     describe('save', () => {
-      it('resolves on successful push', async () => {
-        (push as jest.Mock).mockResolvedValue({key: 'new-key'});
-        await expect(save({name: 'Hans', message: 'Hello'})).resolves.toBeUndefined();
-        expect(push).toHaveBeenCalledWith(
-          mockRef,
-          expect.objectContaining({name: 'Hans', timestamp: expect.any(Number)})
-        );
+      it('posts the fields of the form', async () => {
+        (appApiRequest as jest.Mock).mockResolvedValue({key: 'new-key'});
+
+        await expect(save({
+          name: 'Hans',
+          email: 'hans@example.com',
+          phone: '079',
+          message: 'Hello',
+          other: 'ignored',
+        } as any, 'id-token')).resolves.toBeUndefined();
+
+        expect(appApiRequest).toHaveBeenCalledWith('POST', 'messages', 'id-token', {
+          name: 'Hans',
+          email: 'hans@example.com',
+          phone: '079',
+          message: 'Hello',
+        });
       });
 
-      it('rejects when push fails', async () => {
-        (push as jest.Mock).mockRejectedValue(new Error('Push failed'));
-        await expect(save({name: 'Hans'})).rejects.toThrow('Push failed');
+      it('rejects when the request fails', async () => {
+        (appApiRequest as jest.Mock).mockRejectedValue(new Error('400'));
+        await expect(save({name: 'Hans'}, 'id-token')).rejects.toThrow('400');
       });
     });
   });

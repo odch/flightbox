@@ -12,6 +12,8 @@ const {SCOPES, availableScopes} = require('../apiKeys/scopes')
 const {isPprEnabled} = require('../ppr/enabled')
 const {registerSettingsRoutes} = require('../settings')
 const {registerReferenceDataRoutes} = require('../referenceData')
+const {registerMessageRoutes} = require('../messages')
+const {registerAerodromeStatusRoutes} = require('../aerodromeStatus')
 const {createLoginTokenVerifier} = require('./http/loginTokens')
 
 const api = express()
@@ -136,6 +138,12 @@ registerSettingsRoutes(api)
 // The aircraft register and the aerodromes the web app reads through the
 // API; their database nodes are locked for clients (functions/referenceData).
 registerReferenceDataRoutes(api)
+
+// The messages of the contact form and the admins' changes of the aerodrome
+// status; their database nodes are locked for clients (functions/messages,
+// functions/aerodromeStatus).
+registerMessageRoutes(api)
+registerAerodromeStatusRoutes(api)
 
 // API features are enabled per tenant (e.g. reportApiEnabled in
 // projects/<name>.json, see functions/projectConfig.js). External programs

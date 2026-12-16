@@ -2,27 +2,35 @@ import {all, call, put, select, takeEvery} from 'redux-saga/effects'
 import {history} from '../../history'
 import * as actions from './actions';
 import * as remote from './remote';
+import {getIdToken} from '../../util/firebase';
+import {error} from '../../util/log';
 
 export const messagesSelector = (state: any) => state.messages;
 
+// The messages through the API (functions/messages), admins only
 export function* loadMessages() {
   const messages = yield select(messagesSelector);
   if (messages.loading !== true) {
     yield put(actions.setMessagesLoading());
-    const snapshot = yield call(remote.loadAll);
-    yield put(actions.messagesLoaded(snapshot));
+    try {
+      const token: string = yield call(getIdToken);
+      const loaded: remote.Message[] = yield call(remote.loadAll, token);
+      yield put(actions.messagesLoaded(loaded));
+    } catch (e) {
+      error('Failed to load messages', e);
+      yield put(actions.loadMessagesFailed());
+    }
   }
 }
 
 export function* saveMessage(action: any) {
   const values = action.payload.values
   try {
-    yield call(remote.save, values);
+    const token: string = yield call(getIdToken);
+    yield call(remote.save, values, token);
     yield put(actions.saveMessageSuccess())
   } catch(e) {
-    if (console && typeof console.error === 'function') {
-      console.error('Failed to save message', e);
-    }
+    error('Failed to save message', e);
     yield put(actions.saveMessageFailure())
   }
 }

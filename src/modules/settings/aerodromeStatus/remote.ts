@@ -1,12 +1,35 @@
-import firebase from '../../../util/firebase';
-import {get, query, orderByChild, limitToLast, push} from 'firebase/database';
+import {appApiRequest} from '../../../util/appApi';
 
-export function loadLatest() {
-  return get(query(firebase('/status'), orderByChild('timestamp'), limitToLast(10)));
+// A change of the aerodrome status as the admin page shows it
+export interface StatusEntry {
+  key: string;
+  status: string;
+  details?: string;
+  timestamp: number;
+  by?: string;
+  uid?: string;
+  firstname?: string;
+  lastname?: string;
+  email?: string;
 }
 
-export function save(status: unknown) {
-  return push(firebase('/status'), status as any).then(() => undefined);
+// The last ten changes, newest first, through the app API (admins only,
+// functions/aerodromeStatus); the database node is locked for the app.
+// Entries without their key or time are left out.
+export async function loadHistory(token: string): Promise<StatusEntry[]> {
+  const {history} = await appApiRequest('GET', 'aerodrome/status/history', token);
+  return Array.isArray(history)
+    ? history.filter(entry => entry && typeof entry.key === 'string' && typeof entry.timestamp === 'number')
+    : [];
+}
+
+// A new change, which becomes the current status (admins only). The server
+// adds the time and who made it.
+export async function save(change: {status: string | null; details: string}, token: string): Promise<void> {
+  await appApiRequest('POST', 'aerodrome/status/history', token, {
+    status: change.status,
+    details: change.details,
+  });
 }
 
 // Public, unauthenticated status endpoint (Cloud Function over the Admin SDK).
