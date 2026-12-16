@@ -22,7 +22,7 @@ jest.mock('./pages/PassengerPage', () => () => null);
 jest.mock('./pages/DepartureArrivalPage', () => () => null);
 jest.mock('../../../containers/DepartureFlightPageContainer', () => () => null);
 jest.mock('./Finish', () => () => null);
-jest.mock('../../../util/aerodromes', () => ({ exists: jest.fn() }));
+jest.mock('../../../util/aerodromes', () => ({ isUnknown: jest.fn() }));
 
 import DepartureWizard from './DepartureWizard';
 import PassengerPage from './pages/PassengerPage';

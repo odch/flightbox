@@ -190,6 +190,10 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/settings/invoice-recipients` | admin | The [invoice recipients](#invoice-recipients), see [setting lists](#setting-lists) |
 | `PUT`, `DELETE` | `/api/settings/invoice-recipients/<name>` | admin | Adds or removes a recipient, see [setting lists](#setting-lists) |
 | `PUT`, `DELETE` | `/api/settings/invoice-recipients/<name>/emails/<email>` | admin | Adds or removes a recipient's address, see [setting lists](#setting-lists) |
+| `GET` | `/api/settings/club-aircraft`, `/api/settings/home-base-aircraft` | user | The club and home-base aircraft, see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/club-aircraft/<registration>`, `/api/settings/home-base-aircraft/<registration>` | admin | Adds or removes an aircraft, see [setting lists](#setting-lists) |
+| `GET` | `/api/aircraft-register` | user | The [aircraft register](#aircraft-register-and-aerodromes) |
+| `GET` | `/api/aerodromes`, `/api/aerodromes/<icao>` | user | The [aerodromes](#aircraft-register-and-aerodromes), or one of them |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
@@ -219,7 +223,8 @@ projects with `centralLogin`, the silent sign-in only where the environment's `c
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
   [movement writes](#movement-writes), the [help text](#help-text), the [read access](#read-access), the
-  [settings](#settings-with-one-value), the [setting lists](#setting-lists) and the [pilot app](#pilot-app) answer
+  [settings](#settings-with-one-value), the [setting lists](#setting-lists), the
+  [aircraft register and aerodromes](#aircraft-register-and-aerodromes) and the [pilot app](#pilot-app) answer
   in their JSON error format instead.
 
 #### Aerodrome status ####
@@ -591,7 +596,7 @@ Errors as for the [help text](#help-text): `400 invalid-argument` (`details.vali
 
 The lists of the admin area that change entry by entry, locked for clients like the
 [settings](#settings-with-one-value). Each change answers the whole list and may be repeated; the Cloud Functions
-push the list to the [customs](#customs) app as before.
+push the list to the [customs](#customs) app as before (the aircraft lists as the home-based aircraft).
 
 * `GET /api/settings/customs-self-declaration-emails` (admin): `200 {"emails": ["pilot@example.com", ...]}`
   (`/settings/customsSelfDeclarationEmails`).
@@ -603,7 +608,32 @@ push the list to the [customs](#customs) app as before.
   removes it with them; the name trimmed, 1 to 200 characters; at most 100 recipients. `200` with the list.
 * `PUT` and `DELETE /api/settings/invoice-recipients/<name>/emails/<email>` (admin): adds or removes an address of
   the recipient, compared without case; at most 100 per recipient. `200` with the list.
+* `GET /api/settings/club-aircraft` and `/api/settings/home-base-aircraft` (user, also guest and kiosk):
+  `200 {"registrations": ["HBABC", "HBKOF", ...]}`, sorted (`/settings/aircrafts/club` and `/homeBase`). Fees,
+  reports and the movement list tell these aircraft apart.
+* `PUT /api/settings/club-aircraft/<registration>` (admin, also `home-base-aircraft`): adds the registration,
+  capitals and digits only (lower case is raised), at most 20 characters; at most 1000 per list. `DELETE` removes
+  it exactly as stored, also an entry of another shape written by an earlier version. `200` with the list.
 
 Errors as for the [read access](#read-access): `400 invalid-argument` (`details.validationErrors` with the reason
-`invalid` for the field `email` or `name`), `401 unauthenticated`, `403 permission-denied`, `404 not-found`
-(reason `recipient-not-found`), `409 failed-precondition` (reason `too-many-entries`) and `500 internal`.
+`invalid` for the field `email`, `name` or `registration`), `401 unauthenticated`, `403 permission-denied`,
+`404 not-found` (reason `recipient-not-found`), `409 failed-precondition` (reason `too-many-entries`) and
+`500 internal`.
+
+#### Aircraft register and aerodromes ####
+
+The registers the app offers in its dropdowns, written once a week by the scheduled functions
+`scheduledAircraftListUpdate` and `scheduledAerodromesUpdate` and locked for clients (`/aircrafts`,
+`/aerodromes`). Every signed-in user reads them, guest and kiosk sessions included. The answers are compressed
+with gzip and may be kept by the browser for an hour (`Cache-Control: private, max-age=3600`); an instance of the
+function reads the database at most every five minutes.
+
+* `GET /api/aircraft-register`: `200 {"aircraft": [{"registration": "HBKOF", "type": "DR40", "category":
+  "Flugzeug", "mtow": 1000}, ...]}`, sorted by registration (without the hyphen).
+* `GET /api/aerodromes`: `200 {"aerodromes": [{"icao": "LSZT", "name": "LOMMIS", "country": "CH", "timezone":
+  "Europe/Zurich"}, ...]}`, sorted by code.
+* `GET /api/aerodromes/<icao>`: `200 {"aerodrome": {...}}`, or `404 not-found` (reason `aerodrome-not-found`).
+  The wizard asks to confirm a location that is no known aerodrome.
+
+Fields the register does not hold are left out. Errors: `400 invalid-argument` (the field `icao`, 2 to 8 capitals
+or digits), `401 unauthenticated`, `404 not-found` and `500 internal`.

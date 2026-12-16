@@ -185,9 +185,9 @@ async function testPersonalAccess() {
   // `false` record (e.g. an admin disabled by setting the value instead of
   // deleting the key) must grant nothing — via the generated see-all rule or a
   // templated admin-only node rule.
-  await expect('admin reads an admin-only settings node', true, get(ref(admin, 'settings/aircrafts/custom')));
+  await expect('admin reads an admin-only node', true, get(ref(admin, 'messages')));
   await expect('disabled (false) admin cannot read all movements', false, get(unboundedQuery(staleAdmin, 'departures')));
-  await expect('disabled (false) admin cannot read an admin-only settings node', false, get(ref(staleAdmin, 'settings/aircrafts/custom')));
+  await expect('disabled (false) admin cannot read an admin-only node', false, get(ref(staleAdmin, 'messages')));
   await expect('login with read access reads all (unbounded query)', true, get(unboundedQuery(operator, 'departures')));
   await expect('login with read access reads any movement by key', true, get(ref(operator, 'departures/bob_read')));
   await expect('login with read access, address written otherwise, reads all', true, get(unboundedQuery(flugleiter, 'departures')));
@@ -251,22 +251,30 @@ async function testSharedAccess() {
 
 // The settings of functions/settings: the app reads and changes them
 // through the API, never in the database.
-const LOCKED_SETTINGS = [
-  ['lockDate', 1767225600000],
-  ['guestAccessToken', 'guest-secret'],
-  ['kioskAccessToken', 'kiosk-secret'],
-  ['invoiceRecipients', [{ name: 'Acme', emails: ['pilot@example.com'] }]],
-  ['customsSelfDeclarationEmails', ['pilot@example.com']],
-  ['customsSyncStatus', { selfDeclarationEmails: { status: 'ok', timestamp: '2026-10-05T12:00:00.000Z' } }],
-  ['privacyPolicyUrl', 'https://example.ch/datenschutz'],
-  ['movementRetentionDays', 365],
-  ['messageRetentionDays', 30],
-  ['aerodromeStatusBannerEnabled', true],
-  ['helpText', 'Hilfe'],
+const LOCKED_NODES = [
+  ['settings/lockDate', 1767225600000],
+  ['settings/guestAccessToken', 'guest-secret'],
+  ['settings/kioskAccessToken', 'kiosk-secret'],
+  ['settings/invoiceRecipients', [{ name: 'Acme', emails: ['pilot@example.com'] }]],
+  ['settings/customsSelfDeclarationEmails', ['pilot@example.com']],
+  ['settings/customsSyncStatus', { selfDeclarationEmails: { status: 'ok', timestamp: '2026-10-05T12:00:00.000Z' } }],
+  ['settings/privacyPolicyUrl', 'https://example.ch/datenschutz'],
+  ['settings/movementRetentionDays', 365],
+  ['settings/messageRetentionDays', 30],
+  ['settings/aerodromeStatusBannerEnabled', true],
+  ['settings/helpText', 'Hilfe'],
+  ['settings/aircrafts/club', { HBKOF: true }],
+  ['settings/aircrafts/homeBase', { HBABC: true }],
+  ['settings/aircrafts/custom', { HBXYZ: true }],
+  ['settings/aircrafts', { club: { HBKOF: true } }],
+  ['aircrafts/HBKOF', { type: 'DR40', category: 'Flugzeug', mtow: 1000 }],
+  ['aircrafts', { HBKOF: { type: 'DR40' } }],
+  ['aerodromes/LSZT', { name: 'LOMMIS', country: 'CH', timezone: 'Europe/Zurich' }],
+  ['aerodromes', { LSZT: { name: 'LOMMIS' } }],
 ];
 
 async function testLockedSettings() {
-  console.log('settings through the API (lszm)');
+  console.log('settings and registers through the API (lszm)');
   const env = await initializeTestEnvironment({
     projectId: 'demo-locked-settings',
     database: { rules: rulesFor('lszm') },
@@ -275,24 +283,25 @@ async function testLockedSettings() {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.database();
     await set(ref(db, 'admins/admin-uid'), true);
-    for (const [node, value] of LOCKED_SETTINGS) {
-      await set(ref(db, `settings/${node}`), value);
+    for (const [path, value] of LOCKED_NODES) {
+      await set(ref(db, path), value);
     }
   });
 
   const admin = env.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).database();
   const alice = env.authenticatedContext('alice-uid', { email: 'alice@example.com', email_verified: true }).database();
   const guest = env.authenticatedContext('guest').database();
+  const kiosk = env.authenticatedContext('kiosk').database();
   const anon = env.unauthenticatedContext().database();
 
-  for (const [node, value] of LOCKED_SETTINGS) {
-    const path = `settings/${node}`;
+  for (const [path, value] of LOCKED_NODES) {
     await expect(`admin cannot read ${path}`, false, get(ref(admin, path)));
     await expect(`admin cannot write ${path}`, false, set(ref(admin, path), value));
     await expect(`admin cannot remove ${path}`, false, set(ref(admin, path), null));
     await expect(`pilot cannot read ${path}`, false, get(ref(alice, path)));
     await expect(`pilot cannot write ${path}`, false, set(ref(alice, path), value));
     await expect(`guest cannot read ${path}`, false, get(ref(guest, path)));
+    await expect(`kiosk cannot read ${path}`, false, get(ref(kiosk, path)));
     await expect(`unauthenticated cannot read ${path}`, false, get(ref(anon, path)));
   }
 
@@ -307,7 +316,7 @@ async function testLockedSettings() {
     console.error(`\n${failures} rule assertion(s) failed`);
     process.exit(1);
   }
-  console.log('\nAll movement read/write and settings rule assertions passed');
+  console.log('\nAll movement read/write, settings and register rule assertions passed');
 })().catch((e) => {
   console.error(e);
   process.exit(1);

@@ -13,6 +13,11 @@ const {
   withRecipientEmail,
   withoutRecipientEmail,
 } = require('../domain/invoiceRecipients');
+const {
+  registrationsFromStore,
+  withRegistration,
+  withoutRegistration,
+} = require('../domain/aircraftLists');
 
 // Use cases: the changes admins make to the lists among the settings, each
 // applied to the stored list in a transaction, so two admins (or a stale
@@ -23,10 +28,24 @@ const {
 //   load(node)            -> stored value | null
 //   change(node, change)  -> the value stored after change(current)
 //
-// Results: {ok: true, emails | recipients} or {ok: false, code, reason}.
+// Results: {ok: true, emails | recipients | registrations} or
+// {ok: false, code, reason}.
 
 const SELF_DECLARATION_EMAILS_NODE = 'customsSelfDeclarationEmails';
 const INVOICE_RECIPIENTS_NODE = 'invoiceRecipients';
+
+// The aircraft lists by their name in the use cases
+const AIRCRAFT_LIST_NODES = Object.freeze({
+  club: 'aircrafts/club',
+  homeBase: 'aircrafts/homeBase',
+});
+
+function aircraftListNode(list) {
+  if (!Object.prototype.hasOwnProperty.call(AIRCRAFT_LIST_NODES, list)) {
+    throw new Error(`Not an aircraft list: ${list}`);
+  }
+  return AIRCRAFT_LIST_NODES[list];
+}
 
 const REASONS = Object.freeze({
   TOO_MANY_ENTRIES: 'too-many-entries',
@@ -84,8 +103,25 @@ async function removeInvoiceRecipientEmail({ store, name, email }) {
   return recipientNamed(recipients, name) ? { ok: true, recipients } : recipientNotFound();
 }
 
+async function loadAircraftList({ store, list }) {
+  return { ok: true, registrations: registrationsFromStore(await store.load(aircraftListNode(list))) };
+}
+
+async function addAircraft({ store, list, registration }) {
+  const registrations = registrationsFromStore(
+    await store.change(aircraftListNode(list), current => withRegistration(current, registration)));
+  return registrations.includes(registration) ? { ok: true, registrations } : tooMany();
+}
+
+async function removeAircraft({ store, list, registration }) {
+  const registrations = registrationsFromStore(
+    await store.change(aircraftListNode(list), current => withoutRegistration(current, registration)));
+  return { ok: true, registrations };
+}
+
 module.exports = {
   REASONS,
+  AIRCRAFT_LIST_NODES,
   SELF_DECLARATION_EMAILS_NODE,
   INVOICE_RECIPIENTS_NODE,
   loadSelfDeclarationEmails,
@@ -96,4 +132,7 @@ module.exports = {
   removeInvoiceRecipient,
   addInvoiceRecipientEmail,
   removeInvoiceRecipientEmail,
+  loadAircraftList,
+  addAircraft,
+  removeAircraft,
 };

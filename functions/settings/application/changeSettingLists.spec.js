@@ -4,6 +4,7 @@
 const lists = require('./changeSettingLists');
 const { MAX_SELF_DECLARATION_EMAILS } = require('../domain/selfDeclarationEmails');
 const { MAX_RECIPIENTS } = require('../domain/invoiceRecipients');
+const { MAX_REGISTRATIONS } = require('../domain/aircraftLists');
 
 // A store keeping its values in memory; a change first sees `staleFirst`
 // (if given), as a transaction may, and then the stored value.
@@ -118,6 +119,61 @@ describe('functions', () => {
         expect(await lists.addInvoiceRecipientEmail({ store, name: 'A', email: 'new@x.ch' })).toEqual({
           ok: false, code: 'failed-precondition', reason: 'too-many-entries',
         });
+      });
+    });
+
+    describe('aircraft lists', () => {
+      it('loads the club and the home-base aircraft, sorted', async () => {
+        const store = memoryStore({
+          'aircrafts/club': { HBKOF: true, HBABC: true },
+          'aircrafts/homeBase': { HBXYZ: true },
+        });
+
+        expect(await lists.loadAircraftList({ store, list: 'club' })).toEqual({
+          ok: true, registrations: ['HBABC', 'HBKOF'],
+        });
+        expect(await lists.loadAircraftList({ store, list: 'homeBase' })).toEqual({
+          ok: true, registrations: ['HBXYZ'],
+        });
+        expect(await lists.loadAircraftList({ store: memoryStore(), list: 'club' })).toEqual({
+          ok: true, registrations: [],
+        });
+      });
+
+      it('adds a registration to the stored list, not to a stale one', async () => {
+        const store = memoryStore({ 'aircrafts/club': { HBABC: true } }, { staleFirst: null });
+
+        expect(await lists.addAircraft({ store, list: 'club', registration: 'HBKOF' })).toEqual({
+          ok: true, registrations: ['HBABC', 'HBKOF'],
+        });
+        expect(store.values['aircrafts/club']).toEqual({ HBABC: true, HBKOF: true });
+      });
+
+      it('refuses an addition to a full list', async () => {
+        const full = Object.fromEntries(Array.from({ length: MAX_REGISTRATIONS }, (_, i) => [`HB${i}`, true]));
+        const store = memoryStore({ 'aircrafts/homeBase': full });
+
+        expect(await lists.addAircraft({ store, list: 'homeBase', registration: 'HBNEW' })).toEqual({
+          ok: false, code: 'failed-precondition', reason: 'too-many-entries',
+        });
+      });
+
+      it('removes a registration, also one that is no longer there', async () => {
+        const store = memoryStore({ 'aircrafts/homeBase': { HBABC: true, HBKOF: true } });
+
+        expect(await lists.removeAircraft({ store, list: 'homeBase', registration: 'HBABC' })).toEqual({
+          ok: true, registrations: ['HBKOF'],
+        });
+        expect(await lists.removeAircraft({ store, list: 'homeBase', registration: 'HBABC' })).toEqual({
+          ok: true, registrations: ['HBKOF'],
+        });
+      });
+
+      it('knows no other list', async () => {
+        await expect(lists.loadAircraftList({ store: memoryStore(), list: 'custom' }))
+          .rejects.toThrow('Not an aircraft list');
+        await expect(lists.loadAircraftList({ store: memoryStore(), list: 'toString' }))
+          .rejects.toThrow('Not an aircraft list');
       });
     });
   });

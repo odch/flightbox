@@ -242,6 +242,34 @@ describe('functions', () => {
       expect(layers.map(layer => layer.route.stack.length)).toEqual([4, 4, 4]);
     });
 
+    it('serves the aircraft register and the aerodromes to signed-in users', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path === '/api/aircraft-register' || path.startsWith('/api/aerodromes')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/aircraft-register', '/api/aircraft-register']],
+        [['get'], ['/aerodromes', '/api/aerodromes']],
+        [['get'], ['/aerodromes/:icao', '/api/aerodromes/:icao']],
+      ]);
+      // requestId, appAuth, handler
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([3, 3, 3]);
+    });
+
+    it('lets signed-in users read the aircraft lists and admins change them', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path.startsWith('/api/settings/club-aircraft')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/settings/club-aircraft', '/api/settings/club-aircraft']],
+        [['put'], ['/settings/club-aircraft/:registration', '/api/settings/club-aircraft/:registration']],
+        [['delete'], ['/settings/club-aircraft/:registration', '/api/settings/club-aircraft/:registration']],
+      ]);
+      // GET: requestId, appAuth, handler; changes also requireAdmin
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([3, 4, 4]);
+    });
+
     it('has no movement detection routes without the flag', () => {
       [{ reportApiEnabled: false }, { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
         { reportApiEnabled: false, movementDetectionEnabled: false }, { movementDetectionEnabled: 'true' }]

@@ -17,7 +17,7 @@ jest.mock('../../../containers/DepartureFlightPageContainer', () => ({__esModule
 jest.mock('./CommitRequirementsDialog', () => ({__esModule: true, default: () => null}));
 jest.mock('../../LocationConfirmationDialog', () => ({__esModule: true, default: () => null}));
 jest.mock('./Finish', () => ({__esModule: true, default: () => null}));
-jest.mock('../../../util/aerodromes', () => ({exists: jest.fn()}));
+jest.mock('../../../util/aerodromes', () => ({isUnknown: jest.fn()}));
 
 import MovementWizard from '../MovementWizard';
 import DepartureWizard from './DepartureWizard';

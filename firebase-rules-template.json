@@ -246,14 +246,14 @@
       ".write": false
     },
     "aircrafts": {
-      ".read": "auth !== null",
-      ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+      ".read": false,
+      ".write": false,
       ".indexOn": [
         "type"
       ]
     },
     "aerodromes": {
-      ".read": "auth !== null",
+      ".read": false,
       ".write": false,
       ".indexOn": [
         "name"
@@ -273,21 +273,8 @@
         ".write": false
       },
       "aircrafts": {
-        "homeBase": {
-          ".read": "auth !== null",
-          ".write":  "auth !== null && root.child('admins/' + auth.uid).val() === true"
-        },
-        "club": {
-          ".read": "auth !== null",
-          ".write":  "auth !== null && root.child('admins/' + auth.uid).val() === true"
-        },
-        "custom": {
-          ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-          ".write": false
-        },
-        "$other": {
-          ".validate": false
-        }
+        ".read": false,
+        ".write": false
       },
       "invoiceRecipients": {
         ".read": false,
