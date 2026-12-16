@@ -6,7 +6,9 @@ jobs:
     runs-on: ubuntu-latest
     # The Cypress tests of all PRs share the cypress-testing Firebase
     # project, and each spec starts by deleting its movements: a run
-    # waits for the one in progress instead of running alongside it
+    # waits for the one in progress instead of running alongside it.
+    # The deploy below is part of the run, so no other run puts its
+    # functions there before this one has tested.
     concurrency:
       group: cypress-testing
       cancel-in-progress: false
@@ -19,6 +21,14 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test:app
+      # The specs run against the functions and database rules of the
+      # cypress-testing project: put this PR's there first when they
+      # differ from what runs there (.github/scripts/deploy-cypress-testing.sh)
+      - name: Deploy functions and rules to cypress-testing if changed
+        env:
+          GCP_SA_KEY_CYPRESS: ${{ secrets.GCP_SA_KEY_CYPRESS }}
+          AUTH_STATIC_CREDENTIALS: ${{ secrets.CYPRESS_AUTH_STATIC_CREDENTIALS }}
+        run: bash .github/scripts/deploy-cypress-testing.sh --if-changed
       - run: npm run cy:test
       # The movement specs again, with the app built with
       # movementWritesViaApi (projects/cypress-testing-api.json), plus the

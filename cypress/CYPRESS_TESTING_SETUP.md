@@ -39,6 +39,58 @@ and `test-config.generated.js`, and runs
 `functions/.env.cypress-testing` contains `TESTING_ENABLED=true` first, or the
 deployed function will return 403.
 
+## Deploy by CI
+
+The PR workflow (`.github/workflows/test-pull-request.yml`) builds the app of the
+PR and serves it locally (`npm run cy:test`, `npm run cy:test:api`), but the app
+talks to the deployed `cypress-testing` project: its Realtime Database
+(`cypress-testing-eu`), its database rules and its Cloud Functions. Before the
+specs run, the workflow puts the PR's functions and rules there when they differ
+from what runs there (`.github/scripts/deploy-cypress-testing.sh --if-changed`):
+
+* What runs there is recorded at `/cypressDeployment` in the database, a
+  fingerprint of the files the deploy is built from (functions, rules template,
+  `tasks`, the cypress project configs; specs left out). The record is removed
+  before a deploy and written after it, so a failed deploy is retried by the
+  next run.
+* The deploy is part of the Cypress job, inside its concurrency group
+  `cypress-testing`: no other run deploys between this run's deploy and its
+  specs. Runs of PRs with different functions deploy in turn.
+* The functions are built as `npm run deploy:cypress` builds them (config of
+  `cypress-testing-api`, the test e-mail token, no PPR, no retention jobs), the
+  rules as `npm run build --project=cypress-testing` builds them. The functions
+  go first, so the API is there when the rules lock nodes.
+* All PRs share this project: once rules that lock a node are deployed, the
+  Cypress runs of branches whose app or specs still access that node directly
+  fail until they take the change over (e.g. `resetMovementsTestData` clearing
+  the lock date).
+
+The workflow «Deploy (cypress-testing)» (`.github/workflows/deploy-cypress-testing.yml`)
+deploys a chosen branch by hand («Run workflow»), e.g. for a local Cypress run.
+
+### Repository secrets
+
+* `GCP_SA_KEY_CYPRESS`: the JSON key of a service account of the project
+  `cypress-testing` that may deploy the functions and the database rules and
+  read and write the database (e.g. the roles Firebase Admin, Cloud Functions
+  Admin and Service Account User). Only for this project: PR runs can use it.
+* `CYPRESS_AUTH_STATIC_CREDENTIALS`: the static logins of the specs
+  (`cypress/support/commands.js`), as `user:password,…`, for
+  `AUTH_STATIC_CREDENTIALS` of the functions.
+
+Without them the Cypress job fails at the deploy step.
+
+### By hand
+
+`cd functions && npm run deploy:cypress` still deploys the functions from a
+laptop, with the local `functions/.env.cypress-testing`. It removes the record,
+so the next PR run deploys again. The rules from a laptop:
+
+```bash
+npm run build --project=cypress-testing
+firebase deploy --only database:main --project cypress-testing
+```
+
 ## Settings through the API
 
 The settings of the admin area (lock date, privacy, invoice recipients, …) are
@@ -47,7 +99,7 @@ locked in the database. Specs read and change them through the settings API
 exposed in `src/util/firebase.ts` while Cypress runs), as the signed-in user.
 `privacySettings` is on for this project so the privacy tab of the admin area
 is shown (`cypress/integration/settings/privacy_settings_spec.js`); the
-retention jobs are not deployed here, as `deploy:cypress` does not enable them.
+retention jobs are not deployed here, as neither deploy enables them.
 
 ## Aerodrome settings (already in place)
 
@@ -137,13 +189,10 @@ default run is not affected: its app keeps writing to the database directly.
 ## Cloud Functions deployment
 
 The association E2E tests (Scenarios 3–6) require the **fixed** trigger functions
-to be deployed to the `cypress-testing` Firebase project. Deploy with
-`npm run deploy:cypress` (see above), not a plain `firebase deploy`: without
-the generated config the movement routes the API run needs are missing.
-
-```bash
-cd functions && npm run deploy:cypress
-```
+to be deployed to the `cypress-testing` Firebase project. CI deploys them (see
+[Deploy by CI](#deploy-by-ci)); by hand use `npm run deploy:cypress`, not a plain
+`firebase deploy`: without the generated config the movement routes the API run
+needs are missing.
 
 Scenarios 1–2 (basic bidirectional linking) work with both old and new trigger code.
 Scenarios 3 (delete trigger) and 6 (cascade re-evaluation) require the fixed code.
