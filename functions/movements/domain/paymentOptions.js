@@ -62,13 +62,23 @@ function paymentState(arrival) {
 }
 
 /**
+ * Pure. Whether the pilot pays an arrival's landing fee in Flightbox, as
+ * the app's arrival wizard decides: not for a club or home-base aircraft
+ * (isHomeBase) unless the aerodrome sets homebasePayment; those fees are
+ * billed otherwise, though Flightbox computes them.
+ */
+function landingFeePayable(policy, isHomeBase) {
+  return isHomeBase !== true || policy.homebasePayment === true;
+}
+
+/**
  * Pure. {due, amount, currency, options: [{method, invoiceRecipientName?}],
  * state}; options are empty when nothing is due.
  */
 function paymentOptions({ arrival, policy, caller, isHomeBase, invoiceRecipientNames }) {
   const amount = typeof arrival.feeTotalGross === 'number' ? arrival.feeTotalGross : null;
   const state = paymentState(arrival);
-  const due = (isHomeBase !== true || policy.homebasePayment === true) && amount !== null && amount > 0;
+  const due = landingFeePayable(policy, isHomeBase) && amount !== null && amount > 0;
   if (!due) {
     return { due: false, amount, currency: 'CHF', options: [], state };
   }
@@ -131,4 +141,7 @@ function checkoutPayment(key, arrival, { owner, now, returnTo }) {
   return Object.fromEntries(Object.entries(payment).filter(([, value]) => value !== undefined && value !== null));
 }
 
-module.exports = { paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutPayment, checkoutReturn, referenceNumber };
+module.exports = {
+  paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutPayment, checkoutReturn, referenceNumber,
+  landingFeePayable,
+};

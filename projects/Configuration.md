@@ -553,7 +553,10 @@ same rules: `{movement}` as the list would give it, `404` when the caller may re
 Each movement has `homeBase`: whether its aircraft is a club or home-base aircraft of the aerodrome
 (`/settings/aircrafts/club`, `/homeBase`, which any signed-in user may read in the app; read once per list with
 the Admin SDK), as the landing fee and the pairing below see it. A client that suggests the flight back after a
-departure expects it only for an aircraft based there.
+departure expects it only for an aircraft based there. Each arrival also has `landingFeePayable`: whether its pilot pays
+the landing fee in Flightbox, as the arrival wizard and the payment API decide (not for a based aircraft unless
+`homebasePayment`; Flightbox still computes the fee, which is billed otherwise). A client shows a fee without payment
+method as open only where it is `true`.
 
 Each movement has `associatedMovement`, a view of what Flightbox stores for it in `/movementAssociations`
 (`functions/associatedMovements`: the movement of the same aircraft it paired it with, the arrival of a

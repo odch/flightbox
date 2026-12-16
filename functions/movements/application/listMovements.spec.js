@@ -67,7 +67,7 @@ describe('functions', () => {
       expect(repository.listMovements).toHaveBeenCalledWith(
         'arrival', expect.objectContaining({ owner: null }), { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
       expect(movements).toEqual([
-        { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF', homeBase: false },
+        { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF', homeBase: false, landingFeePayable: true },
         expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' }),
       ]);
     });
@@ -82,7 +82,7 @@ describe('functions', () => {
 
       expect(repository.listMovements).toHaveBeenCalledWith(
         'arrival', expect.objectContaining({ owner: null }), { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
-      expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', homeBase: false }]);
+      expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', homeBase: false, landingFeePayable: true }]);
     });
 
     describe('mine', () => {
@@ -163,6 +163,22 @@ describe('functions', () => {
 
       expect(movements.map(m => [m.key, m.homeBase])).toEqual([['d1', true], ['d2', false], ['a1', false]]);
       expect(repository.loadBasedAircraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('says of each arrival whether its pilot pays the landing fee in Flightbox', async () => {
+      const own = (iso, immatriculation) => ({ ...at(iso), createdBy: 'pilot@example.com', immatriculation });
+      const repository = () => repositoryWith({
+        departures: [['d1', own('2026-11-20T08:00:00.000Z', 'HBETX')]],
+        arrivals: [['a1', own('2026-11-20T09:00:00.000Z', 'HBETX')], ['a2', own('2026-11-20T10:00:00.000Z', 'HBSGT')]],
+        based: ['HBETX'],
+      });
+      const payable = movements => movements.map(m => [m.key, m.landingFeePayable]);
+
+      // lsze: based aircraft pay there too (homebasePayment).
+      expect(payable((await list(repository())).movements)).toEqual([['d1', undefined], ['a1', true], ['a2', true]]);
+      // Elsewhere a based aircraft's fee is billed otherwise.
+      const { movements } = await list(repository(), { policy: { ...policy, homebasePayment: false } });
+      expect(payable(movements)).toEqual([['d1', undefined], ['a1', false], ['a2', true]]);
     });
 
     describe('associatedMovement', () => {

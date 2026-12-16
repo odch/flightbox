@@ -3,6 +3,7 @@
 const { toReadView, isOwnMovement } = require('../domain/readView');
 const { readAccess } = require('../domain/readAccess');
 const { associatedRefOf, associatedMovementView, refId, timeOf } = require('../domain/associatedMovementView');
+const { landingFeePayable } = require('../domain/paymentOptions');
 
 // Use case: the movements of a period for a caller (GET /app/movements),
 // for API clients such as the Open Digital MCP hub; the app reads the
@@ -33,7 +34,9 @@ const { associatedRefOf, associatedMovementView, refId, timeOf } = require('../d
 // Flightbox paired it, and with which movement if the caller may read
 // that one, and whether it lies before or after it; and `homeBase`, whether
 // its aircraft is based at the aerodrome (a club or home-base aircraft, as
-// the landing fee and the pairing see it). With `mine`, everyone gets only their own movements (the
+// the landing fee and the pairing see it); an arrival also with
+// `landingFeePayable`, whether its pilot pays the landing fee in Flightbox
+// (domain/paymentOptions.js: not a based aircraft's unless homebasePayment). With `mine`, everyone gets only their own movements (the
 // pilot app pairs its flights from them): an admin's list is then read by
 // owner like a pilot's, so it is complete and small.
 
@@ -75,7 +78,7 @@ async function listMovements({
       .map(([key, movement]) => ({ type, key, movement }));
   }));
 
-  const movements = (await viewsOf({ repository, reader, actor, caller, listed: lists.flat() }))
+  const movements = (await viewsOf({ repository, policy, reader, actor, caller, listed: lists.flat() }))
     .sort((a, b) => String(a.dateTime).localeCompare(String(b.dateTime)));
   return { movements, truncated };
 }
@@ -85,7 +88,7 @@ async function listMovements({
  * movements the caller may read: `reader` from domain/readAccess.js), each
  * with its associatedMovement, in the order given.
  */
-async function viewsOf({ repository, reader, actor, caller, listed }) {
+async function viewsOf({ repository, policy, reader, actor, caller, listed }) {
   if (listed.length === 0) {
     return [];
   }
@@ -98,7 +101,12 @@ async function viewsOf({ repository, reader, actor, caller, listed }) {
     associatedTimes(repository, listed, associations),
   ]);
   return listed.map(({ type, key, movement }) => {
-    const view = { ...toReadView(type, key, movement, actor.email), homeBase: isBasedHere(movement, based) };
+    const homeBase = isBasedHere(movement, based);
+    const view = {
+      ...toReadView(type, key, movement, actor.email),
+      homeBase,
+      ...(type === 'arrival' ? { landingFeePayable: landingFeePayable(policy, homeBase) } : {}),
+    };
     const associatedMovement = associatedMovementView(
       associations.get(refId({ type, key })), { reader, email: actor.email, owners, at: timeOf(movement), times });
     return associatedMovement === null ? view : { ...view, associatedMovement };
