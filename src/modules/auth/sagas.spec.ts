@@ -13,6 +13,7 @@ import {
 import {get} from 'firebase/database';
 import {
   allowCentralSignIn,
+  askCentralSignIn,
   exchangeCentralSignInCode,
   isRememberedAccount,
   redeemCentralSignInToken,
@@ -473,20 +474,43 @@ describe('modules', () => {
           expect(generator.next().value).toEqual(call(exchangeCentralSignInCode, CODE));
           expect(window.localStorage.getItem('isLocalSignIn')).toBe('false');
           expect(generator.next('custom-token').value).toEqual(put(actions.requestFirebaseAuthentication(
-            'custom-token', actions.markAuthenticationInitialized()
+            'custom-token', actions.centralSignInFailure()
           )));
           expectDoneWithoutReturn(generator);
         });
 
-        it('shows the login page when the login signed no one in or the exchange fails', () => {
-          const refused = sagas.doCompleteCentralSignIn({error: 'login_required'});
+        it.each([
+          'login_required', 'interaction_required', 'consent_required', 'account_selection_required', 'access_denied'
+        ])('shows the login page when the login signed no one in (%s)', error => {
+          const refused = sagas.doCompleteCentralSignIn({error});
           expect(refused.next().value).toEqual(put(actions.markAuthenticationInitialized()));
           expectDoneWithoutReturn(refused);
+        });
+
+        it('shows the login page with the failure when the answer or the exchange fails', () => {
+          ['state_mismatch', 'issuer_mismatch', 'server_error', 'no_code'].forEach(error => {
+            const mismatched = sagas.doCompleteCentralSignIn({error});
+            expect(mismatched.next().value).toEqual(put(actions.centralSignInFailure()));
+            expectDoneWithoutReturn(mismatched);
+          });
 
           const failing = sagas.doCompleteCentralSignIn(CODE);
           failing.next();
-          expect(failing.throw(new Error('500')).value).toEqual(put(actions.markAuthenticationInitialized()));
+          expect(failing.throw(new Error('500')).value).toEqual(put(actions.centralSignInFailure()));
           expectDoneWithoutReturn(failing);
+        });
+
+        it('sends the visitor to the login with the button of the login page', () => {
+          const generator = sagas.doRequestCentralSignIn();
+          expect(generator.next().value).toEqual(call(askCentralSignIn));
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('shows the failure when the button cannot send the visitor to the login', () => {
+          const generator = sagas.doRequestCentralSignIn();
+          generator.next();
+          expect(generator.throw(new Error('storage blocked')).value).toEqual(put(actions.centralSignInFailure()));
+          expectDoneWithoutReturn(generator);
         });
       });
 

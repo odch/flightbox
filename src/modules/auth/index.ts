@@ -10,6 +10,7 @@ import {
   loginWithPasskey,
   loadPasskeys,
   removePasskey,
+  requestCentralSignIn,
   Passkey,
 } from './actions';
 import reducer from './reducer';
@@ -27,6 +28,7 @@ export {
   loginWithPasskey,
   loadPasskeys,
   removePasskey,
+  requestCentralSignIn,
 };
 
 export type { Passkey };

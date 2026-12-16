@@ -5,6 +5,7 @@ import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {all, call, put, select, takeEvery} from 'redux-saga/effects'
 import i18n from '../../i18n'
 import {
+  centralLoginOnly,
   isLinkTokenFor,
   takeCentralProfileToken,
   takeOverCentralProfile,
@@ -50,8 +51,11 @@ export function* loadProfile() {
   }
 }
 
+// The login page asks to accept the aerodrome's privacy policy with the
+// sign-in; not where the central login is the only one, whose own policy
+// the pilot accepts there (the aerodrome's is in the footer here).
 export function* recordPrivacyPolicyAcceptance(auth: any, profile: any) {
-  if (auth.guest || auth.kiosk) {
+  if (auth.guest || auth.kiosk || centralLoginOnly()) {
     return;
   }
   const privacyPolicyUrl = yield select(privacyPolicyUrlSelector);

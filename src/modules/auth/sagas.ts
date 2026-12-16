@@ -20,6 +20,7 @@ import {error as logError} from '../../util/log';
 import {getKioskAuthQueryToken} from '../../util/getAuthQueryToken'
 import {
   allowCentralSignIn,
+  askCentralSignIn,
   CentralSignInResult,
   exchangeCentralSignInCode,
   isRememberedAccount,
@@ -256,23 +257,50 @@ export function* doLogout() {
   window.location.href = '/'
 }
 
+// The login's answers for a visitor not signed in there (prompt=none) or
+// who cancelled there: the login page, without a failure.
+const NOT_SIGNED_IN_ERRORS = [
+  'login_required',
+  'interaction_required',
+  'consent_required',
+  'account_selection_required',
+  'access_denied',
+];
+
 /**
  * The login's answer to the silent sign-in (util/centralSignIn): redeems its
  * code for a Firebase session (not on-site: no card terminal). Without a
- * code, or when anything fails, the login page shows as before.
+ * code the login page shows as before; when anything else fails, too, with
+ * the failure (shown where the central login is the only one).
  */
 export function* doCompleteCentralSignIn(result: CentralSignInResult) {
   if (!('code' in result)) {
-    yield put(actions.markAuthenticationInitialized());
+    yield put(NOT_SIGNED_IN_ERRORS.includes(result.error)
+      ? actions.markAuthenticationInitialized()
+      : actions.centralSignInFailure());
     return;
   }
   try {
     window.localStorage.setItem('isLocalSignIn', 'false');
     const token = yield call(exchangeCentralSignInCode, result);
-    yield put(actions.requestFirebaseAuthentication(token, actions.markAuthenticationInitialized()));
+    yield put(actions.requestFirebaseAuthentication(token, actions.centralSignInFailure()));
   } catch (e) {
     logError('Central sign-in failed', e);
-    yield put(actions.markAuthenticationInitialized());
+    yield put(actions.centralSignInFailure());
+  }
+}
+
+/**
+ * The login page's button where the central login is the only one
+ * (util/centralSignIn, centralLoginOnly): leaves the page for the login,
+ * which sends the visitor back signed in.
+ */
+export function* doRequestCentralSignIn() {
+  try {
+    yield call(askCentralSignIn);
+  } catch (e) {
+    logError('Central sign-in could not start', e);
+    yield put(actions.centralSignInFailure());
   }
 }
 
@@ -448,6 +476,7 @@ export default function* sagas() {
     takeEvery(actions.REGISTER_PASSKEY, doRegisterPasskey),
     takeEvery(actions.LOAD_PASSKEYS, doLoadPasskeys),
     takeEvery(actions.REMOVE_PASSKEY, doRemovePasskey),
+    takeEvery(actions.REQUEST_CENTRAL_SIGN_IN, doRequestCentralSignIn),
     fork(monitorFirebaseAuthentication, createFbAuthenticationChannel()),
   ])
 }

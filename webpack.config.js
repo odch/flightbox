@@ -3,7 +3,7 @@ const path = require('path');
 const webpack = require('webpack');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { GenerateSW } = require('workbox-webpack-plugin');
-const { buildCentralSignIn } = require('./tasks/generateServerConfig');
+const { buildCentralSignIn, buildCentralLoginOnly } = require('./tasks/generateServerConfig');
 
 const projectName = process.env.npm_config_project || 'lszt';
 
@@ -14,6 +14,10 @@ const env = projectConf.environments[envName];
 
 const { environments, ...projectConfWithoutEnvironments } = projectConf;
 const mergedConf = { ...projectConfWithoutEnvironments, ...env };
+
+// The app reads centralLoginOnly from __CONF__; a flag without what it needs
+// (tasks/generateServerConfig.js) fails the build.
+buildCentralLoginOnly(projectName, envName, mergedConf);
 
 const globals = {
   __DEV__: process.env.DEV || false,

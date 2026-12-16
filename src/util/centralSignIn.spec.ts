@@ -1,6 +1,7 @@
 import {webcrypto, createHash} from 'crypto'
 import {
   allowCentralSignIn,
+  askCentralSignIn,
   captureCentralSignInCallback,
   captureCentralSignInRequest,
   centralProfileEditUrl,
@@ -18,6 +19,7 @@ import {
   takeCentralSignInToken,
   takeOverCentralProfile,
   isLinkTokenFor,
+  centralLoginOnly,
   turnOffCentralSignIn
 } from './centralSignIn'
 
@@ -194,6 +196,43 @@ describe('util/centralSignIn', () => {
       captureCentralSignInCallback(win)
       expect(win.location.href).toBe('https://lsze-test.web.app/?code=c&state=s#/')
       expect(takeCentralSignInCallback(win, CONFIG)).toBeNull()
+    })
+  })
+
+  describe('the central login alone (centralLoginOnly)', () => {
+    afterEach(() => {
+      delete (global as any).__CONF__
+    })
+
+    it('is on where the configuration sets it, with the silent sign-in', () => {
+      (global as any).__CONF__ = {centralLoginOnly: true}
+      expect(centralLoginOnly(CONFIG)).toBe(true)
+      expect(centralLoginOnly(null)).toBe(false)
+    })
+
+    it('is off otherwise', () => {
+      expect(centralLoginOnly(CONFIG)).toBe(false);
+      (global as any).__CONF__ = {centralLoginOnly: false}
+      expect(centralLoginOnly(CONFIG)).toBe(false);
+      (global as any).__CONF__ = {}
+      expect(centralLoginOnly(CONFIG)).toBe(false)
+    })
+
+    it('sends the visitor to the login without prompt=none, also after a sign-out and a try', async () => {
+      const win = fakeWindow()
+      turnOffCentralSignIn(win)
+      await start(win)
+      win.assigned = null
+
+      await askCentralSignIn(win, CONFIG, 1_000_000)
+      const url = new URL(win.assigned!)
+      expect(url.origin + url.pathname).toBe('https://app.dev.flightbox.aero/oidc/auth')
+      expect(url.searchParams.has('prompt')).toBe(false)
+      expect(url.searchParams.get('client_id')).toBe('flightbox-web-lsze-test')
+    })
+
+    it('cannot send anyone without the silent sign-in', async () => {
+      await expect(askCentralSignIn(fakeWindow(), null, 1_000_000)).rejects.toThrow('No central sign-in configured')
     })
   })
 

@@ -17,6 +17,7 @@ const INITIAL_STATE = {
   passkeyRemoval: { failure: false },
   passkeys: [],
   centralSignInConfirmation: null,
+  centralSignInFailure: false,
 };
 
 describe('modules', () => {
@@ -40,6 +41,19 @@ describe('modules', () => {
           const asked = reducer(INITIAL_STATE as any, actions.askCentralSignInConfirmation('pilot@example.com'));
           const signedIn = reducer(asked, actions.firebaseAuthenticationEvent({uid: 'pilot'}));
           expect(signedIn.centralSignInConfirmation).toBeFalsy();
+        });
+      });
+
+      describe('the failure of the sign-in through the central login', () => {
+        it('shows the login page with it, and drops it on the next attempt', () => {
+          const failed = reducer(INITIAL_STATE as any, actions.centralSignInFailure());
+          expect(failed).toEqual({...INITIAL_STATE, initialized: true, centralSignInFailure: true});
+          expect(reducer(failed, actions.requestCentralSignIn())).toEqual({...INITIAL_STATE, initialized: true});
+        });
+
+        it('drops it when a session comes up', () => {
+          const failed = reducer(INITIAL_STATE as any, actions.centralSignInFailure());
+          expect(reducer(failed, actions.firebaseAuthenticationEvent({uid: 'pilot'})).centralSignInFailure).toBeFalsy();
         });
       });
 
