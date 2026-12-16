@@ -1,0 +1,28 @@
+name: Deploy (cypress-testing)
+# Puts the functions and database rules of the chosen branch on the
+# cypress-testing Firebase project, which the Cypress runs of the PRs use
+# (.github/scripts/deploy-cypress-testing.sh). The PR workflow deploys by
+# itself when they differ from what runs there; run this by hand
+# ("Run workflow") to put a branch there for a local Cypress run, or to
+# deploy again after a failed or partial deploy.
+'on':
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # The group of the Cypress runs: a deploy never changes the functions
+    # under a running suite
+    concurrency:
+      group: cypress-testing
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Deploy functions and rules to cypress-testing
+        env:
+          GCP_SA_KEY_CYPRESS: ${{ secrets.GCP_SA_KEY_CYPRESS }}
+          AUTH_STATIC_CREDENTIALS: ${{ secrets.CYPRESS_AUTH_STATIC_CREDENTIALS }}
+        run: bash .github/scripts/deploy-cypress-testing.sh
