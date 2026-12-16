@@ -16,7 +16,7 @@ import {
   push,
   remove,
 } from 'firebase/database';
-import { loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
+import { changeSettingList, loadSettingList, loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
 
 function initialize() {
   if (getApps().length > 0) {
@@ -139,5 +139,8 @@ if ((window as any).Cypress) {
     // them through the API, as the signed-in user (e.g. 'lock-date').
     loadSetting: async (name) => loadSettingValue(name, await getIdToken()),
     saveSetting: async (name, value) => saveSettingValue(name, value, await getIdToken()),
+    // The lists among the settings (e.g. 'club-aircraft', 'registrations')
+    loadSettingList: async (path, field) => loadSettingList(path, field, await getIdToken()),
+    changeSettingList: async (method, path, field) => changeSettingList(method, path, field, await getIdToken()),
   };
 }

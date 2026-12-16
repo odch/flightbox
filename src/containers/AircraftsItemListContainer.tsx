@@ -31,6 +31,7 @@ const AircraftsItemListContainer = (props: Props) => {
       changeNewItem={props.changeNewItem}
       addItem={props.addItem}
       removeItem={props.removeItem}
+      dataCy={`aircraft-list-${props.type}`}
     />
   );
 };
