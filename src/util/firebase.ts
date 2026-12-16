@@ -17,6 +17,7 @@ import {
   remove,
 } from 'firebase/database';
 import { changeSettingList, loadSettingList, loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
+import { appApiRequest } from './appApi';
 
 function initialize() {
   if (getApps().length > 0) {
@@ -142,5 +143,7 @@ if ((window as any).Cypress) {
     // The lists among the settings (e.g. 'club-aircraft', 'registrations')
     loadSettingList: async (path, field) => loadSettingList(path, field, await getIdToken()),
     changeSettingList: async (method, path, field) => changeSettingList(method, path, field, await getIdToken()),
+    // Any other request to the app API, e.g. ('GET', 'messages')
+    apiRequest: async (method, path, body) => appApiRequest(method, path, await getIdToken(), body),
   };
 }
