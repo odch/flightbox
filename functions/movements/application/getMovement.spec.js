@@ -41,7 +41,7 @@ describe('functions', () => {
       expect(result).toEqual({
         movement: {
           type: 'arrival', key: 'a1', own: true, dateTime: DATE_TIME, createdBy: 'pilot@example.com', firstname: 'Hans',
-          homeBase: false, associatedMovement: { type: 'departure', key: 'd1' },
+          homeBase: false, landingFeePayable: true, associatedMovement: { type: 'departure', key: 'd1' },
         },
       });
       expect(repository.readMovement).toHaveBeenCalledWith(
@@ -64,7 +64,7 @@ describe('functions', () => {
       const result = await get(repository);
 
       expect(result).toEqual({
-        movement: { type: 'arrival', key: 'a1', own: false, dateTime: DATE_TIME, immatriculation: 'HBKOF', homeBase: false },
+        movement: { type: 'arrival', key: 'a1', own: false, dateTime: DATE_TIME, immatriculation: 'HBKOF', homeBase: false, landingFeePayable: true },
       });
       expect(repository.readMovement).toHaveBeenCalledWith('arrival', 'a1', expect.objectContaining({ uid: 'reader' }));
       expect(repository.findMovementOwners).not.toHaveBeenCalled();

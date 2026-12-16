@@ -37,7 +37,7 @@ async function getMovement({ repository, policy, actor, type, key }) {
   if (movement === null || (!reader.all && !isOwnMovement(movement, actor.email))) {
     return null;
   }
-  const [view] = await viewsOf({ repository, reader, actor, caller, listed: [{ type, key, movement }] });
+  const [view] = await viewsOf({ repository, policy, reader, actor, caller, listed: [{ type, key, movement }] });
   return { movement: view };
 }
 
