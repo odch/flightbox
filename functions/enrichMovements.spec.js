@@ -258,6 +258,29 @@ describe('functions/enrichMovements', () => {
       });
     });
 
+    it('leaves a movement whose location changed since the event', async () => {
+      // The event saw LSZH; the location is LSGG by now and the trigger of
+      // that change enriches it. The Zurich data must not land on it.
+      const stored = {
+        location: 'LSGG',
+        locationName: 'Geneva',
+        locationCountry: 'CH',
+        locationTimezone: 'Europe/Zurich'
+      };
+      const transaction = transactionOn(stored);
+      mockDatabase(aerodrome(ZURICH), transaction);
+
+      await createDeparture('mov-013', { location: 'LSZH' });
+
+      await expect(storedBy(transaction)).resolves.toEqual(stored);
+      expect(logger.info).toHaveBeenCalledWith(
+        'departure mov-013 has another location by now, skipping enrichment'
+      );
+      expect(logger.info).not.toHaveBeenCalledWith(
+        expect.stringContaining('Enriched departure mov-013')
+      );
+    });
+
     it('answers the empty cache with null, never aborts', () => {
       // An undefined result would abort the transaction before the SDK
       // has seen the stored movement.
