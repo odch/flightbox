@@ -39,6 +39,16 @@ and `test-config.generated.js`, and runs
 `functions/.env.cypress-testing` contains `TESTING_ENABLED=true` first, or the
 deployed function will return 403.
 
+## Settings through the API
+
+The settings of the admin area (lock date, privacy, invoice recipients, …) are
+locked in the database. Specs read and change them through the settings API
+(`win.firebase.loadSetting(name)`, `win.firebase.saveSetting(name, value)`,
+exposed in `src/util/firebase.ts` while Cypress runs), as the signed-in user.
+`privacySettings` is on for this project so the privacy tab of the admin area
+is shown (`cypress/integration/settings/privacy_settings_spec.js`); the
+retention jobs are not deployed here, as `deploy:cypress` does not enable them.
+
 ## Aerodrome settings (already in place)
 
 - Runway `36` with `departureRoute` options including `west`

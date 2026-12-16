@@ -1,4 +1,5 @@
 {
+  "privacySettings": true,
   "aerodrome": {
     "name": "Cypress",
     "ICAO": "LSXX",
