@@ -189,6 +189,9 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/customs/checkouts` | admin | [Customs](#customs) checkouts of a month |
 | `POST` | `/api/customs/prepopulated-forms` | owner of the movement or admin (anyone where access is shared), not guest or kiosk | [Customs](#customs) form for a movement |
 | `GET` | `/api/customs/availability` | user | Whether [customs](#customs) is configured |
+| `GET` | `/api/reports/airstat` | admin | Airstat CSV of a month for the [admin reports](#admin-reports) (airstat, yearly summary) |
+| `GET` | `/api/reports/landings/arrivals` | admin | Arrivals of a month for the landings list, see [admin reports](#admin-reports) |
+| `GET` | `/api/reports/invoices/arrivals` | admin | Paid arrivals of a month for the invoice recipients, see [admin reports](#admin-reports) |
 | `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
 | `GET` | `/api/users/me/session` | user | The [session flags](#session-profile-and-passkeys) |
 | `GET` | `/api/users/me/profile` | user, not guest or kiosk | The own [profile](#session-profile-and-passkeys) |
@@ -232,7 +235,7 @@ with it. All routes answer CORS requests from any origin.
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi` (one movement and its delete on
+`reportApiEnabled`, the admin report data on every project, the movement writes only on projects with `movementWritesViaApi` (one movement and its delete on
 every project), the counterpart check only on
 projects with `centralLogin`, the silent sign-in only where the environment's `centralLogin` has a `webClientId`
 (see `projects/Configuration.md`).
@@ -253,9 +256,9 @@ projects with `centralLogin`, the silent sign-in only where the environment's `c
   [settings](#settings-with-one-value), the [setting lists](#setting-lists), the
   [aircraft register and aerodromes](#aircraft-register-and-aerodromes), the [messages](#messages), the
   [changes of the aerodrome status](#changes-of-the-aerodrome-status), the
-  [session, profile and passkeys](#session-profile-and-passkeys) and the [pilot app](#pilot-app) answer in their
-  JSON error format instead. Deleting a movement takes only Firebase ID tokens: an access token of the central
-  login gets `401 unauthenticated` there.
+  [session, profile and passkeys](#session-profile-and-passkeys), the [admin reports](#admin-reports) and the
+  [pilot app](#pilot-app) answer in their JSON error format instead. Deleting a movement and the admin reports take
+  only Firebase ID tokens: an access token of the central login gets `401 unauthenticated` there.
 
 #### Aerodrome status ####
 
@@ -340,6 +343,53 @@ Example:
 $ curl -H "Authorization: Bearer fbx_..." \
     "https://lsze-test.web.app/api/v1/reports/airstat?year=2026&month=9"
 ```
+
+#### Admin reports ####
+
+These routes serve the reports of the export tab of the admin area, on every project (`functions/reports`). Each
+route answers one Europe/Zurich calendar month by the movements' `dateTime` (the bounds of the airstat engine,
+`monthRange`):
+
+* `GET /api/reports/airstat?year=2026&month=9&internal=false&delimiter=comma`: `200` with the airstat (BAZL) CSV of
+  the engine (`functions/reports/airstat`, the same as the [airstat report](#airstat-report) of the API),
+  `Content-Type: text/csv; charset=utf-8` and `Content-Disposition: attachment; filename="ARP_<ICAO>_<MMYYYY>.csv"`
+  (`_internal` before `.csv` with the internal columns). The app offers it for download unchanged; the yearly
+  summary asks for the twelve months with `internal=false` and the comma. `internal=true` adds the internal columns
+  (personal data; the member number only on projects with `memberManagement`). `422 unprocessable-entity` (reason
+  `invalid-movement-data`) when movements of the month cannot be rendered: `details.problems` lists them with
+  `code`, `list`, `reference` (the reference number the form shows the admin) and `value`.
+
+The landings and the invoices are built in the browser (CSV, PDF, Excel); their routes answer the arrivals in the
+order of the database query (by `dateTime`, then key), with only the fields the report prints:
+
+* `GET /api/reports/landings/arrivals?year=2026&month=9`: `200 {"arrivals": [...]}` for the landings list: `key`,
+  `immatriculation`, `mtow` and `landingCount` of the arrivals with a registration.
+* `GET /api/reports/invoices/arrivals?year=2026&month=9`: `200 {"arrivals": [...]}` for the invoice recipients
+  (PDF and Excel): only the arrivals paid in cash, by checkout or by invoice to a named recipient, not pending, with
+  `key` (the reference number), `dateTime`, `immatriculation`, `mtow`, `firstname`, `lastname`, `email`,
+  `flightType`, the fees (`feeTotalNet`, `feeVat`, `feeRoundingDifference`, `feeTotalGross`, `landingFeeTotal`) and
+  `paymentMethod` (`method`, and `invoiceRecipientName` for an invoice).
+
+Query: `year` (2000-2099) and `month` (1-12) are required; `internal` (`true` or `false`, default `false`) and
+`delimiter` (`comma` or `semicolon`, default `comma`) exist on the airstat route only; other or repeated parameters
+are refused. In the arrivals, fields absent in the database are absent in the answer; a field holding a value
+other than a text, a number or a boolean is left out. For admins (`/admins/<uid>`) with a Firebase ID token only:
+never the shared guest and kiosk sessions (even with an admin entry), logins with
+[read access](#read-access) or access tokens of the central login. Every answer has `Cache-Control: no-store` and
+an `X-Request-Id` header. Errors:
+
+* `400 invalid-argument` (reason `validation-failed`, `details.validationErrors` with the reasons `required`,
+  `invalid-format`, `not-allowed` or `unknown-field`);
+* `401 unauthenticated`: no valid ID token, also an access token of the central login or an API key;
+* `403 permission-denied` (reason `admin-required`): not an admin, also guest and kiosk;
+* `422 unprocessable-entity` (airstat only, see above);
+* `500 internal`, also on a project whose configuration lacks the aerodrome the airstat CSV needs.
+
+Each answer is logged with the request id, the caller's uid, the report, the month and the number of entries (rows
+of the airstat CSV); a refusal with its reason; never the entries, the rows or their values.
+
+The [airstat report](#airstat-report) of the API builds the same CSV for external programs with API keys, on projects
+with `reportApiEnabled`; the admin route exists on every project.
 
 #### API keys ####
 
@@ -756,6 +806,8 @@ movement, and the form opens them read-only.
 The PPR requests come from `GET /api/ppr/requests/all`, which admits admins and these logins with the same check
 (`fbAdminOrReadAccessAuth` in `functions/api/fbAuth.js`); answering, revoking and the PPR settings stay with the
 admins.
+
+The [admin reports](#admin-reports) stay with the admins: a login with read access gets `403` there.
 
 * `GET /api/settings/read-access` (admin): `200 {"emails": ["flugleiter@example.com", ...]}`, sorted.
 * `PUT /api/settings/read-access/<email>` (admin): grants read access to the address, URL-encoded in the path and

@@ -2,8 +2,8 @@
 
 const { toCsv } = require('./csv');
 
-// MovementReport.header and internalHeader. MEMBERNR is only part of the
-// internal columns for tenants with memberManagement.
+// The columns of the airstat CSV and its internal columns. MEMBERNR is only
+// part of the internal columns for tenants with memberManagement.
 const BASE_COLUMNS = [
   'ARP', 'TYPMO', 'ACREG', 'TYPTR', 'NUMMO', 'ORIDE', 'PAX', 'DATMO',
   'TIMMO', 'PIMO', 'TYPPI', 'DIRDE', 'CID', 'CDT', 'CDM',

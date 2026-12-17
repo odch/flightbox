@@ -1,8 +1,7 @@
 'use strict';
 
-// Turns loaded movements into airstat records the way
-// MovementReport.getMovementsArray / getMovementRecord do: one record per
-// row, keyed by column name. Formatting is left to formatAirstatCsv, so other
+// Turns loaded movements into airstat records: one record per row, keyed by
+// column name. Formatting is left to formatAirstatCsv, so other
 // formats can reuse the records.
 
 const { createItemsArray } = require('./sortedInsert');
@@ -24,7 +23,7 @@ function problem(code, origin, value) {
   return { code, list: origin.list, key: origin.key, reference: getFromItemKey(origin.key), value };
 }
 
-// Inserts every movement like the client: departures, then arrivals, each in
+// Inserts every movement in the order of the report: departures, then arrivals, each in
 // query order, circuits movement before its arrival. A key that is already
 // present is skipped without being compared, so its dateTime is not checked
 // either. Departure circuits are inserted too (they affect the order of
@@ -74,7 +73,7 @@ function locationOf(location, aerodromes) {
   return LOCATION_DEFAULT;
 }
 
-// The client's switch falls through to '' for circuits arrivals.
+// Circuits arrivals have no direction.
 function directionOfDeparture(m) {
   if (m.type === 'D') {
     return m.departureRoute;

@@ -15,6 +15,7 @@ const {registerReferenceDataRoutes} = require('../referenceData')
 const {registerMessageRoutes} = require('../messages')
 const {registerAerodromeStatusRoutes} = require('../aerodromeStatus')
 const {registerAccountRoutes} = require('../account')
+const {registerReportDataRoutes} = require('../reports')
 const {createLoginTokenVerifier} = require('./http/loginTokens')
 
 const api = express()
@@ -125,6 +126,11 @@ registerAerodromeStatusRoutes(api)
 // their database nodes are locked for clients (functions/account). Always
 // on; they need loginForm of the config for the read-access flag.
 registerAccountRoutes(api, projectConfig)
+// The data of the admin area's reports (airstat, landings, yearly summary,
+// invoice recipients) for admins, on every project (functions/reports): the
+// airstat CSV comes from the engine; for the others the app builds the files
+// and each route answers only the fields its report prints.
+registerReportDataRoutes(api, projectConfig)
 
 // External programs call the API features with API keys that admins
 // manage; admins can call them too.

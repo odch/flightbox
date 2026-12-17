@@ -1,8 +1,7 @@
 'use strict';
 
-// Movement handling of the client report (src/util/movements.ts and
-// MovementReport.getMovementsArray): local date and time, circuit split and
-// row order.
+// Movement handling of the airstat report: local date and time (as
+// src/util/movements.ts firebaseToLocal), circuit split and row order.
 
 const CIRCUITS = 'circuits';
 const CIRCUITS_KEY_SUFFIX = '_circuits';
@@ -18,7 +17,7 @@ const getCollator = () => {
   return collator;
 };
 
-// Like firebaseToLocal plus the key and type MovementReport sets: dateTime
+// Like firebaseToLocal plus the key and the type of the list: dateTime
 // and negativeTimestamp are replaced by the given Zurich `local` date/time.
 function toLocalMovement(value, key, type, local) {
   const movement = { ...value, date: local.date, time: local.time, key, type };
@@ -30,8 +29,8 @@ function toLocalMovement(value, key, type, local) {
 // An arrival with more than one landing or with go-arounds is split into the
 // arrival itself (one landing, or one go-around) and a circuits movement with
 // the rest; fees stay on the arrival. Returns the circuits movement first,
-// the order the client inserts them in. The arithmetic is the client's, NaN
-// included (a missing goAroundCount stays NaN on the circuits movement).
+// the order the report inserts them in. The arithmetic is the one the
+// browser used, NaN included (a missing goAroundCount stays NaN on the circuits movement).
 function splitCircuits(movement, icao) {
   if (movement.type !== 'A'
     || movement.arrivalRoute === CIRCUITS
@@ -58,13 +57,11 @@ function splitCircuits(movement, icao) {
   return [circuits, arrival];
 }
 
-// compareAscending of movements.ts: by local date and time to the minute,
-// then by registration. The client compares the instants it gets back from
-// localToIsoUtc(date, time); comparing the 'YYYY-MM-DD HH:mm' strings gives
-// the same order for every time isoUtcToLocal can produce, including the
-// repeated hour when DST ends (equal strings tie there as well). The client
-// breaks ties with localeCompare in the browser's locale; the server uses
-// de-CH so its output does not depend on the runtime's locale (en, de, fr
+// By local date and time to the minute, then by registration. Comparing the
+// 'YYYY-MM-DD HH:mm' strings gives the order of the instants for every time
+// isoUtcToLocal can produce, including the repeated hour when DST ends
+// (equal strings tie there as well). Ties are broken with localeCompare in
+// de-CH, so the output does not depend on the runtime's locale (en, de, fr
 // and it agree; e.g. da sorts 'AA' after 'Z').
 function compareAscending(a, b) {
   const left = `${a.date} ${a.time}`;
