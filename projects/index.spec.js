@@ -9,11 +9,11 @@ describe('packinize', () => {
     expect(packinize({ aerodrome: { name: 'Langenthal' } })).toEqual({ aerodrome: { name: '"Langenthal"' } });
   });
 
-  // An environment can set null to drop a top-level value (e.g.
-  // pprGuestRequests), which tasks/generatePprConfig.js takes as unset
+  // An environment can set null to drop a top-level value (e.g. appUrl),
+  // which tasks/generatePprConfig.js takes as unset
   it('keeps null', () => {
-    expect(packinize({ pprGuestRequests: null, aerodrome: { logo: null } }))
-      .toEqual({ pprGuestRequests: null, aerodrome: { logo: null } });
+    expect(packinize({ appUrl: null, aerodrome: { logo: null } }))
+      .toEqual({ appUrl: null, aerodrome: { logo: null } });
   });
 });
 

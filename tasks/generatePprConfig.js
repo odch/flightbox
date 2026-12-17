@@ -10,8 +10,8 @@ const { httpsOrigin } = require('../functions/ppr/httpsOrigin');
 const getRunwayChoices = require('../src/util/runwayChoices');
 
 // Builds functions/ppr-config.generated.js, which the Cloud Functions read at
-// deploy and at run time (functions/ppr/deployConfig.js): whether PPR and
-// requests without login are on, the Firebase project the file is for, the
+// deploy and at run time (functions/ppr/deployConfig.js): whether PPR is
+// on, the Firebase project the file is for, the
 // aerodrome's name, theme colour and app URL for the PPR emails, and the
 // runways a request lets the pilot choose from. The values are resolved
 // exactly like the client's `__CONF__` in webpack.config.js, so the PPR
@@ -73,20 +73,6 @@ function readThemeColor(project, env, { themeColor }) {
       `must be a hex colour or a colour name (${SAFE_COLOR_REGEX}): ${JSON.stringify(themeColor)}`);
   }
   return themeColor;
-}
-
-// Requests without login (`pprGuestRequests`) are part of PPR, so they are off
-// wherever PPR is off. Absent or null is off, like the client's `=== true`;
-// any other value than a boolean fails, so a typo cannot leave the flag off
-// unnoticed.
-function readGuestRequests(project, env, { pprGuestRequests }, pprEnabled) {
-  if (!isSet(pprGuestRequests)) {
-    return false;
-  }
-  if (typeof pprGuestRequests !== 'boolean') {
-    throw configError(project, env, 'pprGuestRequests', `must be a boolean: ${JSON.stringify(pprGuestRequests)}`);
-  }
-  return pprEnabled && pprGuestRequests;
 }
 
 const isNonEmptyString = value => typeof value === 'string' && value !== '';
@@ -157,17 +143,16 @@ function buildPprConfig(project, conf, env, firebaseProjectId) {
   }
 
   const enabled = merged.ppr === true;
-  const guestRequests = readGuestRequests(project, env, merged, enabled);
   const appUrl = readAppUrl(project, env, merged);
-  // A pilot without login follows the request by the receipt's link only
-  if (guestRequests && appUrl === undefined) {
-    throw configError(project, env, 'pprGuestRequests',
+  // A pilot without login follows the request by the receipt's link only,
+  // and the aerodrome's email links to the request
+  if (enabled && appUrl === undefined) {
+    throw configError(project, env, 'ppr',
       'needs appUrl: the receipt links to the status of the request');
   }
 
   return {
     enabled,
-    guestRequests,
     firebaseProjectId,
     aerodromeName: readAerodromeName(project, env, merged),
     themeColor: readThemeColor(project, env, merged),
@@ -180,20 +165,8 @@ function buildPprConfigFor(project, env, firebaseProjectId) {
   return buildPprConfig(project, projects.load(project), env, firebaseProjectId);
 }
 
-/**
- * Pure. What the deploy log should point out about a valid config: values
- * that are optional, but whose absence changes the emails unnoticed.
- */
-function pprConfigWarnings(project, env, config) {
-  if (config.enabled && config.appUrl === undefined) {
-    return [`PPR is on for project "${project}" (env "${env}"), but appUrl is not set:`
-      + ' the aerodrome\'s emails have no link to the requests, the pilots\' none to their status'];
-  }
-  return [];
-}
-
 // JSON.stringify leaves out the undefined values, so the file of a project
-// without them has only { enabled, guestRequests, firebaseProjectId }.
+// without them has only { enabled, firebaseProjectId }.
 function formatPprConfig(config) {
   return `module.exports = ${JSON.stringify(config)};\n`;
 }
@@ -213,7 +186,6 @@ function main(args) {
   try {
     const config = buildPprConfigFor(project, env, firebaseProjectId);
     fs.writeFileSync(outFile, formatPprConfig(config));
-    pprConfigWarnings(project, env, config).forEach(warning => console.warn(warning));
   } catch (e) {
     console.error(e.message);
     return 1;
@@ -229,6 +201,5 @@ module.exports = {
   buildPprConfig,
   buildPprConfigFor,
   formatPprConfig,
-  pprConfigWarnings,
   main
 };

@@ -896,15 +896,10 @@ describe('PPR request containers', () => {
       // offers the guest session only with the aerodrome's link
       ['visitors', { authenticated: false }, false],
       ['logins with an email address', { authenticated: true, data: { email: 'max@example.com' } }, true],
-      ['guest sessions, where requests without login are off', { authenticated: true, data: { guest: true } }, false],
+      ['guest sessions', { authenticated: true, data: { guest: true } }, true],
     ])('to %s: %p', (name, auth, expected) => {
       (global as any).__CONF__ = { ...conf, ppr: true };
       expect(canRequestWith(auth)).toBe(expected);
-    });
-
-    it('to guest sessions where requests without login are on', () => {
-      (global as any).__CONF__ = { ...conf, ppr: true, pprGuestRequests: true };
-      expect(canRequestWith({ authenticated: true, data: { guest: true } })).toBe(true);
     });
   });
 });

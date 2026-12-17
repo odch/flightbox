@@ -1,4 +1,4 @@
-import { canSeeAllPprRequests, getPprAccess, pprEnabled, pprGuestRequestsEnabled } from './access';
+import { canSeeAllPprRequests, getPprAccess, pprEnabled } from './access';
 
 const VISITOR = { authenticated: false };
 const MEMBER = { authenticated: true, data: { uid: 'u1', email: 'pilot@example.com', guest: false, kiosk: false } };
@@ -29,31 +29,10 @@ describe('modules', () => {
         });
       });
 
-      describe('pprGuestRequestsEnabled', () => {
-        it('is on where the project turns PPR and requests without login on', () => {
-          (global as any).__CONF__ = { ppr: true, pprGuestRequests: true };
-          expect(pprGuestRequestsEnabled()).toBe(true);
-        });
-
-        it('is off without PPR, as on the server', () => {
-          (global as any).__CONF__ = { ppr: false, pprGuestRequests: true };
-          expect(pprGuestRequestsEnabled()).toBe(false);
-        });
-
-        it.each([[false], ['true'], [undefined]])('is off for pprGuestRequests %p', pprGuestRequests => {
-          (global as any).__CONF__ = { ppr: true, pprGuestRequests };
-          expect(pprGuestRequestsEnabled()).toBe(false);
-        });
-
-        it('is off without a configuration', () => {
-          expect(pprGuestRequestsEnabled()).toBe(false);
-        });
-      });
-
       describe('getPprAccess', () => {
-        describe('with requests without login', () => {
+        describe('with PPR', () => {
           beforeEach(() => {
-            (global as any).__CONF__ = { ppr: true, pprGuestRequests: true };
+            (global as any).__CONF__ = { ppr: true };
           });
 
           it.each([
@@ -80,24 +59,8 @@ describe('modules', () => {
           });
         });
 
-        describe('without requests without login', () => {
-          beforeEach(() => {
-            (global as any).__CONF__ = { ppr: true };
-          });
-
-          it.each([
-            ['nobody logged in', VISITOR, 'visitor'],
-            ['a login with an email address', MEMBER, 'member'],
-            ['a guest session', GUEST_SESSION, 'none'],
-            ['a login without an email address', WITHOUT_EMAIL, 'none'],
-            ['the kiosk', KIOSK, 'kiosk'],
-          ])('gives %s %s', (_, auth, access) => {
-            expect(getPprAccess(auth)).toBe(access);
-          });
-        });
-
         it.each([VISITOR, MEMBER, GUEST_SESSION, KIOSK])('gives no access without PPR (%j)', auth => {
-          (global as any).__CONF__ = { ppr: false, pprGuestRequests: true };
+          (global as any).__CONF__ = { ppr: false };
           expect(getPprAccess(auth)).toBe('none');
         });
       });

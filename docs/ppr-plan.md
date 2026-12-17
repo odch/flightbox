@@ -9,7 +9,7 @@ Often nobody answers that phone and a recorded message gives the information for
 **Key constraints:**
 - Firebase will eventually be replaced (likely Postgres). Hexagonal architecture — Firebase is a swappable repository adapter.
 - All reads and writes go through backend Cloud Functions (HTTP endpoints). The frontend never talks to Firebase directly for PPR. No new Firebase database rules.
-- Login required via existing email OTP flow unless `pprGuestRequests` is on (Phase 11) — verifies the pilot's email, gives status tracking, no new auth needed. Sessions without an email address are rejected by the routes with login: shared guest and kiosk sessions (`fbAuthExcludingShared`) and username/password logins (`requireEmail`). Where `pprGuestRequests` is on, guest sessions (started on the email login page with the guest access token) and username/password logins send requests without login, with their ID token (the address is not confirmed); kiosk sessions never get PPR. lspv uses username/password login: there only its logins could request PPR (with `pprGuestRequests`), so visiting pilots need email login.
+- Login required via existing email OTP flow, except for guest sessions and logins without an email address (Phase 11) — verifies the pilot's email, gives status tracking, no new auth needed. Sessions without an email address are rejected by the routes with login: shared guest and kiosk sessions (`fbAuthExcludingShared`) and username/password logins (`requireEmail`). Guest sessions (started on the email login page with the guest access token, so only where the aerodrome set it) and username/password logins send requests without login, with their ID token (the address is not confirmed); kiosk sessions never get PPR. lspv uses username/password login: there only its logins could request PPR, so visiting pilots need email login.
 - Frontend stays in current React+Redux stack.
 
 ---
@@ -93,7 +93,7 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 ### Phase 1: Config
 - [x] Add `"ppr": false` to `projects/default.json`
 - [x] Deploy the PPR endpoints and cleanup job only where `ppr` is true (`functions/ppr-config.generated.js`, written by `tasks/generatePprConfig.js` in the deploy workflows, with the aerodrome's name and theme colour for the emails)
-- [x] Add `"pprGuestRequests": false` to `projects/default.json` (requests without login, Phase 11)
+- [x] ~~Add `"pprGuestRequests": false` to `projects/default.json`~~ (requests without login, Phase 11; the flag was removed again, see there)
 - [ ] Set `"ppr": true` in `projects/<name>.json` for each PPR aerodrome
 - [x] Admins set the notification address (`/settings/ppr/adminEmail`) in the PPR admin tab
 - [ ] Set the notification address at each PPR aerodrome
@@ -177,7 +177,7 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
   - Validate `:key` format before querying
   - Generic error messages, proper HTTP status codes
 - [x] Create `functions/ppr/publicRoutes.js` — the routes without login (Phase 11)
-  - `POST /guest-requests` — a request without login (only with `pprGuestRequests`)
+  - `POST /guest-requests` — a request without login (wherever `ppr` is on)
   - `POST /status/:key`, `POST /status/:key/withdraw` — the status page of the pilot's links (wherever `ppr` is on), the token in the JSON body
   - `GET /closures` — the blocked days that have not ended, for the request form with and without login (wherever `ppr` is on)
 
@@ -228,7 +228,7 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 - [x] Create `src/components/PprStatusList/` — pilot's own requests with status badges
 - [x] Create `src/containers/PprRequestPageContainer.tsx`
 - [x] Create `src/containers/PprStatusListContainer.tsx`
-- [x] Add PPR entry to `src/components/StartPage/EntryPoints.tsx` (when `__CONF__.ppr && !guest && !kiosk`; with `pprGuestRequests` also «PPR-Anfrage» for guest sessions and logins without an email)
+- [x] Add PPR entry to `src/components/StartPage/EntryPoints.tsx` (when `__CONF__.ppr && !guest && !kiosk`; also «PPR-Anfrage» for guest sessions and logins without an email)
 - [x] Add routes to `src/components/App/App.tsx`: `/ppr/new`, `/ppr` (guarded by `__CONF__.ppr`)
 - [x] Write tests: `PprRequestForm/validate.spec.ts`
 - [x] Write tests: `PprStatusList/PprStatusList.spec.tsx`
@@ -283,13 +283,13 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 - [x] The request form shows the blocked days that have not ended (`GET /ppr/closures`, no login, `{ closures: [{ from, to, reason }] }`, loaded with the form; without them the form only can't warn): red in the calendar with the reason as tooltip and in the day's ARIA label, listed below the month for touch screens, still selectable; the form refuses such a day at once with the reason («An diesem Tag ist keine PPR-Anfrage möglich: …»), as the server would reject the request. Today is marked in the main colour (blue) in every date picker; a date picker marks its field as left (touched) when it closes, so a form shows its error at once
 - [ ] Later: scheduled aerodrome statuses on the "Flugplatz-Status" tab, shown by the banner, the status page and the API, and rejected by PPR too, so a planned closure of the whole aerodrome is entered once; to decide: a manual status during a planned period, times of day, the API fields
 
-### Phase 11: Requests without login (`pprGuestRequests`)
-- [x] Flag `pprGuestRequests` per project (default `false`, on in lspl's test environment), only where `ppr` is on; written as `guestRequests` to `functions/ppr-config.generated.js`; a value other than a boolean, or the flag without `appUrl`, fails the deploy
+### Phase 11: Requests without login
+- [x] ~~Flag `pprGuestRequests` per project~~ removed again: requests without login are on wherever `ppr` is, and guests get them where the guest access token is set (the token decides whether guest sessions exist, and renewing or removing it revokes them). `appUrl` is required wherever `ppr` is on; the deploy fails without it
 - [x] Status links for every request, with or without login: each pilot email (receipt, answer, revocation) gets a token of its own; only its SHA-256 hash is stored, in `statusTokens` on the request (`{ <hash>: <ms> }`), in the same write or transaction as the request or its answer; the lists never return the hashes; the link is `<appUrl>/#/ppr/status/<key>/<token>`
 - [x] Receipt email for every pending request (`ppr-received` templates, de/en): only registration, date and time, the status link and a note for whoever did not make the request; a request answered on submission gets the answer only, which then carries a note that whoever did not make it can ignore it (requests without login); answer and revocation emails carry the status link
 - [x] The registration is the one value a pilot types that these emails show: the server takes letters, digits and hyphens only, as the app sends them (mail clients would turn e.g. `EVIL.XYZ` into a link)
 - [x] Routes without login (`publicRoutes.js`) at `/ppr` only, ahead of the permissive CORS: CORS for the app's origins only (`appUrl`, the project's Hosting domains, the dev server), JSON only (415)
-  - `POST /ppr/guest-requests` (only with the flag): the ID token of a guest session or a login without an email address (`fbAuth`, revoked sessions refused; 403 for the kiosk and logins with an email address), so renewing the guest access token stops it for guests; strict, lower-cased address; no `createdBy`, `withoutLogin: true` set by the server; 201 `{ key, status, reviewRemarks?, statusToken, emailSent }`; `emailSent` is false when the receipt or answer could not be sent, and the form then asks the pilot to open the status and bookmark it
+  - `POST /ppr/guest-requests` (wherever `ppr` is on): the ID token of a guest session or a login without an email address (`fbAuth`, revoked sessions refused; 403 for the kiosk and logins with an email address), so renewing the guest access token stops it for guests; strict, lower-cased address; no `createdBy`, `withoutLogin: true` set by the server; 201 `{ key, status, reviewRemarks?, statusToken, emailSent }`; `emailSent` is false when the receipt or answer could not be sent, and the form then asks the pilot to open the status and bookmark it
   - `POST /ppr/status/:key` (wherever `ppr` is on): the status without personal data for the `{ token }` in the body
   - `POST /ppr/status/:key/withdraw`: deletes a pending request (atomic `removeIf` checking the token and the status); 409 when it is no longer pending; no email to the aerodrome
 - [x] `POST /ppr/requests` (with login) also returns the status token and sends the receipt
@@ -298,8 +298,8 @@ export const reviewRequest = (key, review, token) => fetch(`${BASE}/ppr/requests
 - [x] The aerodrome's email and the admin list mark requests without login ("Ohne Anmeldung gestellt – E-Mail-Adresse nicht bestätigt"); they never appear under «Meine PPR-Anfragen»
 - [x] `#/ppr/new` is behind the login: visitors see the login page with the PPR texts (the aerodrome, its status, what the login gives); the link with the guest access token (`#/ppr/new?t=<token>`) also offers «Als Gast fortfahren», the same guest session as for movements; guest sessions and logins without an email address get the form without login (with the aircraft list, as they are logged in); the status page at `#/ppr/status/<key>/<token>` needs no login, and a pending request can be withdrawn there; kiosk sessions are sent to the start page
 - [x] The PPR settings in a slim bar above the request list (answer mode, next blocked period, notification address; «Bearbeiten» opens the form), and the request groups on cards with a bold heading and their count, like the movement list
-- [x] Website links in a dialog behind «PPR-Link» in the settings bar, each with copy button and QR code: with the login `<appUrl>/ppr` (turned into `#/ppr/new` before the router starts), and with the guest access `<appUrl>/#/ppr/new?t=<token>` where the guest access token is set, the flag is on and `loginForm` is `email`; Sentry redacts the status links
-- [x] Docs: `projects/Configuration.md` (`pprGuestRequests`, the website link)
+- [x] Website links in a dialog behind «PPR-Link» in the settings bar, each with copy button and QR code: with the login `<appUrl>/ppr` (turned into `#/ppr/new` before the router starts), and with the guest access `<appUrl>/#/ppr/new?t=<token>` where the guest access token is set and `loginForm` is `email`; Sentry redacts the status links
+- [x] Docs: `projects/Configuration.md` (requests without login, the website link)
 - [ ] Check once on lspl-test that the rightmost `X-Forwarded-For` entry on the function's URL is the client's address (one front-end hop): send a made-up entry and compare
 - [ ] Manual test on lspl-test: both website links, «Als Gast fortfahren» and the form with the aircraft list, request without login, receipt, status page, withdrawal, answer emails with the link, limits, kiosk without PPR
 - [ ] Cypress: cypress-testing has PPR off and username/password login; the flow without login would need a PPR config for that project and sends real emails, so it is covered by Jest and the manual test for now

@@ -39,7 +39,6 @@ deployed tenant should not use `extends`.
 * `centralLoginOnly`
 * `customsSelfDeclarationEnabled`
 * `ppr`
-* `pprGuestRequests`
 * `movementDetectionEnabled`
 * `movementDetection`
 
@@ -246,9 +245,9 @@ Description of the environments. Each environment description consists of the fo
 * `firebaseApiKey`: The Firebase web API key.
 * `appUrl`: The https origin the app is served from, e.g. `https://lspl-test.web.app` (no path, query or fragment).
   The aerodrome's e-mail about an open PPR request links to the request in the admin area, and the pilot's PPR e-mails
-  link to the status of the request; without `appUrl` they have no links, and the deploy log warns about it where
-  `ppr` is on. Required for `pprGuestRequests` (the deploy fails without it), optional otherwise; a value in another
-  form fails the deploy. The pilot app gets it (`GET /api/app/config`), without `appUrl` as
+  link to the status of the request. Required where `ppr` is on (the deploy fails without it): a pilot who requested
+  without login (see `ppr`) follows the request by these links only. Optional otherwise; a value in another form
+  fails the deploy. The pilot app gets it (`GET /api/app/config`), without `appUrl` as
   `https://<firebaseProjectId>.web.app`.
 
 #### `test`
@@ -262,7 +261,7 @@ Description of the production environment.
 A property set in an environment replaces the top-level property of the same name in the app's configuration
 and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
 `movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
-`departureCommitRequirements`; for PPR `ppr`, `pprGuestRequests`, `themeColor`, `appUrl` and the aerodrome's
+`departureCommitRequirements`; for PPR `ppr`, `themeColor`, `appUrl` and the aerodrome's
 `name`, `runways` and `noRunwayIfHelicopter`), e.g.
 `"reportApiEnabled": true` in `test` only. `movementDetectionEnabled` and `movementDetection` are only ever set in
 `environments.test` (see below), so production cannot enable them by accident. `theme`, the landing and go-around
@@ -669,7 +668,9 @@ Example: `true`
 
 Enables PPR (prior permission required) requests: pilots ask for permission to fly in and see the status of
 their requests in the app, the aerodrome gets an e-mail for each new request, admins approve or reject requests
-in the "PPR-Anfragen" tab, and pilots get an e-mail with the decision. Disabled by default.
+in the "PPR-Anfragen" tab, and pilots get an e-mail with the decision. Disabled by default. Needs `appUrl` in the
+same environment (see `environments`): the deploy fails without it. Guests can request PPR without login where the
+guest access token is set (see «Requests without login» below).
 
 The pilot gets a receipt for a request that waits for an answer, and the answer by e-mail (a request answered on
 submission gets the answer only). Each of these e-mails links to the status of the request
@@ -730,12 +731,13 @@ In the privacy tab ("Datenschutz"), which is shown when `privacySettings` or `pp
 after the planned date requests are deleted (a whole number from 1 to 3650, stored at `/settings/ppr/retentionDays`).
 As for movements and messages, nothing is deleted while no value is set.
 
-Example: `true`
+Example: `true` in `environments.test`, next to `appUrl`
 
-### `pprGuestRequests`
+#### Requests without login
 
-Lets guest sessions and logins without an e-mail address (username/password) send PPR requests without login. It
-only counts where `ppr` is on. Disabled by default.
+Guest sessions and logins without an e-mail address (username/password) send PPR requests without login, wherever
+`ppr` is on. Guest sessions are only started with the guest access token, so the aerodrome decides with the token
+whether guests can request PPR: with no token set, nobody gets a guest session.
 
 Pilots follow a link on the aerodrome's website (see below) to the login page of the PPR request, which names the
 aerodrome and offers the e-mail code login and passkeys as usual (the profile fills in the form, and the requests
@@ -745,20 +747,17 @@ details and an e-mail address, which nobody confirms, and follows the request wi
 `ppr`). Requests without login are answered automatically as configured, are marked in the "PPR-Anfragen" tab and in
 the aerodrome's e-mail ("Ohne Anmeldung gestellt – E-Mail-Adresse nicht bestätigt"), and belong to no login: they
 never appear under «Meine PPR-Anfragen», also not after a later login with that address. Kiosk sessions never get PPR.
-Without the flag, guest sessions and logins without an e-mail address get no PPR request.
 
 The e-mail code login and the guest session are offered where `loginForm` is `email`. On username/password projects
-the login page offers that login: its logins have no e-mail address and request without login where the flag is on,
-and pilots without such a login cannot request PPR there.
+the login page offers that login: its logins have no e-mail address and request without login, and pilots without
+such a login cannot request PPR there.
 
 A client (IP address; IPv6 by its /64 network) can send 10 requests without login per hour, and at most 5 per hour
 and 10 per day go to the same mailbox (`+tags` and the dots of Gmail addresses count as one mailbox). The limits are
 counted in the database under hashes of the addresses (`/pprGuestRateLimits`), and the daily cleanup prunes them.
 
-Before turning it on:
+Before setting the guest access token where `ppr` is on:
 
-* Set `appUrl` in the same environment: the receipt links to the status of the request, so the deploy fails without
-  it.
 * Set the SMTP settings (`/settings/emailSmtp`), as for the e-mail code login.
 * Set the link to the privacy policy in the privacy tab (shown with `privacySettings`): the login page links it, also
   for the guest session.
@@ -766,16 +765,13 @@ Before turning it on:
   all guest sessions; links with the old token still show «Als Gast fortfahren», which then fails, so update the
   published links and QR codes right away.
 
-In the Cloud Functions the flag decides at deploy time whether the endpoint for requests without login
-(`POST /ppr/guest-requests`) exists; it takes the ID token of a guest session or a login without an e-mail address,
-so renewing the guest access token stops it for guests. The status endpoints exist wherever `ppr` is on and need no
-login, since every pilot's e-mails link to the status page. The deploy writes the flag as `guestRequests` to
-`functions/ppr-config.generated.js` (see `ppr`); a value other than `true`, `false` or `null` fails the deploy. These
-endpoints are served only on the function's own URL, not through Firebase Hosting (`/api/ppr`); they accept JSON
+In the Cloud Functions the endpoint for requests without login (`POST /ppr/guest-requests`) exists wherever `ppr` is
+on; it takes the ID token of a guest session or a login without an e-mail address, so renewing or removing the guest
+access token stops it for guests. The status endpoints need no login, since every pilot's e-mails link to the status
+page. These endpoints are served only on the function's own URL, not through Firebase Hosting (`/api/ppr`); they accept JSON
 only, and browsers let only the app's pages call them (CORS): `appUrl`, `https://<Firebase project>.web.app`,
 `https://<Firebase project>.firebaseapp.com` and the dev server (`http://localhost:<port>`,
-`http://127.0.0.1:<port>`, `http://0.0.0.0:<port>`). For local work, write the flag into the generated file too:
-`echo "module.exports = { enabled: true, guestRequests: true, firebaseProjectId: '<project>' };" > functions/ppr-config.generated.js`.
+`http://127.0.0.1:<port>`, `http://0.0.0.0:<port>`).
 
 #### Links for the aerodrome's website
 
@@ -784,16 +780,13 @@ each; the aerodrome chooses where to use which:
 
 * With the login: `<appUrl>/ppr`, e.g. `https://lspl-test.web.app/ppr`; the app turns it into `<appUrl>/#/ppr/new`,
   which can be linked as well. On the dev server, `http://0.0.0.0:8080/ppr` works the same way.
-* With the guest access too, where the guest access token is set, `pprGuestRequests` is on and `loginForm` is
-  `email`: `<appUrl>/#/ppr/new?t=<guest access token>`. The token is in the fragment, like in the guest access link,
+* With the guest access too, where the guest access token is set and `loginForm` is `email`: `<appUrl>/#/ppr/new?t=<guest access token>`. The token is in the fragment, like in the guest access link,
   so browsers send it to no server, and the app removes it from the address once the guest session has started.
   Whoever has this link can also record movements as guest, as with the guest access link.
 
 An admin who opens a link is logged in and gets the form of logged-in pilots; a private window shows what visitors
 see. Use a plain link or button, e.g. "PPR-Anfrage stellen": the app cannot be shown in an iframe on another site
 (`X-Frame-Options: DENY` and `frame-ancestors 'none'` in `firebase.json`).
-
-Example: `true` in `environments.test`, next to `ppr` and `appUrl`
 
 ### `movementDetectionEnabled`
 

@@ -60,7 +60,6 @@
       "centralLoginOnly": true,
       "movementWritesViaApi": true,
       "ppr": true,
-      "pprGuestRequests": true,
       "appUrl": "https://lspl-test.web.app",
       "centralLogin": {
         "issuer": "https://app.dev.flightbox.aero",

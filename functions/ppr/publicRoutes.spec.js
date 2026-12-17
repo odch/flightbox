@@ -36,7 +36,6 @@ jest.mock('../api/fbAuth', () => ({
 
 const APP_ORIGINS = ['https://lspl-test.web.app', 'https://lspl-test.firebaseapp.com', 'https://ppr.flugplatz.example']
 jest.mock('./deployConfig', () => ({ pprAppOrigins: () => APP_ORIGINS }))
-jest.mock('./enabled', () => ({ isPprGuestRequestsEnabled: jest.fn(() => true) }))
 
 const router = require('./publicRoutes')
 const deps = require('./deps')
@@ -139,19 +138,6 @@ describe('PPR routes without login', () => {
         ['/status/:key/withdraw', { options: true, post: true }],
         ['/closures', { options: true, get: true }]
       ])
-    })
-
-    it('has no submission without login where it is off, but the status routes and the closures', () => {
-      let routes
-      jest.isolateModules(() => {
-        require('./enabled').isPprGuestRequestsEnabled.mockReturnValueOnce(false)
-        routes = require('./publicRoutes')
-      })
-
-      expect(routeOf(routes, '/guest-requests')).toBeUndefined()
-      expect(handlersOf('post', '/status/:key', routes)).toHaveLength(3)
-      expect(handlersOf('post', '/status/:key/withdraw', routes)).toHaveLength(3)
-      expect(handlersOf('get', '/closures', routes)).toHaveLength(2)
     })
   })
 

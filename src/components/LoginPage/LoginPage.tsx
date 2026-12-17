@@ -9,7 +9,7 @@ import getAuthQueryToken, {getGuestOnly} from '../../util/getAuthQueryToken'
 import EntranceLayout from '../EntranceLayout';
 import H1 from '../H1';
 import AerodromeStatusBanner from '../AerodromeStatusBanner';
-import { pprEnabled, pprGuestRequestsEnabled } from '../../modules/ppr/access';
+import { pprEnabled } from '../../modules/ppr/access';
 import { centralLoginOnly } from '../../util/centralSignIn';
 
 const PrivacyText = styled.p`
@@ -44,10 +44,10 @@ const LoginPage = ({privacyPolicyUrl, emailSent}: {privacyPolicyUrl?: string | n
   const location = useLocation();
   // The PPR request, e.g. from the link on the aerodrome's website: the form
   // follows the login (the route itself leads there). The link with the
-  // guest access token also offers the guest session, where guests may
-  // request PPR: elsewhere it would lead them to the start page.
+  // guest access token also offers the guest session, which gets the form
+  // without login.
   const pprLogin = pprEnabled() && matchPath('/ppr/new', location.pathname) !== null;
-  const queryToken = pprLogin && !pprGuestRequestsEnabled() ? null : getAuthQueryToken(location)
+  const queryToken = getAuthQueryToken(location)
   const guestOnly = getGuestOnly(location)
   const aerodrome = __CONF__.aerodrome.name;
   // The central login alone: its own privacy policy applies to the sign-in,

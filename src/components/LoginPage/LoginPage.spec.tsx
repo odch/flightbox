@@ -37,7 +37,7 @@ const renderAt = (path: string, props = {}) => render(
 
 describe('LoginPage', () => {
   beforeEach(() => {
-    (global as any).__CONF__ = { ppr: true, pprGuestRequests: true, loginForm: 'email', aerodrome: { name: 'Langenthal' } };
+    (global as any).__CONF__ = { ppr: true, loginForm: 'email', aerodrome: { name: 'Langenthal' } };
   });
 
   afterEach(() => {
@@ -80,15 +80,7 @@ describe('LoginPage', () => {
       expect(screen.getByTestId('email-login')).toHaveAttribute('data-query-token', token);
     });
 
-    // A guest session would land on the start page, without PPR
-    it('offers no guest session where requests without login are off', () => {
-      (global as any).__CONF__.pprGuestRequests = false;
-      renderAt('/ppr/new?t=0f8fad5b-d9cb-469f-a165-70867728950e');
-      expect(screen.getByTestId('email-login')).toHaveAttribute('data-query-token', '');
-    });
-
-    it('keeps the guest access for the movements on other pages, whatever the PPR flags', () => {
-      (global as any).__CONF__.pprGuestRequests = false;
+    it('keeps the guest access for the movements on other pages', () => {
       renderAt('/?t=0f8fad5b-d9cb-469f-a165-70867728950e');
       expect(screen.getByTestId('email-login')).toHaveAttribute('data-query-token', '0f8fad5b-d9cb-469f-a165-70867728950e');
     });

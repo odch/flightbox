@@ -5,7 +5,7 @@ import Button from '../Button';
 import ClipboardCopier from '../ClipboardCopier';
 import ModalDialog from '../ModalDialog';
 import QrCodeGenerator from '../QrCodeGenerator';
-import { pprGuestRequestsEnabled } from '../../modules/ppr/access';
+import { pprEnabled } from '../../modules/ppr/access';
 
 const Wrapper = styled.div`
   width: 720px;
@@ -134,14 +134,14 @@ interface PprWebsiteLinksProps {
 /**
  * The links to the PPR request for the aerodrome's website and printed
  * notices, in a dialog: with the login, and with the guest access too where
- * guests may request PPR (a guest access token, requests without login, and
- * the email login, whose page offers the guest session). The aerodrome
+ * the guest access token is set and the login page offers the guest session
+ * (the email login). The aerodrome
  * chooses where to use which.
  */
 const PprWebsiteLinks = ({ guestAccessToken, onClose }: PprWebsiteLinksProps) => {
   const { t } = useTranslation();
   const emailLogin = typeof __CONF__ !== 'undefined' && __CONF__.loginForm === 'email';
-  const withGuestAccess = !!guestAccessToken && pprGuestRequestsEnabled() && emailLogin;
+  const withGuestAccess = !!guestAccessToken && pprEnabled() && emailLogin;
   return (
     <ModalDialog onBlur={onClose} content={
       <Wrapper role="dialog" aria-labelledby="ppr-website-links-title" data-cy="ppr-website-links">
