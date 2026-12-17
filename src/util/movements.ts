@@ -146,13 +146,6 @@ function compareDateDescending(a: Movement, b: Movement): number {
 }
 
 /**
- * Reverse of #compareDateAscending(a, b).
- */
-function compareDateAscending(a: Movement, b: Movement): number {
-  return compareDateDescending(a, b) * -1;
-}
-
-/**
  * @param a the first movement
  * @param b the other movement
  * @returns {number} 1 if movement a takes place before movement b, otherwise -1.
@@ -161,21 +154,6 @@ function compareDateAscending(a: Movement, b: Movement): number {
  */
 export function compareDescending(a: Movement, b: Movement): number {
   const dateCompare = compareDateDescending(a, b);
-
-  if (dateCompare !== 0) {
-    return dateCompare;
-  }
-
-  return (a.immatriculation || '').localeCompare(b.immatriculation || '');
-}
-
-/**
- * Reverse of #compareDescending(a, a).
- *
- * Still ordered by immatriculation ascending if movements take place at the same time.
- */
-export function compareAscending(a: Movement, b: Movement): number {
-  const dateCompare = compareDateAscending(a, b);
 
   if (dateCompare !== 0) {
     return dateCompare;

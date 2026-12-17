@@ -335,6 +335,10 @@ Enables the airstat report API (`GET /api/v1/reports/airstat`) in the Cloud Func
 endpoints and the "API-Zugriff" tab in the admin area, where admins create the keys for external programs.
 Disabled by default.
 
+The export tab of the admin area (airstat, landings, yearly summary, invoice recipients) does not depend on this
+flag: it reads its data through the admin routes of the API on every project (README, «Admin reports»); its airstat
+CSV comes from the same engine as the report API.
+
 The functions get this flag and the aerodrome data they need from `functions/project-config.generated.json`, which
 the deploy writes with `node tasks/generateServerConfig.js <project> <test|production> <file> [<Firebase project>]`
 (with the Firebase project given, a config for another project fails instead of being ignored at runtime).

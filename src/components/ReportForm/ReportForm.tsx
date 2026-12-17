@@ -53,15 +53,42 @@ const handleMonthChange = (props, value) => props.setDate({
 const FAILURE_TEXTS = Object.freeze({
   forbidden: 'report.failure.forbidden',
   invalidDate: 'report.failure.invalidDate',
+  invalidMovements: 'report.failure.invalidMovements',
   failed: 'report.failure.failed',
 });
 
-// Own keys only: a plain lookup would answer members of Object.prototype
+const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+// Movements that cannot be reported: an object of its own with that kind
+// and a list of reference numbers that are all texts.
+const isInvalidMovements = failure => failure !== null
+  && typeof failure === 'object'
+  && !Array.isArray(failure)
+  && own(failure, 'kind') && failure.kind === 'invalidMovements'
+  && own(failure, 'references') && Array.isArray(failure.references)
+  && failure.references.every(reference => typeof reference === 'string');
+
+// The kind of the failure, its text and the values of the text. Own keys
+// only: a plain lookup would answer members of Object.prototype
 // (constructor, toString) for such a value. Anything unknown is a plain
-// failure, so neither the translation key nor the attribute comes from state.
-const knownFailure = (failure): ReportFailure => (
-  Object.prototype.hasOwnProperty.call(FAILURE_TEXTS, failure) ? failure : 'failed'
-);
+// failure, so neither the translation key nor the attribute comes from
+// state; the reference numbers are shown as text. Without reference numbers
+// the text asks for the movements of the period, instead of ending in an
+// empty list.
+const knownFailure = (failure): { kind: string; text: string; values?: { references: string } } => {
+  if (isInvalidMovements(failure)) {
+    return failure.references.length > 0
+      ? {
+        kind: 'invalidMovements',
+        text: FAILURE_TEXTS.invalidMovements,
+        values: { references: failure.references.join(', ') },
+      }
+      : { kind: 'invalidMovements', text: 'report.failure.invalidMovementsUnnamed' };
+  }
+  return typeof failure === 'string' && failure !== 'invalidMovements' && own(FAILURE_TEXTS, failure)
+    ? { kind: failure, text: FAILURE_TEXTS[failure] }
+    : { kind: 'failed', text: FAILURE_TEXTS.failed };
+};
 
 const ReportForm = ({
   disabled,
@@ -97,6 +124,7 @@ const ReportForm = ({
   dataCy?: string;
 }) => {
   const { t } = useTranslation();
+  const shownFailure = failure ? knownFailure(failure) : null;
   const year = date && date.year ? date.year : '';
   const month = date && date.month ? date.month : null;
 
@@ -147,9 +175,9 @@ const ReportForm = ({
           disabled={disabled || !year || !month}
           dataCy="report-download"
           primary/>
-        {failure && (
-          <ErrorMessage role="alert" data-cy="report-error" data-failure={knownFailure(failure)}>
-            {t(FAILURE_TEXTS[knownFailure(failure)])}
+        {shownFailure && (
+          <ErrorMessage role="alert" data-cy="report-error" data-failure={shownFailure.kind}>
+            {t(shownFailure.text, shownFailure.values)}
           </ErrorMessage>
         )}
       </fieldset>
@@ -173,7 +201,13 @@ ReportForm.propTypes = {
   setDelimiter: PropTypes.func,
   setFormat: PropTypes.func,
   generate: PropTypes.func.isRequired,
-  failure: PropTypes.oneOf(['forbidden', 'invalidDate', 'failed']),
+  failure: PropTypes.oneOfType([
+    PropTypes.oneOf(['forbidden', 'invalidDate', 'failed']),
+    PropTypes.shape({
+      kind: PropTypes.oneOf(['invalidMovements']).isRequired,
+      references: PropTypes.arrayOf(PropTypes.string).isRequired,
+    }),
+  ]),
   dataCy: PropTypes.string,
 };
 

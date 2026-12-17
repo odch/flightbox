@@ -710,6 +710,8 @@
     "failure": {
       "forbidden": "Nur Administratoren können Berichte erstellen.",
       "invalidDate": "Für diesen Zeitraum kann kein Bericht erstellt werden.",
+      "invalidMovements": "Einige Bewegungen können nicht in den Bericht übernommen werden. Bitte korrigieren Sie die Bewegungen mit diesen Referenznummern: {{references}}",
+      "invalidMovementsUnnamed": "Einige Bewegungen können nicht in den Bericht übernommen werden. Bitte korrigieren Sie die Bewegungen dieses Zeitraums.",
       "failed": "Der Bericht konnte nicht erstellt werden. Bitte versuchen Sie es erneut."
     }
   },

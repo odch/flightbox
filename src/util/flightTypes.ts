@@ -94,9 +94,6 @@ export const getEnabledFlightTypes = (aircraftCategory: string) => flightTypes
   .filter(type => !!type.airstatType[flightTypeAircraftType(aircraftCategory) as string])
   .map(type => ({ ...type, label: i18n.t(`flightTypes.${type.value}`) }));
 
-export const getAirstatType = (type: string, aircraftCategory: string) =>
-  findByValue(type).airstatType[flightTypeAircraftType(aircraftCategory) as string];
-
 export const getLabel = (type: string) => i18n.t(`flightTypes.${findByValue(type).value}`);
 
 export const isHelicopterAirstatType = (airstatType: number) => !!flightTypes.find(

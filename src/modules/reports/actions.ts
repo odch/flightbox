@@ -4,7 +4,10 @@ export const SET_REPORT_PARAMETER = 'SET_REPORT_PARAMETER' as const;
 export const GENERATE_REPORT = 'GENERATE_REPORT' as const;
 export const SET_REPORT_GENERATION_IN_PROGRESS = 'SET_REPORT_GENERATION_IN_PROGRESS' as const;
 export const SET_REPORT_GENERATION_FAILURE = 'SET_REPORT_GENERATION_FAILURE' as const;
-export type ReportFailure = 'forbidden' | 'invalidDate' | 'failed';
+// Movements of the month the report cannot render, by their reference
+// numbers, so the admin can correct them
+export interface InvalidMovementsFailure { kind: 'invalidMovements'; references: string[]; }
+export type ReportFailure = 'forbidden' | 'invalidDate' | 'failed' | InvalidMovementsFailure;
 
 export interface ReportDate {
   year: number;

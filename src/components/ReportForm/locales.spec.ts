@@ -9,6 +9,10 @@ describe('report form translations', () => {
     expect(failureOf(de)).toEqual({
       forbidden: 'Nur Administratoren können Berichte erstellen.',
       invalidDate: 'Für diesen Zeitraum kann kein Bericht erstellt werden.',
+      invalidMovements: 'Einige Bewegungen können nicht in den Bericht übernommen werden. '
+        + 'Bitte korrigieren Sie die Bewegungen mit diesen Referenznummern: {{references}}',
+      invalidMovementsUnnamed: 'Einige Bewegungen können nicht in den Bericht übernommen werden. '
+        + 'Bitte korrigieren Sie die Bewegungen dieses Zeitraums.',
       failed: 'Der Bericht konnte nicht erstellt werden. Bitte versuchen Sie es erneut.',
     });
   });
@@ -17,6 +21,10 @@ describe('report form translations', () => {
     expect(failureOf(en)).toEqual({
       forbidden: 'Only administrators can create reports.',
       invalidDate: 'No report can be created for this period.',
+      invalidMovements: 'Some movements cannot be included in the report. '
+        + 'Please correct the movements with these reference numbers: {{references}}',
+      invalidMovementsUnnamed: 'Some movements cannot be included in the report. '
+        + 'Please correct the movements of this period.',
       failed: 'The report could not be created. Please try again.',
     });
   });

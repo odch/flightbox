@@ -281,6 +281,18 @@ describe('modules', () => {
           expect(error).toHaveBeenCalledWith('Failed to generate the report', err);
         });
 
+        it('tells movements of the airstat CSV that cannot be reported on the form', () => {
+          const generator = untilGenerate('airstat');
+          const err = new AppApiError('Failed to GET reports/airstat?year=2024&month=11&internal=false&delimiter=comma: 422',
+            422, 'invalid-movement-data');
+
+          expect(generator.throw(err).value).toEqual(put(actions.setReportGenerationFailure('airstat',
+            {kind: 'invalidMovements', references: []})));
+          expect(generator.next().value).toEqual(put(actions.setReportGenerationInProgress('airstat', false)));
+          expect(generator.next().done).toBe(true);
+          expect(error).toHaveBeenCalledWith('Failed to generate the report', err);
+        });
+
         it('tells a refusal of the customs data as forbidden', () => {
           const generator = untilGenerate('invoices');
           const err = new AppApiError('Failed to fetch customs invoices: 403', 403, null);

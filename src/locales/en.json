@@ -710,6 +710,8 @@
     "failure": {
       "forbidden": "Only administrators can create reports.",
       "invalidDate": "No report can be created for this period.",
+      "invalidMovements": "Some movements cannot be included in the report. Please correct the movements with these reference numbers: {{references}}",
+      "invalidMovementsUnnamed": "Some movements cannot be included in the report. Please correct the movements of this period.",
       "failed": "The report could not be created. Please try again."
     }
   },
