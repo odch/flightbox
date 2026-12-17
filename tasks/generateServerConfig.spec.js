@@ -443,8 +443,8 @@ describe('tasks/generateServerConfig', () => {
     it.each([
       ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
       ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
-      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }],
-      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }]
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze.flightbox.aero', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm.flightbox.aero', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }]
     ])('is the expected one for %s / %s', (project, env, expected) => {
       expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
     });

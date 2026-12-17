@@ -57,7 +57,8 @@
       "firebaseProjectId": "lszo-prod",
       "firebaseDatabaseUrl": "https://lszo-prod-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyCSNFVN4__gWMYKLYfxyg6Dr7SIvzpdpgE",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "appUrl": "https://lszo.flightbox.aero"
     }
   },
   "theme": "lszo",

@@ -102,7 +102,7 @@ describe('tasks/generatePprConfig', () => {
       firebaseProjectId: 'lspl-prod',
       aerodromeName: 'Langenthal',
       themeColor: '#027ABB',
-      appUrl: 'https://lspl-prod.web.app',
+      appUrl: 'https://lspl.flightbox.aero',
       runwayChoices: [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }],
       noRunwayIfHelicopter: true
     });

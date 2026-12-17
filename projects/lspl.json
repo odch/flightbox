@@ -72,7 +72,7 @@
       "firebaseDatabaseUrl": "https://lspl-prod-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyD4hEr_ICNasz6YNhgszM6qZx5QuRgT8yY",
       "passkeysEnabled": true,
-      "appUrl": "https://lspl-prod.web.app"
+      "appUrl": "https://lspl.flightbox.aero"
     }
   },
   "theme": "lspl",
