@@ -3,19 +3,16 @@
 
 export const pprEnabled = () => typeof __CONF__ !== 'undefined' && __CONF__.ppr === true;
 
-// Requests without login, from guest sessions and logins without an email
-// address: only where PPR is on, as on the server
-export const pprGuestRequestsEnabled = () => pprEnabled() && __CONF__.pprGuestRequests === true;
-
 // - member: a personal login with an email address. Its requests belong to
 //   that address («Meine PPR-Anfragen»).
 // - visitor: nobody is logged in. The login comes first, and offers the
 //   guest session where the link carries the guest access token.
-// - guest: a guest session or a login without an email address, where
-//   requests without login are on. They use the form without login.
+// - guest: a guest session or a login without an email address. They use
+//   the form without login. Guest sessions only exist where the aerodrome
+//   has set the guest access token, so that token decides whether guests
+//   can request PPR.
 // - kiosk: no PPR at all, not even the status pages.
-// - none: no PPR requests (PPR off, or a guest session or a login without
-//   an email address where requests without login are off).
+// - none: no PPR requests (PPR off).
 export type PprAccess = 'member' | 'visitor' | 'guest' | 'kiosk' | 'none';
 
 interface PprAuth {
@@ -46,7 +43,7 @@ export function getPprAccess(auth: PprAuth): PprAccess {
   if (session.guest !== true && !!session.email) {
     return 'member';
   }
-  return pprGuestRequestsEnabled() ? 'guest' : 'none';
+  return 'guest';
 }
 
 // «Alle PPR-Anfragen», read only: for the logins with read access

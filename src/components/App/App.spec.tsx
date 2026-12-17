@@ -272,9 +272,9 @@ describe('<App>', () => {
       return { page: container.textContent, path: history.location.pathname };
     };
 
-    describe('with requests without login', () => {
+    describe('with PPR', () => {
       beforeEach(() => {
-        (global as any).__CONF__ = { profileEnabled: false, ppr: true, pprGuestRequests: true };
+        (global as any).__CONF__ = { profileEnabled: false, ppr: true };
       });
 
       // The request is behind the login, which offers the guest session
@@ -332,33 +332,6 @@ describe('<App>', () => {
       });
     });
 
-    describe('without requests without login', () => {
-      beforeEach(() => {
-        (global as any).__CONF__ = { profileEnabled: false, ppr: true };
-      });
-
-      it.each([
-        ['/ppr/new', 'login-page'],
-        [STATUS_LINK, 'ppr-status-page'],
-      ])('shows visitors at %s the %s', (path, page) => {
-        expect(pageAt(VISITOR, path)).toEqual({ page, path });
-      });
-
-      it.each([
-        ['a guest session', GUEST_SESSION],
-        ['a login without an email address', WITHOUT_EMAIL],
-      ])('gives %s no PPR requests, but the status links', (_, auth) => {
-        expect(pageAt(auth, '/ppr/new')).toEqual({ page: 'start-page', path: '/' });
-        expect(pageAt(auth, '/ppr')).toEqual({ page: 'start-page', path: '/' });
-        expect(pageAt(auth, STATUS_LINK)).toEqual({ page: 'ppr-status-page', path: STATUS_LINK });
-      });
-
-      it('keeps the request of a login with an email address', () => {
-        expect(pageAt(MEMBER, '/ppr/new')).toEqual({ page: 'ppr-request-page', path: '/ppr/new' });
-        expect(pageAt(MEMBER, '/ppr')).toEqual({ page: 'ppr-status-list', path: '/ppr' });
-      });
-    });
-
     describe('all requests, read only', () => {
       const READER = { ...MEMBER, data: { ...MEMBER.data, readAccess: true } };
       const ADMIN = { ...MEMBER, data: { ...MEMBER.data, admin: true } };
@@ -397,7 +370,7 @@ describe('<App>', () => {
 
     describe('without PPR', () => {
       beforeEach(() => {
-        (global as any).__CONF__ = { profileEnabled: false, ppr: false, pprGuestRequests: true };
+        (global as any).__CONF__ = { profileEnabled: false, ppr: false };
       });
 
       it.each(['/ppr/new', '/ppr/guest', STATUS_LINK])('shows visitors at %s the login', path => {

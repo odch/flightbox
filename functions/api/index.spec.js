@@ -14,7 +14,6 @@ jest.mock('./fbAuth', () => ({
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 jest.mock('../ppr/enabled', () => ({
   isPprEnabled: jest.fn(),
-  isPprGuestRequestsEnabled: jest.fn(),
 }));
 jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
 jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));

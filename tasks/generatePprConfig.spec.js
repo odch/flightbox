@@ -8,7 +8,6 @@ const {
   buildPprConfig,
   buildPprConfigFor,
   formatPprConfig,
-  pprConfigWarnings,
   main
 } = require('./generatePprConfig');
 
@@ -50,7 +49,7 @@ function makeConf(overrides = {}, environments) {
     themeColor: '#027ABB',
     ppr: false,
     environments: environments || {
-      test: { firebaseProjectId: 'lspl-test', ppr: true, pprGuestRequests: true, appUrl: 'https://lspl-test.web.app' },
+      test: { firebaseProjectId: 'lspl-test', ppr: true, appUrl: 'https://lspl-test.web.app' },
       production: { firebaseProjectId: 'lspl-prod' }
     },
     ...overrides
@@ -77,7 +76,6 @@ describe('tasks/generatePprConfig', () => {
 
     expect(config).toEqual({
       enabled: client.ppr === true,
-      guestRequests: client.ppr === true && client.pprGuestRequests === true,
       firebaseProjectId: 'firebase-project',
       aerodromeName: client.aerodrome && client.aerodrome.name,
       themeColor: client.themeColor,
@@ -91,17 +89,16 @@ describe('tasks/generatePprConfig', () => {
     expect(evaluate(formatPprConfig(config))).toEqual(config);
   });
 
-  it('builds the file of lspl, where PPR and requests without login are on in test only', () => {
+  it('builds the file of lspl, where PPR is on in test only', () => {
     // The asphalt runway 05/23 and the grass runway 05R/23L
     expect(formatPprConfig(buildPprConfigFor('lspl', 'test', 'lspl-test'))).toBe(
-      'module.exports = {"enabled":true,"guestRequests":true,"firebaseProjectId":"lspl-test",'
+      'module.exports = {"enabled":true,"firebaseProjectId":"lspl-test",'
       + '"aerodromeName":"Langenthal","themeColor":"#027ABB","appUrl":"https://lspl-test.web.app",'
       + '"runwayChoices":[{"type":"A","runways":["05","23"]},{"type":"G","runways":["05R","23L"]}],'
       + '"noRunwayIfHelicopter":true};\n'
     );
     expect(buildPprConfigFor('lspl', 'production', 'lspl-prod')).toEqual({
       enabled: false,
-      guestRequests: false,
       firebaseProjectId: 'lspl-prod',
       aerodromeName: 'Langenthal',
       themeColor: '#027ABB',
@@ -117,7 +114,7 @@ describe('tasks/generatePprConfig', () => {
 
   it('builds the file of a project without theme colour (cypress-testing)', () => {
     expect(formatPprConfig(buildPprConfigFor('cypress-testing', 'test', 'cypress-testing'))).toBe(
-      'module.exports = {"enabled":false,"guestRequests":false,"firebaseProjectId":"cypress-testing",'
+      'module.exports = {"enabled":false,"firebaseProjectId":"cypress-testing",'
       + '"aerodromeName":"Cypress"};\n'
     );
   });
@@ -126,7 +123,6 @@ describe('tasks/generatePprConfig', () => {
     it('has every field', () => {
       expect(buildPprConfig('lspl', makeConf(), 'test', 'lspl-test')).toStrictEqual({
         enabled: true,
-        guestRequests: true,
         firebaseProjectId: 'lspl-test',
         aerodromeName: 'Langenthal',
         themeColor: '#027ABB',
@@ -140,37 +136,16 @@ describe('tasks/generatePprConfig', () => {
     });
 
     it('is enabled only for ppr === true', () => {
-      const withPpr = ppr => makeConf({ ppr }, { test: { firebaseProjectId: 'x' } });
+      const withPpr = ppr => makeConf({ ppr, appUrl: 'https://lspl-test.web.app' }, { test: { firebaseProjectId: 'x' } });
       expect(buildPprConfig('lspl', withPpr(true), 'test', 'x').enabled).toBe(true);
       expect(buildPprConfig('lspl', withPpr('true'), 'test', 'x').enabled).toBe(false);
       expect(buildPprConfig('lspl', withPpr(undefined), 'test', 'x').enabled).toBe(false);
-    });
-
-    it('allows requests without login only where PPR is on', () => {
-      const withFlags = (ppr, pprGuestRequests) =>
-        makeConf({ ppr, pprGuestRequests, appUrl: 'https://lspl-test.web.app' }, { test: { firebaseProjectId: 'x' } });
-      expect(buildPprConfig('lspl', withFlags(true, true), 'test', 'x').guestRequests).toBe(true);
-      expect(buildPprConfig('lspl', withFlags(false, true), 'test', 'x').guestRequests).toBe(false);
-      expect(buildPprConfig('lspl', withFlags(undefined, true), 'test', 'x').guestRequests).toBe(false);
-      expect(buildPprConfig('lspl', withFlags(true, false), 'test', 'x').guestRequests).toBe(false);
-      expect(buildPprConfig('lspl', withFlags(true, undefined), 'test', 'x').guestRequests).toBe(false);
-      expect(buildPprConfig('lspl', withFlags(true, null), 'test', 'x').guestRequests).toBe(false);
-    });
-
-    it('lets an environment turn requests without login off with false or null', () => {
-      const conf = makeConf({ ppr: true, pprGuestRequests: true, appUrl: 'https://lspl-test.web.app' }, {
-        test: { pprGuestRequests: false },
-        production: { pprGuestRequests: null }
-      });
-      expect(buildPprConfig('lspl', conf, 'test', 'x').guestRequests).toBe(false);
-      expect(buildPprConfig('lspl', conf, 'production', 'x').guestRequests).toBe(false);
     });
 
     it('lets an environment override every value', () => {
       const conf = makeConf({ appUrl: 'https://flightbox.example' }, {
         test: {
           ppr: true,
-          pprGuestRequests: true,
           aerodrome: { ICAO: 'LSXX', name: 'Test' },
           themeColor: 'red',
           appUrl: 'https://test.example'
@@ -179,7 +154,6 @@ describe('tasks/generatePprConfig', () => {
       });
       expect(buildPprConfig('lspl', conf, 'test', 'x')).toEqual({
         enabled: true,
-        guestRequests: true,
         firebaseProjectId: 'x',
         aerodromeName: 'Test',
         themeColor: 'red',
@@ -187,7 +161,6 @@ describe('tasks/generatePprConfig', () => {
       });
       expect(buildPprConfig('lspl', conf, 'production', 'x')).toEqual({
         enabled: false,
-        guestRequests: false,
         firebaseProjectId: 'x',
         aerodromeName: 'Langenthal',
         themeColor: '#027ABB',
@@ -215,10 +188,10 @@ describe('tasks/generatePprConfig', () => {
     it('leaves out the values a project does not set', () => {
       const conf = makeConf({ aerodrome: { ICAO: 'LSXX' }, themeColor: undefined }, { test: {} });
       expect(formatPprConfig(buildPprConfig('lsxx', conf, 'test', 'x')))
-        .toBe('module.exports = {"enabled":false,"guestRequests":false,"firebaseProjectId":"x"};\n');
+        .toBe('module.exports = {"enabled":false,"firebaseProjectId":"x"};\n');
       const { aerodrome, ...withoutAerodrome } = conf;
       expect(formatPprConfig(buildPprConfig('lsxx', withoutAerodrome, 'test', 'x')))
-        .toBe('module.exports = {"enabled":false,"guestRequests":false,"firebaseProjectId":"x"};\n');
+        .toBe('module.exports = {"enabled":false,"firebaseProjectId":"x"};\n');
     });
 
     it('does not mutate its input', () => {
@@ -255,7 +228,7 @@ describe('tasks/generatePprConfig', () => {
       it('offers none where all runways have the same type, and then leaves out noRunwayIfHelicopter', () => {
         const conf = withRunways({ runways: [{ name: '06', type: 'G' }, { name: '24', type: 'G' }], noRunwayIfHelicopter: true });
         expect(formatPprConfig(buildPprConfig('lszt', conf, 'test', 'x'))).toBe(
-          'module.exports = {"enabled":false,"guestRequests":false,"firebaseProjectId":"x",'
+          'module.exports = {"enabled":false,"firebaseProjectId":"x",'
           + '"aerodromeName":"Langenthal","themeColor":"#027ABB"};\n'
         );
       });
@@ -367,36 +340,14 @@ describe('tasks/generatePprConfig', () => {
         'aerodrome\\.noRunwayIfHelicopter must be a boolean');
     });
 
-    it.each(['true', 1, 0, 'yes', {}, []])('rejects pprGuestRequests %p, also where PPR is off', pprGuestRequests => {
-      expectError(withTest({ pprGuestRequests }), 'test', 'pprGuestRequests must be a boolean');
-      expectError(makeConf({}, { test: { pprGuestRequests } }), 'test', 'pprGuestRequests must be a boolean');
+    it('rejects PPR without an app URL: the receipt links to the status of the request', () => {
+      expectError(makeConf({}, { test: { ppr: true } }), 'test', 'ppr needs appUrl');
+      expectError(makeConf({ appUrl: 'https://x.example' }, { test: { ppr: true, appUrl: null } }),
+        'test', 'ppr needs appUrl');
     });
 
-    it('rejects requests without login without an app URL: the receipt links to the status', () => {
-      expectError(makeConf({}, { test: { ppr: true, pprGuestRequests: true } }), 'test', 'pprGuestRequests needs appUrl');
-      expectError(makeConf({ appUrl: 'https://x.example' }, { test: { ppr: true, pprGuestRequests: true, appUrl: null } }),
-        'test', 'pprGuestRequests needs appUrl');
-    });
-
-    it('accepts the flag without an app URL where PPR is off', () => {
-      const conf = makeConf({ pprGuestRequests: true }, { test: {} });
-      expect(buildPprConfig('lsxy', conf, 'test', 'x').guestRequests).toBe(false);
-    });
-  });
-
-  describe('pprConfigWarnings', () => {
-    const config = fields => ({ enabled: true, firebaseProjectId: 'lspl-test', ...fields });
-
-    it('points out a missing app URL where PPR is on', () => {
-      expect(pprConfigWarnings('lspl', 'test', config({}))).toEqual([
-        'PPR is on for project "lspl" (env "test"), but appUrl is not set:'
-          + ' the aerodrome\'s emails have no link to the requests, the pilots\' none to their status'
-      ]);
-    });
-
-    it('has nothing to point out with an app URL, or where PPR is off', () => {
-      expect(pprConfigWarnings('lspl', 'test', config({ appUrl: 'https://lspl-test.web.app' }))).toEqual([]);
-      expect(pprConfigWarnings('lspl', 'production', config({ enabled: false }))).toEqual([]);
+    it('accepts no app URL where PPR is off', () => {
+      expect(buildPprConfig('lsxy', makeConf({}, { test: {} }), 'test', 'x').appUrl).toBeUndefined();
     });
   });
 
@@ -435,36 +386,18 @@ describe('tasks/generatePprConfig', () => {
       expect(fs.existsSync(out)).toBe(false);
     });
 
-    describe('warnings', () => {
-      let consoleWarn;
-
-      beforeEach(() => {
-        consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      });
-
-      afterEach(() => {
-        consoleWarn.mockRestore();
+    it('fails without writing where PPR is on without an app URL', () => {
+      jest.spyOn(projects, 'load').mockReturnValue(makeConf({}, {
+        test: { firebaseProjectId: 'lspl-test', ppr: true }
+      }));
+      const out = path.join(dir, 'ppr-config.generated.js');
+      try {
+        expect(main(['lspl', 'test', out, 'lspl-test'])).toBe(1);
+      } finally {
         jest.restoreAllMocks();
-      });
-
-      it('writes the config, but warns, where PPR is on without an app URL', () => {
-        jest.spyOn(projects, 'load').mockReturnValue(makeConf({}, {
-          test: { firebaseProjectId: 'lspl-test', ppr: true }
-        }));
-        const out = path.join(dir, 'ppr-config.generated.js');
-
-        expect(main(['lspl', 'test', out, 'lspl-test'])).toBe(0);
-
-        expect(evaluate(fs.readFileSync(out, 'utf8'))).toMatchObject({ enabled: true, firebaseProjectId: 'lspl-test' });
-        expect(consoleWarn).toHaveBeenCalledTimes(1);
-        expect(consoleWarn).toHaveBeenCalledWith(expect.stringContaining('appUrl is not set'));
-      });
-
-      it('does not warn for lspl, which sets the app URL where PPR is on', () => {
-        expect(main(['lspl', 'test', path.join(dir, 'test.js'), 'lspl-test'])).toBe(0);
-        expect(main(['lspl', 'production', path.join(dir, 'production.js'), 'lspl-prod'])).toBe(0);
-        expect(consoleWarn).not.toHaveBeenCalled();
-      });
+      }
+      expect(fs.existsSync(out)).toBe(false);
+      expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('ppr needs appUrl'));
     });
 
     it.each([

@@ -14,18 +14,18 @@ const {
   guestMailboxLimiter,
   guestMailboxDayLimiter
 } = require('./adapters/firebaseRateLimiter')
-const { isPprGuestRequestsEnabled } = require('./enabled')
 const { pprAppOrigins } = require('./deployConfig')
 const { clientRateLimitSubject } = require('./clientIp')
 const { REQUEST_KEY_PATTERN, pilotInput } = require('./domain/pprRequest')
 const { STATUS_TOKEN_PATTERN } = require('./domain/pprStatusLink')
 
 // The PPR routes of sessions without an email address and of nobody:
-// submissions without login (where `pprGuestRequests` is on), which need a
-// guest session or a login without an email address, the status page the
-// pilot's emails link to and the closures the request form shows, which need
-// no login. functions/api/index.js mounts them at /ppr only, ahead of the
-// permissive CORS of the other routes.
+// submissions without login, which need a guest session (only to be had
+// where the aerodrome set the guest access token) or a login without an
+// email address, the status page the pilot's emails link to and the
+// closures the request form shows, which need no login.
+// functions/api/index.js mounts them at /ppr only, ahead of the permissive
+// CORS of the other routes.
 const router = express.Router()
 
 // Pages of the app's dev server (npm start), on the developer's own machine
@@ -220,13 +220,11 @@ async function listClosures(req, res) {
   }
 }
 
-// Where requests without login are off, their route does not exist. The
-// status and closures routes exist wherever PPR is on: the emails of
-// requests made with login link to the status page too, and the form with
-// login shows the closures.
-if (isPprGuestRequestsEnabled()) {
-  appPost('/guest-requests', fbAuth, requireSessionWithoutEmail, submitWithoutLogin)
-}
+// Like the status and closures routes, the route without login exists
+// wherever PPR is on (functions/api/index.js mounts this router only there).
+// Guests reach it only with a guest session, which needs the guest access
+// token: without the token, or after it was renewed, they have none.
+appPost('/guest-requests', fbAuth, requireSessionWithoutEmail, submitWithoutLogin)
 appPost('/status/:key', showStatus)
 appPost('/status/:key/withdraw', withdraw)
 appGet('/closures', listClosures)

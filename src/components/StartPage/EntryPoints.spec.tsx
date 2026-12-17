@@ -47,17 +47,23 @@ describe('EntryPoints', () => {
       expect(entriesIn(container, 'primary')).toEqual(['new-departure', 'new-arrival', 'movements']);
     });
 
-    it.each([['guests', { guest: true }], ['the kiosk', { kiosk: true }]])(
-      'offers %s recording their movements and the help only, where requests without login are off',
-      (_, props) => {
-        (global as any).__CONF__ = { ppr: true };
-        const { container } = renderWithTheme(<EntryPoints {...props} admin email="x@example.com"/>);
+    it('offers the kiosk recording its movements and the help only', () => {
+      (global as any).__CONF__ = { ppr: true };
+      const { container } = renderWithTheme(<EntryPoints kiosk admin email="x@example.com"/>);
 
-        expect(entriesIn(container, 'primary')).toEqual(['new-departure', 'new-arrival']);
-        expect(tier(container, 'secondary')).toBeNull();
-        expect(entriesIn(container, 'tertiary')).toEqual(['help']);
-      }
-    );
+      expect(entriesIn(container, 'primary')).toEqual(['new-departure', 'new-arrival']);
+      expect(tier(container, 'secondary')).toBeNull();
+      expect(entriesIn(container, 'tertiary')).toEqual(['help']);
+    });
+
+    it('offers guests recording their movements, the PPR request and the help', () => {
+      (global as any).__CONF__ = { ppr: true };
+      const { container } = renderWithTheme(<EntryPoints guest admin email="x@example.com"/>);
+
+      expect(entriesIn(container, 'primary')).toEqual(['new-departure', 'new-arrival']);
+      expect(entriesIn(container, 'secondary')).toEqual(['new-ppr']);
+      expect(entriesIn(container, 'tertiary')).toEqual(['help']);
+    });
 
     it('links to the pages', () => {
       (global as any).__CONF__ = { ppr: true };
@@ -85,28 +91,15 @@ describe('EntryPoints', () => {
     expect(screen.queryByText('nav.pprList')).not.toBeNull();
   });
 
-  it('hides the PPR entries from logins without an email (username/password) where requests without login are off', () => {
-    (global as any).__CONF__ = { ppr: true };
-    renderWithTheme(<EntryPoints email={null}/>);
-    expect(screen.queryByText('nav.ppr')).toBeNull();
-    expect(screen.queryByText('nav.pprList')).toBeNull();
-  });
-
   it('hides the PPR entries when PPR is disabled', () => {
     (global as any).__CONF__ = { ppr: false };
     renderWithTheme(<EntryPoints email="pilot@example.com"/>);
     expect(screen.queryByText('nav.ppr')).toBeNull();
   });
 
-  it('hides the PPR entries from guests where requests without login are off', () => {
-    (global as any).__CONF__ = { ppr: true };
-    renderWithTheme(<EntryPoints guest email="guest@example.com"/>);
-    expect(screen.queryByText('nav.ppr')).toBeNull();
-  });
-
-  describe('with requests without login', () => {
+  describe('sessions without an email address of their own', () => {
     beforeEach(() => {
-      (global as any).__CONF__ = { ppr: true, pprGuestRequests: true };
+      (global as any).__CONF__ = { ppr: true };
     });
 
     it.each([
