@@ -6,6 +6,7 @@ const fetchAerodromeStatus = require('./fetchAerodromeStatus')
 const fetchUserInvoiceRecipients = require('./fetchUserInvoiceRecipients')
 const {fetchInvoices, fetchCheckouts, isCustomsDeclarationAppAvailable} = require('./customs/fetchFromCustoms')
 const {registerPrepopulatedFormRoute} = require('./customs/prepopulatedFormRoute')
+const {reportQueryOf} = require('../reports/domain/reportQuery')
 const {fbAuth, fbAdminAuth} = require('./fbAuth')
 const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
@@ -17,6 +18,8 @@ const {registerAerodromeStatusRoutes} = require('../aerodromeStatus')
 const {registerAccountRoutes} = require('../account')
 const {registerReportDataRoutes} = require('../reports')
 const {createLoginTokenVerifier} = require('./http/loginTokens')
+const {noStore} = require('./http/noStore')
+const {GUEST_UID, KIOSK_UID} = require('./http/appAuth')
 
 const api = express()
 
@@ -58,11 +61,32 @@ api.get(AERODROME_STATUS_PATHS, async (req, res) => {
   res.send(status)
 })
 
-api.get(['/customs/invoices', '/api/customs/invoices'], fbAdminAuth, async (req, res) => {
+// The customs declarations of a month for the invoices report, with the
+// declarants' e-mail addresses. Admins only, as the report's arrivals: not
+// the shared guest and kiosk sessions, even with an admin entry, whose user
+// may be anybody. Answers, also the refusals, are not cacheable. Year and
+// month are checked like those of the report routes before they reach the
+// request to the customs app.
+const refuseSharedSessions = (req, res, next) => {
+  if (req.fbUserId === GUEST_UID || req.fbUserId === KIOSK_UID) {
+    console.info(`Shared session '${req.fbUserId}' refused on the customs report data. Returning 403 Forbidden.`)
+    res.status(403).send('Forbidden: Admins only')
+    return
+  }
+  next()
+}
+
+const CUSTOMS_REPORT_AUTH = [noStore, fbAdminAuth, refuseSharedSessions]
+
+api.get(['/customs/invoices', '/api/customs/invoices'], ...CUSTOMS_REPORT_AUTH, async (req, res) => {
+  const {query, validationErrors} = reportQueryOf(req.query)
+  if (validationErrors) {
+    res.status(400).send({ error: 'Invalid query' })
+    return
+  }
   try {
     const db = getDatabase()
-    const {year, month} = req.query
-    const invoices = await fetchInvoices(db, year, month)
+    const invoices = await fetchInvoices(db, query.year, query.month)
     res.status(200).send(invoices)
   } catch (e) {
     console.error('Failed to fetch invoices from customs', e)
@@ -70,11 +94,15 @@ api.get(['/customs/invoices', '/api/customs/invoices'], fbAdminAuth, async (req,
   }
 })
 
-api.get(['/customs/checkouts', '/api/customs/checkouts'], fbAdminAuth, async (req, res) => {
+api.get(['/customs/checkouts', '/api/customs/checkouts'], ...CUSTOMS_REPORT_AUTH, async (req, res) => {
+  const {query, validationErrors} = reportQueryOf(req.query)
+  if (validationErrors) {
+    res.status(400).send({ error: 'Invalid query' })
+    return
+  }
   try {
     const db = getDatabase()
-    const {year, month} = req.query
-    const invoices = await fetchCheckouts(db, year, month)
+    const invoices = await fetchCheckouts(db, query.year, query.month)
     res.status(200).send(invoices)
   } catch (e) {
     console.error('Failed to fetch checkouts from customs', e)
