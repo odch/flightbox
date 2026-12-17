@@ -36,13 +36,25 @@ const callCustomsApi = async (firebase, urlBuilder, options = {}) => {
   return await response.json()
 }
 
+// The URL of a month's list in the customs app. The query values are
+// encoded, so none of them can add a parameter (another aerodrome) or a
+// fragment to the request that carries the aerodrome's access token.
+const monthListUrl = (customsSettings, list, year, month) => {
+  const query = new URLSearchParams({
+    ad: String(customsSettings.aerodrome),
+    year: String(year),
+    month: String(month),
+  })
+  return `${customsSettings.baseUrl}/api/${list}?${query}`
+}
+
 module.exports.fetchInvoices = async (firebase, year, month) => {
-  const body = await callCustomsApi(firebase, customsSettings => `${customsSettings.baseUrl}/api/invoices?ad=${customsSettings.aerodrome}&year=${year}&month=${month}`)
+  const body = await callCustomsApi(firebase, customsSettings => monthListUrl(customsSettings, 'invoices', year, month))
   return body?.invoices || []
 }
 
 module.exports.fetchCheckouts = async (firebase, year, month) => {
-  const body = await callCustomsApi(firebase, customsSettings => `${customsSettings.baseUrl}/api/checkouts?ad=${customsSettings.aerodrome}&year=${year}&month=${month}`)
+  const body = await callCustomsApi(firebase, customsSettings => monthListUrl(customsSettings, 'checkouts', year, month))
   return body?.checkouts || []
 }
 

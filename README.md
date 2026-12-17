@@ -185,8 +185,8 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/v1/reports/airstat` | API key or admin | [Airstat report](#airstat-report) (CSV) |
 | `GET`, `POST` | `/api/v1/api-keys` | admin | List and create [API keys](#api-keys) |
 | `DELETE` | `/api/v1/api-keys/<id>` | admin | Revoke an [API key](#api-keys) |
-| `GET` | `/api/customs/invoices` | admin | [Customs](#customs) invoices of a month |
-| `GET` | `/api/customs/checkouts` | admin | [Customs](#customs) checkouts of a month |
+| `GET` | `/api/customs/invoices` | admin, not guest or kiosk | [Customs](#customs) invoices of a month |
+| `GET` | `/api/customs/checkouts` | admin, not guest or kiosk | [Customs](#customs) checkouts of a month |
 | `POST` | `/api/customs/prepopulated-forms` | owner of the movement or admin (anyone where access is shared), not guest or kiosk | [Customs](#customs) form for a movement |
 | `GET` | `/api/customs/availability` | user | Whether [customs](#customs) is configured |
 | `GET` | `/api/reports/airstat` | admin | Airstat CSV of a month for the [admin reports](#admin-reports) (airstat, yearly summary) |
@@ -428,10 +428,16 @@ Admin endpoints, with the Firebase ID token of an admin (`Authorization: Bearer 
 The integration with the customs declaration app configured in the admin area (`/settings/customsDeclarationApp`).
 Errors are JSON with an `error` message.
 
-* `GET /api/customs/invoices?year=2026&month=9` (admin): the customs app's invoices of that month as a JSON
+* `GET /api/customs/invoices?year=2026&month=9` (admin, not guest or kiosk): the customs app's invoices of that month as a JSON
   array, `[]` when no customs app is set up (`/settings/customsDeclarationApp` missing). `500` when the customs
   app fails or its settings are incomplete.
-* `GET /api/customs/checkouts?year=2026&month=9` (admin): the checkouts of that month, like the invoices.
+* `GET /api/customs/checkouts?year=2026&month=9` (admin, not guest or kiosk): the checkouts of that month,
+  like the invoices.
+* Both carry the declarants' e-mail addresses for the invoices report. Like the report's arrivals they refuse the
+  shared guest and kiosk sessions even with an admin entry (`403 Forbidden: Admins only`, before the query is
+  checked), and every answer, also the refusals, carries `Cache-Control: no-store`.
+* Both check the query like the [admin reports](#admin-reports) (`year` 2000-2099 and `month` 1-12 required, no
+  other parameter) and answer `400` otherwise; the values reach the customs app's URL encoded.
 * `POST /api/customs/prepopulated-forms` (user, not guest or kiosk) with
   `{"movementType": "departure" | "arrival", "movementKey": "<key>"}`: builds the customs form from the stored
   movement and posts it to the customs app; returns the customs app's answer. Only the movement's owner

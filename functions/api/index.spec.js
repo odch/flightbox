@@ -106,6 +106,130 @@ describe('functions', () => {
       });
     });
 
+    describe('customs data of the invoices report', () => {
+      const CUSTOMS = { accessToken: 'customs-token', baseUrl: 'https://customs.example.com', aerodrome: 'LSZT' };
+      const ROUTES = [['invoices', 'invoices'], ['checkouts', 'checkouts']];
+
+      let fetchBefore;
+
+      beforeEach(() => {
+        fetchBefore = global.fetch;
+        global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ invoices: [], checkouts: [] }) }));
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        global.fetch = fetchBefore;
+        console.error.mockRestore();
+      });
+
+      // Runs the route's whole chain like Express: each handler runs only
+      // when the one before called next. `adminAuth` stands in for
+      // fbAdminAuth (by default an admin with the given uid).
+      const callRoute = async (endpoint, query, { uid = 'admin-uid', adminAuth } = {}) => {
+        const loaded = loadApi({ reportApiEnabled: false });
+        loaded.getDatabase.mockReturnValue(createMemoryDb({ settings: { customsDeclarationApp: CUSTOMS } }));
+        loaded.fbAdminAuth.mockImplementation(adminAuth || ((req, res, next) => {
+          req.fbUserId = uid;
+          next();
+        }));
+        const layer = findRoute(loaded.api, `/api/customs/${endpoint}`);
+        const headers = {};
+        const res = {
+          status: jest.fn(() => res),
+          send: jest.fn(() => res),
+          set: jest.fn((name, value) => {
+            headers[name.toLowerCase()] = value;
+            return res;
+          }),
+        };
+        const req = { query };
+        for (const { handle } of layer.route.stack) {
+          let proceed = false;
+          await handle(req, res, () => {
+            proceed = true;
+          });
+          if (!proceed) {
+            break;
+          }
+        }
+        return { layer, res, headers, fbAdminAuth: loaded.fbAdminAuth };
+      };
+
+      it.each(ROUTES)('serves the customs %s to admins only', async endpoint => {
+        const { layer, fbAdminAuth } = await callRoute(endpoint, { year: '2026', month: '3' });
+
+        expect(layer.route.path).toEqual([`/customs/${endpoint}`, `/api/customs/${endpoint}`]);
+        expect(layer.route.stack.map(({ handle }) => handle)).toContain(fbAdminAuth);
+      });
+
+      it.each(ROUTES)('marks the customs %s as not cacheable when it serves them', async endpoint => {
+        const { res, headers } = await callRoute(endpoint, { year: '2026', month: '3' });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(headers['cache-control']).toBe('no-store');
+      });
+
+      it.each(ROUTES)('marks the refusal of an invalid query for the customs %s as not cacheable', async endpoint => {
+        const { res, headers } = await callRoute(endpoint, { year: '2026', month: '13' });
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(headers['cache-control']).toBe('no-store');
+      });
+
+      it.each(ROUTES)('marks the refusal of a non-admin for the customs %s as not cacheable', async endpoint => {
+        const refuse = (req, res) => {
+          res.status(403).send('Forbidden: Admins only');
+        };
+        const { res, headers } = await callRoute(endpoint, { year: '2026', month: '3' }, { adminAuth: refuse });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(headers['cache-control']).toBe('no-store');
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['guest', 'invoices'], ['guest', 'checkouts'], ['kiosk', 'invoices'], ['kiosk', 'checkouts'],
+      ])('refuses the shared %s session the customs %s even with an admin entry', async (uid, endpoint) => {
+        // An invalid query too: the shared session learns nothing about it
+        for (const query of [{ year: '2026', month: '3' }, { year: '2026', month: '13' }]) {
+          const { res, headers } = await callRoute(endpoint, query, { uid });
+
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.send).toHaveBeenCalledWith('Forbidden: Admins only');
+          expect(headers['cache-control']).toBe('no-store');
+        }
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+
+      it.each(ROUTES)('asks the customs app for the %s of the validated month', async endpoint => {
+        const { res } = await callRoute(endpoint, { year: '2026', month: '03' });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(global.fetch.mock.calls[0][0])
+          .toBe(`https://customs.example.com/api/${endpoint}?ad=LSZT&year=2026&month=3`);
+      });
+
+      it.each([
+        ['a second aerodrome in the month', { year: '2026', month: '1&ad=LSXY' }],
+        ['a fragment in the month', { year: '2026', month: '1#' }],
+        ['a repeated month', { year: '2026', month: ['1', '2'] }],
+        ['a year outside the bounds', { year: '1999', month: '1' }],
+        ['a month outside the bounds', { year: '2026', month: '13' }],
+        ['no month', { year: '2026' }],
+        ['an unknown parameter', { year: '2026', month: '1', ad: 'LSXY' }],
+      ])('answers 400 for %s without calling the customs app', async (_, query) => {
+        for (const [endpoint] of ROUTES) {
+          const { res } = await callRoute(endpoint, query);
+
+          expect(res.status).toHaveBeenCalledWith(400);
+          expect(res.send).toHaveBeenCalledWith({ error: 'Invalid query' });
+        }
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+    });
+
     describe('customs prepopulated form', () => {
       const { loadVariant } = require('../movements/domain/testing/projectPolicies');
       const { serverConfig } = loadVariant('lsze');
