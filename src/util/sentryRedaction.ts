@@ -13,22 +13,76 @@ const PPR_STATUS_PATH = /(\/ppr\/status\/)[^\s?#"'<>]*/gi;
 // up anywhere.
 const LINK_TOKENS = /((?:signInToken|profileToken)=)[^\s&#"'<>]*/gi;
 
+// The admin's changes of the read access list name the login's address in
+// the path of the app API (PUT and DELETE settings/read-access/<address>,
+// modules/settings/readAccess/remote.ts). It is cut out of fetch
+// breadcrumbs and of any message that names the path, which an error's
+// message does without a leading slash ('Failed to DELETE settings/...:
+// 404'). The address is sent encoded, so a colon ends it.
+const READ_ACCESS_PATH = /(\bsettings\/read-access\/)[^\s?#"'<>:]*/gi;
+
 export const redactUrlSecrets = (text: string) => text
   .replace(PPR_STATUS_PATH, '$1[Filtered]')
-  .replace(LINK_TOKENS, '$1[Filtered]');
+  .replace(LINK_TOKENS, '$1[Filtered]')
+  .replace(READ_ACCESS_PATH, '$1[Filtered]');
 
-const redactValue = (value: unknown) => typeof value === 'string' ? redactUrlSecrets(value) : value;
-
-// The URL of the page the error happened on
-export function redactEvent(event: ErrorEvent): ErrorEvent {
-  if (!event.request || typeof event.request.url !== 'string') {
-    return event;
+// A string, or an error as its name and message ('AppApiError: Failed to
+// …'), redacted; anything else as it is
+const redactScalar = (value: unknown) => {
+  if (typeof value === 'string') {
+    return redactUrlSecrets(value);
   }
-  return { ...event, request: { ...event.request, url: redactUrlSecrets(event.request.url) } };
+  if (value instanceof Error) {
+    return redactUrlSecrets(String(value));
+  }
+  return value;
+};
+
+// Also the elements of a list (one level deep)
+const redactValue = (value: unknown) => Array.isArray(value) ? value.map(redactScalar) : redactScalar(value);
+
+// `text` redacted, or undefined when there is nothing to cut out
+const changedText = (text: unknown): string | undefined => {
+  if (typeof text !== 'string') {
+    return undefined;
+  }
+  const redacted = redactUrlSecrets(text);
+  return redacted !== text ? redacted : undefined;
+};
+
+// The URL of the page the error happened on, the message of a message
+// event and the messages of the exceptions (util/log.ts sends the error
+// itself). An event with nothing to cut out is answered as it is.
+export function redactEvent(event: ErrorEvent): ErrorEvent {
+  let redacted = event;
+  const url = changedText(event.request && event.request.url);
+  if (url !== undefined) {
+    redacted = { ...redacted, request: { ...event.request, url } };
+  }
+  const message = changedText(event.message);
+  if (message !== undefined) {
+    redacted = { ...redacted, message };
+  }
+  const values = event.exception && event.exception.values;
+  if (Array.isArray(values) && values.some(value => changedText(value.value) !== undefined)) {
+    redacted = {
+      ...redacted,
+      exception: {
+        ...event.exception,
+        values: values.map(value => {
+          const text = changedText(value.value);
+          return text !== undefined ? { ...value, value: text } : value;
+        }),
+      },
+    };
+  }
+  return redacted;
 }
 
 // The URLs of navigations (data.from, data.to) and of API calls (data.url),
-// and messages logged to the console
+// and messages logged to the console. A console breadcrumb keeps only its
+// message, which Sentry formats from the arguments: the arguments
+// themselves (an error, objects) could hold what the message has cut out.
 export function redactBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
   const redacted = { ...breadcrumb };
   if (typeof breadcrumb.message === 'string') {
@@ -36,7 +90,9 @@ export function redactBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
   }
   if (breadcrumb.data) {
     redacted.data = Object.fromEntries(
-      Object.entries(breadcrumb.data).map(([key, value]) => [key, redactValue(value)])
+      Object.entries(breadcrumb.data)
+        .filter(([key]) => !(breadcrumb.category === 'console' && key === 'arguments'))
+        .map(([key, value]) => [key, redactValue(value)])
     );
   }
   return redacted;
