@@ -33,6 +33,10 @@ jest.mock(
   () => ({ __esModule: true, default: () => <div>login-page</div> })
 );
 jest.mock(
+  '../../containers/CentralSignInConfirmationContainer',
+  () => ({ __esModule: true, default: () => <div>central-sign-in-confirmation</div> })
+);
+jest.mock(
   '../../containers/MessagePageContainer',
   () => ({ __esModule: true, default: () => <div>message-page</div> })
 );
@@ -99,7 +103,7 @@ const theme: any = {
   colors: { main: '#003863', background: '#fafafa', danger: '#e00f00' },
 };
 
-type AuthProps = { initialized: boolean; authenticated?: boolean; data?: object };
+type AuthProps = { initialized: boolean; authenticated?: boolean; data?: object; centralSignInConfirmation?: { email: string } | null };
 
 const renderApp = (auth: AuthProps, initialEntries: string[] = ['/']) => {
   const history = createMemoryHistory({ initialEntries });
@@ -196,6 +200,16 @@ describe('<App>', () => {
       expect(container.textContent).toContain('common.loading');
     });
 
+    it('asks to continue with the pilot app\'s sign-in token while it waits, on any route', () => {
+      const confirmation = { email: 'pilot@example.com' };
+      expect(renderApp({ initialized: false, centralSignInConfirmation: confirmation }).container.textContent)
+        .toBe('central-sign-in-confirmation');
+      expect(renderApp({ initialized: false, centralSignInConfirmation: confirmation }, ['/aerodrome-status'])
+        .container.textContent).toBe('central-sign-in-confirmation');
+      expect(renderApp({ initialized: false, centralSignInConfirmation: null }).container.textContent)
+        .toContain('common.loading');
+    });
+
     it('renders login page when unauthenticated on a protected route', () => {
       const { container } = renderApp(
         { initialized: true, authenticated: false },
@@ -258,9 +272,9 @@ describe('<App>', () => {
       return { page: container.textContent, path: history.location.pathname };
     };
 
-    describe('with requests without login', () => {
+    describe('with PPR', () => {
       beforeEach(() => {
-        (global as any).__CONF__ = { profileEnabled: false, ppr: true, pprGuestRequests: true };
+        (global as any).__CONF__ = { profileEnabled: false, ppr: true };
       });
 
       // The request is behind the login, which offers the guest session
@@ -318,33 +332,6 @@ describe('<App>', () => {
       });
     });
 
-    describe('without requests without login', () => {
-      beforeEach(() => {
-        (global as any).__CONF__ = { profileEnabled: false, ppr: true };
-      });
-
-      it.each([
-        ['/ppr/new', 'login-page'],
-        [STATUS_LINK, 'ppr-status-page'],
-      ])('shows visitors at %s the %s', (path, page) => {
-        expect(pageAt(VISITOR, path)).toEqual({ page, path });
-      });
-
-      it.each([
-        ['a guest session', GUEST_SESSION],
-        ['a login without an email address', WITHOUT_EMAIL],
-      ])('gives %s no PPR requests, but the status links', (_, auth) => {
-        expect(pageAt(auth, '/ppr/new')).toEqual({ page: 'start-page', path: '/' });
-        expect(pageAt(auth, '/ppr')).toEqual({ page: 'start-page', path: '/' });
-        expect(pageAt(auth, STATUS_LINK)).toEqual({ page: 'ppr-status-page', path: STATUS_LINK });
-      });
-
-      it('keeps the request of a login with an email address', () => {
-        expect(pageAt(MEMBER, '/ppr/new')).toEqual({ page: 'ppr-request-page', path: '/ppr/new' });
-        expect(pageAt(MEMBER, '/ppr')).toEqual({ page: 'ppr-status-list', path: '/ppr' });
-      });
-    });
-
     describe('all requests, read only', () => {
       const READER = { ...MEMBER, data: { ...MEMBER.data, readAccess: true } };
       const ADMIN = { ...MEMBER, data: { ...MEMBER.data, admin: true } };
@@ -383,7 +370,7 @@ describe('<App>', () => {
 
     describe('without PPR', () => {
       beforeEach(() => {
-        (global as any).__CONF__ = { profileEnabled: false, ppr: false, pprGuestRequests: true };
+        (global as any).__CONF__ = { profileEnabled: false, ppr: false };
       });
 
       it.each(['/ppr/new', '/ppr/guest', STATUS_LINK])('shows visitors at %s the login', path => {
@@ -406,12 +393,57 @@ describe('<App>', () => {
       expect(container.textContent).toContain('profile-page');
     });
 
+    it('shows a member the profile page', () => {
+      (global as any).__CONF__ = { profileEnabled: true };
+      const member = { uid: 'u1', email: 'pilot@example.com', guest: false, kiosk: false };
+      const { container, history } = renderApp(
+        { initialized: true, authenticated: true, data: member },
+        ['/profile']
+      );
+      expect(container.textContent).toBe('profile-page');
+      expect(history.location.pathname).toBe('/profile');
+    });
+
+    // Shared sessions have no profile of their own (the API answers 403)
+    it.each([
+      ['guest', { uid: 'guest', email: null, guest: true, kiosk: false }],
+      ['kiosk', { uid: 'kiosk', email: null, guest: false, kiosk: true }],
+    ])('takes the %s session from /profile to the start page', (_name, data) => {
+      (global as any).__CONF__ = { profileEnabled: true };
+      const { container, history } = renderApp(
+        { initialized: true, authenticated: true, data },
+        ['/profile']
+      );
+      expect(container.textContent).toBe('start-page');
+      expect(history.location.pathname).toBe('/');
+    });
+
     it('redirects away from /profile when flag is disabled', () => {
       (global as any).__CONF__ = { profileEnabled: false };
       const { container } = renderApp(
         { initialized: true, authenticated: true },
         ['/profile']
       );
+      expect(container.textContent).toContain('start-page');
+    });
+  });
+
+  describe('movementDetectionEnabled feature flag', () => {
+    it.each([
+      ['/departure/new/detection/2026-07-14/d_adsb_icao_4b1a2c_T_29712345', 'departure-page'],
+      ['/arrival/new/detection/2026-07-14/d_adsb_icao_4b0001_L_29712400', 'arrival-page'],
+    ])('routes %s to the wizard when the flag is on', (path, page) => {
+      (global as any).__CONF__ = { profileEnabled: false, movementDetectionEnabled: true };
+      const { container } = renderApp({ initialized: true, authenticated: true }, [path]);
+      expect(container.textContent).toContain(page);
+    });
+
+    it.each([
+      ['/departure/new/detection/2026-07-14/d_adsb_icao_4b1a2c_T_29712345'],
+      ['/arrival/new/detection/2026-07-14/d_adsb_icao_4b0001_L_29712400'],
+    ])('has no detection route %s when the flag is off', path => {
+      (global as any).__CONF__ = { profileEnabled: false, movementDetectionEnabled: 'true' };
+      const { container } = renderApp({ initialized: true, authenticated: true }, [path]);
       expect(container.textContent).toContain('start-page');
     });
   });

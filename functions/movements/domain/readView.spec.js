@@ -34,13 +34,14 @@ const ARRIVAL = Object.freeze({
   customsFormUrl: 'https://customs.example.com/f1',
   privacyPolicyAcceptedAt: '2026-11-20T16:00:00.000Z',
   someFutureField: 'x',
+  associatedMovement: { key: '-Ndep9', type: 'departure' },
 });
 
 describe('movement domain', () => {
   describe('readView', () => {
-    it('gives the caller all fields of an own movement, without the index fields', () => {
-      const { negativeTimestamp, createdBy_orderKey, ...rest } = ARRIVAL;
-      expect(negativeTimestamp && createdBy_orderKey).toBeTruthy();
+    it('gives the caller all fields of an own movement, without the index fields and a stray associatedMovement', () => {
+      const { negativeTimestamp, createdBy_orderKey, associatedMovement, ...rest } = ARRIVAL;
+      expect(negativeTimestamp && createdBy_orderKey && associatedMovement).toBeTruthy();
       expect(toReadView('arrival', 'k1', ARRIVAL, 'Pilot@Example.com'))
         .toEqual({ type: 'arrival', key: 'k1', own: true, ...rest });
     });
@@ -71,7 +72,7 @@ describe('movement domain', () => {
         paymentMethod: { method: 'invoice', status: 'pending' },
       });
       const text = JSON.stringify(view);
-      ['Hans', 'Muster', 'pilot@example.com', '+41', 'anrufen', 'customs', '123'].forEach(personal => {
+      ['Hans', 'Muster', 'pilot@example.com', '+41', 'anrufen', 'customs', '123', '-Ndep9'].forEach(personal => {
         expect(text).not.toContain(personal);
       });
     });

@@ -5,16 +5,19 @@ const { hasOwn, isPlainObject } = require('./normalize');
 // What the movement API returns of a stored movement (GET /app/movements).
 //
 // The caller's own movements (createdBy is the caller's e-mail) come with
-// all their fields except the index fields. Movements of others, which only
-// admins and the logins with read access get (readAccess.js), carry no
-// personal data: only the operational fields below.
+// all their fields except the index fields. `associatedMovement` is no
+// movement field: the API sets it from /movementAssociations
+// (associatedMovementView.js), so a stray stored one is dropped too.
+// Movements of others, which only admins and the logins with read access
+// get (readAccess.js), carry no personal data: only the operational fields
+// below.
 // Whitelisted, so a field added to movements later stays out until it is
 // listed here. Not listed on purpose: firstname, lastname, email, phone,
 // memberNr, createdBy, remarks and route (free text), the customs form
 // (customsFormId, customsFormUrl), privacyPolicyAcceptedAt, and of the payment
 // method the invoice recipient.
 
-const INTERNAL_FIELDS = Object.freeze(['negativeTimestamp', 'createdBy_orderKey']);
+const INTERNAL_FIELDS = Object.freeze(['negativeTimestamp', 'createdBy_orderKey', 'associatedMovement']);
 
 const OPERATIONAL_FIELDS = Object.freeze([
   'dateTime',

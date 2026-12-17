@@ -46,6 +46,7 @@
     "tooManyRequests": "Sie haben zu oft einen Code angefordert. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
     "tooManyRequestsMinutes": "Sie haben zu oft einen Code angefordert. Bitte versuchen Sie es in etwa {{minutes}} Minuten erneut.",
     "loginAsGuest": "Als Gast anmelden",
+    "continueAsGuest": "Als Gast fortfahren",
     "username": "Benutzername",
     "password": "Passwort",
     "logout": "Abmelden",
@@ -61,7 +62,14 @@
     "otpChangeEmail": "Falsche E-Mail-Adresse? Hier ändern",
     "signInWithPasskey": "Mit Passkey anmelden",
     "passkeyFailure": "Anmeldung mit Passkey fehlgeschlagen",
-    "useEmailCodeInstead": "Stattdessen E-Mail-Code verwenden"
+    "useEmailCodeInstead": "Stattdessen E-Mail-Code verwenden",
+    "centralConfirmTitle": "Mit der Flightbox-App anmelden",
+    "centralConfirmText": "Sie werden angemeldet als <bold>{{email}}</bold>.",
+    "centralConfirmHint": "Fahren Sie nur fort, wenn das Ihre E-Mail-Adresse ist.",
+    "centralConfirmButton": "Fortfahren",
+    "centralText": "Mit Ihrem Flightbox-Konto melden Sie sich an allen Flugplätzen mit Flightbox an, mit Passkey oder Code per E-Mail.",
+    "centralHint": "Noch kein Konto? Es entsteht bei der ersten Anmeldung.",
+    "centralGuestHint": "Als Gast erfassen Sie nur Ihre Ankunft und Ihren Abflug. Die erfassten Bewegungen sehen Sie danach nicht mehr."
   },
   "hints": {
     "departureBeforeStart_text": "Abflug immer vor dem Start",
@@ -83,6 +91,7 @@
     "lockMovements": "Bewegungen sperren",
     "aerodromeStatus": "Flugplatz-Status",
     "helpText": "Hilfe-Seite",
+    "operatorCheck": "Abgleich",
     "messages": "Nachrichten",
     "aircraft": "Flugzeuge",
     "invoiceRecipients": "Rechnungsempfänger",
@@ -167,7 +176,9 @@
       "date": "Datum:",
       "time": "Uhrzeit:",
       "deleteButton": "Bewegung löschen",
-      "cancelButton": "Abbrechen"
+      "cancelButton": "Abbrechen",
+      "locked": "Die Bewegung ist gesperrt und kann nicht mehr gelöscht werden.",
+      "failed": "Die Bewegung konnte nicht gelöscht werden. Bitte versuchen Sie es erneut."
     },
     "type": {
       "departure": "Abflug",
@@ -202,6 +213,8 @@
     "back": "Zurück",
     "cancel": "Abbrechen",
     "loading": "Bitte warten ...",
+    "aircraftListsFailed": "Die Flugzeuglisten konnten nicht geladen werden.",
+    "retry": "Erneut versuchen",
     "save": "Speichern",
     "flightType": "Typ",
     "runway": "Pistenrichtung",
@@ -370,7 +383,7 @@
     "closed": "Geschlossen",
     "unavailable": "Flugplatzstatus nicht verfügbar",
     "active": "Aktiv",
-    "showOnStartPage": "Statusleiste auf der Startseite anzeigen"
+    "showToPilots": "Status den Piloten anzeigen (Startseite und Piloten-App)"
   },
   "airstatReport": {
     "includeInternal": "Zusätzliche Informationen inkludieren (nur für internen Gebrauch)",
@@ -530,7 +543,7 @@
       "keyPlaceholder": "IHR_API_SCHLUESSEL",
       "status": {
         "title": "Flugplatzstatus",
-        "description": "GET: liefert den aktuellen Status des Flugplatzes als JSON (status, message, last_update_date, last_update_by und last_update_user mit Name und E-Mail-Adresse der Person, die den Status gesetzt hat), oder {}, wenn kein Status gesetzt ist. Öffentlich, ohne Schlüssel."
+        "description": "GET: liefert den aktuellen Status des Flugplatzes als JSON (status, message, last_update_date und last_update_by mit dem Namen der Person, die den Status gesetzt hat), oder {}, wenn kein Status gesetzt ist. Öffentlich, ohne Schlüssel."
       },
       "errors": {
         "title": "Fehler",
@@ -541,6 +554,146 @@
         "serverError": "Einige Bewegungen des Monats können nicht gemeldet werden (invalid_movement_data, die Bewegungen stehen in problems): Ein Administrator muss sie korrigieren, eine Wiederholung hilft nicht. Sonst ein Serverfehler."
       }
     }
+  },
+  "operatorCheck": {
+    "title": "Abgleich mit Tracking-Daten",
+    "description": "Vergleicht die in Flightbox erfassten Bewegungen mit Starts und Landungen, die aus öffentlichen Tracking-Daten (ADS-B, FLARM/OGN) erkannt wurden.",
+    "previousDay": "Vorheriger Tag",
+    "nextDay": "Nächster Tag",
+    "sources": {
+      "adsb": "ADS-B",
+      "ogn": "OGN",
+      "both": "ADS-B · OGN",
+      "window": "{{source}}: {{count}} erkannt · {{from}}–{{to}}",
+      "purged": "{{source}}: Daten gelöscht",
+      "missing": "{{source}}: keine Daten"
+    },
+    "summary": "{{detected}} erkannt · {{matched}} übereinstimmend · {{missing}} fehlend · Abdeckung {{withDetection}} von {{recorded}} Flightbox-Bewegungen",
+    "filter": {
+      "open": "Offen",
+      "inClarification": "In Abklärung",
+      "done": "Erledigt",
+      "matching": "Übereinstimmend",
+      "all": "Alle",
+      "withCount": "{{label}} ({{count}})"
+    },
+    "columns": {
+      "kind": "Art",
+      "registration": "Immatrikulation",
+      "aircraftType": "Typ",
+      "time": "Zeit",
+      "runway": "Piste",
+      "sector": "Sektor",
+      "source": "Quelle",
+      "status": "Status"
+    },
+    "kind": {
+      "takeoff": "Abflug",
+      "landing": "Ankunft",
+      "touch_and_go": "Touch-and-go (Aufsetzen und Durchstarten)",
+      "mixed": "Schleppflüge",
+      "departure": "Abflug",
+      "arrival": "Ankunft"
+    },
+    "row": {
+      "missing": "Nicht in Flightbox",
+      "countDiffers": "Flightbox: {{recorded}} Landungen · erkannt: {{detected}}",
+      "towMissing": "Schleppflugzeug: {{detected}} Landungen erkannt, keine in Flightbox",
+      "notDetected": "Nicht erkannt",
+      "matched": "Erfasst: {{time}} · {{type}}",
+      "linkLost": "Verknüpfte Bewegung nicht mehr gefunden",
+      "reviewedBy": "{{email}} am {{date}} {{time}}",
+      "reviewedAt": "am {{date}} {{time}}",
+      "manualLink": "manuell verknüpft",
+      "recorded": "erfasst",
+      "superseded": "Nicht mehr erkannt (bereits bearbeitet)"
+    },
+    "deviation": {
+      "runway": "Flightbox: Piste {{recorded}} · erkannt: {{detected}}",
+      "route": "Flightbox: Route {{recorded}} · erkannt: {{detected}}",
+      "time": "Zeitdifferenz: {{minutes}} min",
+      "partialTakeoff": "Start nicht erfasst",
+      "partialLanding": "Landung nicht erfasst"
+    },
+    "status": {
+      "open": "Offen",
+      "in_clarification": "In Abklärung",
+      "done": "Erledigt"
+    },
+    "resolution": {
+      "recorded": "Erfasst",
+      "linked": "Verknüpft",
+      "not_required": "Kein Eintrag nötig",
+      "false_alarm": "Fehlalarm",
+      "not_expected": "Nicht erwartet"
+    },
+    "reason": {
+      "rescue_police": "Rettung/Polizei",
+      "exempt": "Befreit",
+      "wrong_aircraft": "Falsches Flugzeug",
+      "no_movement": "Keine Bewegung (z. B. Überflug)",
+      "duplicate": "Doppelt erkannt",
+      "other": "Anderer Grund"
+    },
+    "notExpected": {
+      "aerotowed": "Segelflug im Schlepp",
+      "untowed_glider": "Segelflug ohne Schlepp",
+      "category": "Kategorie wird nicht erfasst"
+    },
+    "actions": {
+      "record": "Erfassen",
+      "edit": "Bewegung bearbeiten",
+      "link": "Verknüpfen",
+      "contact": "Pilot kontaktiert",
+      "addNote": "Notiz ergänzen",
+      "close": "Schliessen",
+      "reopen": "Wieder öffnen",
+      "unlink": "Verknüpfung lösen",
+      "more": "Weitere Aktionen",
+      "pilots": "Letzte Piloten"
+    },
+    "pilots": {
+      "loading": "Wird geladen ...",
+      "none": "Keine früheren Bewegungen mit dieser Immatrikulation.",
+      "error": "Piloten konnten nicht geladen werden.",
+      "entry": "{{name}} · {{email}} · zuletzt {{date}}",
+      "entryNoEmail": "{{name}} · zuletzt {{date}}"
+    },
+    "contact": {
+      "title": "Pilot kontaktiert",
+      "note": "Notiz",
+      "confirm": "Speichern"
+    },
+    "close": {
+      "title": "Schliessen",
+      "resolution": "Ergebnis",
+      "reason": "Grund",
+      "note": "Notiz",
+      "noteRequired": "Bitte eine Notiz erfassen.",
+      "confirm": "Schliessen"
+    },
+    "link": {
+      "title": "Mit Bewegung verknüpfen",
+      "movement": "Bewegung",
+      "option": "{{time}} · {{immatriculation}} · {{type}}",
+      "rememberHint": "Die Immatrikulation wird für diese Adresse gespeichert.",
+      "noCandidates": "Keine passenden Bewegungen an diesem Tag.",
+      "confirm": "Verknüpfen"
+    },
+    "unlink": {
+      "question": "Soll die Verknüpfung mit der Flightbox-Bewegung gelöst werden?",
+      "confirm": "Lösen"
+    },
+    "errors": {
+      "invalid_request": "Ungültige Anfrage.",
+      "forbidden": "Keine Berechtigung.",
+      "conflict": "Die Daten haben sich geändert. Bitte erneut versuchen.",
+      "failed": "Aktion fehlgeschlagen.",
+      "linkAfterSave": "Die Bewegung wurde gespeichert, konnte aber nicht verknüpft werden. Bitte manuell verknüpfen."
+    },
+    "noData": "Für diesen Tag liegen keine Tracking-Daten vor.",
+    "empty": "Keine Einträge für diesen Filter.",
+    "attribution": "Enthält Daten von adsb.lol (ODbL) und dem Open Glider Network (ODbL)."
   },
   "csvImport": {
     "selectFile": "CSV-Datei auswählen",
@@ -553,7 +706,14 @@
     "year": "Jahr",
     "month": "Monat",
     "delimiter": "Trennzeichen",
-    "format": "Format"
+    "format": "Format",
+    "failure": {
+      "forbidden": "Nur Administratoren können Berichte erstellen.",
+      "invalidDate": "Für diesen Zeitraum kann kein Bericht erstellt werden.",
+      "invalidMovements": "Einige Bewegungen können nicht in den Bericht übernommen werden. Bitte korrigieren Sie die Bewegungen mit diesen Referenznummern: {{references}}",
+      "invalidMovementsUnnamed": "Einige Bewegungen können nicht in den Bericht übernommen werden. Bitte korrigieren Sie die Bewegungen dieses Zeitraums.",
+      "failed": "Der Bericht konnte nicht erstellt werden. Bitte versuchen Sie es erneut."
+    }
   },
   "yearlySummary": {
     "intro": "Die Jahreszusammenfassung enthält für jeden Monat des Jahres eine Zeile mit den folgenden Informationen:",
@@ -698,13 +858,12 @@
   },
   "legal": {
     "privacyPolicy": "Datenschutzerklärung",
-    "privacyConsent": "Mit der Anmeldung akzeptieren Sie die <1>Datenschutzerklärung</1>.",
-    "movementPrivacyConsent": "Mit dem Speichern akzeptieren Sie die <1>Datenschutzerklärung</1>."
+    "privacyConsent": "Mit der Anmeldung akzeptieren Sie die <1>Datenschutzerklärung</1>."
   },
   "privacy": {
     "title": "Datenschutz-Einstellungen",
     "privacyPolicyUrl": "Link zur Datenschutzerklärung",
-    "privacyPolicyUrlHelp": "Wird auf der Anmeldeseite, im Bewegungsformular und im Footer angezeigt.",
+    "privacyPolicyUrlHelp": "Wird auf der Anmeldeseite und im Footer angezeigt.",
     "movementRetentionDays": "Aufbewahrungsdauer Bewegungen (Tage)",
     "movementRetentionDaysHelp": "Nach Ablauf werden personenbezogene Daten anonymisiert. Statistische Daten bleiben erhalten.",
     "messageRetentionDays": "Aufbewahrungsdauer Nachrichten (Tage)",

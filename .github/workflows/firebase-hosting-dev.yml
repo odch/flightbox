@@ -18,35 +18,7 @@ jobs:
           - lszi_test
     environment: ${{ matrix.environment }}
     steps:
-      - run: echo 'Running deplyoment for project ${{ vars.PROJECT }}'
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run build --project=${{ vars.PROJECT }}
-      - uses: w9jds/setup-firebase@869785322147e6a53d463a55db0a5af1b4ce4ba6 # main (no release tag; pinned)
-        with:
-          project_id: ${{ vars.FIREBASE_PROJECT }}
-          tools-version: 14
-          firebase_token: ${{ secrets.FIREBASE_TOKEN }}
-      - run: firebase target:apply database main ${{ vars.FIREBASE_RTDB_NAME }}
-      - run: firebase deploy --only hosting,database:main
-  build_and_deploy_functions:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        environment:
-          - lszt_test
-          - lszm_test
-          - lspl_test
-          - lspv_test
-          - lszo_test
-          - lsze_test
-          - lszi_test
-    environment: ${{ matrix.environment }}
-    steps:
-      - run: echo 'Running functions deplyoment for project ${{ vars.PROJECT }}'
+      - run: echo 'Running deployment for project ${{ vars.PROJECT }}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -56,6 +28,7 @@ jobs:
           project_id: ${{ vars.FIREBASE_PROJECT }}
           tools-version: 14
           firebase_token: ${{ secrets.FIREBASE_TOKEN }}
+      # The functions first: the app calls the API they serve, and the rules lock nodes the previous app read
       - run: cd functions && npm ci && cd ..
       - name: Generate functions/privacy-config.generated.js from project config
         run: |
@@ -95,3 +68,7 @@ jobs:
           WEBAUTHN_ORIGINS=${{ vars.WEBAUTHN_ORIGINS }}
           EOF
       - run: firebase deploy --only functions
+      - run: npm ci
+      - run: npm run build --project=${{ vars.PROJECT }}
+      - run: firebase target:apply database main ${{ vars.FIREBASE_RTDB_NAME }}
+      - run: firebase deploy --only hosting,database:main

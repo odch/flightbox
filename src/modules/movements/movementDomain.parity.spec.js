@@ -34,18 +34,13 @@ const clientAuth = actor => ({
   kiosk: actor.uid === 'kiosk' || undefined,
 });
 
-const PRIVACY_POLICY_URL = 'https://example.com/privacy';
-
 // Runs the saveMovement saga with the wizard values and returns the
 // arguments of its remote.saveMovement call.
 function clientSave(values, actor) {
   const generator = sagas.saveMovement();
   generator.next();
   generator.next(values);
-  let effect = generator.next(clientAuth(actor)).value;
-  if (effect.type === 'SELECT') {
-    effect = generator.next(PRIVACY_POLICY_URL).value;
-  }
+  const effect = generator.next(clientAuth(actor)).value;
   expect(effect.type).toBe('CALL');
   expect(effect.payload.fn).toBe(remote.saveMovement);
   const [path, key, movement] = effect.payload.args;
@@ -139,7 +134,7 @@ describe('modules', () => {
         const saved = clientSave(departureValues(), PILOT);
         expect(saved.key).toBeUndefined();
         expect(saved.movement.createdBy).toBe(PILOT.email);
-        expect(saved.movement.privacyPolicyAcceptedAt).toEqual(expect.any(String));
+        expect(saved.movement.privacyPolicyAcceptedAt).toBeUndefined();
 
         const {prepared, errors, access} = serverDecision(saved, PILOT);
         expect(errors).toEqual([]);

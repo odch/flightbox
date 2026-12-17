@@ -1,26 +1,29 @@
-import firebase from './firebase';
-import {get} from 'firebase/database';
+import {getIdToken} from './firebase';
+import {loadSettingList} from '../modules/settings/settingsApi';
 
-function read(path: string): Promise<Record<string, true>> {
-  return get(firebase(path))
-    .then(snapshot => {
-      const aircrafts: Record<string, true> = {};
-      snapshot.forEach(record => {
-        aircrafts[record.key!] = true;
-      });
-      return aircrafts;
+// The registrations of a list as a set
+function asSet(registrations: unknown[]): Record<string, true> {
+  const aircrafts: Record<string, true> = {};
+  registrations
+    .filter((registration): registration is string => typeof registration === 'string')
+    .forEach(registration => {
+      aircrafts[registration] = true;
     });
+  return aircrafts;
 }
 
-export function fetch(): Promise<{ club: Record<string, true>; homeBase: Record<string, true> }> {
-  const clubAircrafts = read('/settings/aircrafts/club');
-  const homeBaseAircrafts = read('/settings/aircrafts/homeBase');
-
-  return Promise.all([clubAircrafts, homeBaseAircrafts])
-    .then(results => ({
-      club: results[0],
-      homeBase: results[1],
-    }));
+// The club and the home-base aircraft through the settings API (every
+// signed-in user reads them)
+export async function fetch(): Promise<{ club: Record<string, true>; homeBase: Record<string, true> }> {
+  const token = await getIdToken();
+  const [club, homeBase] = await Promise.all([
+    loadSettingList('club-aircraft', 'registrations', token),
+    loadSettingList('home-base-aircraft', 'registrations', token),
+  ]);
+  return {
+    club: asSet(club),
+    homeBase: asSet(homeBase),
+  };
 }
 
 export const REGISTRATION_REGEX = /[^A-Z0-9]/g;

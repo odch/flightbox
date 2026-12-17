@@ -4,7 +4,8 @@
 // Ports src/util/flightTypes.ts (value and airstatType only),
 // aircraftCategoriesData.js (name and flightTypeAircraftType only),
 // aircraftCategories.ts and isHelicopter.ts.
-// Parity with the client is enforced by src/util/airstatOracles/tables.spec.js.
+// Parity with the app's tables, which decide what can be recorded, is
+// enforced by src/util/airstatOracles/tables.spec.js.
 
 const deepFreeze = (list) => Object.freeze(list.map(item => {
   for (const value of Object.values(item)) {

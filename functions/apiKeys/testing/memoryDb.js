@@ -1,10 +1,13 @@
 'use strict';
 
 // In-memory stand-in for the Admin SDK database in the API key specs:
-// ref(path) with once('value'), set, remove and transaction. Like the SDK
+// ref(path) with child(key), once('value'), set, remove and transaction. Like the SDK
 // without a cache, a transaction first runs the update with null and runs
 // it again with the stored value if that differs. Transactions run without
 // interruption, so the SDK's abort on a concurrent write is not modelled.
+// transaction(update, onComplete, applyLocally) takes the SDK's other two
+// arguments and ignores them: the result is the promise, and there is no
+// local cache to apply an attempt to.
 
 const copy = value => (value === undefined || value === null ? null : JSON.parse(JSON.stringify(value)));
 
@@ -66,6 +69,7 @@ function createMemoryDb(data = {}) {
 
   function ref(path) {
     return {
+      child: key => ref(`${path}/${key}`),
       once: async event => {
         if (event !== 'value') {
           throw new Error(`memoryDb: unsupported event ${event}`);
@@ -74,7 +78,8 @@ function createMemoryDb(data = {}) {
       },
       set: async value => write(path, value),
       remove: async () => write(path, null),
-      transaction: async update => {
+      // eslint-disable-next-line no-unused-vars
+      transaction: async (update, onComplete, applyLocally) => {
         let expected = null;
         for (;;) {
           const result = update(copy(expected));

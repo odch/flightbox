@@ -2,6 +2,7 @@
 
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { getDatabase } = require('firebase-admin/database');
+const { createRtdbCounterpartLimiter } = require('../movements/adapters/rtdbCounterpartLimiter');
 
 const MAX_ATTEMPTS = 5;
 const RATE_WINDOW_MS = 60 * 60 * 1000; // 1 hour — matches generateSignInCode
@@ -65,5 +66,9 @@ exports.cleanupExpiredSignInCodes = onSchedule(
         await staticRateLimitsRef.update(updates);
       }
     }
+
+    // The pilot app's counterpart checks (functions/movements) are limited
+    // per caller and hour the same way.
+    await createRtdbCounterpartLimiter().pruneExpired(now);
   }
 );

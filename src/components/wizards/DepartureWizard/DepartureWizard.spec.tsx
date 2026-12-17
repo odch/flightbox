@@ -22,7 +22,7 @@ jest.mock('./pages/PassengerPage', () => () => null);
 jest.mock('./pages/DepartureArrivalPage', () => () => null);
 jest.mock('../../../containers/DepartureFlightPageContainer', () => () => null);
 jest.mock('./Finish', () => () => null);
-jest.mock('../../../util/aerodromes', () => ({ exists: jest.fn() }));
+jest.mock('../../../util/aerodromes', () => ({ isUnknown: jest.fn() }));
 
 import DepartureWizard from './DepartureWizard';
 import PassengerPage from './pages/PassengerPage';
@@ -77,5 +77,30 @@ describe('DepartureWizard', () => {
 
       await expect(dialog.predicate({ passengerCount: 316 })).resolves.toBe(false);
     });
+  });
+
+  it('passes leaveWizard on to the wizard', () => {
+    const leaveWizard = jest.fn();
+    mockWizardProps = null;
+    render(
+      <DepartureWizard
+        wizard={{}}
+        initNewMovement={jest.fn()}
+        initNewMovementFromMovement={jest.fn()}
+        editMovement={jest.fn()}
+        leaveWizard={leaveWizard}
+        updateValues={jest.fn()}
+        nextPage={jest.fn()}
+        previousPage={jest.fn()}
+        cancel={jest.fn()}
+        finish={jest.fn()}
+        showDialog={jest.fn()}
+        hideDialog={jest.fn()}
+        saveMovement={jest.fn()}
+        unsetCommitError={jest.fn()}
+      />
+    );
+
+    expect(mockWizardProps.leaveWizard).toBe(leaveWizard);
   });
 });

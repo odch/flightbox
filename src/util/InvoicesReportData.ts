@@ -1,8 +1,8 @@
-import firebase, {getIdToken} from './firebase';
-import {get, query, orderByChild, startAt, endAt} from 'firebase/database';
+import {getIdToken} from './firebase';
+import {loadInvoiceArrivals} from '../modules/reports/remote';
+import {AppApiError} from './appApi';
 import {firebaseToLocal} from './movements';
 import {getFromItemKey} from './reference-number';
-import dates from '../util/dates';
 import i18n from '../i18n';
 
 const t = i18n.getFixedT('de');
@@ -27,20 +27,13 @@ class InvoicesReportData {
 
   year: number;
   month: number;
-  startDate: string;
-  endDate: string;
   creationDate: any;
   options: any;
 
   constructor(year, month, options = {}) {
-    const monthStr = (month < 10 ? '0' : '') + month
-    const day = '01';
-
+    // The server answers the Zurich calendar month of year and month
     this.year = year
     this.month = month
-
-    this.startDate = year + '-' + monthStr + '-' + day;
-    this.endDate = moment(this.startDate).endOf('month').format('YYYY-MM-DD');
 
     this.creationDate = moment();
 
@@ -75,13 +68,9 @@ class InvoicesReportData {
     }
   }
 
-  readArrivals() {
-    return get(query(
-      firebase('/arrivals'),
-      orderByChild('dateTime'),
-      startAt(dates.isoStartOfDay(this.startDate)),
-      endAt(dates.isoEndOfDay(this.endDate))
-    ));
+  async readArrivals() {
+    const token = await getIdToken();
+    return loadInvoiceArrivals(this.year, this.month, token);
   }
 
   async fetchCustomsData(endpoint) {
@@ -94,8 +83,10 @@ class InvoicesReportData {
     })
 
     if (!response.ok) {
-      console.log(`Failed to fetch customs ${endpoint}`, response)
-      throw new Error(`Failed to fetch customs ${endpoint}`)
+      // With the status, so a refusal of the customs data is told like a
+      // refusal of the arrivals; the customs routes answer plain text, so
+      // there is no reason. The response is not logged.
+      throw new AppApiError(`Failed to fetch customs ${endpoint}: ${response.status}`, response.status, null)
     }
 
     return await response.json()

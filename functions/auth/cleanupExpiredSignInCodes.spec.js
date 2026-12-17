@@ -6,6 +6,7 @@ describe('functions', () => {
     let mockCodesRef;
     let mockRateLimitsRef;
     let mockStaticRateLimitsRef;
+    let mockCounterpartRateLimitsRef;
 
     const now = Date.now();
 
@@ -29,9 +30,15 @@ describe('functions', () => {
         update: jest.fn().mockResolvedValue(undefined),
       };
 
+      mockCounterpartRateLimitsRef = {
+        once: jest.fn().mockResolvedValue(emptySnapshot),
+        update: jest.fn().mockResolvedValue(undefined),
+      };
+
       const refs = {
         '/signInRateLimits': mockRateLimitsRef,
         '/staticAuthRateLimits': mockStaticRateLimitsRef,
+        '/movementCounterpartRateLimits': mockCounterpartRateLimitsRef,
       };
       mockAdmin = {
         getDatabase: jest.fn().mockReturnValue({
@@ -179,6 +186,17 @@ describe('functions', () => {
       await capturedHandler();
 
       expect(mockStaticRateLimitsRef.update).toHaveBeenCalledWith({ s1: null });
+    });
+
+    it('prunes the counterpart check limits whose hour has passed', async () => {
+      mockCounterpartRateLimitsRef.once.mockResolvedValue(makeSnapshot([
+        { key: 'c1', val: { windowStart: now - (61 * 60 * 1000), count: 120 } }, // stale
+        { key: 'c2', val: { windowStart: now - (5 * 60 * 1000), count: 3 } },    // recent
+      ]));
+
+      await capturedHandler();
+
+      expect(mockCounterpartRateLimitsRef.update).toHaveBeenCalledWith({ c1: null });
     });
 
     it('is scheduled to run every 60 minutes', () => {

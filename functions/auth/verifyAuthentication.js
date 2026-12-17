@@ -9,6 +9,7 @@ const {
   getRpConfig,
   consumeChallenge,
 } = require('./webauthnHelpers');
+const { isSharedUid } = require('./sharedSessions');
 
 async function resolveUidForCredential(credentialId, challengeUid) {
   if (challengeUid) {
@@ -61,7 +62,9 @@ exports.verifyWebauthnAuthentication = onRequest({ region: 'europe-west1' }, (re
       const credentialId = assertionResponse.id;
 
       const uid = await resolveUidForCredential(credentialId, challengeRecord.uid);
-      if (!uid) {
+      // A passkey stored under the uid of a shared session (registered
+      // before they were refused) signs nobody in; answered as unknown.
+      if (!uid || isSharedUid(uid)) {
         return res.status(400).json({ error: 'Unknown credential' });
       }
 

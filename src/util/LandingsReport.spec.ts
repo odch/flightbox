@@ -5,7 +5,9 @@ describe('util', () => {
   describe('LandingsReport', () => {
     let LandingsReport;
     let firebase;
-    let get;
+    let loadLandingArrivals;
+    let getIdToken;
+    let fetchAircrafts;
 
     beforeEach(() => {
       global.__CONF__ = {
@@ -23,16 +25,15 @@ describe('util', () => {
       jest.resetModules();
       jest.mock('./firebase');
       jest.mock('./aircrafts');
-      jest.mock('firebase/database', () => ({
-        get: jest.fn(),
-        query: jest.fn(),
-        orderByChild: jest.fn(),
-        startAt: jest.fn(),
-        endAt: jest.fn(),
-      }));
+      jest.mock('../modules/reports/remote');
 
       firebase = require('./firebase').default;
-      ({get} = require('firebase/database'));
+      ({getIdToken} = require('./firebase'));
+      getIdToken.mockResolvedValue('id-token');
+      ({loadLandingArrivals} = require('../modules/reports/remote'));
+      loadLandingArrivals.mockResolvedValue([]);
+      fetchAircrafts = require('./aircrafts').fetch;
+      fetchAircrafts.mockResolvedValue({club: {}, homeBase: {}});
       LandingsReport = require('./LandingsReport').default;
     });
 
@@ -85,6 +86,13 @@ describe('util', () => {
       it('uses comma as default delimiter', () => {
         const report = new LandingsReport(2023, 1);
         expect(report.delimiter).toBe(',');
+      });
+
+      it('keeps year and month as numbers for the request', () => {
+        const report = new LandingsReport(2023, 6);
+        expect(report.year).toBe(2023);
+        expect(report.month).toBe(6);
+        expect(report.startDate).toBe('2023-06-01');
       });
 
       it('uses custom delimiter when provided', () => {
@@ -177,6 +185,21 @@ describe('util', () => {
         const summary = report.getAircraftsSummary(arrivals);
         expect(summary[0].immatriculation).toBe('HB-AAA');
         expect(summary[1].immatriculation).toBe('HB-ZZZ');
+      });
+
+      // The landings data of the API has no dateTime: the summary needs none
+      it('sums records without a dateTime', () => {
+        const report = new LandingsReport(2023, 6);
+        const records = [
+          {key: '-Na1', val: () => ({immatriculation: 'HBKOF', mtow: 750, landingCount: 2})},
+          {key: '-Na2', val: () => ({immatriculation: 'HBKOF', mtow: 750, landingCount: 1})},
+          {key: '-Na3', val: () => ({immatriculation: 'HBXAB', mtow: 980})},
+        ];
+
+        expect(report.getAircraftsSummary(records)).toEqual([
+          {immatriculation: 'HBKOF', mtow: 750, landingCount: 3, invalidMtow: false},
+          {immatriculation: 'HBXAB', mtow: 980, landingCount: 0, invalidMtow: false},
+        ]);
       });
 
       it('handles empty arrivals snapshot', () => {
@@ -303,16 +326,13 @@ describe('util', () => {
     });
 
     describe('build', () => {
-      it('calls callback with a Download object containing CSV content', () => {
+      it('returns a Download object containing CSV content', () => {
         const report = new LandingsReport(2023, 6);
         const arrivals = {forEach: () => {}};
         const aircrafts = {club: {}, homeBase: {}};
 
-        const callback = jest.fn();
-        report.build(arrivals, aircrafts, callback);
+        const download = report.build(arrivals, aircrafts);
 
-        expect(callback).toHaveBeenCalledTimes(1);
-        const download = callback.mock.calls[0][0];
         expect(download.filename).toContain('landings_');
         expect(download.content).toContain('data:text/csv');
       });
@@ -322,12 +342,9 @@ describe('util', () => {
         const arrivals = {forEach: () => {}};
         const aircrafts = {club: {}, homeBase: {}};
 
-        const callback = jest.fn();
-        report.build(arrivals, aircrafts, callback);
+        const download = report.build(arrivals, aircrafts);
 
-        const download = callback.mock.calls[0][0];
-        expect(download.filename).toContain('2023-06-01');
-        expect(download.filename).toContain('2023-06-30');
+        expect(download.filename).toBe('landings_2023-06-01_2023-06-30.csv');
       });
     });
 
@@ -345,33 +362,59 @@ describe('util', () => {
     });
 
     describe('readArrivals', () => {
-      it('resolves with a firebase snapshot after querying by dateTime', () => {
-        const mockSnapshot = {forEach: () => {}};
-        get.mockResolvedValue(mockSnapshot);
+      it('reads the arrivals of the month through the API with the ID token', async () => {
+        const records = [{key: '-Na1', val: () => ({immatriculation: 'HBKOF', mtow: 750, landingCount: 1})}];
+        loadLandingArrivals.mockResolvedValue(records);
 
         const report = new LandingsReport(2023, 6);
-        return report.readArrivals().then(snapshot => {
-          expect(snapshot).toBeDefined();
-        });
+
+        await expect(report.readArrivals()).resolves.toBe(records);
+        expect(loadLandingArrivals.mock.calls).toEqual([[2023, 6, 'id-token']]);
+      });
+
+      it('rejects with the error of the API', async () => {
+        const failure = new Error('Failed to GET reports/landings/arrivals?year=2023&month=6: 403');
+        loadLandingArrivals.mockRejectedValue(failure);
+
+        await expect(new LandingsReport(2023, 6).readArrivals()).rejects.toBe(failure);
+      });
+
+      it('does not ask the API without an ID token', async () => {
+        const failure = new Error('no user');
+        getIdToken.mockRejectedValue(failure);
+
+        await expect(new LandingsReport(2023, 6).readArrivals()).rejects.toBe(failure);
+        expect(loadLandingArrivals).not.toHaveBeenCalled();
       });
     });
 
     describe('generate', () => {
-      it('calls callback with a Download after fetching arrivals and aircrafts', () => {
-        const mockSnapshot = {forEach: () => {}};
-        get.mockResolvedValue(mockSnapshot);
+      it('resolves with a Download after fetching arrivals and aircrafts', async () => {
+        loadLandingArrivals.mockResolvedValue([
+          {key: '-Na1', val: () => ({immatriculation: 'HBKOF', mtow: 750, landingCount: 2})},
+          {key: '-Na2', val: () => ({immatriculation: 'HBKOF', mtow: 750, landingCount: 1})},
+        ]);
+        fetchAircrafts.mockResolvedValue({club: {HBKOF: true}, homeBase: {}});
 
-        const fetchAircraftsMock = require('./aircrafts').fetch;
-        fetchAircraftsMock.mockResolvedValue({club: {}, homeBase: {}});
+        const download = await new LandingsReport(2023, 6).generate();
 
-        const report = new LandingsReport(2023, 6);
+        expect(download.filename).toBe('landings_2023-06-01_2023-06-30.csv');
+        expect(download.content).toContain('\nHBKOF,750,3,1,');
+        expect(fetchAircrafts).toHaveBeenCalledTimes(1);
+      });
 
-        return new Promise<void>(resolve => {
-          report.generate((download) => {
-            expect(download.filename).toContain('landings_');
-            resolve();
-          });
-        });
+      it('rejects when the API rejects', async () => {
+        const failure = new Error('Failed to GET reports/landings/arrivals?year=2023&month=6: 500');
+        loadLandingArrivals.mockRejectedValue(failure);
+
+        await expect(new LandingsReport(2023, 6).generate()).rejects.toBe(failure);
+      });
+
+      it('rejects when the aircraft lists cannot be read', async () => {
+        const failure = new Error('aircrafts down');
+        fetchAircrafts.mockRejectedValue(failure);
+
+        await expect(new LandingsReport(2023, 6).generate()).rejects.toBe(failure);
       });
     });
   });

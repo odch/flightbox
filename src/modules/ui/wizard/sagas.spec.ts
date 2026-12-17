@@ -1,9 +1,11 @@
-import {put} from 'redux-saga/effects';
+import {put, select} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import {saveMovementSuccess} from '../../movements/actions';
 import {history} from '../../../history';
 import {reset as arrivalPaymentReset} from '../arrivalPayment';
+import {finishPathSelector} from '../../movementDetections/selectors';
+import {clearReturnTo} from '../../movementDetections/actions';
 
 jest.mock('../../../history', () => ({
   history: {
@@ -31,11 +33,50 @@ describe('modules', () => {
         });
 
         describe('finish', () => {
+          beforeEach(() => {
+            (history.push as jest.Mock).mockClear();
+          });
+
           it('should redirect and reset wizard', () => {
             const generator = sagas.finish();
 
+            expect(generator.next().value).toEqual(select(finishPathSelector));
+            expect(generator.next(null).value).toEqual(put(actions.reset()));
+            expect(generator.next().done).toEqual(true);
+
+            expect(history.push).toHaveBeenCalledWith('/');
+          });
+
+          it('returns to the operator check and clears the return target', () => {
+            const generator = sagas.finish();
+
+            expect(generator.next().value).toEqual(select(finishPathSelector));
+            expect(generator.next('/admin?tab=operator-check').value).toEqual(put(clearReturnTo()));
+            expect(history.push).toHaveBeenCalledWith('/admin?tab=operator-check');
             expect(generator.next().value).toEqual(put(actions.reset()));
             expect(generator.next().done).toEqual(true);
+          });
+
+          const stateWith = (itemKey: string | undefined, returnTo: any) => ({
+            ui: {wizard: {itemKey}},
+            movementDetections: {returnTo},
+          });
+          const returnTo = {path: '/admin?tab=operator-check', movementType: 'arrival', key: 'arr-1'};
+
+          it('pushes the selector path for the wizard of the movement started there', () => {
+            const generator = sagas.finish();
+            const path = finishPathSelector(stateWith('arr-1', returnTo));
+            generator.next();
+            generator.next(path);
+
+            expect(history.push).toHaveBeenCalledWith('/admin?tab=operator-check');
+          });
+
+          it('pushes / for another wizard (different itemKey)', () => {
+            const generator = sagas.finish();
+            const path = finishPathSelector(stateWith('dep-9', returnTo));
+            generator.next();
+            expect(generator.next(path).value).toEqual(put(actions.reset()));
 
             expect(history.push).toHaveBeenCalledWith('/');
           });

@@ -10,6 +10,7 @@ const {
   persistChallenge,
   generateDecoyCredentials,
 } = require('./webauthnHelpers');
+const { isSharedUid } = require('./sharedSessions');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -61,6 +62,11 @@ exports.generateWebauthnAuthenticationOptions = onRequest({ region: 'europe-west
 
       if (email) {
         uid = await resolveUidByEmail(email);
+        // The guest user can carry an address (ppr/publicRoutes.js); its
+        // passkeys sign nobody in, so it is answered as an unknown address
+        if (isSharedUid(uid)) {
+          uid = null;
+        }
         if (uid) {
           allowCredentials = await loadAllowCredentials(uid);
         }

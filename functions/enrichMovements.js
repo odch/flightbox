@@ -50,17 +50,34 @@ async function enrichMovementWithAerodromeMetadata(movement, movementType, movem
     if (hasChanges) {
       const movementPath = movementType === 'departure' ? 'departures' : 'arrivals';
       const movementRef = getDatabase().ref(movementPath).child(movementKey);
-      const currentSnapshot = await movementRef.once('value');
-      if (!currentSnapshot.exists()) {
+      // A transaction instead of a check followed by update(): a movement
+      // deleted in between must stay deleted, and update() would recreate
+      // it with only the location fields. The SDK first calls the function
+      // with its empty cache (null) and again with the stored value if that
+      // differs, so null must yield null, not undefined (which aborts).
+      // A movement whose location changed since this event is left as it
+      // is: the trigger of that change enriches it with the new location.
+      const { snapshot } = await movementRef.transaction(current => {
+        if (current === null || current.location !== movement.location) {
+          return current;
+        }
+        return { ...current, ...enrichedData };
+      });
+      if (!snapshot.exists()) {
         logger.info(
           `${movementType} ${movementKey} no longer exists, skipping enrichment`
         );
         return;
       }
-      await movementRef.update(enrichedData);
+      if (snapshot.val().location !== movement.location) {
+        logger.info(
+          `${movementType} ${movementKey} has another location by now, skipping enrichment`
+        );
+        return;
+      }
 
       logger.info(
-        `Enriched ${movementType} ${movementKey} with aerodrome metadata for ${icaoCode}: ${enrichedData.locationName}, ${enrichedData.country}`
+        `Enriched ${movementType} ${movementKey} with aerodrome metadata for ${icaoCode}: ${enrichedData.locationName}, ${enrichedData.locationCountry}`
       );
     }
 

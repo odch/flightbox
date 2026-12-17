@@ -11,12 +11,12 @@ import FlightPage from '../../../containers/ArrivalFlightPageContainer';
 import Finish from '../../../containers/ArrivalFinishContainer';
 import LocationConfirmationDialog from '../../LocationConfirmationDialog';
 import PassengerCountConfirmationDialog from '../../PassengerCountConfirmationDialog';
-import {exists as aerodromeExists} from '../../../util/aerodromes';
+import {isUnknown as isUnknownAerodrome} from '../../../util/aerodromes';
 import {needsPassengerCountConfirmation} from '../../../util/passengerCount';
 
 const ArrivalWizard = props => {
   const { t } = useTranslation();
-  const { departureKey } = useParams();
+  const { departureKey, detectionDate, detectionRowId } = useParams();
   const pages = [
     {
       component: AircraftPage,
@@ -39,7 +39,7 @@ const ArrivalWizard = props => {
       component: DepartureArrivalPage,
       label: t('movement.details.flightInfo'),
       dialog: {
-        predicate: data => data.location ? aerodromeExists(data.location) : Promise.resolve(false),
+        predicate: data => data.location ? isUnknownAerodrome(data.location) : Promise.resolve(false),
         name: 'LOCATION_CONFIRMATION',
         component: LocationConfirmationDialog,
       }
@@ -53,9 +53,11 @@ const ArrivalWizard = props => {
     <MovementWizard
       {...props}
       initNewMovement={props.initNewMovement.bind(null, 'arrival')}
-      initMovement={departureKey
-        ? props.initNewMovementFromMovement.bind(null, 'arrival', 'departure', departureKey)
-        : null}
+      initMovement={detectionRowId
+        ? props.initNewMovementFromDetection.bind(null, 'arrival', detectionDate, detectionRowId)
+        : departureKey
+          ? props.initNewMovementFromMovement.bind(null, 'arrival', 'departure', departureKey)
+          : null}
       editMovement={props.editMovement.bind(null, 'arrival')}
       pages={pages}
       className="ArrivalWizard"
@@ -70,7 +72,9 @@ ArrivalWizard.propTypes = {
   wizard: PropTypes.object.isRequired,
   initNewMovement: PropTypes.func.isRequired,
   initNewMovementFromMovement: PropTypes.func.isRequired,
+  initNewMovementFromDetection: PropTypes.func,
   editMovement: PropTypes.func.isRequired,
+  leaveWizard: PropTypes.func,
   nextPage: PropTypes.func.isRequired,
   previousPage: PropTypes.func.isRequired,
   cancel: PropTypes.func.isRequired,

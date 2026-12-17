@@ -86,8 +86,8 @@ async function resolveActor(decodedToken, db) {
 // admin for writes: admin rights stay with the Firebase accounts of this
 // instance (reading resolves the app user of the e-mail, see
 // domain/readAccess.js). `scopes`: what the token allows
-// (movements:write, movements:read); Firebase actors have none, the app may
-// do everything its user may.
+// (movements:write, movements:read, profile:read, profile:write); Firebase
+// actors have none, the app may do everything its user may.
 function loginActor({ sub, email, scopes = [] }) {
   return {
     uid: `${LOGIN_UID_PREFIX}${sub}`,
@@ -115,6 +115,22 @@ function requireScope(scope) {
     }
     return next();
   };
+}
+
+/**
+ * Middleware after appAuth: only callers with an access token of the
+ * central login (uid login:<account id>), for routes of the pilot app
+ * alone; Firebase ID tokens of the web app (also guest and kiosk) get 403
+ * (reason central-login-required).
+ */
+function requireCentralLogin(req, res, next) {
+  const { uid } = req.actor || {};
+  if (typeof uid !== 'string' || !uid.startsWith(LOGIN_UID_PREFIX)) {
+    return sendError(req, res, new ApiError('permission-denied', 'Only for the pilot app', {
+      reason: 'central-login-required',
+    }));
+  }
+  return next();
 }
 
 /**
@@ -209,8 +225,10 @@ function appAuth({ auth = getAuth, db = getDatabase, loginTokens = null } = {}) 
 }
 
 module.exports = {
+  isAdmin,
   appAuth,
   requireScope,
+  requireCentralLogin,
   requireAdmin,
   resolveActor,
   loginActor,

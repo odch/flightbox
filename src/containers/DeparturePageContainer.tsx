@@ -11,8 +11,10 @@ import {
 import {cancelWizard} from '../modules/ui/movements';
 import {
   editMovement,
+  leaveWizard,
   initNewMovement,
   initNewMovementFromMovement,
+  initNewMovementFromDetection,
   saveMovement,
 } from '../modules/movements';
 import {loadLockDate} from '../modules/settings/lockDate';
@@ -48,11 +50,13 @@ const mapStateToProps = (state: RootState, ownProps: any) => {
 const mapActionCreators = {
   initNewMovement,
   initNewMovementFromMovement,
+  initNewMovementFromDetection,
   editMovement,
   updateValues,
   nextPage,
   previousPage,
   cancel: cancelWizard,
+  leaveWizard,
   finish,
   showDialog,
   hideDialog,

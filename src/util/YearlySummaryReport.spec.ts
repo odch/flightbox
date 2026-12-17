@@ -1,11 +1,13 @@
 // YearlySummaryReport reads __CONF__ at module load time. Use jest.resetModules()
 // + require() so global.__CONF__ is set before any module executes.
+// The summary is made of the twelve airstat CSVs of the server's engine
+// (GET /api/reports/airstat), each without the internal columns.
 
 describe('util', () => {
   describe('YearlySummaryReport', () => {
     let YearlySummaryReport;
-    let MovementReport;
-    let mockGenerate;
+    let loadAirstatCsv;
+    let getIdToken;
 
     beforeEach(() => {
       global.__CONF__ = {
@@ -21,16 +23,14 @@ describe('util', () => {
       };
 
       jest.resetModules();
-      jest.mock('./MovementReport');
       jest.mock('./firebase');
-      jest.mock('./aircrafts');
-      jest.mock('./aerodromes');
+      jest.mock('../modules/reports/remote');
 
-      MovementReport = require('./MovementReport').default;
+      ({getIdToken} = require('./firebase'));
+      getIdToken.mockResolvedValue('id-token');
+      ({loadAirstatCsv} = require('../modules/reports/remote'));
+      loadAirstatCsv.mockResolvedValue(buildCsv([]));
       YearlySummaryReport = require('./YearlySummaryReport').default;
-
-      mockGenerate = jest.fn();
-      MovementReport.mockImplementation(() => ({generate: mockGenerate}));
     });
 
     // Build a minimal CSV line that getMonthSummary can parse.
@@ -44,6 +44,25 @@ describe('util', () => {
       rwy = '10',
     } = {}) {
       return `LSZT,${typmo},HB-KOF,${typtr},${nummo},${oride},${pax},20230601,1000,${rwy}`;
+    }
+
+    // A report that never settles fails fast instead of waiting for the jest
+    // timeout
+    function settledWithin<T>(promise: Promise<T>, ms = 1000): Promise<T> {
+      let timer;
+      const timeout = new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('The report promise did not settle')), ms);
+      });
+      return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+    }
+
+    // A rejected promise that code which drops it cannot turn into an
+    // unhandled rejection, which would end the whole test run; awaiting it
+    // still rejects
+    function rejectionOf(failure: unknown): Promise<never> {
+      const rejected = Promise.reject(failure);
+      rejected.catch(() => undefined);
+      return rejected;
     }
 
     function buildCsv(lines) {
@@ -319,67 +338,132 @@ describe('util', () => {
     });
 
     describe('build', () => {
-      it('calls callback with a Download object', () => {
+      it('returns a Download object', () => {
         const report = new YearlySummaryReport(2023, {});
         const emptyCsv = buildCsv([]);
         const monthsData = Array(12).fill(emptyCsv);
 
-        const callback = jest.fn();
-        report.build(monthsData, callback);
+        const download = report.build(monthsData);
 
-        expect(callback).toHaveBeenCalledTimes(1);
-        const download = callback.mock.calls[0][0];
         expect(download.filename).toBe('summary_2023.csv');
         expect(download.content).toContain('data:text/csv');
       });
     });
 
-    describe('readMovementData', () => {
-      it('creates 12 MovementReport instances (one per month) with download=false', async () => {
-        mockGenerate.mockImplementation((callback) => callback(buildCsv([])));
+    // A row of the engine's CSV without the internal columns
+    function serverRow(typmo, typtr, nummo, oride, pax, rwy, day) {
+      return `LSZT,${typmo},HBKOF,${typtr},${nummo},${oride},${pax},2023${day},1000,${rwy},A,N,LSZT,20240103,0912`;
+    }
 
-        const report = new YearlySummaryReport(2023, {});
-        const data = await report.readMovementData();
+    // Twelve months as the server answers them: the header, the rows, and
+    // the line break that ends the file
+    function serverMonths() {
+      const header = 'ARP,TYPMO,ACREG,TYPTR,NUMMO,ORIDE,PAX,DATMO,TIMMO,PIMO,TYPPI,DIRDE,CID,CDT,CDM';
+      const months = Array.from({length: 12}, () => `${header}\n`);
+      months[0] = [header,
+        serverRow('D', 42, 1, 'LSZB', 1, '10', '0102'),
+        serverRow('A', 42, 1, 'LSZT', 2, '28', '0102'),
+        serverRow('A', 42, 1, 'LSZB', 0, '28', '0103'),
+        serverRow('V', 42, 4, 'LSZT', 0, '28', '0103'),
+        ''].join('\n');
+      months[2] = [header,
+        serverRow('A', 43, 1, 'LSZB', 1, '10', '0305'),
+        serverRow('V', 43, 2, 'LSZT', 1, '10', '0305'),
+        serverRow('D', 43, 1, 'LSZT', 0, '10', '0306'),
+        serverRow('D', 64, 1, 'LSZB', 2, '28', '0307'),
+        ''].join('\n');
+      months[6] = [header,
+        serverRow('D', 21, 1, 'LSZT', 3, '10', '0710'),
+        serverRow('A', 11, 1, 'LSZB', 1, '28', '0711'),
+        serverRow('D', 77, 1, 'LSZB', 0, '28', '0712'),
+        ''].join('\n');
+      return months;
+    }
 
-        expect(MovementReport).toHaveBeenCalledTimes(12);
-        expect(data).toHaveLength(12);
+    // The summary getMonthSummary makes of serverMonths(); the aggregation
+    // did not change when the CSVs started to come from the server
+    const SUMMARY = [
+      'Month,RWY10,RWY28,PrivatePax,PrivateLocal,PrivateAway,PrivateCircuits,InstructionPax,InstructionLocal,'
+        + 'InstructionAway,InstructionCircuits,CommercialPax,CommercialLocal,Helicopter,Total,TotalCircuits',
+      '1,1,6,3,1,2,4,0,0,0,0,0,0,0,7,4',
+      '2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '3,4,1,2,0,1,0,2,1,1,2,0,0,1,5,2',
+      '4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '7,1,2,0,0,0,0,0,0,0,0,0,0,0,3,0',
+      '8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+      '12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+    ].join('\n');
 
-        // Verify each month is created with download:false option
-        for (let i = 0; i < 12; i++) {
-          const callArgs = MovementReport.mock.calls[i];
-          expect(callArgs[0]).toBe(2023); // year
-          expect(callArgs[1]).toBe(i + 1); // month 1..12
-          expect(callArgs[2]).toEqual({download: false});
-        }
-      });
+    const answerMonths = months => {
+      loadAirstatCsv.mockImplementation((year, month) => Promise.resolve(months[month - 1]));
+    };
 
-      it('resolves with CSV data from each month', async () => {
-        const monthCsv = buildCsv([buildCsvLine({typmo: 'A', typtr: 42, nummo: 1})]);
-        mockGenerate.mockImplementation((callback) => callback(monthCsv));
-
-        const report = new YearlySummaryReport(2023, {});
-        const data = await report.readMovementData();
-
-        expect(data).toHaveLength(12);
-        data.forEach(csv => expect(csv).toContain('ARP'));
-      });
-    });
+    const byMonth = calls => [...calls].sort((a, b) => a[1] - b[1]);
 
     describe('generate', () => {
-      it('calls callback with a Download object after reading movement data', () => {
-        const emptyCsv = buildCsv([]);
-        mockGenerate.mockImplementation((callback) => callback(emptyCsv));
+      it('asks the API for the CSV of every month of the year, without the internal columns', async () => {
+        await settledWithin(new YearlySummaryReport(2023, {}).generate());
 
-        const report = new YearlySummaryReport(2023, {});
-        const callback = jest.fn();
+        expect(loadAirstatCsv).toHaveBeenCalledTimes(12);
+        expect(byMonth(loadAirstatCsv.mock.calls)).toEqual(
+          Array.from({length: 12}, (_, i) => [2023, i + 1, {internal: false, delimiter: ','}, 'id-token']));
+      });
 
-        return new Promise<void>(resolve => {
-          report.generate((download) => {
-            expect(download.filename).toBe('summary_2023.csv');
-            expect(download.content).toContain('data:text/csv');
-            resolve();
-          });
-        });
+      // The summary reads the columns of the CSVs at their commas
+      it('asks for the comma also when the summary has the semicolon', async () => {
+        await settledWithin(new YearlySummaryReport(2023, {delimiter: ';'}).generate());
+
+        expect(loadAirstatCsv.mock.calls.map(call => call[2]))
+          .toEqual(Array.from({length: 12}, () => ({internal: false, delimiter: ','})));
+      });
+
+      it('summarises the twelve CSVs of the server as before', async () => {
+        answerMonths(serverMonths());
+
+        const download: any = await settledWithin(new YearlySummaryReport(2023, {}).generate());
+
+        expect(download.filename).toBe('summary_2023.csv');
+        expect(download.mimeType).toBe('text/csv;charset=utf-8;');
+        expect(download.content).toBe(`data:text/csv;charset=utf-8,${SUMMARY}`);
+      });
+
+      it('summarises with the semicolon of the form as before', async () => {
+        answerMonths(serverMonths());
+
+        const download: any = await settledWithin(new YearlySummaryReport(2023, {delimiter: ';'}).generate());
+
+        expect(download.content).toBe(`data:text/csv;charset=utf-8,${SUMMARY.replace(/,/g, ';')}`);
+      });
+
+      it('puts every month in its line, whatever order the answers arrive in', async () => {
+        const months = serverMonths();
+        loadAirstatCsv.mockImplementation((year, month) =>
+          new Promise(resolve => setTimeout(() => resolve(months[month - 1]), (12 - month) * 2)));
+
+        const download: any = await settledWithin(new YearlySummaryReport(2023, {}).generate());
+
+        expect(download.content).toBe(`data:text/csv;charset=utf-8,${SUMMARY}`);
+      });
+
+      it('rejects when one month rejects', async () => {
+        const failure = new Error('Failed to GET reports/airstat?year=2023&month=7&internal=false&delimiter=comma: 422');
+        loadAirstatCsv.mockImplementation((year, month) =>
+          (month === 7 ? rejectionOf(failure) : Promise.resolve(buildCsv([]))));
+
+        await expect(settledWithin(new YearlySummaryReport(2023, {}).generate())).rejects.toBe(failure);
+      });
+
+      it('does not ask the API without an ID token', async () => {
+        const failure = new Error('no user');
+        getIdToken.mockRejectedValue(failure);
+
+        await expect(settledWithin(new YearlySummaryReport(2023, {}).generate())).rejects.toBe(failure);
+        expect(loadAirstatCsv).not.toHaveBeenCalled();
       });
     });
 

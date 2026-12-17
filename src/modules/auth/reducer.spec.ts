@@ -16,6 +16,8 @@ const INITIAL_STATE = {
   passkeyLogin: { submitting: false, failure: false },
   passkeyRemoval: { failure: false },
   passkeys: [],
+  centralSignInConfirmation: null,
+  centralSignInFailure: false,
 };
 
 describe('modules', () => {
@@ -25,6 +27,34 @@ describe('modules', () => {
         expect(
           reducer(undefined, {} as any)
         ).toEqual(INITIAL_STATE);
+      });
+
+      describe('the confirmation of the pilot app\'s sign-in token', () => {
+        it('holds the address while it waits and drops it on the answer', () => {
+          const asked = reducer(INITIAL_STATE as any, actions.askCentralSignInConfirmation('pilot@example.com'));
+          expect(asked).toEqual({...INITIAL_STATE, centralSignInConfirmation: {email: 'pilot@example.com'}});
+          expect(reducer(asked, actions.confirmCentralSignIn())).toEqual(INITIAL_STATE);
+          expect(reducer(asked, actions.declineCentralSignIn())).toEqual(INITIAL_STATE);
+        });
+
+        it('drops it when a session comes up meanwhile', () => {
+          const asked = reducer(INITIAL_STATE as any, actions.askCentralSignInConfirmation('pilot@example.com'));
+          const signedIn = reducer(asked, actions.firebaseAuthenticationEvent({uid: 'pilot'}));
+          expect(signedIn.centralSignInConfirmation).toBeFalsy();
+        });
+      });
+
+      describe('the failure of the sign-in through the central login', () => {
+        it('shows the login page with it, and drops it on the next attempt', () => {
+          const failed = reducer(INITIAL_STATE as any, actions.centralSignInFailure());
+          expect(failed).toEqual({...INITIAL_STATE, initialized: true, centralSignInFailure: true});
+          expect(reducer(failed, actions.requestCentralSignIn())).toEqual({...INITIAL_STATE, initialized: true});
+        });
+
+        it('drops it when a session comes up', () => {
+          const failed = reducer(INITIAL_STATE as any, actions.centralSignInFailure());
+          expect(reducer(failed, actions.firebaseAuthenticationEvent({uid: 'pilot'})).centralSignInFailure).toBeFalsy();
+        });
       });
 
       describe('SET_SUBMITTING', () => {

@@ -11,6 +11,8 @@ const YearlySummaryReportForm = props => (
     setDate={props.setDate}
     setDelimiter={props.setDelimiter}
     generate={props.generate}
+    failure={props.failure}
+    dataCy={props.dataCy}
     withMonth={false}
   >
     <Description/>
@@ -26,6 +28,8 @@ YearlySummaryReportForm.propTypes = {
   setDate: PropTypes.func.isRequired,
   setDelimiter: PropTypes.func.isRequired,
   generate: PropTypes.func.isRequired,
+  failure: PropTypes.oneOf(['forbidden', 'invalidDate', 'failed']),
+  dataCy: PropTypes.string,
 };
 
 export default YearlySummaryReportForm;

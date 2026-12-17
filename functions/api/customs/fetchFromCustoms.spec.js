@@ -47,6 +47,16 @@ describe('functions', () => {
         );
       });
 
+      it('encodes every query value, so none adds a parameter or a fragment', async () => {
+        mockSnapshot.val.mockReturnValue({ ...customsSettings, aerodrome: 'LS ZT' });
+        global.fetch.mockResolvedValue({ ok: true, json: jest.fn().mockResolvedValue({ invoices: [] }) });
+
+        await fetchInvoices(firebase, '2024', '1&ad=LSXY#x');
+
+        expect(global.fetch.mock.calls[0][0])
+          .toBe('https://customs.example.com/api/invoices?ad=LS+ZT&year=2024&month=1%26ad%3DLSXY%23x');
+      });
+
       it('returns empty array when body has no invoices field', async () => {
         mockSnapshot.val.mockReturnValue(customsSettings);
         global.fetch.mockResolvedValue({
@@ -86,6 +96,18 @@ describe('functions', () => {
 
         const result = await fetchCheckouts(firebase, 2024, 3);
         expect(result).toEqual([{ id: 'c1' }]);
+      });
+
+      it('asks for the checkouts of the month with every query value encoded', async () => {
+        mockSnapshot.val.mockReturnValue(customsSettings);
+        global.fetch.mockResolvedValue({ ok: true, json: jest.fn().mockResolvedValue({ checkouts: [] }) });
+
+        await fetchCheckouts(firebase, 2024, '3&x=1');
+
+        expect(global.fetch).toHaveBeenCalledWith(
+          'https://customs.example.com/api/checkouts?ad=LSZT&year=2024&month=3%26x%3D1',
+          expect.objectContaining({ method: 'GET' })
+        );
       });
 
       it('returns empty array when body has no checkouts field', async () => {

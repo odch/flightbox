@@ -2,6 +2,10 @@
   "aerodrome": {
     "name": "Mollis",
     "ICAO": "LSZM",
+    "referencePoint": {
+      "lat": 47.0786,
+      "lon": 9.065
+    },
     "runways": [
       {
         "name": "01",
@@ -59,9 +63,11 @@
       "firebaseApiKey": "AIzaSyBP3IcalmLfA6gi9bq4Ln6aDyelL4gOLGg",
       "passkeysEnabled": true,
       "centralLogin": {
-        "issuer": "https://odch-login-422294830636.europe-west1.run.app",
-        "jwksUri": "https://odch-login-422294830636.europe-west1.run.app/jwks",
-        "audience": "flightbox-lszm-test"
+        "issuer": "https://app.dev.flightbox.aero",
+        "jwksUri": "https://app.dev.flightbox.aero/oidc/jwks",
+        "audience": "flightbox-lszm-test",
+        "webClientId": "flightbox-web-lszm-test",
+        "profileUrl": "https://app.dev.flightbox.aero/flightbox/profile"
       }
     },
     "production": {
@@ -69,7 +75,8 @@
       "firebaseProjectId": "lszm-prod",
       "firebaseDatabaseUrl": "https://lszm-prod-eu.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyBeSPI8y2oli06U-29zBC6Ehce_sWWnkSE",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "appUrl": "https://lszm.flightbox.aero"
     }
   },
   "theme": "lszm",

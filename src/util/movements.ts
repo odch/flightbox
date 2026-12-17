@@ -77,8 +77,9 @@ export interface MovementChanger {
  * 'email'): admins every movement, pilots those created with their e-mail
  * (createdBy), the guest and kiosk sessions those without a creator (to edit
  * only; they have no movement list to delete from). So the logins with read
- * access see all movements but change only their own. Elsewhere everyone
- * may. The lock date is checked apart (isLocked).
+ * access (readAccess of GET /users/me/session) see all movements but change
+ * only their own. Elsewhere everyone may. The lock date is checked apart
+ * (isLocked).
  */
 export function mayChangeMovement(
   auth: MovementChanger | null | undefined,
@@ -145,13 +146,6 @@ function compareDateDescending(a: Movement, b: Movement): number {
 }
 
 /**
- * Reverse of #compareDateAscending(a, b).
- */
-function compareDateAscending(a: Movement, b: Movement): number {
-  return compareDateDescending(a, b) * -1;
-}
-
-/**
  * @param a the first movement
  * @param b the other movement
  * @returns {number} 1 if movement a takes place before movement b, otherwise -1.
@@ -160,21 +154,6 @@ function compareDateAscending(a: Movement, b: Movement): number {
  */
 export function compareDescending(a: Movement, b: Movement): number {
   const dateCompare = compareDateDescending(a, b);
-
-  if (dateCompare !== 0) {
-    return dateCompare;
-  }
-
-  return (a.immatriculation || '').localeCompare(b.immatriculation || '');
-}
-
-/**
- * Reverse of #compareDescending(a, a).
- *
- * Still ordered by immatriculation ascending if movements take place at the same time.
- */
-export function compareAscending(a: Movement, b: Movement): number {
-  const dateCompare = compareDateAscending(a, b);
 
   if (dateCompare !== 0) {
     return dateCompare;

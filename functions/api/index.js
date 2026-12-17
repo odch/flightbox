@@ -4,19 +4,32 @@ const express = require('express')
 const cors = require('cors')({origin: true, credentials: true})
 const fetchAerodromeStatus = require('./fetchAerodromeStatus')
 const fetchUserInvoiceRecipients = require('./fetchUserInvoiceRecipients')
-const {fetchInvoices, fetchCheckouts, postPrepopulatedForm, isCustomsDeclarationAppAvailable} = require('./customs/fetchFromCustoms')
-const {buildCustomsPayload} = require('./customs/buildCustomsPayload')
-const {fbAuth, fbAdminAuth, fbAuthExcludingShared} = require('./fbAuth')
+const {fetchInvoices, fetchCheckouts, isCustomsDeclarationAppAvailable} = require('./customs/fetchFromCustoms')
+const {registerPrepopulatedFormRoute} = require('./customs/prepopulatedFormRoute')
+const {reportQueryOf} = require('../reports/domain/reportQuery')
+const {fbAuth, fbAdminAuth} = require('./fbAuth')
 const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
 const {isPprEnabled} = require('../ppr/enabled')
 const {registerSettingsRoutes} = require('../settings')
+const {registerReferenceDataRoutes} = require('../referenceData')
+const {registerMessageRoutes} = require('../messages')
+const {registerAerodromeStatusRoutes} = require('../aerodromeStatus')
+const {registerAccountRoutes} = require('../account')
+const {registerReportDataRoutes} = require('../reports')
+const {createLoginTokenVerifier} = require('./http/loginTokens')
+const {noStore} = require('./http/noStore')
+const {GUEST_UID, KIOSK_UID} = require('./http/appAuth')
 
 const api = express()
 
 // PPR is enabled per aerodrome (`ppr` in projects/<name>.json, see
 // functions/ppr/enabled.js); elsewhere its routes do not exist.
 const pprEnabled = isPprEnabled()
+
+// API features are enabled per tenant (e.g. reportApiEnabled in
+// projects/<name>.json, see functions/projectConfig.js).
+const projectConfig = loadProjectConfig()
 
 // The PPR routes without login allow only the app's origins, so they come
 // before the permissive CORS below, which would answer their preflights. They
@@ -48,11 +61,32 @@ api.get(AERODROME_STATUS_PATHS, async (req, res) => {
   res.send(status)
 })
 
-api.get(['/customs/invoices', '/api/customs/invoices'], fbAdminAuth, async (req, res) => {
+// The customs declarations of a month for the invoices report, with the
+// declarants' e-mail addresses. Admins only, as the report's arrivals: not
+// the shared guest and kiosk sessions, even with an admin entry, whose user
+// may be anybody. Answers, also the refusals, are not cacheable. Year and
+// month are checked like those of the report routes before they reach the
+// request to the customs app.
+const refuseSharedSessions = (req, res, next) => {
+  if (req.fbUserId === GUEST_UID || req.fbUserId === KIOSK_UID) {
+    console.info(`Shared session '${req.fbUserId}' refused on the customs report data. Returning 403 Forbidden.`)
+    res.status(403).send('Forbidden: Admins only')
+    return
+  }
+  next()
+}
+
+const CUSTOMS_REPORT_AUTH = [noStore, fbAdminAuth, refuseSharedSessions]
+
+api.get(['/customs/invoices', '/api/customs/invoices'], ...CUSTOMS_REPORT_AUTH, async (req, res) => {
+  const {query, validationErrors} = reportQueryOf(req.query)
+  if (validationErrors) {
+    res.status(400).send({ error: 'Invalid query' })
+    return
+  }
   try {
     const db = getDatabase()
-    const {year, month} = req.query
-    const invoices = await fetchInvoices(db, year, month)
+    const invoices = await fetchInvoices(db, query.year, query.month)
     res.status(200).send(invoices)
   } catch (e) {
     console.error('Failed to fetch invoices from customs', e)
@@ -60,11 +94,15 @@ api.get(['/customs/invoices', '/api/customs/invoices'], fbAdminAuth, async (req,
   }
 })
 
-api.get(['/customs/checkouts', '/api/customs/checkouts'], fbAdminAuth, async (req, res) => {
+api.get(['/customs/checkouts', '/api/customs/checkouts'], ...CUSTOMS_REPORT_AUTH, async (req, res) => {
+  const {query, validationErrors} = reportQueryOf(req.query)
+  if (validationErrors) {
+    res.status(400).send({ error: 'Invalid query' })
+    return
+  }
   try {
     const db = getDatabase()
-    const {year, month} = req.query
-    const invoices = await fetchCheckouts(db, year, month)
+    const invoices = await fetchCheckouts(db, query.year, query.month)
     res.status(200).send(invoices)
   } catch (e) {
     console.error('Failed to fetch checkouts from customs', e)
@@ -72,38 +110,9 @@ api.get(['/customs/checkouts', '/api/customs/checkouts'], fbAdminAuth, async (re
   }
 })
 
-api.post(['/customs/prepopulated-forms', '/api/customs/prepopulated-forms'], fbAuthExcludingShared, async (req, res) => {
-  try {
-    const { movementType, movementKey } = req.body || {}
-
-    // The only accepted input is a reference to an existing movement. The
-    // outbound payload is built server-side from stored data (see
-    // buildCustomsPayload), so the caller cannot inject arbitrary content into
-    // the trusted customs integration.
-    if ((movementType !== 'departure' && movementType !== 'arrival') || typeof movementKey !== 'string' || !movementKey) {
-      return res.status(400).send({ error: 'movementType (departure|arrival) and movementKey are required' })
-    }
-
-    const db = getDatabase()
-
-    const payload = await buildCustomsPayload(db, movementType, movementKey)
-    if (!payload) {
-      return res.status(404).send({ error: 'Movement not found' })
-    }
-
-    console.info(`Customs prepopulated form requested by ${req.fbUserId} for ${movementType}/${movementKey}`)
-
-    const result = await postPrepopulatedForm(db, payload)
-    if (!result) {
-      return res.status(503).send({ error: 'Customs declaration app not configured' })
-    }
-
-    res.status(200).send(result)
-  } catch (e) {
-    console.error('Failed to post prepopulated form to customs', e)
-    res.status(500).send({ error: 'Failed to post prepopulated form to customs' })
-  }
-})
+// The customs form of a stored movement, for its owner or an admin
+// (functions/api/customs/prepopulatedFormRoute.js).
+registerPrepopulatedFormRoute(api, projectConfig)
 
 api.get(['/customs/availability', '/api/customs/availability'], fbAuth, async (req, res) => {
   try {
@@ -127,14 +136,32 @@ api.get(['/users/me/invoice-recipients', '/api/users/me/invoice-recipients'], fb
   }
 })
 
-// Settings the web app reads and admins change through the API, so far
-// the help text (functions/settings).
+// Settings the web app reads and admins change through the API; their
+// database nodes are locked for clients (functions/settings).
 registerSettingsRoutes(api)
 
-// API features are enabled per tenant (e.g. reportApiEnabled in
-// projects/<name>.json, see functions/projectConfig.js). External programs
-// call them with API keys that admins manage; admins can call them too.
-const projectConfig = loadProjectConfig()
+// The aircraft register and the aerodromes the web app reads through the
+// API; their database nodes are locked for clients (functions/referenceData).
+registerReferenceDataRoutes(api)
+
+// The messages of the contact form and the admins' changes of the aerodrome
+// status; their database nodes are locked for clients (functions/messages,
+// functions/aerodromeStatus).
+registerMessageRoutes(api)
+registerAerodromeStatusRoutes(api)
+
+// The session flags, the own profile and the own passkeys of the web app;
+// their database nodes are locked for clients (functions/account). Always
+// on; they need loginForm of the config for the read-access flag.
+registerAccountRoutes(api, projectConfig)
+// The data of the admin area's reports (airstat, landings, yearly summary,
+// invoice recipients) for admins, on every project (functions/reports): the
+// airstat CSV comes from the engine; for the others the app builds the files
+// and each route answers only the fields its report prints.
+registerReportDataRoutes(api, projectConfig)
+
+// External programs call the API features with API keys that admins
+// manage; admins can call them too.
 const apiKeyScopes = availableScopes(projectConfig)
 if (apiKeyScopes.length > 0) {
   require('./apiKeys').registerApiKeyRoutes(api, {availableScopes: apiKeyScopes, auth: fbAdminAuth})
@@ -143,12 +170,39 @@ if (projectConfig.reportApiEnabled === true) {
   const {apiKeyOrAdminAuth} = require('./apiKeyAuth')
   require('./reports').registerReportRoutes(api, projectConfig, apiKeyOrAdminAuth(SCOPES.REPORTS_AIRSTAT))
 }
-// The movement API: the web app's movement writes (movementWritesViaApi),
+// Access tokens of the central login (centralLogin), for the movement and
+// pilot app routes; null without it. One verifier, so they share the keys.
+const loginTokens = createLoginTokenVerifier(projectConfig.centralLogin)
+// For the web app on every project: reading one movement and deleting
+// movements (functions/movements: registerMovementItemRoutes). The rest of
+// the movement API: the web app's movement writes (movementWritesViaApi)
 // and API clients with tokens of the central login (centralLogin, e.g. the
 // Open Digital MCP hub). centralLogin alone leaves the app writing to the
 // database as before.
+const movements = require('../movements')
 if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
-  require('../movements').registerMovementRoutes(api, projectConfig)
+  movements.registerMovementRoutes(api, projectConfig, {loginTokens})
+} else {
+  movements.registerMovementItemRoutes(api, projectConfig, {loginTokens})
+}
+// The pilot app's routes (functions/pilotApp), on every instance with a
+// generated config: the instance's configuration and the caller's profile.
+if (typeof projectConfig.firebaseProjectId === 'string') {
+  require('../pilotApp').registerPilotAppRoutes(api, projectConfig, {loginTokens})
+}
+// The web app's silent sign-in through the central login, where the
+// environment names its client there (centralLogin.webClientId).
+if (projectConfig.centralSignIn) {
+  require('../centralSignIn').registerCentralSignInRoutes(api, projectConfig)
+}
+// The detection job uploads with its service token (functions/api/
+// serviceTokenAuth.js), not with an API key of the admins.
+if (projectConfig.movementDetectionEnabled === true) {
+  const {serviceTokenOrAdminAuth} = require('./serviceTokenAuth')
+  require('./movementDetections').registerMovementDetectionRoutes(api, projectConfig, {
+    ingestAuth: serviceTokenOrAdminAuth('/serviceTokens/movementDetection', 'movement-detection'),
+    adminAuth: fbAdminAuth,
+  })
 }
 
 module.exports = onRequest({ region: 'europe-west1' }, api)

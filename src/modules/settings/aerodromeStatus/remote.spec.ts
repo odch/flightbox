@@ -1,46 +1,53 @@
-jest.mock('../../../util/firebase');
-jest.mock('firebase/database', () => ({
-  get: jest.fn(),
-  query: jest.fn(r => r),
-  orderByChild: jest.fn(),
-  limitToLast: jest.fn(),
-  push: jest.fn(),
-}));
+jest.mock('../../../util/appApi', () => ({appApiRequest: jest.fn()}));
 
-import firebase from '../../../util/firebase';
-import {get, push} from 'firebase/database';
-import {loadLatest, save, fetchCurrentStatus} from './remote';
+import {appApiRequest} from '../../../util/appApi';
+import {loadHistory, save, fetchCurrentStatus} from './remote';
 
 describe('modules', () => {
   describe('settings/aerodromeStatus/remote', () => {
-    let mockRef;
-
     beforeEach(() => {
-      mockRef = {};
       jest.clearAllMocks();
-      (firebase as jest.Mock).mockReturnValue(mockRef);
     });
 
-    describe('loadLatest', () => {
-      it('resolves with snapshot ordered by timestamp', async () => {
-        const snapshot = {val: () => ({})};
-        (get as jest.Mock).mockResolvedValue(snapshot);
-        const result = await loadLatest();
-        expect(result).toBe(snapshot);
-        expect(firebase).toHaveBeenCalledWith('/status');
+    describe('loadHistory', () => {
+      it('loads the last changes through the API', async () => {
+        const history = [
+          {key: 'status2', status: 'closed', details: 'Schnee', timestamp: 2},
+          {key: 'status1', status: 'open', details: '', timestamp: 1},
+        ];
+        (appApiRequest as jest.Mock).mockResolvedValue({history});
+
+        expect(await loadHistory('id-token')).toEqual(history);
+        expect(appApiRequest).toHaveBeenCalledWith('GET', 'aerodrome/status/history', 'id-token');
+      });
+
+      it('leaves out entries without a key or time', async () => {
+        (appApiRequest as jest.Mock).mockResolvedValue({
+          history: [null, {status: 'open', timestamp: 1}, {key: 'a', status: 'open'}, {key: 'b', status: 'open', timestamp: 3}],
+        });
+        expect(await loadHistory('id-token')).toEqual([{key: 'b', status: 'open', timestamp: 3}]);
+      });
+
+      it('answers no changes if the answer has none', async () => {
+        (appApiRequest as jest.Mock).mockResolvedValue({});
+        expect(await loadHistory('id-token')).toEqual([]);
       });
     });
 
     describe('save', () => {
-      it('resolves on successful push', async () => {
-        (push as jest.Mock).mockResolvedValue({key: 'new-key'});
-        await expect(save({status: 'open'})).resolves.toBeUndefined();
-        expect(push).toHaveBeenCalledWith(mockRef, {status: 'open'});
+      it('posts the status and its text', async () => {
+        (appApiRequest as jest.Mock).mockResolvedValue({entry: {key: 'new-key'}});
+
+        await expect(save({status: 'open', details: 'Alles offen', by: 'x'} as any, 'id-token')).resolves.toBeUndefined();
+        expect(appApiRequest).toHaveBeenCalledWith('POST', 'aerodrome/status/history', 'id-token', {
+          status: 'open',
+          details: 'Alles offen',
+        });
       });
 
-      it('rejects on push error', async () => {
-        (push as jest.Mock).mockRejectedValue(new Error('Save failed'));
-        await expect(save({status: 'open'})).rejects.toThrow('Save failed');
+      it('rejects when the request fails', async () => {
+        (appApiRequest as jest.Mock).mockRejectedValue(new Error('403'));
+        await expect(save({status: 'open', details: ''}, 'id-token')).rejects.toThrow('403');
       });
     });
 

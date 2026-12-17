@@ -14,6 +14,10 @@ Auth endpoint: `https://europe-west1-cypress-testing.cloudfunctions.net/auth`
 | `foo`    | `bar`    | user  |
 | `admin`  | `12345`  | admin |
 
+The admin needs `/logins/admin/admin = true` (the flag of the user interface,
+which the app gets from `GET /users/me/session`; `admin_spec.js`) and
+`/admins/admin = true` (the rights of the API and the database rules).
+
 ## Email user login (for `loginEmail` command)
 
 The `cy.loginEmail()` command authenticates as `cypress-pilot@example.com` via the
@@ -39,6 +43,133 @@ and `test-config.generated.js`, and runs
 `functions/.env.cypress-testing` contains `TESTING_ENABLED=true` first, or the
 deployed function will return 403.
 
+## Guest session
+
+`cypress/integration/movements/delete_movement_api_spec.js` signs in as the
+guest (a `POST` to the `auth` function with
+`{mode: 'guest_token', token}`, then `win.firebase.authenticate(token, true)`,
+as the app does it) to show that a guest cannot delete a movement (`403`
+with the reason `shared-session`). The token is read as admin through the
+settings API (`win.firebase.loadSetting('guest-access-token')`), so the test
+needs `/settings/guestAccessToken` set on `cypress-testing` (an admin sets it
+on the admin page); without it the test is skipped. Specs never change or
+rotate the token: a rotation revokes the guest sessions on this shared
+project.
+
+## Deploy by CI
+
+The PR workflow (`.github/workflows/test-pull-request.yml`) builds the app of the
+PR and serves it locally (`npm run cy:test`, `npm run cy:test:api`), but the app
+talks to the deployed `cypress-testing` project: its Realtime Database
+(`cypress-testing-eu`), its database rules and its Cloud Functions. Before the
+specs run, the workflow puts the PR's functions and rules there when they differ
+from what runs there (`.github/scripts/deploy-cypress-testing.sh --if-changed`):
+
+* What runs there is recorded at `/cypressDeployment` in the database, a
+  fingerprint of the files the deploy is built from (functions, rules template,
+  `tasks`, the cypress project configs; specs left out). The record is removed
+  before a deploy and written after it, so a failed deploy is retried by the
+  next run.
+* The deploy is part of the Cypress job, inside its concurrency group
+  `cypress-testing`: no other run deploys between this run's deploy and its
+  specs. Runs of PRs with different functions deploy in turn.
+* The functions are built as `npm run deploy:cypress` builds them (config of
+  `cypress-testing-api`, the test e-mail token, no PPR, no retention jobs), the
+  rules as `npm run build --project=cypress-testing` builds them. The functions
+  go first, so the API is there when the rules lock nodes.
+* All PRs share this project: once rules that lock a node are deployed, the
+  Cypress runs of branches whose app or specs still access that node directly
+  fail until they take the change over (e.g. `resetMovementsTestData` clearing
+  the lock date). Once the rules that lock `/logins` and `/profiles` are
+  deployed, the runs of branches that still read them (e.g. `admin_spec.js`)
+  fail.
+
+The workflow «Deploy (cypress-testing)» (`.github/workflows/deploy-cypress-testing.yml`)
+deploys a chosen branch by hand («Run workflow»), e.g. for a local Cypress run.
+
+### Repository secrets
+
+* `GCP_SA_KEY_CYPRESS`: the JSON key of a service account of the project
+  `cypress-testing` that may deploy the functions and the database rules and
+  read and write the database (e.g. the roles Firebase Admin, Cloud Functions
+  Admin and Service Account User). Only for this project: PR runs can use it.
+* `CYPRESS_AUTH_STATIC_CREDENTIALS`: the static logins of the specs
+  (`cypress/support/commands.js`), as `user:password,…`, for
+  `AUTH_STATIC_CREDENTIALS` of the functions.
+
+Without them the Cypress job fails at the deploy step.
+
+### By hand
+
+`cd functions && npm run deploy:cypress` still deploys the functions from a
+laptop, with the local `functions/.env.cypress-testing`. It removes the record,
+so the next PR run deploys again. The rules from a laptop:
+
+```bash
+npm run build --project=cypress-testing
+firebase deploy --only database:main --project cypress-testing
+```
+
+## Settings through the API
+
+The settings of the admin area (lock date, privacy, invoice recipients, …) are
+locked in the database. Specs read and change them through the settings API
+(`win.firebase.loadSetting(name)`, `win.firebase.saveSetting(name, value)`,
+exposed in `src/util/firebase.ts` while Cypress runs), as the signed-in user.
+`privacySettings` is on for this project so the privacy tab of the admin area
+is shown (`cypress/integration/settings/privacy_settings_spec.js`); the
+retention jobs are not deployed here, as neither deploy enables them.
+
+The lists among the settings go the same way
+(`win.firebase.loadSettingList(path, field)`,
+`win.firebase.changeSettingList(method, path, field)`), e.g. the club
+aircraft (`cypress/integration/settings/aircraft_lists_spec.js`, which adds
+and removes `HBCYP` and leaves `HBKOF` alone). The aircraft register and the
+aerodromes are locked as well; the app reads them through the API
+(`/api/aircraft-register`, `/api/aerodromes`).
+
+Other requests to the app API go through `win.firebase.apiRequest(method,
+path, body)`, e.g. the messages (`/messages` is locked;
+`cypress/integration/messages/messages_spec.js` sends one through the form and
+removes it again with `DELETE messages/<key>`) and the aerodrome status
+(`/status` is locked; `cypress/integration/settings/aerodrome_status_spec.js`
+sets `open` with the text `Cypress`, then changes the text on the admin page,
+so the current status of this project is `open` with a text `Cypress <time>`),
+and the movements: `cypress/integration/movements/delete_movement_api_spec.js`
+deletes a movement through the UI (the `DELETE` answer is delayed, so the
+spec sees the confirm button disabled while it runs and exactly one request)
+and checks the outcome with `GET`/`DELETE app/movements/departures/<key>`;
+`edit_movement_spec.js` verifies its edit with
+`GET app/movements/departures/<key>`, opens a movement by its URL
+(`#/departure/<key>`) and prefills a departure from an arrival
+(`#/departure/new/<arrivalKey>`), both read by the app through
+`GET app/movements/<type>/<key>` because the specs visit these addresses
+directly (a movement already in the loaded list is taken from there without
+a request). The delete and edit specs clean up through
+the API (`DELETE app/movements/<type>/<key>`, a `404` when the test deleted
+the movement already).
+
+Each test starts on a blank page (Cypress test isolation, `testIsolation` is
+on by default), so the new and changed specs sign in again in `beforeEach`
+(as `aerodrome_status_spec.js`) and never rely on another test's page.
+
+`/logins`, `/profiles`, `/webauthnCredentials` and `/settings/readAccess` are
+locked as well: the session flags, the profile and the passkeys go through
+`apiRequest` (`users/me/session`, `users/me/profile…`, `users/me/passkeys`).
+The specs rely on a clean state of foo: no `memberNr`, `email`, `firstname`,
+`lastname`, `phone` or `language` in its profile and no aircraft at all.
+`create_departure_spec.js` and `create_arrival_spec.js` need it: with names or
+exactly one aircraft the wizard prefills them, and `type()` appends to the
+prefilled values. `cypress/integration/user/profile_spec.js` resets foo to that
+state before and after its run (removing the leftovers of an aborted run, such
+as `HBZ<digits>` aircraft, too), and in between saves names, adds, changes and
+removes an `HBZ<digits>` aircraft and switches the language. To repair it by
+hand, as foo:
+`win.firebase.apiRequest('PATCH', 'users/me/profile', {memberNr: null, email:
+null, firstname: null, lastname: null, phone: null, language: null})`, and
+`win.firebase.apiRequest('DELETE', 'users/me/profile/aircrafts/<registration>')`
+for each aircraft.
+
 ## Aerodrome settings (already in place)
 
 - Runway `36` with `departureRoute` options including `west`
@@ -51,7 +182,9 @@ deployed function will return 403.
 ### Homebase aircraft — `HBKOF`
 
 Used by the existing `create_departure_spec.js` and the new association tests.
-Must be present under `/settings/aircrafts/club`:
+Must be present under `/settings/aircrafts/club` (the database rules lock the
+node: add it as an admin on the aircraft tab of the admin area, or in the
+Firebase console):
 
 ```json
 /settings/aircrafts/club/HBKOF = true
@@ -63,6 +196,28 @@ This makes `isHomeBase('HBKOF')` return `true` in the Cloud Function.
 
 Must **not** be present under `/settings/aircrafts/club` or `/settings/aircrafts/homeBase`.
 No entry needed anywhere — any immatriculation not in those paths is treated as external.
+
+## Aerodromes — `LSZB` only
+
+The enrich triggers (`functions/enrichMovements.js`) add the name, country
+and time zone of the aerodrome in `location` from `/aerodromes/<ICAO>`.
+`cypress/integration/triggers/enrich_movements_spec.js` checks them with the
+one aerodrome this project holds there (set in the Firebase console):
+
+```json
+/aerodromes/LSZB = { "name": "BERN-BELP", "country": "CH", "timezone": "Europe/Zurich" }
+```
+
+Keep everything else out of `/aerodromes`:
+
+- `LSZR`, the location of the other movement specs, must stay unknown: they
+  confirm the "aerodrome not found" dialog.
+- `LSXX` is this project's own aerodrome (local flights).
+- `/settings/updateAerodromesCronJobEnabled` stays unset: the scheduled sync
+  would fill in all European aerodromes, `LSZR` among them.
+
+The spec writes its movements with the aircraft `HBENR` (external, no
+settings entry) and removes them afterwards.
 
 ## Test isolation
 
@@ -124,16 +279,46 @@ The API run needs the movement routes in the deployed functions:
 `cypress-testing-api`, so the `cypress-testing` functions have the flag. The
 default run is not affected: its app keeps writing to the database directly.
 
+Reading one movement and deleting it go through the API in both runs: their
+routes (`GET` and `DELETE app/movements/<type>/<key>`) exist on every deploy,
+so their specs live in `movements/`, not `movements_api/`. That a user cannot
+delete another pilot's movement (`404`) cannot be shown here: this project has
+shared access (`loginForm` is not `email`), where every signed-in user may
+delete every unlocked movement. The unit tests on `lsze`
+(`functions/movements/http/movementRoutes.spec.js`) and the rules parity test
+(`test/rules/movementReadDeleteParity.rules.js`) cover it.
+
+## Reports
+
+`cypress/integration/reports/admin_reports_spec.js` generates the reports of
+the admin export tab, whose data comes from the admin routes of the API
+(`GET /api/reports/...`, README «Admin reports»): the airstat CSV and the
+twelve months of the yearly summary come ready from the server, the other
+files are built in the browser. The routes exist in every
+deploy; no extra config is needed. The spec seeds its movements of last
+month directly in `/departures` and `/arrivals` (as the association spec
+does) and removes them again as admin after its last test, so they do not
+pile up in the shared project; once clients can no longer write those nodes,
+the seeding and the removal have to move to the test-only seeding of the
+movements.
+
+It checks the requests (Bearer token, query, no personal data without the
+internal columns), the answers (for the airstat CSV `no-store` and
+`text/csv`) and the downloaded files in
+`cypress/downloads`. That folder is ignored by git and emptied by Cypress
+before a run, not between tests, so a file name is asserted only by the
+first test that writes it. The invoices form is hidden on this project
+(`paymentMethods` has no `invoice`), so the invoices data is checked through
+the API only. Non-admins (the static pilot, the e-mail pilot and, where its
+token is set, the guest session) get `403`, requests without a token `401`.
+
 ## Cloud Functions deployment
 
 The association E2E tests (Scenarios 3–6) require the **fixed** trigger functions
-to be deployed to the `cypress-testing` Firebase project. Deploy with
-`npm run deploy:cypress` (see above), not a plain `firebase deploy`: without
-the generated config the movement routes the API run needs are missing.
-
-```bash
-cd functions && npm run deploy:cypress
-```
+to be deployed to the `cypress-testing` Firebase project. CI deploys them (see
+[Deploy by CI](#deploy-by-ci)); by hand use `npm run deploy:cypress`, not a plain
+`firebase deploy`: without the generated config the movement routes the API run
+needs are missing.
 
 Scenarios 1–2 (basic bidirectional linking) work with both old and new trigger code.
 Scenarios 3 (delete trigger) and 6 (cascade re-evaluation) require the fixed code.

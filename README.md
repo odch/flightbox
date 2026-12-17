@@ -30,6 +30,13 @@ Then open [http://0.0.0.0:8080/webpack-dev-server/](http://0.0.0.0:8080/webpack-
 $ npm test
 ```
 
+The database rules tests run on the Realtime Database emulator (they need
+Java and the Firebase CLI); the PR workflow runs them on every pull request:
+
+```
+$ npm run test:rules
+```
+
 ### How to Deploy
 
 #### Install the required node modules
@@ -104,6 +111,10 @@ In the https://github.com/odch/flightbox-stripe repository, set the following Gi
 - `FIREBASE_RTDB_NAME`
 - `FIREBASE_RTDB_URL`
 
+Deploy the cloud functions first, then the app and its rules: the app reads data through the API that the
+functions serve, and the rules lock the database nodes the previous app read. The deploy workflows do the same
+(`needs: build_and_deploy_functions`).
+
 ##### Deploy app
 
 Before executing this command, make sure the correct project was built using the Node version
@@ -174,32 +185,80 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/v1/reports/airstat` | API key or admin | [Airstat report](#airstat-report) (CSV) |
 | `GET`, `POST` | `/api/v1/api-keys` | admin | List and create [API keys](#api-keys) |
 | `DELETE` | `/api/v1/api-keys/<id>` | admin | Revoke an [API key](#api-keys) |
-| `GET` | `/api/customs/invoices` | admin | [Customs](#customs) invoices of a month |
-| `GET` | `/api/customs/checkouts` | admin | [Customs](#customs) checkouts of a month |
-| `POST` | `/api/customs/prepopulated-forms` | user, not guest or kiosk | [Customs](#customs) form for a movement |
+| `GET` | `/api/customs/invoices` | admin, not guest or kiosk | [Customs](#customs) invoices of a month |
+| `GET` | `/api/customs/checkouts` | admin, not guest or kiosk | [Customs](#customs) checkouts of a month |
+| `POST` | `/api/customs/prepopulated-forms` | owner of the movement or admin (anyone where access is shared), not guest or kiosk | [Customs](#customs) form for a movement |
 | `GET` | `/api/customs/availability` | user | Whether [customs](#customs) is configured |
+| `GET` | `/api/reports/airstat` | admin | Airstat CSV of a month for the [admin reports](#admin-reports) (airstat, yearly summary) |
+| `GET` | `/api/reports/landings/arrivals` | admin | Arrivals of a month for the landings list, see [admin reports](#admin-reports) |
+| `GET` | `/api/reports/invoices/arrivals` | admin | Paid arrivals of a month for the invoice recipients, see [admin reports](#admin-reports) |
 | `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
+| `GET` | `/api/users/me/session` | user | The [session flags](#session-profile-and-passkeys) |
+| `GET` | `/api/users/me/profile` | user, not guest or kiosk | The own [profile](#session-profile-and-passkeys) |
+| `PATCH` | `/api/users/me/profile` | user, not guest or kiosk | Changes its fields |
+| `POST` | `/api/users/me/profile/privacy-policy-acceptance` | user, not guest or kiosk | Records the acceptance once |
+| `POST` | `/api/users/me/profile/aircrafts` | user, not guest or kiosk | Adds a favourite aircraft |
+| `PUT`, `DELETE` | `/api/users/me/profile/aircrafts/<registration>` | user, not guest or kiosk | Changes or removes one |
+| `GET` | `/api/users/me/passkeys` | user, not guest or kiosk | The own passkeys (no keys) |
 | `GET` | `/api/settings/help-text` | user | The [help text](#help-text) at the top of the help page |
 | `PUT` | `/api/settings/help-text` | admin | Sets or removes the [help text](#help-text) |
 | `GET` | `/api/settings/read-access` | admin | The logins with [read access](#read-access) |
 | `PUT`, `DELETE` | `/api/settings/read-access/<email>` | admin | Grants or revokes [read access](#read-access) |
+| `GET` | `/api/settings/<name>` | anyone, user or admin, by setting | A [setting with one value](#settings-with-one-value) |
+| `PUT` | `/api/settings/<name>` | admin | Changes a [setting with one value](#settings-with-one-value) |
+| `GET` | `/api/settings/customs-self-declaration-emails` | admin | The [customs self-declaration](#customs) logins, see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/customs-self-declaration-emails/<email>` | admin | Adds or removes one, see [setting lists](#setting-lists) |
+| `GET` | `/api/settings/invoice-recipients` | admin | The [invoice recipients](#invoice-recipients), see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/invoice-recipients/<name>` | admin | Adds or removes a recipient, see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/invoice-recipients/<name>/emails/<email>` | admin | Adds or removes a recipient's address, see [setting lists](#setting-lists) |
+| `GET` | `/api/settings/club-aircraft`, `/api/settings/home-base-aircraft` | user | The club and home-base aircraft, see [setting lists](#setting-lists) |
+| `PUT`, `DELETE` | `/api/settings/club-aircraft/<registration>`, `/api/settings/home-base-aircraft/<registration>` | admin | Adds or removes an aircraft, see [setting lists](#setting-lists) |
+| `GET` | `/api/aircraft-register` | user | The [aircraft register](#aircraft-register-and-aerodromes) |
+| `GET` | `/api/aerodromes`, `/api/aerodromes/<icao>` | user | The [aerodromes](#aircraft-register-and-aerodromes), or one of them |
+| `POST` | `/api/messages` | user | Sends a message of the contact form, see [Messages](#messages) |
+| `GET` | `/api/messages` | admin | The [messages](#messages), newest first |
+| `DELETE` | `/api/messages/<key>` | admin | Removes a [message](#messages) |
+| `GET` | `/api/aerodrome/status/history` | admin | The last changes of the [aerodrome status](#changes-of-the-aerodrome-status) |
+| `POST` | `/api/aerodrome/status/history` | admin | Sets the [aerodrome status](#changes-of-the-aerodrome-status) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
+| `GET` | `/api/app/movements/<type>/<key>` | user; central login (`movements:read`) | One movement, see [One movement and its delete](#one-movement-and-its-delete) |
+| `DELETE` | `/api/app/movements/<type>/<key>` | user, not guest or kiosk | Deletes a movement, see [One movement and its delete](#one-movement-and-its-delete) |
+| `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
+| `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
+| `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
+| `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
+| `POST` | `/api/auth/central` | anyone with the login's code | The app's silent sign-in through the central login: `{code, codeVerifier, nonce}` → `{token}`, a Firebase custom token; with `centralLogin.profileUrl` it takes the pilot's profile over from the pilot app (`projects/Configuration.md`, `centralLogin.webClientId`) |
+| `POST` | `/api/auth/central/token` | anyone with a sign-in token of the pilot app | The app's sign-in from the pilot app's link: `{token}` (for this instance, scope `sign-in`, once) → `{token}`, a Firebase custom token (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
+| `POST` | `/api/auth/central/profile` | user (not guest or kiosk) with a profile token of the pilot app for their verified address | Takes the pilot's profile over from the pilot app with the profile token of the pilot app's link: `{token}` (for `centralLogin.profileUrl`, scope `pilot-profile:read`) → `{applied}` (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
 
-*Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin
+*Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
+*central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi` (see
-`projects/Configuration.md`).
+`reportApiEnabled`, the admin report data on every project, the movement writes only on projects with `movementWritesViaApi` (one movement and its delete on
+every project), the counterpart check only on
+projects with `centralLogin`, the silent sign-in only where the environment's `centralLogin` has a `webClientId`
+(see `projects/Configuration.md`).
 
 #### Authentication ####
 
 * **API key** (external programs): `Authorization: Bearer fbx_...`, see [API keys](#api-keys).
+* **Access token of the central login** (the pilot app, only where the project sets `centralLogin`, see
+  `projects/Configuration.md`): `Authorization: Bearer <access token>` for exactly this instance, with the scope the
+  route needs (`movements:write`, `movements:read` or `profile:read`; without it `403` with the reason
+  `insufficient-scope`).
 * **Firebase ID token** (the app): `Authorization: Bearer <ID token>` of a logged-in user. Without a valid,
   unrevoked token the answer is `401 Unauthorized`. Routes for admins answer `403 Forbidden: Admins only` to
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
-  [movement writes](#movement-writes), the [help text](#help-text) and the [read access](#read-access) answer in
-  their JSON error format instead.
+  [movement writes](#movement-writes), [one movement and its delete](#one-movement-and-its-delete), the
+  [help text](#help-text), the [read access](#read-access), the
+  [settings](#settings-with-one-value), the [setting lists](#setting-lists), the
+  [aircraft register and aerodromes](#aircraft-register-and-aerodromes), the [messages](#messages), the
+  [changes of the aerodrome status](#changes-of-the-aerodrome-status), the
+  [session, profile and passkeys](#session-profile-and-passkeys), the [admin reports](#admin-reports) and the
+  [pilot app](#pilot-app) answer in their JSON error format instead. Deleting a movement and the admin reports take
+  only Firebase ID tokens: an access token of the central login gets `401 unauthenticated` there.
 
 #### Aerodrome status ####
 
@@ -213,19 +272,51 @@ Returns (example):
   "status": "closed",
   "last_update_by": "Hans Meier",
   "last_update_date": "2020-04-12T22:29:01.565Z",
-  "message": "Flugplatz geschlossen. Kinderspielplatz und Restaurant geschlossen.",
-  "last_update_user": {
-    "uid": "...",
-    "firstname": "Hans",
-    "lastname": "Meier",
-    "email": "hans.meier@example.com"
-  }
+  "message": "Flugplatz geschlossen. Kinderspielplatz und Restaurant geschlossen."
 }
 ```
 
-`last_update_user` holds those of its fields that are stored with the status and is left out when there are
-none. If no status is set, `{}` is returned. The answer is never cached (`Cache-Control: no-cache, no-store,
-must-revalidate`).
+`last_update_by` is the name of the admin who set the status (first and last name of their profile, or the
+name stored with older statuses), or `""` when no name is known. The answer never holds the user id or
+an e-mail address (until 2026-12 it had them in `last_update_user`, and `last_update_by` could be the user id).
+If no status is set, `{}` is returned. The answer is the last status set also where the admins do not show the
+status to pilots (`aerodromeStatus` in `GET /api/app/config`, which the pilot app follows). The answer is never
+cached (`Cache-Control: no-cache, no-store, must-revalidate`). Admins set the status on the admin page, see
+[changes of the aerodrome status](#changes-of-the-aerodrome-status).
+
+#### Changes of the aerodrome status ####
+
+The admin page reads and sets the status through the API; the database node (`/status`) is locked for clients.
+Admins only, Firebase ID tokens; the answers are never cached (`Cache-Control: no-store`).
+
+* `GET /api/aerodrome/status/history`: `200 {"history": [{"key": "...", "status": "closed", "details": "Schnee",
+  "timestamp": 1765000000000, "by": "<uid>", "uid": "<uid>", "firstname": "Hans", "lastname": "Meier", "email":
+  "hans@example.ch"}, ...]}`, the last ten changes, newest first. Fields a change lacks are left out.
+* `POST /api/aerodrome/status/history` with `{"status": "open" | "restricted" | "closed", "details": "..."}`: a
+  new change, which becomes the current status and is posted to the webhook (`settings/webhookUrl`):
+  `201 {"entry": {...}}` as in the history. The text is trimmed, at most 5000 characters (`""` if left out). Who
+  made the change comes from the token (uid, e-mail) and the admin's profile (name), never from the body.
+
+Errors: `400 invalid-argument` (reason `validation-failed`: the field `status` `invalid`, `details` `not-a-string`
+or `too-long`; reason `invalid-body`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`) and
+`500 internal`.
+
+#### Messages ####
+
+The messages of the contact form go through the API; the database node (`/messages`) is locked for clients.
+`scheduledCleanupMessages` removes them after `settings/messageRetentionDays`. Firebase ID tokens; the answers are
+never cached (`Cache-Control: no-store`).
+
+* `POST /api/messages` (user, also guest and kiosk) with `{"name", "email", "phone", "message"}`: `201 {"key":
+  "..."}`. The texts are trimmed; name at most 200 characters, e-mail address 254, phone 30 (may be left out),
+  text 5000. Other fields are ignored; the server adds the time.
+* `GET /api/messages` (admin): `200 {"messages": [{"key": "...", "name": "Max Muster", "email":
+  "max@example.com", "phone": "079 123 45 67", "message": "...", "timestamp": 1765000000000}, ...]}`, newest first.
+* `DELETE /api/messages/<key>` (admin): removes the message, `204` (also if there was none).
+
+Errors: `400 invalid-argument` (reason `validation-failed`: the fields `name`, `email`, `phone`, `message` with
+`required`, `not-a-string`, `too-long` or, for `email` and `key`, `invalid`; reasons `invalid-body`,
+`body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`) and `500 internal`.
 
 #### Airstat report ####
 
@@ -252,6 +343,53 @@ Example:
 $ curl -H "Authorization: Bearer fbx_..." \
     "https://lsze-test.web.app/api/v1/reports/airstat?year=2026&month=9"
 ```
+
+#### Admin reports ####
+
+The export tab of the admin area gets the data of its reports from these routes, on every project
+(`functions/reports`); the database is not read by the app for them. Each route answers one Europe/Zurich calendar
+month by the movements' `dateTime` (the bounds of the airstat engine, `monthRange`):
+
+* `GET /api/reports/airstat?year=2026&month=9&internal=false&delimiter=comma`: `200` with the airstat (BAZL) CSV of
+  the engine (`functions/reports/airstat`, the same as the [airstat report](#airstat-report) of the API),
+  `Content-Type: text/csv; charset=utf-8` and `Content-Disposition: attachment; filename="ARP_<ICAO>_<MMYYYY>.csv"`
+  (`_internal` before `.csv` with the internal columns). The app offers it for download unchanged; the yearly
+  summary asks for the twelve months with `internal=false` and the comma. `internal=true` adds the internal columns
+  (personal data; the member number only on projects with `memberManagement`). `422 unprocessable-entity` (reason
+  `invalid-movement-data`) when movements of the month cannot be rendered: `details.problems` lists them with
+  `code`, `list`, `reference` (the reference number the form shows the admin) and `value`.
+
+The landings and the invoices are built in the browser (CSV, PDF, Excel); their routes answer the arrivals in the
+order of the database query (by `dateTime`, then key), with only the fields the report prints:
+
+* `GET /api/reports/landings/arrivals?year=2026&month=9`: `200 {"arrivals": [...]}` for the landings list: `key`,
+  `immatriculation`, `mtow` and `landingCount` of the arrivals with a registration.
+* `GET /api/reports/invoices/arrivals?year=2026&month=9`: `200 {"arrivals": [...]}` for the invoice recipients
+  (PDF and Excel): only the arrivals paid in cash, by checkout or by invoice to a named recipient, not pending, with
+  `key` (the reference number), `dateTime`, `immatriculation`, `mtow`, `firstname`, `lastname`, `email`,
+  `flightType`, the fees (`feeTotalNet`, `feeVat`, `feeRoundingDifference`, `feeTotalGross`, `landingFeeTotal`) and
+  `paymentMethod` (`method`, and `invoiceRecipientName` for an invoice).
+
+Query: `year` (2000-2099) and `month` (1-12) are required; `internal` (`true` or `false`, default `false`) and
+`delimiter` (`comma` or `semicolon`, default `comma`) exist on the airstat route only; other or repeated parameters
+are refused. In the arrivals, fields absent in the database are absent in the answer; a field holding a value
+other than a text, a number or a boolean is left out. For admins (`/admins/<uid>`) with a Firebase ID token only:
+never the shared guest and kiosk sessions (even with an admin entry), logins with
+[read access](#read-access) or access tokens of the central login. Every answer has `Cache-Control: no-store` and
+an `X-Request-Id` header. Errors:
+
+* `400 invalid-argument` (reason `validation-failed`, `details.validationErrors` with the reasons `required`,
+  `invalid-format`, `not-allowed` or `unknown-field`);
+* `401 unauthenticated`: no valid ID token, also an access token of the central login or an API key;
+* `403 permission-denied` (reason `admin-required`): not an admin, also guest and kiosk;
+* `422 unprocessable-entity` (airstat only, see above);
+* `500 internal`, also on a project whose configuration lacks the aerodrome the airstat CSV needs.
+
+Each answer is logged with the request id, the caller's uid, the report, the month and the number of entries (rows
+of the airstat CSV); a refusal with its reason; never the entries, the rows or their values.
+
+The [airstat report](#airstat-report) of the API builds the same CSV for external programs with API keys, on projects
+with `reportApiEnabled`; the admin route exists on every project.
 
 #### API keys ####
 
@@ -290,15 +428,24 @@ Admin endpoints, with the Firebase ID token of an admin (`Authorization: Bearer 
 The integration with the customs declaration app configured in the admin area (`/settings/customsDeclarationApp`).
 Errors are JSON with an `error` message.
 
-* `GET /api/customs/invoices?year=2026&month=9` (admin): the customs app's invoices of that month as a JSON
+* `GET /api/customs/invoices?year=2026&month=9` (admin, not guest or kiosk): the customs app's invoices of that month as a JSON
   array, `[]` when no customs app is set up (`/settings/customsDeclarationApp` missing). `500` when the customs
   app fails or its settings are incomplete.
-* `GET /api/customs/checkouts?year=2026&month=9` (admin): the checkouts of that month, like the invoices.
+* `GET /api/customs/checkouts?year=2026&month=9` (admin, not guest or kiosk): the checkouts of that month,
+  like the invoices.
+* Both carry the declarants' e-mail addresses for the invoices report. Like the report's arrivals they refuse the
+  shared guest and kiosk sessions even with an admin entry (`403 Forbidden: Admins only`, before the query is
+  checked), and every answer, also the refusals, carries `Cache-Control: no-store`.
+* Both check the query like the [admin reports](#admin-reports) (`year` 2000-2099 and `month` 1-12 required, no
+  other parameter) and answer `400` otherwise; the values reach the customs app's URL encoded.
 * `POST /api/customs/prepopulated-forms` (user, not guest or kiosk) with
   `{"movementType": "departure" | "arrival", "movementKey": "<key>"}`: builds the customs form from the stored
-  movement and posts it to the customs app; returns the customs app's answer. `400` for an invalid body, `404`
-  for an unknown movement, `503` when no customs app is set up, `500` when it fails or its settings are
-  incomplete.
+  movement and posts it to the customs app; returns the customs app's answer. Only the movement's owner
+  (`createdBy` equal to the token's e-mail address, as the database rules) or an admin (`/admins/<uid>`) may;
+  where access is shared (`loginForm` other than `email`) every user may, as for the movement itself. `400` for
+  an invalid body, `404` for an unknown movement, a key that is no movement key, and another pilot's movement (the
+  same answer, so a key tells nothing), `503` when no customs app is set up, `500` when it fails, its settings are
+  incomplete or the functions config lacks `loginForm`.
 * `GET /api/customs/availability` (user): `{"available": true}` when the customs settings are complete (access
   token, base URL and aerodrome), else `false`.
 
@@ -318,8 +465,9 @@ push is not retried automatically; the next change of the list pushes the whole 
 
 #### Movement writes ####
 
-Only on projects with `movementWritesViaApi`. `<type>` is `departures` or `arrivals`; the body is a JSON object
-with the movement's fields, as the app stores them in the database.
+Only on projects with `movementWritesViaApi` (reading one movement and deleting are on every project, see
+[One movement and its delete](#one-movement-and-its-delete)). `<type>` is `departures` or `arrivals`; the body is
+a JSON object with the movement's fields, as the app stores them in the database.
 
 * `POST /api/app/movements/<type>` (user): creates the movement, `201 {"key": "<key>"}`.
 * `PATCH /api/app/movements/<type>/<key>` (user): updates it like a Realtime Database `update()`: each field of the
@@ -338,6 +486,286 @@ ignored. The function writes as the caller, so the database rules apply to the w
 * `404 not-found`: unknown `<type>` or key;
 * `409 failed-precondition`: the movement is in a locked period;
 * `500 internal`: anything else, also when the database rules reject a write the checks accepted.
+
+#### One movement and its delete ####
+
+On every project (`functions/movements/http/movementRoutes.js`, `registerMovementItemRoutes`), for the app: reading
+one movement (the edit form, the prefill of a departure from an arrival and the other way round, the associated
+movement under a list entry) and deleting movements. `<type>` is `departures` or `arrivals`, `<key>` a
+movement key (`-`, `0-9`, `A-Z`, `a-z`, `_`, at most 128 characters). Both answer `Cache-Control: no-store`; no body
+is read. Errors are JSON as for the [movement writes](#movement-writes), with an `X-Request-Id` header.
+
+`GET /api/app/movements/<type>/<key>` (user): `200 {"movement": {...}}`, the movement in full, for whoever the
+database rules let read it: the owner (`createdBy` equal to the token's e-mail address, exact case), admins
+(`/admins/<uid>`) and the logins with [read access](#read-access) (verified address, not guest or kiosk); where
+access is shared (`loginForm` other than `email`) every user, guest and kiosk included. `movement` has `type`,
+`key` and the stored fields the database rules allow (as stored; absent and `null` fields left out), plus
+`anonymized` once the movement is anonymised; never `negativeTimestamp`, `createdBy_orderKey` or any other stored
+field. `404 not-found` (reason `not-found`) when there is none the caller may read: the same answer for another
+pilot's movement, for none and for a key that is no movement key. With an access token of the central login
+(scope `movements:read`) the route gives the view of the [pilot app](#pilot-app) instead.
+
+`DELETE /api/app/movements/<type>/<key>` (user, Firebase ID token only): removes the movement, `204` without a
+body. The decision is made on the stored movement in a transaction (`functions/movements/domain/decideDelete.js`):
+the owner, admins and, where access is shared, every user may delete a movement, unless it is in the locked period
+(`/settings/lockDate`, also for admins; by its stored `negativeTimestamp` as the database rules, and by its
+`dateTime`) or anonymised. Paid arrivals can be deleted as before. Errors:
+
+* `401 unauthenticated`: no valid ID token, also an access token of the central login;
+* `403 permission-denied` with the reason `shared-session` (guest and kiosk, on every project) or `not-owner` (a
+  login with read access and another's movement);
+* `404 not-found` with the reason `unknown-movement-type` (unknown `<type>`) or `not-found` (none, a key that is
+  no movement key, or one the caller may not read: the same answer);
+* `409 failed-precondition` with the reason `movement-locked` (locked period or anonymised);
+* `500 internal`: anything else, also without the functions config (`loginForm`).
+
+Each delete and each refused delete is logged with the request id, the caller's uid, type, key and, when refused,
+the reason; never with the e-mail address or the movement's values.
+
+#### Pilot app ####
+
+What the Flightbox pilot app (`odch/flightbox-app`, `app.flightbox.aero`) reads from each instance, through the
+`api` function (`https://europe-west1-<PROJECT_ID>.cloudfunctions.net/api/app/...`, also without `/api`). The code is
+in `functions/pilotApp`.
+
+`GET /api/app/config` (anyone): the instance's configuration, from the deployed project config
+(`functions/project-config.generated.json`, see `projects/Configuration.md`), on every instance deployed with it,
+and what the aerodrome's admins set: the link to its privacy policy (`/settings/privacyPolicyUrl`; an http(s) URL,
+else `null`: the app then shows no notice, as the footer here shows no link) and whether pilots see the aerodrome
+status (`aerodromeStatus`, below). Nothing secret and nothing personal.
+`Cache-Control: public, max-age=300`. Example (`lsze` test, shortened):
+
+```
+{
+  "version": 1,
+  "icao": "LSZE",
+  "name": "Bad Ragaz",
+  "timeZone": "Europe/Zurich",
+  "location": { "lat": 47.0137, "lon": 9.4845 },
+  "themeColor": "#063155",
+  "appUrl": "https://lsze-test.web.app",
+  "runways": [ { "name": "12", "surface": "A" }, { "name": "30", "surface": "A" } ],
+  "noRunwayIfHelicopter": true,
+  "departureRoutes": [ { "name": "N", "label": "Nord" }, ... ],
+  "arrivalRoutes": [ { "name": "N", "label": "Nord" }, ... ],
+  "flightTypes": [ "private", "instruction", ... ],
+  "aircraftCategories": [ "Flugzeug", "Eigenbauflugzeug", ... ],
+  "paymentMethods": [ { "name": "checkout", "authCondition": "notKiosk" }, ..., "invoice" ],
+  "departureCommitRequirements": [ { "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }, ... ],
+  "centralLogin": { "audience": "flightbox-lsze-test", "profileSync": true, "signIn": true, "profileToken": true },
+  "privacyPolicyUrl": "https://www.example.ch/datenschutz",
+  "aerodromeStatus": true
+}
+```
+
+* `version`: `1`, the shape of this answer.
+* `icao`, `name`: of the `aerodrome`.
+* `timeZone`: `aerodrome.timeZone`, else that of `movementDetection`, else `Europe/Zurich`.
+* `location`: the aerodrome reference point in WGS 84 degrees (`aerodrome.referencePoint`, else that of
+  `movementDetection`), else `null`.
+* `themeColor`: `#rrggbb`, or `null` (see `themeColor` in `projects/Configuration.md`).
+* `appUrl`: the environment's `appUrl`, else `https://<firebaseProjectId>.web.app`.
+* `runways`: in the app's order, `surface` `A` (asphalt) or `G` (grass); `noRunwayIfHelicopter` as configured.
+* `departureRoutes`, `arrivalRoutes`: `{name, label}`; a movement stores the `name`.
+* `flightTypes`: `enabledFlightTypes` in the configured order.
+* `aircraftCategories`: the category names movements are stored with (`src/util/aircraftCategoriesData.js`).
+* `paymentMethods`: a name, or `{name, authCondition}` with `authCondition` `kiosk` or `notKiosk`.
+* `departureCommitRequirements`: what a pilot confirms before a departure, `{de, en?}` each, `[]` when there are none.
+* `centralLogin`: `{audience, profileSync, signIn, profileToken}`: `audience` of the environment's `centralLogin`
+  (the name of this instance at the login); `profileSync` whether the silent sign-in takes the pilot's profile over
+  from the pilot app (`centralLogin.profileUrl`), which then sends the pilot's changes here (`PUT
+  /api/app/profile`); `signIn` whether the web app takes the pilot app's sign-in tokens (`centralLogin.webClientId`,
+  `POST /api/auth/central/token`); `profileToken` whether it takes the pilot app's profile tokens
+  (`centralLogin.profileUrl`, `POST /api/auth/central/profile`). `null` where `centralLogin` is not set.
+* `aerodromeStatus`: whether pilots see the [aerodrome status](#aerodrome-status): the switch «Status den Piloten
+  anzeigen» on the admins' status page (`/settings/aerodromeStatusBannerEnabled`), which also shows it on the start
+  page here; `false` until an admin switches it on. Where it is `false` the pilot app shows no status, not even the
+  last one set; the public status API answers as before (a website showing it decides on its own).
+
+`500 internal` (JSON, as for the [movement writes](#movement-writes)) when the deployed config lacks these fields.
+
+`GET /api/app/profile`: the caller's own Flightbox profile at this instance (`/profiles/<uid>`), so the pilot app can
+take it over. For an access token of the central login (scope `profile:read`) the profile of the app's user with the
+token's verified e-mail address (a user whose address is not verified, or disabled, counts as none, and so do the
+shared guest and kiosk users, whose sessions can set an address on them; the owner's next e-mail code or central
+sign-in moves such an address to an own user); for a Firebase ID token that of the signed-in user.
+`Cache-Control: no-store`. Answers `200`:
+
+```
+{
+  "profile": {
+    "firstname": "Anna",
+    "lastname": "Muster",
+    "phone": "+41 79 123 45 67",
+    "aircrafts": [
+      { "immatriculation": "HBKOF", "aircraftType": "C172", "aircraftCategory": "Flugzeug", "mtow": 1043 }
+    ]
+  }
+}
+```
+
+or `{"profile": null}` when there is no such user or no profile. Strings are trimmed, empty ones `null`; aircraft
+without an immatriculation are left out; `mtow` is a number or `null`. A profile of the single-aircraft shape (the
+aircraft's fields at its top level, from before `aircrafts`) comes converted as the app converts it
+(`src/modules/profile/migration.ts`). Nothing else of the profile is returned: no member number, e-mail address,
+language or privacy settings. Errors are JSON as for the [movement writes](#movement-writes): `401 unauthenticated`,
+`403 permission-denied` with the reason `insufficient-scope` (a token of the login without `profile:read`) or
+`shared-session` (guest and kiosk), `500 internal`.
+
+`PUT /api/app/profile` (only an access token of the central login with the scope `profile:write`, which the login
+gives the pilot app's own sign-in, not AI clients): the pilot app sends the pilot's profile after the pilot changed it
+there, `{"profile": {"givenName", "familyName", "phone", "aircraft"}}` as its profile endpoint for Flightbox answers
+it. Where the silent sign-in took the profile of the app's user with the token's verified e-mail over
+(`centralProfileSyncedAt` set, see `centralLogin.profileUrl` in `projects/Configuration.md`), it is written as on
+the sign-in: name, phone and aircraft replaced, `centralProfileSyncedAt` set anew
+(`functions/pilotApp/application/updateOwnProfile.js`). Answers `200 {"applied": true}`, or
+`{"applied": false, "reason": ...}` with `not-linked` (a profile the sign-in did not take over stays as it is),
+`no-user` (no such user here) or `incomplete` (no first and last name in the app: the profile stays);
+`Cache-Control: no-store`. Errors: `400 invalid-argument` (no JSON object with `profile`, at most 16 KB),
+`401 unauthenticated`, `403 permission-denied` with `central-login-required` (a Firebase ID token) or
+`insufficient-scope`, `500 internal`.
+
+`GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival][&mine=true]` (scope `movements:read`): the
+movements of a period the caller may see, `{from, to, movements, truncated}` (at most 200 per type, newest first;
+`functions/movements/application/listMovements.js`). Pilots get their own, admins and the logins with
+[read access](#read-access) all, those of others without personal data. With `mine=true` everyone gets only their
+own, read by owner like a pilot's list, so an admin's own list is complete too; the pilot app pairs its flights
+from it.
+
+`GET /api/app/movements/<type>/<key>` (`departures` or `arrivals`, scope `movements:read`): one of these movements
+by its key, `{movement}`. With an access token of the central login the movement is given as the list would give
+it (`functions/movements/application/getMovement.js`), read as the caller; `404 not-found` when there is none the
+caller may read, the same answer for another pilot's movement as for none. The web app's Firebase ID tokens get it
+in full where the database rules let them read it, see [One movement and its delete](#one-movement-and-its-delete).
+The pilot app opens a flight's page by the key of its movement and learns from it when the flight was.
+
+`GET /api/app/movements/counterpart?type=<departure|arrival>&immatriculation=<registration>&location=<ICAO>&from=<ISO>&to=<ISO>`
+(only where the project sets `centralLogin`; an access token of the central login with the scope `movements:read`):
+whether this instance holds the counterpart of a flight, e.g. the arrival here of a departure the pilot recorded at
+the other aerodrome. The pilot app pairs a pilot's flights from the pilot's own movements (`mine=true`), so it cannot
+see a counterpart recorded by the aerodrome staff or under another login (such as a shared guest login) and would
+show "arrival missing"; it asks here instead. Answers `200 {"found": true}` or `200 {"found": false}`,
+`Cache-Control: no-store`, nothing else (`functions/movements/application/checkCounterpart.js`).
+
+A movement counts when it is of `type`, its `dateTime` lies in [`from`, `to`] (inclusive), its registration equals
+`immatriculation` and its `location` (the destination of a departure, the origin of an arrival) equals `location`,
+whoever recorded it. Registrations are compared as the app stores them, upper case without separators (`HB-KLA` is
+`HBKLA`), locations trimmed and upper-cased; `location` must be an ICAO code of four letters (any case), so free-text
+locations never match. Anonymised movements (`/settings/movementRetentionDays`) have lost their registration and never
+match.
+
+Limits: `from` and `to` as for the movement list (UTC, e.g. `2026-11-20T08:00:00Z`), `from` <= `to`, at most 24 hours
+apart, `from` at most 32 days back. At most 120 checks per account of the central login and hour, counted in the
+database (`/movementCounterpartRateLimits`, keyed by a hash of the caller, pruned hourly by
+`cleanupExpiredSignInCodes`), so the limit holds across function instances. Each check is logged with its request id,
+the caller (`login:<account id>`), type, registration, location, period and answer, never with the token or the
+e-mail address.
+
+Why only yes or no: to find counterparts recorded by others, Flightbox reads all movements of the period with the
+server's rights, while the database rules show a pilot only their own. So the answer must tell nothing about other
+pilots' movements: no key, time, name or count. The narrow window, the limit and the log keep it a pairing aid and
+not a way to search the movements. Tokens of the central login for this instance are issued only to the pilot app's
+server, which asks only with the values of a movement Flightbox listed as the pilot's own.
+
+Errors as for the [movement writes](#movement-writes): `400 invalid-argument` (`details.validationErrors` with the
+reasons `required`, `invalid-format` for `immatriculation`, `location`, `from` and `to`, `not-allowed` for `type`,
+`before-from` and `range-too-long` for `to`, `too-old` for `from`), `401 unauthenticated`, `403 permission-denied`
+with the reason `insufficient-scope` (a token without `movements:read`) or `central-login-required` (a Firebase ID
+token of the web app, also of admins, guest and kiosk), `429 resource-exhausted` (reason `rate-limited`, with
+`Retry-After` in seconds), `500 internal`.
+
+#### Session, profile and passkeys ####
+
+What the app knows of its own login, its profile and its passkeys. The database rules lock `/logins`, `/profiles`,
+`/webauthnCredentials` and `/settings/readAccess` for clients: the app reads and changes them here
+(`functions/account`). Firebase ID tokens only (an access token of the central login answers `401`); the answers
+are never cached (`Cache-Control: no-store`). Guest and kiosk get the session flags, but no profile and no
+passkeys: `403 permission-denied` with the reason `shared-session`, and nothing is read for them.
+
+`GET /api/users/me/session` (user, also guest and kiosk): the flags of the session, always all five, as booleans:
+
+```
+{"session": {"admin": false, "readAccess": false, "links": true, "hintsDismissable": true,
+             "movementDetectionVisible": false}}
+```
+
+* `admin`, `links`, `hintsDismissable` and `movementDetectionVisible` come from `/logins/<uid>`, which stays set by
+  hand in the Firebase console: `admin` and `movementDetectionVisible` only if `true` there, `links` and
+  `hintsDismissable` unless `false` there. Without a record the defaults above apply. When the app cannot load the
+  flags (an error, or no answer within 15 seconds), it uses these defaults too, but the kiosk without `links`: a
+  failed request must not show the kiosk's menu with its sign-out.
+* `admin` is the flag of the user interface (the admin area in the menu). The rights of the API and the database
+  rules come from `/admins/<uid>`; set both for an admin.
+* `readAccess`: whether the login has [read access](#read-access): only where logins are personal (`loginForm`
+  `email`), for a verified address of a login other than guest and kiosk. The address is that of the token, never
+  one of the request.
+
+`GET /api/users/me/profile`: `200 {"profile": {...}}`, `{"profile": {}}` without one. Only these keys, each where it
+is set: `memberNr`, `email`, `firstname`, `lastname`, `phone` (as stored), `language` (`de` or `en`),
+`privacyPolicyAcceptedAt`, `centralProfileSyncedAt` and `aircrafts`, a list of
+`{immatriculation, aircraftType, mtow, aircraftCategory}` (`null` for a value not set). A profile of the former
+form, with one aircraft in top-level fields, is shown as a list of that aircraft; the next aircraft change stores it
+so.
+
+```
+{"profile": {"firstname": "Max", "lastname": "Muster", "email": "max@example.com", "language": "de",
+  "privacyPolicyAcceptedAt": "2026-12-01T10:00:00.000Z",
+  "aircrafts": [{"immatriculation": "HBKOF", "aircraftType": "DR40", "mtow": 1000, "aircraftCategory": "Flugzeug"}]}}
+```
+
+Every change answers `200` with the profile after it, as `GET` does:
+
+* `PATCH /api/users/me/profile` with some of these fields (at most 8 KiB); `null`, or a text that is blank after
+  trimming, removes one. The other keys of the profile stay.
+
+  | Field | Value |
+  |---|---|
+  | `memberNr` | text, trimmed, at most 50 characters |
+  | `email` | text, trimmed, at most 254 characters, an e-mail address |
+  | `firstname`, `lastname` | text, trimmed, at most 100 characters |
+  | `phone` | text, trimmed, at most 30 characters |
+  | `language` | `de` or `en` |
+
+* `POST /api/users/me/profile/privacy-policy-acceptance` (no body): records the time of the server as
+  `privacyPolicyAcceptedAt`, unless one is recorded already.
+* `POST /api/users/me/profile/aircrafts` with an aircraft (at most 4 KiB). A registration listed already is left as
+  it is; otherwise the aircraft is added and the list sorted by registration, at most 50 aircraft.
+
+  | Field | Value |
+  |---|---|
+  | `immatriculation` | required; text, trimmed, at most 20 characters, not dots only (`.`, `..`: a path segment of dots is dropped from URLs, so `PUT` and `DELETE` could not address it) |
+  | `aircraftType` | text, trimmed, at most 20 characters; `null` or blank for none |
+  | `mtow` | a number above 0; `null` for none |
+  | `aircraftCategory` | one of the categories of `functions/aircraftCategories.js`; `null` for none |
+
+* `PUT /api/users/me/profile/aircrafts/<registration>` with an aircraft as for `POST`: replaces the first aircraft
+  with exactly this registration (URL-encoded in the path, 1 to 20 characters, not dots only) and sorts the list. If
+  another aircraft has the new registration already, nothing changes. An `aircraftType` above 20 characters is taken
+  only when the replaced aircraft has exactly this type (trimmed), as favourites stored before the limit may; any
+  other is refused with `too-long`.
+* `DELETE /api/users/me/profile/aircrafts/<registration>`: removes the first aircraft with this registration; also
+  `200` if there is none.
+
+`GET /api/users/me/passkeys`: the own passkeys, without their keys, in the order of the database:
+
+```
+{"passkeys": [{"credentialId": "...", "deviceName": "Chrome on macOS", "createdAt": 1765000000000,
+               "lastUsedAt": null}]}
+```
+
+`deviceName`, `createdAt` and `lastUsedAt` are `null` where they are not set. Guest and kiosk cannot register a
+passkey or sign in with one.
+
+Errors are JSON as for the [movement writes](#movement-writes): `400 invalid-argument` (`details.validationErrors`
+with the reasons `unknown-field`, `not-a-string`, `too-long`, `invalid`, `not-allowed` and, for `immatriculation`,
+`required`; or `details.reason` `invalid-body`, `malformed-body` or `body-too-large`), `401 unauthenticated`,
+`403 permission-denied` (reason `shared-session`), `404 not-found` (reason `aircraft-not-found`, `PUT`),
+`409 failed-precondition` (reason `too-many-aircraft`, or `unsupported-uid` for a login whose id cannot be a
+database key) and `500 internal`.
+
+The changes are logged with the request id, the uid and the names of the changed fields, or whether something
+changed; never their values. No log of the API carries a registration, but `PUT` and `DELETE` have it in their path,
+so the request logs of the platform and the path of a logged internal error contain it.
 
 #### Invoice recipients ####
 
@@ -373,8 +801,8 @@ here.
 The database rules (`CAN_SEE_ALL_MOVEMENTS` in `tasks/processFirebaseRules.js`), the app and the movement API
 (`GET /api/app/movements`) check the list live against the address of the login. It counts only for a verified
 address (`email_verified`; a sign-in with an e-mail code verifies it, so an older account counts after its next
-such sign-in), never for the shared guest and kiosk sessions. A login may read only the entry of its own address,
-which tells the app whether to show all movements; it takes a change at its next sign-in or reload. The former flag
+such sign-in), never for the shared guest and kiosk sessions. The app learns it from `GET /api/users/me/session`
+(`readAccess`), at sign-in or reload; clients cannot read the list or an entry. The former flag
 `/logins/<uid>/allMovements` no longer counts.
 
 On the movements of others the app offers no change, as the rules (`MOVEMENT_OWNERSHIP`) refuse them
@@ -384,6 +812,8 @@ movement, and the form opens them read-only.
 The PPR requests come from `GET /api/ppr/requests/all`, which admits admins and these logins with the same check
 (`fbAdminOrReadAccessAuth` in `functions/api/fbAuth.js`); answering, revoking and the PPR settings stay with the
 admins.
+
+The [admin reports](#admin-reports) stay with the admins: a login with read access gets `403` there.
 
 * `GET /api/settings/read-access` (admin): `200 {"emails": ["flugleiter@example.com", ...]}`, sorted.
 * `PUT /api/settings/read-access/<email>` (admin): grants read access to the address, URL-encoded in the path and
@@ -395,3 +825,73 @@ Both changes may be repeated. Errors as for the [help text](#help-text): `400 in
 (`details.validationErrors` with the reason `invalid` for the field `email`), `401 unauthenticated`,
 `403 permission-denied` (reason `admin-required`), `409 failed-precondition` (reason `too-many-entries`) and
 `500 internal`.
+
+#### Settings with one value ####
+
+The settings below are stored under `/settings`, which the database rules lock for clients: the app reads and
+changes them here. The database rules still read `/settings/lockDate` for the movement lock.
+
+| Name | Node | Read by | Value |
+|------|------|---------|-------|
+| `lock-date` | `lockDate` | user | Movements up to this time (ms since 1970) are locked; `null` without a lock |
+| `privacy-policy-url` | `privacyPolicyUrl` | anyone | The aerodrome's privacy policy, see [pilot app](#pilot-app); `null` or `""` removes it |
+| `aerodrome-status-banner` | `aerodromeStatusBannerEnabled` | anyone | `true` shows the [aerodrome status](#aerodrome-status) on the start page |
+| `movement-retention-days` | `movementRetentionDays` | admin | Days until movements are anonymised (1 to 36500); `null` keeps them |
+| `message-retention-days` | `messageRetentionDays` | admin | Days until messages are deleted (1 to 36500); `null` keeps them |
+| `customs-sync-status` | `customsSyncStatus` | admin | The outcome of the last pushes to the [customs](#customs) app; read only |
+| `guest-access-token` | `guestAccessToken` | admin | The token of the guest link; read only (set in the Firebase console) |
+| `kiosk-access-token` | `kioskAccessToken` | admin | The token of the kiosk link; read only (set in the Firebase console) |
+
+* `GET /api/settings/<name>`: `200 {"value": ...}`, `{"value": null}` when unset.
+* `PUT /api/settings/<name>` (admin, not the read-only ones) with `{"value": ...}`: stores the value, `null`
+  removes it. `200` with the stored value, as `GET` answers it.
+
+Errors as for the [help text](#help-text): `400 invalid-argument` (`details.validationErrors` with the reason
+`required` or `invalid` for the field `value`, or `details.reason` `invalid-body`, `malformed-body` or
+`body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`) and `500 internal`.
+
+#### Setting lists ####
+
+The lists of the admin area that change entry by entry, locked for clients like the
+[settings](#settings-with-one-value). Each change answers the whole list and may be repeated; the Cloud Functions
+push the list to the [customs](#customs) app as before (the aircraft lists as the home-based aircraft).
+
+* `GET /api/settings/customs-self-declaration-emails` (admin): `200 {"emails": ["pilot@example.com", ...]}`
+  (`/settings/customsSelfDeclarationEmails`).
+* `PUT` and `DELETE /api/settings/customs-self-declaration-emails/<email>` (admin): adds or removes the address,
+  URL-encoded in the path, lower-cased; at most 100. `200` with the list.
+* `GET /api/settings/invoice-recipients` (admin): `200 {"recipients": [{"name": "...", "emails": [...]}, ...]}`
+  (`/settings/invoiceRecipients`).
+* `PUT` and `DELETE /api/settings/invoice-recipients/<name>` (admin): adds the recipient without addresses, or
+  removes it with them; the name trimmed, 1 to 200 characters; at most 100 recipients. `200` with the list.
+* `PUT` and `DELETE /api/settings/invoice-recipients/<name>/emails/<email>` (admin): adds or removes an address of
+  the recipient, compared without case; at most 100 per recipient. `200` with the list.
+* `GET /api/settings/club-aircraft` and `/api/settings/home-base-aircraft` (user, also guest and kiosk):
+  `200 {"registrations": ["HBABC", "HBKOF", ...]}`, sorted (`/settings/aircrafts/club` and `/homeBase`). Fees,
+  reports and the movement list tell these aircraft apart.
+* `PUT /api/settings/club-aircraft/<registration>` (admin, also `home-base-aircraft`): adds the registration,
+  capitals and digits only (lower case is raised), at most 20 characters; at most 1000 per list. `DELETE` removes
+  it exactly as stored, also an entry of another shape written by an earlier version. `200` with the list.
+
+Errors as for the [read access](#read-access): `400 invalid-argument` (`details.validationErrors` with the reason
+`invalid` for the field `email`, `name` or `registration`), `401 unauthenticated`, `403 permission-denied`,
+`404 not-found` (reason `recipient-not-found`), `409 failed-precondition` (reason `too-many-entries`) and
+`500 internal`.
+
+#### Aircraft register and aerodromes ####
+
+The registers the app offers in its dropdowns, written once a week by the scheduled functions
+`scheduledAircraftListUpdate` and `scheduledAerodromesUpdate` and locked for clients (`/aircrafts`,
+`/aerodromes`). Every signed-in user reads them, guest and kiosk sessions included. The answers are compressed
+with gzip and may be kept by the browser for an hour (`Cache-Control: private, max-age=3600`); an instance of the
+function reads the database at most every five minutes.
+
+* `GET /api/aircraft-register`: `200 {"aircraft": [{"registration": "HBKOF", "type": "DR40", "category":
+  "Flugzeug", "mtow": 1000}, ...]}`, sorted by registration (without the hyphen).
+* `GET /api/aerodromes`: `200 {"aerodromes": [{"icao": "LSZT", "name": "LOMMIS", "country": "CH", "timezone":
+  "Europe/Zurich"}, ...]}`, sorted by code.
+* `GET /api/aerodromes/<icao>`: `200 {"aerodrome": {...}}`, or `404 not-found` (reason `aerodrome-not-found`).
+  The wizard asks to confirm a location that is no known aerodrome.
+
+Fields the register does not hold are left out. Errors: `400 invalid-argument` (the field `icao`, 2 to 8 capitals
+or digits), `401 unauthenticated`, `404 not-found` and `500 internal`.

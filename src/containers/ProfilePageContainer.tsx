@@ -2,11 +2,14 @@ import {connect} from 'react-redux';
 import {loadProfile, saveProfile, addAircraft, updateAircraft, removeAircraft} from '../modules/profile';
 import {loadPasskeys, registerPasskey, removePasskey} from '../modules/auth';
 import ProfilePage from '../components/ProfilePage';
+import {centralProfileEditUrl} from '../util/centralSignIn';
 import {RootState} from '../modules';
 
 const mapStateToProps = (state: RootState) => ({
   profile: state.profile.profile,
   saving: state.profile.saving,
+  savedCount: state.profile.savedCount,
+  centralEditUrl: centralProfileEditUrl(state.profile.profile),
   passkeysEnabled: __CONF__.passkeysEnabled === true,
   passkeys: (state.auth && state.auth.passkeys) || [],
   passkeyRegistrationSubmitting: (state.auth && state.auth.passkeyRegistration && state.auth.passkeyRegistration.submitting) || false,

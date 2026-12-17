@@ -1,14 +1,14 @@
-import firebase from './firebase';
-import {get, query, orderByChild, startAt, endAt} from 'firebase/database';
+import {getIdToken} from './firebase';
+import {loadLandingArrivals} from '../modules/reports/remote';
 import Download from './Download';
-import { firebaseToLocal } from './movements';
 import { fetch as fetchAircrafts } from './aircrafts';
-import dates from '../util/dates';
 import moment from 'moment';
 import neutralizeCsvValue from './neutralizeCsvValue';
 
 class LandingsReport {
 
+  year: number;
+  month: number;
   startDate: string;
   endDate: string;
   options: any;
@@ -17,6 +17,8 @@ class LandingsReport {
   static header: string[];
 
   constructor(year, month, options = {}) {
+    this.year = year;
+    this.month = month;
     month = month < 10 ? '0' + month : month;
     const day = '01';
 
@@ -29,30 +31,21 @@ class LandingsReport {
     this.delimiter = this.options.delimiter || ',';
   }
 
-  generate(callback) {
-    const arrivals = this.readArrivals();
-    const aircrafts = fetchAircrafts();
-
-    Promise.all([arrivals, aircrafts])
-      .then(results => {
-        this.build(results[0], results[1], callback);
-      });
+  async generate() {
+    const [arrivals, aircrafts] = await Promise.all([this.readArrivals(), fetchAircrafts()]);
+    return this.build(arrivals, aircrafts);
   }
 
-  readArrivals() {
-    return get(query(
-      firebase('/arrivals'),
-      orderByChild('dateTime'),
-      startAt(dates.isoStartOfDay(this.startDate)),
-      endAt(dates.isoEndOfDay(this.endDate))
-    ));
+  async readArrivals() {
+    const token = await getIdToken();
+    return loadLandingArrivals(this.year, this.month, token);
   }
 
-  build(arrivals, aircrafts, callback) {
+  build(arrivals, aircrafts) {
     const content = 'data:text/csv;charset=utf-8,' + this.buildContent(arrivals, aircrafts);
     const filename = 'landings_' + this.startDate + '_' + this.endDate + '.csv';
     const download = new Download(filename, 'text/csv;charset=utf-8;', content);
-    callback(download);
+    return download;
   }
 
   buildContent(arrivals, aircrafts) {
@@ -69,8 +62,7 @@ class LandingsReport {
     const map: Record<string, any> = Object.create(null);
 
     arrivals.forEach(record => {
-      const arrival = firebaseToLocal(record.val());
-      const { immatriculation, mtow, landingCount } = arrival;
+      const { immatriculation, mtow, landingCount } = record.val();
 
       if (!immatriculation) return;
 

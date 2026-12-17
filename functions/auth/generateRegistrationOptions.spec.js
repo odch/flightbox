@@ -144,5 +144,32 @@ describe('functions', () => {
       expect(call.excludeCredentials[0].transports).toEqual(['internal']);
       expect(call.excludeCredentials[1].transports).toEqual(['usb']);
     });
+
+    // The shared sessions sign in with a fixed uid, so a passkey
+    // registered there would sign anyone in as that session.
+    it.each(['guest', 'kiosk'])('refuses a passkey for the shared session %s', async uid => {
+      mockVerifyRecentAuth.mockResolvedValue({ uid, email: null });
+
+      const res = makeRes();
+      await capturedHandler(makeReq('POST', { authorization: 'Bearer x' }), res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Not available to shared sessions' });
+      expect(res.json).toHaveBeenCalledTimes(1);
+      expect(mockAdmin.getDatabase).not.toHaveBeenCalled();
+      expect(mockCredentialsRef.once).not.toHaveBeenCalled();
+      expect(mockGenerateRegistrationOptions).not.toHaveBeenCalled();
+      expect(mockPersistChallenge).not.toHaveBeenCalled();
+    });
+
+    it('still serves personal uids that only look like a shared one', async () => {
+      mockVerifyRecentAuth.mockResolvedValue({ uid: 'guest-uid', email: 'g@example.com' });
+
+      const res = makeRes();
+      await capturedHandler(makeReq('POST'), res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(mockPersistChallenge).toHaveBeenCalledWith(expect.objectContaining({ uid: 'guest-uid' }));
+    });
   });
 });

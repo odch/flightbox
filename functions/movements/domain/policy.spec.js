@@ -1,7 +1,22 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { buildMovementPolicy } = require('./policy');
 const { loadVariant } = require('./testing/projectPolicies');
+const { buildServerConfigFor } = require('../../../tasks/generateServerConfig');
+
+// Every project and environment the deploy workflows build: the functions
+// build the movement policy on each, which needs loginForm in the config.
+const DEPLOYED = Object.freeze([
+  ...['lszt', 'lszm', 'lspl', 'lspv', 'lszo', 'lsze', 'lszi'].map(project => [project, 'test']),
+  ...['lszt', 'lszm', 'lspv', 'lsze', 'lszo', 'lspl'].map(project => [project, 'production']),
+  ['cypress-testing', 'test'],
+  ['cypress-testing-api', 'test'],
+]);
+
+const WORKFLOWS = ['firebase-hosting-dev.yml', 'firebase-hosting-prod.yml']
+  .map(name => path.join(__dirname, '../../../.github/workflows', name));
 
 const CONFIG = {
   loginForm: 'email',
@@ -102,6 +117,21 @@ describe('movement domain', () => {
       expect(loadVariant('lspv').policy.personalAccess).toBe(false);
       expect(loadVariant('lszt').policy).toMatchObject({ icao: 'LSZT', runways: ['06', '24'] });
       expect(loadVariant('lsze-lockOnDateTime').policy.lockOnDateTime).toBe(true);
+    });
+
+    it.each(DEPLOYED)('builds the policy of the deployed project %s (%s)', (project, env) => {
+      const policy = buildMovementPolicy(buildServerConfigFor(project, env));
+      expect(typeof policy.personalAccess).toBe('boolean');
+      expect(typeof policy.lockOnDateTime).toBe('boolean');
+    });
+
+    it('knows every project and environment of the deploy workflows (drift guard)', () => {
+      const entries = WORKFLOWS.flatMap(file => [...fs.readFileSync(file, 'utf8').matchAll(/^\s+- ([a-z-]+)_(test|prod)$/gm)]
+        .map(([, project, env]) => [project, env === 'prod' ? 'production' : env]));
+      const known = DEPLOYED.map(pair => pair.join('/'));
+
+      expect(entries.length).toBeGreaterThanOrEqual(13);
+      entries.forEach(pair => expect([pair.join('/'), known.includes(pair.join('/'))]).toEqual([pair.join('/'), true]));
     });
   });
 });

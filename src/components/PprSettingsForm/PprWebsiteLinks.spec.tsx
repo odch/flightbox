@@ -14,7 +14,7 @@ const LOGIN_LINK = 'https://lspl-test.web.app/ppr';
 const GUEST_LINK = `https://lspl-test.web.app/#/ppr/new?t=${TOKEN}`;
 
 // Where guests may request PPR
-const CONF = { appUrl: 'https://lspl-test.web.app', ppr: true, pprGuestRequests: true, loginForm: 'email' };
+const CONF = { appUrl: 'https://lspl-test.web.app', ppr: true, loginForm: 'email' };
 
 const urlOf = (container: HTMLElement, dataCy: string) =>
   container.querySelector(`[data-cy="${dataCy}-url"]`) as HTMLAnchorElement | null;
@@ -68,7 +68,6 @@ describe('PprWebsiteLinks', () => {
 
   it.each([
     ['without a guest access token', {}, null],
-    ['where requests without login are off', { pprGuestRequests: false }, TOKEN],
     ['where PPR is off', { ppr: false }, TOKEN],
     ['without the email login, whose page offers the guest session', { loginForm: 'usernamePassword' }, TOKEN],
   ])('offers no link with the guest access %s', (name, conf, token) => {

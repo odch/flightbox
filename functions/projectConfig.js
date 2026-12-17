@@ -8,13 +8,17 @@ const logger = require('firebase-functions/logger');
 // .github/workflows). Without it, or when it was generated for another
 // Firebase project (e.g. a stale file on a manual deploy), the features that
 // need it stay disabled. Never throws: every function loads this.
+//
+// It is used whenever it was generated for the running project, also
+// without any feature flag: centralLogin alone offers the movement API, and
+// every instance tells the pilot app its configuration (GET /app/config).
+// Each feature checks its own flag (`=== true`).
 
 const CONFIG_FILE = path.join(__dirname, 'project-config.generated.json');
-// The config is only used when it enables at least one of these features.
-const FEATURE_FLAGS = ['reportApiEnabled', 'movementWritesViaApi'];
 const DISABLED = Object.freeze({
   reportApiEnabled: false,
   movementWritesViaApi: false,
+  movementDetectionEnabled: false,
 });
 
 function runtimeProjectId(env) {
@@ -41,7 +45,8 @@ function loadProjectConfig({ file = CONFIG_FILE, env = process.env } = {}) {
     return DISABLED;
   }
 
-  if (config === null || typeof config !== 'object' || !FEATURE_FLAGS.some(flag => config[flag] === true)) {
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    logger.error('Project config is not an object, tenant features disabled');
     return DISABLED;
   }
   const projectId = runtimeProjectId(env);
@@ -52,4 +57,18 @@ function loadProjectConfig({ file = CONFIG_FILE, env = process.env } = {}) {
   return config;
 }
 
-module.exports = { loadProjectConfig, runtimeProjectId };
+// The features of the generated file, read WITHOUT the project check, for
+// functions/index.js at module load (deploy discovery may run without
+// GCLOUD_PROJECT). It only decides which functions are exported; every
+// handler still checks loadProjectConfig() at runtime. Never throws.
+function readDeployedFeatures({ file = CONFIG_FILE } = {}) {
+  try {
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const enabled = config !== null && typeof config === 'object' && config.movementDetectionEnabled === true;
+    return { movementDetectionEnabled: enabled };
+  } catch (e) {
+    return { movementDetectionEnabled: false };
+  }
+}
+
+module.exports = { loadProjectConfig, runtimeProjectId, readDeployedFeatures };

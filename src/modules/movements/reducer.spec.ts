@@ -2,6 +2,8 @@ import ImmutableItemsArray from '../../util/ImmutableItemsArray';
 import * as actions from './actions';
 import reducer, {FORBIDDEN_MOVEMENT} from './reducer';
 import {finish} from '../ui/wizard/actions';
+import {deleteMovementFailed, deleteMovementSucceeded} from '../ui/movements/actions';
+import {firebaseAuthenticationEvent} from '../auth/actions';
 
 const INITIAL_STATE = {
   data: new ImmutableItemsArray(),
@@ -21,7 +23,8 @@ const INITIAL_STATE = {
     immatriculation: '',
     onlyWithoutAssociatedMovement: false
   },
-  previousFilter: null
+  previousFilter: null,
+  deletedKeys: {}
 };
 
 describe('modules', () => {
@@ -31,6 +34,95 @@ describe('modules', () => {
         expect(
           reducer(undefined, {} as any)
         ).toEqual(INITIAL_STATE);
+      });
+
+      // The API confirmed the delete (or answered not-found). The list may
+      // still hear of the movement afterwards (a late listener event, a list
+      // read before the delete): every list write leaves it out until the
+      // page reloads or the user signs out.
+      describe('confirmed delete', () => {
+        const movement = (key: string, time: string) => ({key, type: 'departure', date: '2026-12-17', time});
+        const A = movement('a', '10:00');
+        const B = movement('b', '09:00');
+        const C = movement('c', '08:00');
+        const keysOf = (state: any) => state.data.array.map((m: any) => m.key);
+        const withList = (...movements: any[]) =>
+          reducer(undefined, actions.setMovements(new ImmutableItemsArray(movements)));
+
+        it('removes the movement from the list at once', () => {
+          const state = reducer(withList(A, B), deleteMovementSucceeded('a'));
+
+          expect(keysOf(state)).toEqual(['b']);
+        });
+
+        it('leaves it out of every later list', () => {
+          const state = [
+            deleteMovementSucceeded('a'),
+            actions.setMovements(new ImmutableItemsArray([A, B, C])),
+          ].reduce(reducer as any, withList(A, B));
+
+          expect(keysOf(state)).toEqual(['b', 'c']);
+        });
+
+        it('shows it as not found below its paired movement', () => {
+          const state = [
+            actions.addMovementByKey(A),
+            deleteMovementSucceeded('a'),
+          ].reduce(reducer as any, withList(A, B));
+
+          expect(state.byKey.a).toBeNull();
+        });
+
+        it('keeps it not found when a read by key answers after the delete', () => {
+          const state = [
+            deleteMovementSucceeded('a'),
+            actions.addMovementByKey(A),
+          ].reduce(reducer as any, withList(A, B));
+
+          expect(state.byKey.a).toBeNull();
+        });
+
+        it('leaves other movements read by key as they are', () => {
+          const state = [
+            actions.addMovementByKey(B),
+            deleteMovementSucceeded('a'),
+            actions.addMovementByKey(C),
+          ].reduce(reducer as any, withList(A, B));
+
+          expect(state.byKey.b).toEqual(B);
+          expect(state.byKey.c).toEqual(C);
+        });
+
+        it('hides nothing after a failed delete', () => {
+          const state = [
+            deleteMovementFailed('a', 'locked'),
+            actions.setMovements(new ImmutableItemsArray([A, B])),
+          ].reduce(reducer as any, withList(A, B));
+
+          expect(keysOf(state)).toEqual(['a', 'b']);
+        });
+
+        it('still leaves it out after a token refresh of the same session', () => {
+          const state = [
+            deleteMovementSucceeded('a'),
+            firebaseAuthenticationEvent({uid: 'admin-uid'}),
+            actions.setMovements(new ImmutableItemsArray([A, B])),
+          ].reduce(reducer as any, withList(A, B));
+
+          expect(keysOf(state)).toEqual(['b']);
+        });
+
+        // A 404 not-found tells only that this user may not see it: another
+        // user signing in on this page later may.
+        it('forgets the deleted movements when the user signs out', () => {
+          const state = [
+            deleteMovementSucceeded('a'),
+            firebaseAuthenticationEvent(null),
+            actions.setMovements(new ImmutableItemsArray([A, B])),
+          ].reduce(reducer as any, withList(A, B));
+
+          expect(keysOf(state)).toEqual(['a', 'b']);
+        });
       });
 
       describe('setMovements', () => {

@@ -2,6 +2,15 @@ import {all, call, put, select, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
 import {airstat, invoices, invoicesExcel, landings, yearlySummary} from '../../util/report';
 import downloadBlob from '../../util/downloadBlob';
+import {error} from '../../util/log';
+import {reportFailureOf} from './failures';
+
+// pdfmake builds the file only when the download starts and reports a
+// layout or font error as a rejected promise: the saga waits for it, so
+// such an error ends with a message on the form, too.
+export function startPdfDownload(pdf: {download: (filename: string) => Promise<void> | void}, filename: string) {
+  return Promise.resolve(pdf.download(filename));
+}
 
 export const selectReport = (report: string) => (state: any) => state.reports[report];
 
@@ -74,19 +83,30 @@ export function* generateReport(action: any) {
   let download;
   try {
     download = yield call(generate, report, year, month, state.parameters);
+  } catch (e) {
+    // Ends here with a message on the form: the root saga and the other
+    // forms keep running
+    error('Failed to generate the report', e);
+    yield put(actions.setReportGenerationFailure(report, reportFailureOf(e)));
+    return;
   } finally {
     // Always clear the flag: a failed report must not leave the form disabled.
     yield put(actions.setReportGenerationInProgress(report, false));
   }
 
-  if (download.type === 'csv') {
-    yield call(startDownload, download.result);
-  } else if (download.type === 'pdf') {
-    download.result.download(download.filename)
-  } else if (download.type === 'xlsx') {
-    yield call(downloadBlob, download.filename, download.result)
-  } else {
-    throw new Error('Unsupported type ' + download.type)
+  try {
+    if (download.type === 'csv') {
+      yield call(startDownload, download.result);
+    } else if (download.type === 'pdf') {
+      yield call(startPdfDownload, download.result, download.filename);
+    } else if (download.type === 'xlsx') {
+      yield call(downloadBlob, download.filename, download.result)
+    } else {
+      throw new Error('Unsupported type ' + download.type)
+    }
+  } catch (e) {
+    error('Failed to start the report download', e);
+    yield put(actions.setReportGenerationFailure(report, 'failed'));
   }
 }
 

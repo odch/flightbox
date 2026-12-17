@@ -42,9 +42,9 @@ const Item = props => {
   const [confirmOpen, setConfirmOpen] = useState(false);
   return (
     <>
-      <Wrapper>
+      <Wrapper data-cy={props.dataCy}>
         <Name>{props.name}</Name>
-        <RemoveButton onClick={() => setConfirmOpen(true)}>
+        <RemoveButton data-cy={props.dataCy && `${props.dataCy}-remove`} onClick={() => setConfirmOpen(true)}>
           <MaterialIcon icon="delete"/>
         </RemoveButton>
       </Wrapper>
@@ -65,6 +65,7 @@ const Item = props => {
 Item.propTypes = {
   name: PropTypes.string.isRequired,
   onRemoveClick: PropTypes.func,
+  dataCy: PropTypes.string,
 };
 
 export default Item;

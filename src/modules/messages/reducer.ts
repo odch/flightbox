@@ -25,19 +25,16 @@ const INITIAL_STATE: MessagesState = {
   },
 };
 
+// The messages come newest first (functions/messages)
 function messagesLoaded(state: MessagesState, action: MessagesAction & { type: typeof actions.MESSAGES_LOADED }) {
-  const snapshot = action.payload.snapshot as any;
-
-  const messages: any[] = [];
-
-  snapshot.forEach((item: any) => {
-    const message = item.val();
-    message.key = item.key;
-    messages.unshift(message);
-  });
-
   return Object.assign({}, state, {
-    data: new ImmutableItemsArray(messages),
+    data: new ImmutableItemsArray(action.payload.messages),
+    loading: false,
+  });
+}
+
+function loadFailed(state: MessagesState) {
+  return Object.assign({}, state, {
     loading: false,
   });
 }
@@ -81,6 +78,7 @@ function resetForm(state: MessagesState) {
 const ACTION_HANDLERS = {
   [actions.MESSAGES_LOADED]: messagesLoaded,
   [actions.SET_MESSAGES_LOADING]: setLoading,
+  [actions.LOAD_MESSAGES_FAILED]: loadFailed,
   [actions.SELECT_MESSAGE]: selectMessage,
   [actions.SAVE_MESSAGE_SUCCESS]: saveMessageSuccess,
   [actions.SAVE_MESSAGE_FAILURE]: saveMessageFailure,

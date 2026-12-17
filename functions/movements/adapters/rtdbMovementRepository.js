@@ -1,19 +1,27 @@
 'use strict';
 
 const { getDatabase } = require('firebase-admin/database');
-const { createDatabaseRestClient } = require('./databaseRest');
+const { createDatabaseRestClient, RulesRejectedError } = require('./databaseRest');
 const { toOrderKey } = require('../domain/orderKey');
+const { refId } = require('../domain/associatedMovementView');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
 const { hasReadAccess } = require('../../settings/adapters/rtdbReadAccessStore');
+// The app's Firebase user of a verified e-mail, or null
+const { appUserUid } = require('../../api/appUser');
 
 // Realtime Database implementation of the movement repository port (see
 // functions/movements/application/saveMovement.js).
 //
 // Reads for the server's own checks use the Admin SDK; they never reach the
-// caller. Writes, and the movement lists returned to the caller
+// caller (of the counterpart check's read only a yes or no does, of
+// findMovementTimes only whether a movement lies before or after another). Writes,
+// and the movement lists returned to the caller
 // (listMovements), go through the REST API as the caller
 // (auth_variable_override), so the database rules apply to them exactly as
-// they apply to the web client's requests.
+// they apply to the web client's requests. The web app's read of one
+// movement (findMovement) and deletes (deleteMovementIf) use the Admin SDK
+// as well; the domain decides what the caller gets (domain/fullView.js,
+// domain/decideDelete.js).
 
 const PATHS = Object.freeze({ departure: 'departures', arrival: 'arrivals' });
 
@@ -42,27 +50,56 @@ async function readValue(db, path) {
   return snapshot.val();
 }
 
+// The registrations of the aerodrome's club and home-base aircraft
+// (/settings/aircrafts/club, /homeBase: registration -> true).
+async function readBasedAircraft(db) {
+  const [club, homeBase] = await Promise.all([
+    readValue(db, 'settings/aircrafts/club'),
+    readValue(db, 'settings/aircrafts/homeBase'),
+  ]);
+  const registrations = list => Object.entries(list && typeof list === 'object' ? list : {})
+    .filter(([, value]) => value === true)
+    .map(([registration]) => registration);
+  return new Set([...registrations(club), ...registrations(homeBase)]);
+}
+
 const LOGIN_UID_PREFIX = 'login:';
-const INVALID_KEY_CHARS = /[.#$[\]/]/;
+// How many single reads (associations, owners) run at once.
+const READ_CONCURRENCY = 10;
+// At most this many /movementAssociations entries per type in one range
+// query; listed movements beyond it are read one by one.
+const ASSOCIATION_RANGE_LIMIT = 1000;
+const MOVEMENT_KEY = /^[-0-9A-Za-z_]{1,128}$/;
 
-
-// The app's Firebase user of a verified e-mail (the app signs pilots in by
-// e-mail code, one user per address; functions/auth/verifySignInCode.js),
-// or null.
-async function appUserUid(auth, email) {
-  if (typeof email !== 'string' || email === '') {
-    return null;
-  }
-  try {
-    const user = await auth.getUserByEmail(email);
-    return user.emailVerified === true && user.disabled !== true ? user.uid : null;
-  } catch (error) {
-    if (error && error.code === 'auth/user-not-found') {
-      return null;
-    }
-    throw error;
+// The routes validate the key already; checked again here, as no path is
+// built from a value that was not (defence in depth).
+function assertMovementKey(key) {
+  if (typeof key !== 'string' || !MOVEMENT_KEY.test(key)) {
+    throw new TypeError('Invalid movement key');
   }
 }
+
+// Runs `task` for each item, at most `concurrency` at once.
+async function forEachBounded(items, concurrency, task) {
+  const queue = [...items];
+  const worker = async () => {
+    while (queue.length > 0) {
+      await task(queue.shift());
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+}
+
+// The value at `path` read as the caller, or undefined when the rules deny
+// it or the read fails.
+async function readOrUndefined(rest, path, query, override) {
+  try {
+    return await rest.read(path, query, override);
+  } catch (error) {
+    return undefined;
+  }
+}
+const INVALID_KEY_CHARS = /[.#$[\]/]/;
 
 // RTDB returns a query result as an object; entries ordered by negative
 // timestamp (newest first), the order of the queries below.
@@ -90,15 +127,23 @@ function createRtdbMovementRepository({
      */
     async loadPaymentFacts(actor, arrival) {
       const database = db();
-      const [invoiceRecipientNames, club, homeBase] = await Promise.all([
+      const [invoiceRecipientNames, based] = await Promise.all([
         fetchUserInvoiceRecipients(database, actor.email),
-        readValue(database, 'settings/aircrafts/club'),
-        readValue(database, 'settings/aircrafts/homeBase'),
+        readBasedAircraft(database),
       ]);
       const registration = arrival.immatriculation;
-      const isHomeBase = typeof registration === 'string'
-        && ((club || {})[registration] === true || (homeBase || {})[registration] === true);
+      const isHomeBase = typeof registration === 'string' && based.has(registration);
       return { invoiceRecipientNames, isHomeBase };
+    },
+
+    /**
+     * The registrations of the aerodrome's club and home-base aircraft, a
+     * Set, read with the Admin SDK (any signed-in user may read them in the
+     * web app too): the movement list says of each movement whether its
+     * aircraft is based here.
+     */
+    async loadBasedAircraft() {
+      return readBasedAircraft(db());
     },
 
     // push() of an online payment to /card-payments as the actor; the key.
@@ -172,9 +217,165 @@ function createRtdbMovementRepository({
       return entries.filter(([, movement]) => movement && typeof movement === 'object').sort(byNewest);
     },
 
-    // The stored movement, or null. `key` must already be a valid key.
+    /**
+     * The movement `type`/`key`, read as `caller` (so the item read rules
+     * decide, as for a list), or null when there is none or the rules deny
+     * it; other failures are passed on. `key` must already be a valid key.
+     */
+    async readMovement(type, key, caller) {
+      let movement;
+      try {
+        movement = await rest.read(`${pathOf(type)}/${key}`, null, authOverrideFor(caller));
+      } catch (error) {
+        if (error instanceof RulesRejectedError) {
+          return null;
+        }
+        throw error;
+      }
+      return movement && typeof movement === 'object' ? movement : null;
+    },
+
+    /**
+     * What functions/associatedMovements stored for each of the movements
+     * `refs` ([{type, key}]) in /movementAssociations, read as `caller`.
+     * Per type one query of the key range of the refs (at most
+     * ASSOCIATION_RANGE_LIMIT entries); refs it did not return are read one
+     * by one, at most READ_CONCURRENCY at once (as a rule only movements
+     * the trigger has not handled yet). Resolves with a Map of refId ->
+     * stored value; a ref with none stored, or whose read fails, is left
+     * out.
+     */
+    async loadMovementAssociations(refs, caller) {
+      const associations = new Map();
+      const override = authOverrideFor(caller);
+      const wanted = refs.filter(ref => MOVEMENT_KEY.test(ref.key));
+      await Promise.all(Object.keys(PATHS).map(async (type) => {
+        const keys = wanted.filter(ref => ref.type === type).map(ref => ref.key).sort();
+        if (keys.length === 0) {
+          return;
+        }
+        const path = `movementAssociations/${pathOf(type)}`;
+        const range = await readOrUndefined(rest, path, {
+          orderBy: '$key', startAt: keys[0], endAt: keys[keys.length - 1], limitToFirst: ASSOCIATION_RANGE_LIMIT,
+        }, override);
+        const found = range && typeof range === 'object' ? range : {};
+        const missing = [];
+        keys.forEach(key => {
+          if (Object.prototype.hasOwnProperty.call(found, key) && found[key] !== null) {
+            associations.set(refId({ type, key }), found[key]);
+          } else {
+            missing.push(key);
+          }
+        });
+        await forEachBounded(missing, READ_CONCURRENCY, async (key) => {
+          const stored = await readOrUndefined(rest, `${path}/${key}`, null, override);
+          if (stored !== undefined && stored !== null) {
+            associations.set(refId({ type, key }), stored);
+          }
+        });
+      }));
+      return associations;
+    },
+
+    /**
+     * Who created each of the movements `refs` ([{type, key}]), as far as
+     * `caller` may read them: reads only their createdBy, as the caller (so
+     * the item read rules decide), at most READ_CONCURRENCY at once.
+     * Resolves with a Map of refId (domain/associatedMovementView.js) ->
+     * createdBy; a movement the rules deny, that does not exist or whose
+     * read fails is left out (the API then reports it as not readable).
+     */
+    async findMovementOwners(refs, caller) {
+      const owners = new Map();
+      const override = authOverrideFor(caller);
+      const valid = refs.filter(ref => MOVEMENT_KEY.test(ref.key) && Object.prototype.hasOwnProperty.call(PATHS, ref.type));
+      await forEachBounded(valid, READ_CONCURRENCY, async (ref) => {
+        const createdBy = await readOrUndefined(rest, `${pathOf(ref.type)}/${ref.key}/createdBy`, null, override);
+        if (typeof createdBy === 'string' && createdBy !== '') {
+          owners.set(refId(ref), createdBy);
+        }
+      });
+      return owners;
+    },
+
+    /**
+     * When each of the movements `refs` ([{type, key}]) was (ms since the
+     * epoch, from its negativeTimestamp), read with the Admin SDK, at most
+     * READ_CONCURRENCY at once, whoever created them: the movement list
+     * gives the caller only whether an associated movement lies before or
+     * after the listed one. Resolves with a Map of refId -> time; a
+     * movement that does not exist, has no time or whose read fails is
+     * left out.
+     */
+    async findMovementTimes(refs) {
+      const times = new Map();
+      const database = db();
+      const valid = refs.filter(ref => MOVEMENT_KEY.test(ref.key) && Object.prototype.hasOwnProperty.call(PATHS, ref.type));
+      await forEachBounded(valid, READ_CONCURRENCY, async (ref) => {
+        let negativeTimestamp;
+        try {
+          negativeTimestamp = await readValue(database, `${pathOf(ref.type)}/${ref.key}/negativeTimestamp`);
+        } catch (error) {
+          return;
+        }
+        if (typeof negativeTimestamp === 'number' && Number.isFinite(negativeTimestamp)) {
+          times.set(refId(ref), -negativeTimestamp);
+        }
+      });
+      return times;
+    },
+
+    /**
+     * All movements of `type` with dateTime in [fromMs, toMs], whoever
+     * created them, read with the Admin SDK through the dateTime index
+     * (the stored ISO strings sort by time). For the counterpart check
+     * (application/checkCounterpart.js), whose caller learns only whether
+     * one matches; nothing of them reaches the caller. The caller keeps the
+     * period short (at most a day). Resolves with [[key, movement]].
+     */
+    async loadMovementsOfPeriod(type, { fromMs, toMs }) {
+      const snapshot = await db().ref(pathOf(type))
+        .orderByChild('dateTime')
+        .startAt(new Date(fromMs).toISOString())
+        .endAt(new Date(toMs).toISOString())
+        .once('value');
+      const value = snapshot.val();
+      const entries = value && typeof value === 'object' ? Object.entries(value) : [];
+      return entries.filter(([, movement]) => movement && typeof movement === 'object');
+    },
+
+    // The stored movement, or null. Throws a TypeError for an invalid key.
     async findMovement(type, key) {
+      assertMovementKey(key);
       return readValue(db(), `${pathOf(type)}/${key}`);
+    },
+
+    // Removes the movement in a transaction iff decide(stored) allows it, with
+    // the Admin SDK (the domain is the gate). Resolves with the decision on the
+    // last value the transaction saw. The SDK may call the update first with
+    // null (nothing cached): returning null then commits a no-op that the server
+    // checks, and the update runs again with the stored value if there is one.
+    // applyLocally false: by default the SDK puts each attempt's result into
+    // its cache at once, so until the server answers every other read of the
+    // movement in this instance (GET, PATCH, payment, customs form) would get
+    // the null-first guess or a removal not committed, also for a refused
+    // delete, which anyone who knows the key could repeat.
+    async deleteMovementIf(type, key, decide) {
+      assertMovementKey(key);
+      const path = `${pathOf(type)}/${key}`;
+      let decision = null;
+      const { committed } = await db().ref(path).transaction(current => {
+        decision = decide(current);
+        if (current === null) {
+          return null;
+        }
+        // null removes the movement, undefined aborts the transaction.
+        return decision.ok ? null : undefined;
+      }, undefined, false);
+      if (decision.ok && !committed) {
+        throw new Error('Movement delete was not committed');
+      }
+      return decision;
     },
 
     // What the domain needs from /settings for a movement write.

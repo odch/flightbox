@@ -2,6 +2,10 @@
   "aerodrome": {
     "name": "Langenthal",
     "ICAO": "LSPL",
+    "referencePoint": {
+      "lat": 47.1828,
+      "lon": 7.7414
+    },
     "runways": [
       {
         "name": "05",
@@ -52,16 +56,23 @@
       "firebaseProjectId": "lspl-test",
       "firebaseDatabaseUrl": "https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyAMrXeJqssO1Wixyf25T-_UBJFyR8emcdk",
-      "passkeysEnabled": true,
-      "ppr": true,
-      "pprGuestRequests": true,
-      "appUrl": "https://lspl-test.web.app"
+      "passkeysEnabled": false,
+      "centralLoginOnly": true,
+      "appUrl": "https://lspl-test.web.app",
+      "centralLogin": {
+        "issuer": "https://app.dev.flightbox.aero",
+        "jwksUri": "https://app.dev.flightbox.aero/oidc/jwks",
+        "audience": "flightbox-lspl-test",
+        "webClientId": "flightbox-web-lspl-test",
+        "profileUrl": "https://app.dev.flightbox.aero/flightbox/profile"
+      }
     },
     "production": {
       "firebaseProjectId": "lspl-prod",
       "firebaseDatabaseUrl": "https://lspl-prod-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyD4hEr_ICNasz6YNhgszM6qZx5QuRgT8yY",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "appUrl": "https://lspl.flightbox.aero"
     }
   },
   "theme": "lspl",
@@ -95,5 +106,8 @@
   "maskContactInformation": false,
   "privacySettings": true,
   "scopeCardPaymentsToOwner": true,
-  "lockOnDateTime": true
+  "lockOnDateTime": true,
+  "movementWritesViaApi": true,
+  "ppr": true,
+  "customsSelfDeclarationEnabled": true
 }

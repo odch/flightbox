@@ -96,6 +96,14 @@ jest.mock('../components/CustomsSyncStatus', () => {
   };
 });
 
+jest.mock('../components/PostLoginPasskeyPrompt', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'passkey-prompt'})),
+  };
+});
+
 jest.mock('../components/AdminPage', () => {
   const React = require('react');
   return {
@@ -136,6 +144,14 @@ jest.mock('../components/PprStatusPage', () => {
   };
 });
 
+jest.mock('../components/OperatorCheck', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'operator-check'})),
+  };
+});
+
 jest.mock('../components/ApiAccess', () => ({
   __esModule: true,
   default: () => <div data-testid="api-access" />,
@@ -151,10 +167,14 @@ jest.mock('../components/ItemList', () => ({
   default: () => <div data-testid="item-list" />,
 }));
 
-jest.mock('../components/YearlySummaryReportForm', () => ({
-  __esModule: true,
-  default: () => <div data-testid="yearly-summary-report-form" />,
-}));
+// jest.fn() wrappers, so the report wiring tests can inspect the props
+jest.mock('../components/YearlySummaryReportForm', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'yearly-summary-report-form'})),
+  };
+});
 
 // A jest.fn() wrapper (rather than a plain stub) so the invoices format
 // wiring test below can inspect the props InvoicesReportFormContainer passes
@@ -168,10 +188,13 @@ jest.mock('../components/ReportForm', () => {
   };
 });
 
-jest.mock('../components/AirstatReportForm', () => ({
-  __esModule: true,
-  default: () => <div data-testid="airstat-report-form" />,
-}));
+jest.mock('../components/AirstatReportForm', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'airstat-report-form'})),
+  };
+});
 
 jest.mock('../components/wizards/ArrivalWizard/Finish', () => ({
   __esModule: true,
@@ -220,6 +243,14 @@ jest.mock('../components/wizards/DepartureWizard', () => {
   return {
     __esModule: true,
     default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'departure-wizard'})),
+  };
+});
+
+jest.mock('../components/wizards/ArrivalWizard/ArrivalPaymentPage', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'arrival-payment-page'})),
   };
 });
 
@@ -395,6 +426,79 @@ describe('container mount dispatches', () => {
       report: 'invoices',
       parameterName: 'format',
       parameterValue: 'excel',
+    });
+  });
+
+  describe('report failures and test hooks', () => {
+    const CONTAINERS = [
+      ['AirstatReportFormContainer', 'airstat', '../components/AirstatReportForm', 'airstat-report'],
+      ['LandingsReportFormContainer', 'landings', '../components/ReportForm', 'landings-report'],
+      ['InvoicesReportFormContainer', 'invoices', '../components/ReportForm', 'invoices-report'],
+      ['YearlySummaryReportFormContainer', 'yearlySummary', '../components/YearlySummaryReportForm',
+        'yearly-summary-report'],
+    ];
+    const containerOf = (name: string) => ({
+      AirstatReportFormContainer,
+      LandingsReportFormContainer,
+      InvoicesReportFormContainer,
+      YearlySummaryReportFormContainer,
+    } as any)[name];
+    const formPropsOf = (formModule: string) => lastPropsOf(require(formModule).default);
+
+    it.each(CONTAINERS)('%s passes the failure of its report to the form', (name, report, formModule) => {
+      const store = makeStore({
+        reports: {
+          [report]: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: 'forbidden' },
+          other: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: 'failed' },
+        },
+      });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).failure).toBe('forbidden');
+    });
+
+    it.each(CONTAINERS)('%s passes null without a failure', (name, report, formModule) => {
+      const store = makeStore({
+        reports: {
+          [report]: { date: { year: 2026, month: 9 }, parameters: {} },
+          other: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: 'failed' },
+        },
+      });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).failure).toBeNull();
+    });
+
+    it.each(CONTAINERS)('%s passes null before its report is initialized', (name, _report, formModule) => {
+      const store = makeStore({ reports: {} });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).failure).toBeNull();
+    });
+
+    it.each(CONTAINERS)('%s names its form for the end-to-end tests', (name, report, formModule, dataCy) => {
+      const store = makeStore({ reports: { [report]: { date: { year: 2026, month: 9 }, parameters: {} } } });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).dataCy).toBe(dataCy);
+    });
+
+    it.each(['invalidDate', 'failed'])('the landings form gets the failure %s as it is', failure => {
+      const store = makeStore({
+        reports: { landings: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: failure } },
+      });
+
+      render(wrap(store, <LandingsReportFormContainer />));
+
+      expect(formPropsOf('../components/ReportForm').failure).toBe(failure);
     });
   });
 
@@ -792,15 +896,10 @@ describe('PPR request containers', () => {
       // offers the guest session only with the aerodrome's link
       ['visitors', { authenticated: false }, false],
       ['logins with an email address', { authenticated: true, data: { email: 'max@example.com' } }, true],
-      ['guest sessions, where requests without login are off', { authenticated: true, data: { guest: true } }, false],
+      ['guest sessions', { authenticated: true, data: { guest: true } }, true],
     ])('to %s: %p', (name, auth, expected) => {
       (global as any).__CONF__ = { ...conf, ppr: true };
       expect(canRequestWith(auth)).toBe(expected);
-    });
-
-    it('to guest sessions where requests without login are on', () => {
-      (global as any).__CONF__ = { ...conf, ppr: true, pprGuestRequests: true };
-      expect(canRequestWith({ authenticated: true, data: { guest: true } })).toBe(true);
     });
   });
 });
@@ -871,5 +970,157 @@ describe('movement changes of logins with read access', () => {
       const lockDate = new Date('2026-06-30').getTime();
       expect(lockedFor(READER, { ...own, date: '2026-06-01', time: '10:00' }, lockDate)).toBe(true);
     });
+
+    it('passes leaveWizard, which leaves the wizard', () => {
+      const Container = require('./' + containerName).default;
+      const Component = require(componentPath).default;
+      const store = makeStore({
+        auth: { data: READER },
+        ui: { wizard: { initialized: false, values: {} } },
+        settings: { lockDate: { loading: true, date: null } },
+      });
+      render(wrap(store, <Container />));
+
+      store.actions.length = 0;
+      lastPropsOf(Component).leaveWizard();
+
+      expect(store.actions).toEqual([{ type: 'LEAVE_WIZARD' }]);
+    });
+  });
+
+  it('ArrivalPaymentPageContainer passes leaveWizard, which leaves the wizard', () => {
+    const Container = require('./ArrivalPaymentPageContainer').default;
+    const Component = require('../components/wizards/ArrivalWizard/ArrivalPaymentPage').default;
+    const store = makeStore({
+      auth: { data: READER },
+      ui: { wizard: { initialized: false, values: {} } },
+      settings: { lockDate: { loading: true, date: null } },
+    });
+    render(wrap(store, <Container />));
+
+    store.actions.length = 0;
+    lastPropsOf(Component).leaveWizard();
+
+    expect(store.actions).toEqual([{ type: 'LEAVE_WIZARD' }]);
+  });
+});
+
+describe('movement detection containers', () => {
+  const mdState = {
+    date: '2026-07-14',
+    filter: 'open',
+    day: { loading: false, data: null },
+    pendingActions: { a: true },
+    actionError: null,
+    pilots: {},
+    linkCandidates: { date: null, loading: false, data: [] },
+    pendingRecord: null,
+    returnTo: null,
+  };
+
+  const propsOf = (component: any) => {
+    const calls = component.mock.calls;
+    return calls[calls.length - 1][0];
+  };
+
+  it('OperatorCheckContainer starts watching the day once on mount and stops on unmount', () => {
+    const Container = require('./OperatorCheckContainer').default;
+    const store = makeStore({ movementDetections: mdState });
+    const { rerender, unmount } = render(wrap(store, <Container />));
+    rerender(wrap(store, <Container />));
+
+    expect(store.actions.filter(a => a.type === 'MOVEMENT_DETECTIONS_WATCH_DAY_START')).toHaveLength(1);
+    expect(store.actions.filter(a => a.type === 'MOVEMENT_DETECTIONS_WATCH_DAY_STOP')).toHaveLength(0);
+
+    unmount();
+    expect(store.actions.filter(a => a.type === 'MOVEMENT_DETECTIONS_WATCH_DAY_STOP')).toHaveLength(1);
+  });
+
+  it('OperatorCheckContainer maps the state and the action creators', () => {
+    const Container = require('./OperatorCheckContainer').default;
+    const Component = require('../components/OperatorCheck').default;
+    const store = makeStore({ movementDetections: mdState });
+    render(wrap(store, <Container />));
+
+    const props = propsOf(Component);
+    expect(props.date).toBe('2026-07-14');
+    expect(props.filter).toBe('open');
+    expect(props.day).toBe(mdState.day);
+    expect(props.pendingActions).toBe(mdState.pendingActions);
+    expect(props.actionError).toBeNull();
+    expect(props.pilots).toBe(mdState.pilots);
+    expect(props.linkCandidates).toBe(mdState.linkCandidates);
+
+    store.actions.length = 0;
+    props.setDate('2026-07-13');
+    props.setFilter('all');
+    props.performAction({ action: 'reopen', detectionIds: ['a'] });
+    props.loadPilots('HBXYZ');
+    props.loadLinkCandidates('2026-07-14');
+    props.recordFromRow('d_x');
+    props.editFromRow('c_x');
+    expect(store.actions.map(a => a.type)).toEqual([
+      'MOVEMENT_DETECTIONS_SET_DATE',
+      'MOVEMENT_DETECTIONS_SET_FILTER',
+      'MOVEMENT_DETECTIONS_PERFORM_ACTION',
+      'MOVEMENT_DETECTIONS_LOAD_PILOTS',
+      'MOVEMENT_DETECTIONS_LOAD_LINK_CANDIDATES',
+      'MOVEMENT_DETECTIONS_RECORD_FROM_ROW',
+      'MOVEMENT_DETECTIONS_EDIT_FROM_ROW',
+    ]);
+  });
+});
+
+describe('PostLoginPasskeyPromptContainer', () => {
+  const CENTRAL_SIGN_IN = {
+    issuer: 'https://app.dev.flightbox.aero',
+    jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
+    clientId: 'flightbox-web-lsze-test',
+    redirectUri: 'https://lsze-test.web.app/central-sign-in',
+    profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile',
+  };
+  const conf = (global as any).__CONF__;
+
+  beforeEach(() => {
+    (global as any).__CONF__ = { ...conf, passkeysEnabled: true };
+    (global as any).__CENTRAL_SIGN_IN__ = CENTRAL_SIGN_IN;
+  });
+
+  afterEach(() => {
+    (global as any).__CONF__ = conf;
+    delete (global as any).__CENTRAL_SIGN_IN__;
+  });
+
+  const shows = (profile: Record<string, unknown> | undefined): boolean => {
+    const Container = require('./PostLoginPasskeyPromptContainer').default;
+    const Component = require('../components/PostLoginPasskeyPrompt').default;
+    const store = makeStore({
+      auth: {
+        authenticated: true,
+        data: { uid: 'user-123', email: 'erika@example.ch', guest: false, kiosk: false },
+        passkeys: [],
+        passkeyRegistration: { submitting: false, failure: false },
+      },
+      profile: { profile, saving: false },
+    });
+    render(wrap(store, <Container />));
+    return lastPropsOf(Component).show;
+  };
+
+  it('offers a passkey to a pilot with a profile of their own', () => {
+    expect(shows({ firstname: 'Erika' })).toBe(true);
+  });
+
+  it('offers none to a pilot whose profile is the pilot app\'s', () => {
+    expect(shows({ firstname: 'Erika', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' })).toBe(false);
+  });
+
+  it('waits for the profile', () => {
+    expect(shows(undefined)).toBe(false);
+  });
+
+  it('offers one without the profile where the instance keeps none', () => {
+    (global as any).__CONF__ = { ...conf, passkeysEnabled: true, profileEnabled: false };
+    expect(shows(undefined)).toBe(true);
   });
 });

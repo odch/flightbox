@@ -2,9 +2,12 @@ import { call, put, select } from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import * as remote from './remote';
-import FakeFirebaseSnapshot from '../../../test/FakeFirebaseSnapshot';
+import { getIdToken } from '../../util/firebase';
+import { error } from '../../util/log';
 
 jest.mock('../../history', () => ({ history: { push: jest.fn() } }));
+jest.mock('../../util/firebase');
+jest.mock('../../util/log', () => ({ error: jest.fn() }));
 
 import { history } from '../../history';
 
@@ -13,46 +16,60 @@ describe('modules', () => {
     describe('sagas', () => {
       describe('loadMessages', () => {
         it('should return if currently loading', () => {
-          const generator = sagas.loadMessages();
+          const generator: any = sagas.loadMessages();
 
           expect(generator.next().value).toEqual(select(sagas.messagesSelector));
           expect(generator.next({ loading: true }).done).toEqual(true);
         });
 
-        it('should load messages', () => {
-          const generator = sagas.loadMessages();
+        it('should load messages through the API', () => {
+          const generator: any = sagas.loadMessages();
 
           expect(generator.next().value).toEqual(select(sagas.messagesSelector));
           expect(generator.next({ loading: false }).value).toEqual(put(actions.setMessagesLoading()));
-          expect(generator.next().value).toEqual(call(remote.loadAll));
+          expect(generator.next().value).toEqual(call(getIdToken));
+          expect(generator.next('id-token').value).toEqual(call(remote.loadAll, 'id-token'));
 
-          const snapshot = new FakeFirebaseSnapshot('messages', []);
-          expect(generator.next(snapshot).value).toEqual(put(actions.messagesLoaded(snapshot)));
+          const messages = [{ key: 'msg1', name: 'Max' }];
+          expect(generator.next(messages).value).toEqual(put(actions.messagesLoaded(messages)));
 
+          expect(generator.next().done).toEqual(true);
+        });
+
+        it('should log a failure and stop loading', () => {
+          const generator: any = sagas.loadMessages();
+          generator.next();
+          generator.next({ loading: false });
+          generator.next();
+
+          expect(generator.throw(new Error('403')).value).toEqual(put(actions.loadMessagesFailed()));
+          expect(error).toHaveBeenCalledWith('Failed to load messages', expect.any(Error));
           expect(generator.next().done).toEqual(true);
         });
       });
 
       describe('saveMessage', () => {
         it('should save message successfully', () => {
-          const values = { text: 'Hello World' };
+          const values: any = { text: 'Hello World' };
           const action = actions.saveMessage(values);
-          const generator = sagas.saveMessage(action);
+          const generator: any = sagas.saveMessage(action);
 
-          expect(generator.next().value).toEqual(call(remote.save, values));
+          expect(generator.next().value).toEqual(call(getIdToken));
+          expect(generator.next('id-token').value).toEqual(call(remote.save, values, 'id-token'));
           expect(generator.next().value).toEqual(put(actions.saveMessageSuccess()));
           expect(generator.next().done).toEqual(true);
         });
 
         it('should put failure action when save throws', () => {
-          const values = { text: 'Hello World' };
+          const values: any = { text: 'Hello World' };
           const action = actions.saveMessage(values);
-          const generator = sagas.saveMessage(action);
+          const generator: any = sagas.saveMessage(action);
 
-          expect(generator.next().value).toEqual(call(remote.save, values));
+          expect(generator.next().value).toEqual(call(getIdToken));
+          expect(generator.next('id-token').value).toEqual(call(remote.save, values, 'id-token'));
 
-          const error = new Error('save failed');
-          expect(generator.throw(error).value).toEqual(put(actions.saveMessageFailure()));
+          expect(generator.throw(new Error('save failed')).value).toEqual(put(actions.saveMessageFailure()));
+          expect(error).toHaveBeenCalledWith('Failed to save message', expect.any(Error));
           expect(generator.next().done).toEqual(true);
         });
       });

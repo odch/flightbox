@@ -31,10 +31,11 @@ function hashedKey(subject) {
  * A limit of `maxPerWindow` per subject and fixed window, counted in the
  * database at `path` so it holds across function instances, cold starts and
  * deploys (an in-memory counter would be per instance). Like
- * /signInRateLimits. `keyFor` turns a subject into its database key.
+ * /signInRateLimits. `keyFor` turns a subject into its database key; `db`
+ * gives the Admin SDK database. Also used outside PPR (functions/movements).
  */
-function createRateLimiter({ path, windowMs, maxPerWindow, keyFor }) {
-  const limitsRef = () => getDatabase().ref(path)
+function createRateLimiter({ path, windowMs, maxPerWindow, keyFor, db = getDatabase }) {
+  const limitsRef = () => db().ref(path)
   const entryRef = subject => limitsRef().child(keyFor(subject))
   const isRunning = (entry, now) => !!entry && now - entry.windowStart < windowMs
 
@@ -118,6 +119,8 @@ const guestMailboxDayLimiter = createRateLimiter({
 })
 
 module.exports = {
+  createRateLimiter,
+  hashedKey,
   WINDOW_MS,
   DAY_WINDOW_MS,
   MAX_PER_WINDOW,

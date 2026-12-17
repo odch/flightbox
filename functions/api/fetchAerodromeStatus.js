@@ -1,5 +1,32 @@
 'use strict';
 
+const nonEmpty = value => typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+
+/**
+ * Who set the status, as the public answer names them: the name stored with
+ * the status (first and last name of the admin's profile), else the stored
+ * `by` when it is a name. Never the uid (`by` when the login had no display
+ * name) nor an e-mail address (`by` of older records); '' then, as callers
+ * show the field as text (e.g. a website's "date – by").
+ */
+const publicAuthor = status => {
+  const name = [nonEmpty(status.firstname), nonEmpty(status.lastname)].filter(Boolean).join(' ');
+  if (name !== '') {
+    return name;
+  }
+  const by = nonEmpty(status.by);
+  if (by === null || by === nonEmpty(status.uid) || by.includes('@')) {
+    return '';
+  }
+  return by;
+};
+
+/**
+ * The current aerodrome status for the public API (GET /v1/aerodrome/status,
+ * no login): status, message, time and who set it by name. The uid and
+ * e-mail address stored with the status stay in the database, which only
+ * admins read.
+ */
 const fetchAerodromeStatus = async firebase => {
   const snapshot = await firebase.ref('/status')
     .orderByChild('timestamp')
@@ -10,22 +37,12 @@ const fetchAerodromeStatus = async firebase => {
 
   if (arr.length > 0) {
     const status = arr[0]
-    const user = {}
-    if (status.uid) user.uid = status.uid
-    if (status.firstname) user.firstname = status.firstname
-    if (status.lastname) user.lastname = status.lastname
-    if (status.email) user.email = status.email
-
-    const response = {
+    return {
       status: status.status,
       last_update_date: new Date(status.timestamp).toISOString(),
-      last_update_by: status.by,
+      last_update_by: publicAuthor(status),
       message: status.details
     }
-    if (Object.keys(user).length > 0) {
-      response.last_update_user = user
-    }
-    return response
   }
 
   return {}

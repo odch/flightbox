@@ -8,11 +8,16 @@ jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));
 
 const express = require('express');
 const logger = require('firebase-functions/logger');
-const { registerMovementRoutes } = require('./movementRoutes');
+const { registerMovementRoutes, registerMovementItemRoutes, MOVEMENT_PATHS } = require('./movementRoutes');
+const movementsModule = require('../index');
+const { LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
+const { CENTRAL_LOGIN_UID_PREFIX } = require('../domain/fullView');
 const { RulesRejectedError } = require('../adapters/databaseRest');
 const { listen } = require('../../api/http/testing/listen');
 const { loadVariant } = require('../domain/testing/projectPolicies');
-const { departureInput, arrivalInput, stored, DATE_TIME } = require('../domain/testing/movementCases');
+const {
+  departureInput, arrivalInput, stored, DATE_TIME, LOCK_DATE, LOCK_DATE_ISO, BEFORE_LOCK,
+} = require('../domain/testing/movementCases');
 const { toOrderKey } = require('../domain/orderKey');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
@@ -57,6 +62,7 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
   return {
     movements,
     findMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
+    readMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
     loadWriteSettings: jest.fn(async () => ({
       lockDate: null, lockDateIso: null, customsBaseUrl: null, ...settings,
     })),
@@ -66,14 +72,43 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
       appUid: actor.uid, admin: actor.isAdmin === true, onReadAccessList: actor.uid === 'other-uid',
     })),
     listMovements: jest.fn(async () => listed),
+    loadMovementAssociations: jest.fn(async () => associations),
+    loadBasedAircraft: jest.fn(async () => new Set()),
+    findMovementOwners: jest.fn(async () => new Map()),
+    findMovementTimes: jest.fn(async () => new Map()),
     loadPaymentFacts: jest.fn(async () => ({ invoiceRecipientNames: [], isHomeBase: false })),
     createCardPayment: jest.fn(async () => '-Npay1'),
     waitForCheckout: jest.fn(async () => ({ url: 'https://pay.example.com/c/1' })),
+    loadMovementsOfPeriod: jest.fn(async () => period),
+    // As the adapter: decides on the stored value, removes it iff allowed.
+    deleteMovementIf: jest.fn(async (type, key, decide) => {
+      const current = movements[`${type}/${key}`] ?? null;
+      const decision = decide(current);
+      if (decision.ok && current) {
+        delete movements[`${type}/${key}`];
+      }
+      return decision;
+    }),
   };
 }
 
+// What repository.loadMovementsOfPeriod answers.
+let period = [];
+
+// The limiter of the counterpart check: allows everything unless told
+// otherwise.
+function fakeCounterpartLimiter() {
+  return {
+    acquire: jest.fn(async () => true),
+    retryAfterMs: jest.fn(async () => 17 * 60 * 1000 + 1),
+  };
+}
+let counterpartLimiter = fakeCounterpartLimiter();
+
 // What repository.listMovements answers (per type).
 let listed = [];
+// What repository.loadMovementAssociations answers.
+let associations = new Map();
 
 // {a: {a: ... 1}}, `depth` levels deep.
 function nested(depth) {
@@ -547,6 +582,7 @@ describe('functions', () => {
 
       beforeEach(() => {
         listed = [];
+        associations = new Map();
       });
 
       it('lists the pilot\'s own movements of the period', async () => {
@@ -560,7 +596,10 @@ describe('functions', () => {
           from: FROM,
           to: TO,
           truncated: false,
-          movements: [{ type: 'departure', key: 'k1', own: true, dateTime: '2026-11-20T09:00:00.000Z', createdBy: 'pilot@example.com', firstname: 'Hans' }],
+          movements: [{
+            type: 'departure', key: 'k1', own: true, dateTime: '2026-11-20T09:00:00.000Z', createdBy: 'pilot@example.com', firstname: 'Hans',
+            homeBase: false,
+          }],
         });
         expect(repository.listMovements).toHaveBeenCalledTimes(1);
         expect(repository.listMovements).toHaveBeenCalledWith('departure', {
@@ -575,12 +614,60 @@ describe('functions', () => {
 
         expect(response.status).toBe(200);
         expect((await response.json()).movements).toEqual([
-          { type: 'departure', key: 'k1', own: false, dateTime: '2026-11-20T09:00:00.000Z' },
+          { type: 'departure', key: 'k1', own: false, dateTime: '2026-11-20T09:00:00.000Z', homeBase: false },
         ]);
         expect(repository.loadReaderFacts).toHaveBeenCalledWith(actor('other-uid'));
         expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: null }), {
           uid: 'other-uid', email: 'other@example.com', emailVerified: true,
         });
+      });
+
+      it('lists only the own movements to a login with read access with mine=true', async () => {
+        listed = [['k1', { dateTime: '2026-11-20T09:00:00.000Z', negativeTimestamp: -Date.parse('2026-11-20T09:00:00.000Z'), createdBy: 'other@example.com' }]];
+
+        const response = await list({ from: FROM, to: TO, type: 'departure', mine: 'true' }, 'other-uid');
+
+        expect(response.status).toBe(200);
+        expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: 'other@example.com' }), {
+          uid: 'other-uid', email: 'other@example.com', emailVerified: true,
+        });
+      });
+
+      it('gives a pilot the associated movement, its key only when it is their own', async () => {
+        const at = '2026-11-20T09:00:00.000Z';
+        const own = { dateTime: at, negativeTimestamp: -Date.parse(at), createdBy: 'pilot@example.com' };
+        listed = [['d1', own], ['d2', own], ['d3', own], ['d4', own]];
+        associations = new Map([
+          ['departure/d1', { key: 'a-own', type: 'arrival' }],
+          ['departure/d2', { key: 'a-other', type: 'arrival' }],
+          ['departure/d3', { type: 'none' }],
+        ]);
+        repository.findMovementOwners.mockResolvedValue(new Map([['arrival/a-own', 'pilot@example.com']]));
+
+        const { movements } = await (await list({ from: FROM, to: TO, type: 'departure' })).json();
+
+        expect(movements.map(m => [m.key, m.associatedMovement])).toEqual([
+          ['d1', { type: 'arrival', key: 'a-own' }],
+          ['d2', { type: 'arrival' }],
+          ['d3', { type: 'none' }],
+          ['d4', undefined],
+        ]);
+        expect(movements[3]).not.toHaveProperty('associatedMovement');
+        expect(JSON.stringify(movements)).not.toContain('a-other');
+        expect(repository.findMovementOwners).toHaveBeenCalledWith(
+          [{ type: 'arrival', key: 'a-own' }, { type: 'arrival', key: 'a-other' }],
+          { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+      });
+
+      it('names every associated movement to a login with read access, without owner reads', async () => {
+        const at = '2026-11-20T09:00:00.000Z';
+        listed = [['d1', { dateTime: at, negativeTimestamp: -Date.parse(at), createdBy: 'pilot@example.com' }]];
+        associations = new Map([['departure/d1', { key: 'a1', type: 'arrival' }]]);
+
+        const { movements } = await (await list({ from: FROM, to: TO, type: 'departure' }, 'other-uid')).json();
+
+        expect(movements[0].associatedMovement).toEqual({ type: 'arrival', key: 'a1' });
+        expect(repository.findMovementOwners).not.toHaveBeenCalled();
       });
 
       it('answers 400 for a missing, malformed or too long period', async () => {
@@ -590,6 +677,7 @@ describe('functions', () => {
           [{ from: TO, to: FROM }, [{ field: 'to', reason: 'before-from' }]],
           [{ from: '2026-10-01T00:00:00Z', to: TO }, [{ field: 'to', reason: 'range-too-long' }]],
           [{ from: FROM, to: TO, type: 'all' }, [{ field: 'type', reason: 'not-allowed' }]],
+          [{ from: FROM, to: TO, mine: '1' }, [{ field: 'mine', reason: 'not-allowed' }]],
         ];
         for (const [query, validationErrors] of cases) {
           await expectError(await list(query), 400, {
@@ -611,6 +699,564 @@ describe('functions', () => {
         expect(response.status).toBe(500);
         expect(logger.error).toHaveBeenCalledWith(
           'Movement list rejected by database rules after the API allowed it', expect.objectContaining({ uid: 'pilot-uid' }));
+      });
+    });
+
+    describe('GET /api/app/movements/:type/:key (Firebase ID tokens)', () => {
+      const get = (path, uid = 'pilot-uid') => send('GET', path, { uid });
+      const NOT_FOUND = { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } };
+      const hasOwn = (object, field) => Object.prototype.hasOwnProperty.call(object, field);
+
+      beforeEach(() => {
+        associations = new Map();
+      });
+
+      it('gives the pilot their own movement in full, read with the Admin SDK', async () => {
+        storeDeparture(KEY, {
+          createdBy: 'pilot@example.com', firstname: 'Hans', phone: '+41 79 000 00 00', remarks: 'note',
+          own: true, associatedMovement: { type: 'arrival', key: 'a-own' }, homeBase: true, landingFeePayable: false,
+        });
+        associations = new Map([[`departure/${KEY}`, { key: 'a-own', type: 'arrival' }]]);
+
+        const response = await get(`/api/app/movements/departures/${KEY}`);
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(response.headers.get('x-request-id')).toBeTruthy();
+        const body = await response.json();
+        expect(Object.keys(body)).toEqual(['movement']);
+        expect(body.movement).toEqual({
+          type: 'departure',
+          key: KEY,
+          ...departureInput(policy),
+          firstname: 'Hans',
+          phone: '+41 79 000 00 00',
+          remarks: 'note',
+          createdBy: 'pilot@example.com',
+        });
+        ['negativeTimestamp', 'createdBy_orderKey', 'own', 'associatedMovement', 'homeBase', 'landingFeePayable']
+          .forEach(field => expect([field, hasOwn(body.movement, field)]).toEqual([field, false]));
+        expect(repository.findMovement).toHaveBeenCalledWith('departure', KEY);
+        expect(repository.loadReaderFacts).toHaveBeenCalledWith(actor('pilot-uid'));
+        expect(repository.readMovement).not.toHaveBeenCalled();
+        expect(repository.loadMovementAssociations).not.toHaveBeenCalled();
+        expect(repository.findMovementOwners).not.toHaveBeenCalled();
+      });
+
+      it('serves arrivals, also on the path without /api', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com', paymentMethod: { method: 'card', status: 'completed' } });
+
+        const response = await get(`/app/movements/arrivals/${KEY}`);
+
+        expect(response.status).toBe(200);
+        const { movement } = await response.json();
+        expect(movement).toEqual({
+          type: 'arrival', key: KEY, ...arrivalInput(policy), createdBy: 'pilot@example.com',
+          paymentMethod: { method: 'card', status: 'completed' },
+        });
+        expect(repository.findMovement).toHaveBeenCalledWith('arrival', KEY);
+      });
+
+      it('gives a login with read access another\'s movement in full', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
+
+        const response = await get(`/app/movements/arrivals/${KEY}`, 'other-uid');
+
+        expect(response.status).toBe(200);
+        const { movement } = await response.json();
+        expect(movement).toMatchObject({
+          type: 'arrival', key: KEY, dateTime: DATE_TIME, firstname: 'Hans', createdBy: 'pilot@example.com',
+        });
+        expect(hasOwn(movement, 'own')).toBe(false);
+        expect(repository.readMovement).not.toHaveBeenCalled();
+      });
+
+      it('gives an admin another\'s movement in full', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans', email: 'hans@example.com' });
+
+        const response = await get(`/api/app/movements/departures/${KEY}`, 'admin-uid');
+
+        expect(response.status).toBe(200);
+        expect((await response.json()).movement).toMatchObject({
+          firstname: 'Hans', email: 'hans@example.com', createdBy: 'pilot@example.com',
+        });
+        expect(repository.loadReaderFacts).toHaveBeenCalledWith(actor('admin-uid', true));
+      });
+
+      it('answers 404 alike for another pilot\'s movement, for none and for createdBy in other letter case', async () => {
+        storeArrival(KEY, { createdBy: 'admin@example.com' });
+        storeDeparture(KEY, { createdBy: 'Pilot@example.com' });
+
+        await expectError(await get(`/api/app/movements/arrivals/${KEY}`), 404, NOT_FOUND);
+        await expectError(await get('/api/app/movements/arrivals/-Nnone'), 404, NOT_FOUND);
+        await expectError(await get(`/api/app/movements/departures/${KEY}`), 404, NOT_FOUND);
+        expect(repository.findMovement).toHaveBeenCalledTimes(3);
+        expect(repository.readMovement).not.toHaveBeenCalled();
+      });
+
+      it('answers 404 for an unknown type or a malformed key, without reading', async () => {
+        const unknownType = await get(`/api/app/movements/landings/${KEY}`);
+        expect(unknownType.headers.get('cache-control')).toBe('no-store');
+        await expectError(unknownType, 404,
+          { code: 'not-found', message: 'Unknown movement type', details: { reason: 'unknown-movement-type' } });
+
+        for (const key of ['a.b', 'a$b', 'k'.repeat(129)]) {
+          const response = await get(`/api/app/movements/departures/${key}`);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          await expectError(response, 404, NOT_FOUND);
+        }
+        expect(repository.findMovement).not.toHaveBeenCalled();
+        expect(repository.readMovement).not.toHaveBeenCalled();
+      });
+
+      it.each(['guest', 'kiosk'])('gives the %s session none on personal access', async uid => {
+        storeDeparture(KEY, {});
+
+        await expectError(await get(`/api/app/movements/departures/${KEY}`, uid), 404, NOT_FOUND);
+        expect(repository.readMovement).not.toHaveBeenCalled();
+      });
+
+      it('gives a user without e-mail none, not even an ownerless movement', async () => {
+        storeDeparture(KEY, {});
+
+        await expectError(await get(`/api/app/movements/departures/${KEY}`, 'phone-uid'), 404, NOT_FOUND);
+      });
+
+      it('delivers the anonymized flag, never a stored field the rules do not know', async () => {
+        storeDeparture(KEY, { anonymized: true, somethingElse: 'x', associatedMovement: { type: 'arrival', key: 'a1' } });
+
+        const response = await get(`/api/app/movements/departures/${KEY}`, 'admin-uid');
+
+        expect(response.status).toBe(200);
+        const { movement } = await response.json();
+        expect(movement.anonymized).toBe(true);
+        expect(hasOwn(movement, 'somethingElse')).toBe(false);
+        expect(hasOwn(movement, 'associatedMovement')).toBe(false);
+      });
+
+      it('answers 401 without a token or with a bad one, without reading', async () => {
+        const response = await get(`/api/app/movements/departures/${KEY}`, null);
+        expect(response.status).toBe(401);
+        expect((await response.json()).error.code).toBe('unauthenticated');
+
+        const bad = await server.request(`/api/app/movements/departures/${KEY}`, { headers: { Authorization: 'Bearer nope' } });
+        expect(bad.status).toBe(401);
+        expect(repository.findMovement).not.toHaveBeenCalled();
+      });
+
+      it('answers 500 when the read fails', async () => {
+        repository.findMovement.mockRejectedValue(new Error('database down'));
+
+        const response = await get(`/api/app/movements/departures/${KEY}`);
+
+        expect(response.status).toBe(500);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+      });
+
+      it('answers with Cache-Control: no-store whatever it finds', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+        storeArrival(KEY, { createdBy: 'admin@example.com' });
+
+        for (const [label, path, uid, status] of [
+          ['own', `/api/app/movements/departures/${KEY}`, 'pilot-uid', 200],
+          ['another\'s', `/api/app/movements/arrivals/${KEY}`, 'pilot-uid', 404],
+          ['none', '/api/app/movements/arrivals/-Nnone', 'admin-uid', 404],
+          ['a guest\'s read', `/api/app/movements/departures/${KEY}`, 'guest', 404],
+        ]) {
+          const response = await get(path, uid);
+          expect([label, response.status, response.headers.get('cache-control')]).toEqual([label, status, 'no-store']);
+        }
+      });
+
+      // Never log tokens or personal data; no log line on success.
+      it('logs nothing for a read and neither personal data nor tokens for a refusal', async () => {
+        const personal = { firstname: 'Hans', phone: '+41 79 000 00 00', email: 'hans@example.com' };
+        storeDeparture(KEY, { createdBy: 'pilot@example.com', ...personal });
+        storeArrival(KEY, { createdBy: 'admin@example.com', ...personal });
+
+        expect((await get(`/api/app/movements/departures/${KEY}`)).status).toBe(200);
+        expect((await get(`/app/movements/arrivals/${KEY}`, 'admin-uid')).status).toBe(200);
+        expect(logger.info).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.error).not.toHaveBeenCalled();
+
+        expect((await get(`/api/app/movements/arrivals/${KEY}`)).status).toBe(404);
+        expect((await get('/api/app/movements/arrivals/-Nnone')).status).toBe(404);
+        expect((await get(`/api/app/movements/departures/${KEY}`, 'guest')).status).toBe(404);
+        expect((await get(`/api/app/movements/departures/${KEY}`, 'phone-uid')).status).toBe(404);
+        const logged = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+        ['@', 'Hans', '+41', 'token-', 'Bearer'].forEach(text =>
+          expect([text, logged.includes(text)]).toEqual([text, false]));
+      });
+
+      // Express decodes the path parameter: an encoded slash or dot is
+      // checked as what it decodes to, never read or deleted.
+      it('answers 404 for percent-encoded keys that leave the key charset, reading and deleting nothing', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+        // (%2E%2E alone is a dot segment the client's URL parser resolves.)
+        for (const encoded of ['a%2Fb', '%2E%2Ex', '-x%2F..%2Fadmins', `${KEY}%00`, `${KEY}%20`, `${KEY}%2E`]) {
+          for (const method of ['GET', 'DELETE']) {
+            const response = await send(method, `/api/app/movements/departures/${encoded}`, { uid: 'admin-uid' });
+            expect([encoded, method, response.status]).toEqual([encoded, method, 404]);
+            expect((await response.json()).error.details).toEqual({ reason: 'not-found' });
+          }
+        }
+        expect(repository.findMovement).not.toHaveBeenCalled();
+        expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+        expect(repository.movements[`departure/${KEY}`]).toBeDefined();
+      });
+
+      it('reads a key of 128 characters (the longest one)', async () => {
+        const longest = `-${'A'.repeat(126)}_`;
+        storeDeparture(longest, { createdBy: 'pilot@example.com' });
+
+        const response = await get(`/api/app/movements/departures/${longest}`);
+
+        expect(response.status).toBe(200);
+        expect((await response.json()).movement.key).toBe(longest);
+        expect(repository.findMovement).toHaveBeenCalledWith('departure', longest);
+      });
+    });
+
+    describe('DELETE /api/app/movements/:type/:key', () => {
+      const remove = (path, uid = 'pilot-uid') => send('DELETE', path, { uid });
+      const NOT_FOUND = { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } };
+      const NOT_OWNER = {
+        code: 'permission-denied', message: 'Not allowed to delete this movement', details: { reason: 'not-owner' },
+      };
+      const SHARED_SESSION = {
+        code: 'permission-denied', message: 'Not available to shared sessions', details: { reason: 'shared-session' },
+      };
+      const LOCKED = { code: 'failed-precondition', message: 'Movement is locked', details: { reason: 'movement-locked' } };
+      const LOCK = { lockDate: LOCK_DATE, lockDateIso: LOCK_DATE_ISO };
+      const isStored = (type, key = KEY) => Object.prototype.hasOwnProperty.call(repository.movements, `${type}/${key}`);
+      const lockedAt = (createdBy, dateTime = BEFORE_LOCK) => ({ createdBy, dateTime, negativeTimestamp: -Date.parse(dateTime) });
+
+      it('lets a pilot delete their own movement', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
+
+        const response = await remove(`/api/app/movements/departures/${KEY}`);
+
+        expect(response.status).toBe(204);
+        expect(await response.text()).toBe('');
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(response.headers.get('x-request-id')).toBeTruthy();
+        expect(isStored('departure')).toBe(false);
+        expect(repository.deleteMovementIf).toHaveBeenCalledTimes(1);
+        expect(repository.deleteMovementIf).toHaveBeenCalledWith('departure', KEY, expect.any(Function));
+        expect(repository.loadReaderFacts).toHaveBeenCalledWith(actor('pilot-uid'));
+        expect(logger.info).toHaveBeenCalledWith('Movement deleted', {
+          requestId: response.headers.get('x-request-id'), uid: 'pilot-uid', type: 'departure', key: KEY,
+        });
+        const logged = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+        expect(logged).not.toContain('@');
+        expect(logged).not.toContain('Hans');
+      });
+
+      it('deletes an arrival on the path without /api', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com' });
+
+        expect((await remove(`/app/movements/arrivals/${KEY}`)).status).toBe(204);
+        expect(isStored('arrival')).toBe(false);
+        expect(repository.deleteMovementIf).toHaveBeenCalledWith('arrival', KEY, expect.any(Function));
+      });
+
+      it('answers 404 for another pilot\'s movement and keeps it', async () => {
+        storeDeparture(KEY, { createdBy: 'admin@example.com' });
+
+        const response = await remove(`/api/app/movements/departures/${KEY}`);
+
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        await expectError(response, 404, NOT_FOUND);
+        expect(isStored('departure')).toBe(true);
+        expect(logger.info).toHaveBeenCalledWith('Movement delete refused', {
+          requestId: response.headers.get('x-request-id'), uid: 'pilot-uid', type: 'departure', key: KEY, reason: 'not-found',
+        });
+        expect(logger.info).not.toHaveBeenCalledWith('Movement deleted', expect.anything());
+      });
+
+      it('answers 404 for none and for createdBy in other letter case', async () => {
+        await expectError(await remove(`/api/app/movements/departures/${KEY}`), 404, NOT_FOUND);
+
+        storeArrival(KEY, { createdBy: 'PILOT@example.com' });
+        await expectError(await remove(`/api/app/movements/arrivals/${KEY}`), 404, NOT_FOUND);
+        expect(isStored('arrival')).toBe(true);
+      });
+
+      it('answers 403 not-owner to a login with read access for another\'s movement', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+
+        const response = await remove(`/api/app/movements/departures/${KEY}`, 'other-uid');
+
+        await expectError(response, 403, NOT_OWNER);
+        expect(isStored('departure')).toBe(true);
+        expect(logger.info).toHaveBeenCalledWith('Movement delete refused', expect.objectContaining({
+          uid: 'other-uid', reason: 'not-owner',
+        }));
+      });
+
+      it('lets an admin delete another\'s movement', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+
+        expect((await remove(`/api/app/movements/departures/${KEY}`, 'admin-uid')).status).toBe(204);
+        expect(isStored('departure')).toBe(false);
+      });
+
+      it('answers 409 for a locked movement, also to an admin', async () => {
+        repository = fakeRepository({ settings: LOCK });
+        storeDeparture(KEY, lockedAt('pilot@example.com'));
+        storeArrival(KEY, lockedAt('pilot@example.com'));
+
+        await expectError(await remove(`/api/app/movements/departures/${KEY}`, 'admin-uid'), 409, LOCKED);
+        await expectError(await remove(`/api/app/movements/arrivals/${KEY}`), 409, LOCKED);
+        expect(isStored('departure')).toBe(true);
+        expect(isStored('arrival')).toBe(true);
+        expect(logger.info).toHaveBeenCalledWith('Movement delete refused', expect.objectContaining({
+          uid: 'admin-uid', reason: 'movement-locked',
+        }));
+      });
+
+      it('answers 409 for an anonymized movement, also to an admin', async () => {
+        repository.movements[`departure/${KEY}`] = { dateTime: DATE_TIME, negativeTimestamp: NEGATIVE_TIMESTAMP, anonymized: true };
+
+        await expectError(await remove(`/api/app/movements/departures/${KEY}`, 'admin-uid'), 409, LOCKED);
+        expect(isStored('departure')).toBe(true);
+      });
+
+      it('answers 409 for a backdated movement with a recent negativeTimestamp', async () => {
+        repository = fakeRepository({ settings: { lockDate: LOCK_DATE } });
+        storeDeparture(KEY, { createdBy: 'pilot@example.com', dateTime: BEFORE_LOCK, negativeTimestamp: NEGATIVE_TIMESTAMP });
+
+        await expectError(await remove(`/api/app/movements/departures/${KEY}`), 409, LOCKED);
+        expect(isStored('departure')).toBe(true);
+      });
+
+      it('lets a pilot delete their own paid arrival', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com', paymentMethod: { method: 'card', status: 'completed' } });
+
+        expect((await remove(`/api/app/movements/arrivals/${KEY}`)).status).toBe(204);
+        expect(isStored('arrival')).toBe(false);
+      });
+
+      it.each(['guest', 'kiosk'])('answers 403 shared-session to the %s session, without reading', async uid => {
+        storeDeparture(KEY, {});
+
+        const response = await remove(`/api/app/movements/departures/${KEY}`, uid);
+
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        await expectError(response, 403, SHARED_SESSION);
+        expect(isStored('departure')).toBe(true);
+        expect(repository.loadReaderFacts).not.toHaveBeenCalled();
+        expect(repository.loadWriteSettings).not.toHaveBeenCalled();
+        expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith('Movement delete refused', {
+          requestId: response.headers.get('x-request-id'), uid, type: 'departure', key: KEY, reason: 'shared-session',
+        });
+      });
+
+      it('answers 404 for an unknown type or a malformed key, without deleting', async () => {
+        const unknownType = await remove(`/api/app/movements/landings/${KEY}`);
+        expect(unknownType.headers.get('cache-control')).toBe('no-store');
+        await expectError(unknownType, 404,
+          { code: 'not-found', message: 'Unknown movement type', details: { reason: 'unknown-movement-type' } });
+
+        for (const key of ['a.b', 'a$b', 'k'.repeat(129)]) {
+          await expectError(await remove(`/api/app/movements/departures/${key}`), 404, NOT_FOUND);
+        }
+        expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+        expect(repository.loadReaderFacts).not.toHaveBeenCalled();
+      });
+
+      it('answers 401 without a token and with a bad one', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+
+        const none = await remove(`/api/app/movements/departures/${KEY}`, null);
+        expect(none.status).toBe(401);
+        expect((await none.json()).error.code).toBe('unauthenticated');
+
+        const bad = await server.request(`/api/app/movements/departures/${KEY}`, {
+          method: 'DELETE', headers: { Authorization: 'Bearer nope' },
+        });
+        expect(bad.status).toBe(401);
+        expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+        expect(isStored('departure')).toBe(true);
+      });
+
+      it('ignores a body', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+
+        const response = await send('DELETE', `/api/app/movements/departures/${KEY}`, { raw: '{"createdBy": "x"' });
+
+        expect(response.status).toBe(204);
+      });
+
+      it('answers 500 when the transaction fails, without movement values in the log', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
+        repository.deleteMovementIf.mockRejectedValue(new Error('transaction failed'));
+
+        const response = await remove(`/api/app/movements/departures/${KEY}`);
+
+        expect(response.status).toBe(500);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+        expect(logger.error).toHaveBeenCalledWith('API request failed', expect.objectContaining({
+          requestId: response.headers.get('x-request-id'),
+        }));
+        const logged = JSON.stringify([logger.info.mock.calls, logger.error.mock.calls]);
+        expect(logged).not.toContain('Hans');
+        expect(logged).not.toContain('pilot@example.com');
+        expect(logger.info).not.toHaveBeenCalledWith('Movement deleted', expect.anything());
+      });
+
+      it.each([
+        ['an unknown code', { ok: false, code: 'internal', reason: 'not-owner' }],
+        ['an unknown reason', { ok: false, code: 'permission-denied', reason: 'something' }],
+        ['a not-found code with another reason', { ok: false, code: 'failed-precondition', reason: 'not-found' }],
+      ])('answers 500 for a decision with %s', async (label, decision) => {
+        repository.deleteMovementIf.mockResolvedValue(decision);
+
+        const response = await remove(`/api/app/movements/departures/${KEY}`);
+
+        expect(response.status).toBe(500);
+        expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+      });
+
+      it('answers 404, never 403, for none, also to a login with read access and to an admin', async () => {
+        await expectError(await remove(`/api/app/movements/departures/${KEY}`, 'other-uid'), 404, NOT_FOUND);
+        await expectError(await remove(`/app/movements/arrivals/${KEY}`, 'admin-uid'), 404, NOT_FOUND);
+      });
+
+      it('deletes a key of 128 characters (the longest one)', async () => {
+        const longest = `-${'A'.repeat(126)}_`;
+        storeDeparture(longest, { createdBy: 'pilot@example.com' });
+
+        expect((await remove(`/api/app/movements/departures/${longest}`)).status).toBe(204);
+        expect(isStored('departure', longest)).toBe(false);
+        expect(repository.deleteMovementIf).toHaveBeenCalledWith('departure', longest, expect.any(Function));
+      });
+
+      // On every answer of the handler: no caching, and the log carries
+      // requestId, uid, type, key (and the reason) only: never personal
+      // data, movement values or tokens.
+      it('answers with Cache-Control: no-store and logs no personal data or tokens, whatever the outcome', async () => {
+        const personal = { firstname: 'Hans', phone: '+41 79 000 00 00', email: 'hans@example.com' };
+        repository = fakeRepository({ settings: LOCK });
+        storeDeparture(KEY, { createdBy: 'admin@example.com', ...personal });
+        storeDeparture('-Nown', { createdBy: 'pilot@example.com', ...personal });
+        storeArrival(KEY, { ...lockedAt('pilot@example.com'), ...personal });
+
+        const outcomes = [
+          ['another pilot\'s', `/api/app/movements/departures/${KEY}`, 'pilot-uid', 404],
+          ['read access, another\'s', `/api/app/movements/departures/${KEY}`, 'other-uid', 403],
+          ['guest', `/api/app/movements/departures/${KEY}`, 'guest', 403],
+          ['kiosk', `/api/app/movements/departures/${KEY}`, 'kiosk', 403],
+          ['none', '/api/app/movements/arrivals/-Nnone', 'admin-uid', 404],
+          ['locked', `/api/app/movements/arrivals/${KEY}`, 'admin-uid', 409],
+          ['own', '/api/app/movements/departures/-Nown', 'pilot-uid', 204],
+        ];
+        for (const [label, path, uid, status] of outcomes) {
+          const response = await remove(path, uid);
+          expect([label, response.status, response.headers.get('cache-control')]).toEqual([label, status, 'no-store']);
+        }
+
+        const logged = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+        ['@', 'Hans', '+41', 'token-', 'Bearer', 'HBABC'].forEach(text =>
+          expect([text, logged.includes(text)]).toEqual([text, false]));
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.error).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledTimes(outcomes.length);
+        logger.info.mock.calls.forEach(([message, context]) => {
+          const fields = message === 'Movement deleted'
+            ? ['key', 'requestId', 'type', 'uid']
+            : ['key', 'reason', 'requestId', 'type', 'uid'];
+          expect([message, Object.keys(context).sort()]).toEqual([message, fields]);
+          expect(['Movement deleted', 'Movement delete refused']).toContain(message);
+        });
+      });
+    });
+
+    describe('one movement on shared access (lspv)', () => {
+      const shared = loadVariant('lspv');
+      let sharedServer;
+
+      beforeAll(async () => {
+        const app = express();
+        registerMovementItemRoutes(app, shared.serverConfig, {
+          auth: fakeAuth,
+          db: fakeDb,
+          repository: new Proxy({}, { get: (_, method) => repository[method] }),
+        });
+        sharedServer = await listen(app);
+      });
+
+      afterAll(() => sharedServer.close());
+
+      const request = (method, path, uid) => sharedServer.request(path, {
+        method, headers: uid ? { Authorization: `Bearer token-${uid}` } : {},
+      });
+      const storeShared = () => {
+        repository.movements[`departure/${KEY}`] = stored('departure', shared.policy, {
+          createdBy: 'pilot@example.com', firstname: 'Hans',
+        });
+      };
+
+      it.each(['static-uid', 'guest', 'kiosk'])('gives %s any movement in full', async uid => {
+        storeShared();
+
+        const response = await request('GET', `/api/app/movements/departures/${KEY}`, uid);
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect((await response.json()).movement).toEqual({
+          type: 'departure', key: KEY, ...departureInput(shared.policy), firstname: 'Hans', createdBy: 'pilot@example.com',
+        });
+      });
+
+      it('lets a static login without e-mail delete any movement', async () => {
+        storeShared();
+
+        const response = await request('DELETE', `/api/app/movements/departures/${KEY}`, 'static-uid');
+
+        expect(response.status).toBe(204);
+        expect(repository.movements[`departure/${KEY}`]).toBeUndefined();
+      });
+
+      it.each(['guest', 'kiosk'])('answers 403 shared-session to the %s session', async uid => {
+        storeShared();
+
+        const response = await request('DELETE', `/api/app/movements/departures/${KEY}`, uid);
+
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({
+          error: { code: 'permission-denied', message: 'Not available to shared sessions', details: { reason: 'shared-session' } },
+        });
+        expect(repository.movements[`departure/${KEY}`]).toBeDefined();
+        expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+      });
+
+      it('answers 404 for none', async () => {
+        const response = await request('DELETE', `/api/app/movements/departures/${KEY}`, 'static-uid');
+
+        expect(response.status).toBe(404);
+        expect((await response.json()).error.details).toEqual({ reason: 'not-found' });
+      });
+
+      it('serves no other movement route', async () => {
+        const create = await sharedServer.request('/api/app/movements/departures', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer token-static-uid', 'Content-Type': 'application/json' },
+          body: JSON.stringify(departureInput(shared.policy)),
+        });
+        expect(create.status).toBe(404);
+        const update = await sharedServer.request(`/api/app/movements/departures/${KEY}`, {
+          method: 'PATCH',
+          headers: { Authorization: 'Bearer token-static-uid', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ remarks: 'x' }),
+        });
+        expect(update.status).toBe(404);
+        expect(repository.createMovement).not.toHaveBeenCalled();
+        expect(repository.updateMovement).not.toHaveBeenCalled();
       });
     });
 
@@ -802,6 +1448,7 @@ describe('functions', () => {
           db: fakeDb,
           repository: repositoryProxy,
           loginTokens: createLoginTokenVerifier(CENTRAL_LOGIN, { fetchImpl }),
+          counterpartLimiter: new Proxy({}, { get: (_, method) => counterpartLimiter[method] }),
         });
         login = await listen(app);
 
@@ -873,6 +1520,152 @@ describe('functions', () => {
         const read = await login.request(query, { headers: { Authorization: `Bearer ${readOnly}` } });
         expect(read.status).toBe(200);
         expect(repository.loadReaderFacts).toHaveBeenCalledWith(loginActorOf('pilot@example.com', ['movements:read']));
+
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+        const one = `/api/app/movements/departures/${KEY}`;
+        expect((await login.request(one, { headers: { Authorization: `Bearer ${writeOnly}` } })).status).toBe(403);
+        expect((await login.request(one, { headers: { Authorization: `Bearer ${readOnly}` } })).status).toBe(200);
+      });
+
+      it('lets a token with profile:read only reach no movement route', async () => {
+        const profileOnly = loginToken({ scope: 'profile:read' });
+        storeArrival(KEY, { createdBy: 'pilot@example.com' });
+        const requests = [
+          ['POST', '/api/app/movements/departures', departureInput(policy)],
+          ['PATCH', `/api/app/movements/arrivals/${KEY}`, { landingCount: 2 }],
+          ['GET', '/api/app/movements?from=2026-11-20T00:00:00.000Z&to=2026-11-20T23:59:59.999Z'],
+          ['GET', `/api/app/movements/arrivals/${KEY}`],
+          ['GET', `/api/app/movements/arrivals/${KEY}/payment`],
+          ['POST', `/api/app/movements/arrivals/${KEY}/payment`, { method: 'invoice' }],
+          ['POST', '/app/movements/arrivals', arrivalInput(policy)],
+        ];
+
+        for (const [method, path, body] of requests) {
+          const response = await login.request(path, {
+            method,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${profileOnly}` },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          });
+          expect([method, path, response.status]).toEqual([method, path, 403]);
+          expect((await response.json()).error.details).toEqual({ reason: 'insufficient-scope' });
+        }
+        Object.values(repository)
+          .filter(member => typeof member === 'function' && jest.isMockFunction(member))
+          .forEach(mock => expect(mock).not.toHaveBeenCalled());
+
+        // The delete takes no token of the central login at all.
+        const deletion = await login.request(`/api/app/movements/arrivals/${KEY}`, {
+          method: 'DELETE', headers: { Authorization: `Bearer ${profileOnly}` },
+        });
+        expect(deletion.status).toBe(401);
+        expect((await deletion.json()).error.code).toBe('unauthenticated');
+        expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+        expect(repository.movements[`arrival/${KEY}`]).toBeDefined();
+      });
+
+      describe('GET /api/app/movements/:type/:key', () => {
+        const readToken = (claims = {}) => loginToken({ scope: 'movements:read', ...claims });
+        const getOne = (path, token = readToken()) => login.request(path, { headers: { Authorization: `Bearer ${token}` } });
+
+        beforeEach(() => {
+          associations = new Map();
+        });
+
+        it('gives the pilot their own movement as GET /app/movements lists it, read as the caller', async () => {
+          storeDeparture(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
+          associations = new Map([[`departure/${KEY}`, { key: 'a-own', type: 'arrival' }]]);
+          repository.findMovementOwners.mockResolvedValue(new Map([['arrival/a-own', 'pilot@example.com']]));
+
+          const response = await getOne(`/api/app/movements/departures/${KEY}`);
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          const { movement } = await response.json();
+          expect(movement).toMatchObject({
+            type: 'departure', key: KEY, own: true, dateTime: DATE_TIME, firstname: 'Hans',
+            associatedMovement: { type: 'arrival', key: 'a-own' },
+          });
+          expect(movement).not.toHaveProperty('negativeTimestamp');
+          expect(repository.readMovement).toHaveBeenCalledWith(
+            'departure', KEY, { uid: `login:${SUB}`, email: 'pilot@example.com', emailVerified: true });
+          expect(repository.findMovement).not.toHaveBeenCalled();
+        });
+
+        it('gives a caller with read access another\'s movement without personal data', async () => {
+          storeArrival(KEY, { createdBy: 'other@example.com', firstname: 'Hans' });
+          repository.loadReaderFacts.mockResolvedValue({ appUid: null, admin: false, onReadAccessList: true });
+
+          const response = await getOne(`/app/movements/arrivals/${KEY}`);
+
+          expect(response.status).toBe(200);
+          const { movement } = await response.json();
+          expect(movement).toMatchObject({ type: 'arrival', key: KEY, own: false, dateTime: DATE_TIME });
+          expect(movement).not.toHaveProperty('firstname');
+          expect(movement).not.toHaveProperty('createdBy');
+          expect(repository.findMovement).not.toHaveBeenCalled();
+        });
+
+        it('answers 404 for another pilot\'s movement', async () => {
+          storeArrival(KEY, { createdBy: 'other@example.com', firstname: 'Hans' });
+
+          const response = await getOne(`/api/app/movements/arrivals/${KEY}`);
+
+          expect(response.status).toBe(404);
+          expect(await response.json()).toEqual({
+            error: { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } },
+          });
+          expect(repository.findMovement).not.toHaveBeenCalled();
+        });
+
+        it('gives Firebase ID tokens the full view on the same app', async () => {
+          storeDeparture(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
+
+          const response = await login.request(`/api/app/movements/departures/${KEY}`, {
+            headers: { Authorization: 'Bearer token-pilot-uid' },
+          });
+
+          expect(response.status).toBe(200);
+          const { movement } = await response.json();
+          expect(movement).not.toHaveProperty('own');
+          expect(movement).toMatchObject({ firstname: 'Hans', createdBy: 'pilot@example.com' });
+          expect(repository.findMovement).toHaveBeenCalledWith('departure', KEY);
+          expect(repository.readMovement).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('DELETE /api/app/movements/:type/:key', () => {
+        it('answers 401 to a token of the central login, whatever its scopes', async () => {
+          storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+          for (const scope of ['movements:write', 'movements:read', 'movements:write movements:read profile:read']) {
+            const response = await login.request(`/api/app/movements/departures/${KEY}`, {
+              method: 'DELETE', headers: { Authorization: `Bearer ${loginToken({ scope })}` },
+            });
+            expect([scope, response.status]).toEqual([scope, 401]);
+            expect((await response.json()).error.code).toBe('unauthenticated');
+          }
+          expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+          expect(repository.loadReaderFacts).not.toHaveBeenCalled();
+          expect(repository.movements[`departure/${KEY}`]).toBeDefined();
+        });
+
+        it('lets Firebase ID tokens delete on the same app', async () => {
+          storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+
+          const response = await login.request(`/api/app/movements/departures/${KEY}`, {
+            method: 'DELETE', headers: { Authorization: 'Bearer token-pilot-uid' },
+          });
+
+          expect(response.status).toBe(204);
+          expect(repository.movements[`departure/${KEY}`]).toBeUndefined();
+        });
+      });
+
+      it('lets a token with the movement scopes and profile:read write and list', async () => {
+        const all = loginToken({ scope: 'movements:write movements:read profile:read' });
+        const query = '/api/app/movements?from=2026-11-20T00:00:00.000Z&to=2026-11-20T23:59:59.999Z';
+
+        expect((await sendWith(login, 'POST', '/api/app/movements/departures', all, departureInput(policy))).status).toBe(201);
+        expect((await login.request(query, { headers: { Authorization: `Bearer ${all}` } })).status).toBe(200);
       });
 
       it('rejects login tokens where centralLogin is not configured', async () => {
@@ -881,12 +1674,249 @@ describe('functions', () => {
         expect(response.status).toBe(401);
         expect(repository.createMovement).not.toHaveBeenCalled();
       });
+
+      // The item routes exist on every project; where the project has no
+      // centralLogin they take Firebase ID tokens only, so a central-login
+      // token gets nothing there it could not get before.
+      it('takes no login token on the item routes of a project without centralLogin', async () => {
+        const app = express();
+        registerMovementItemRoutes(app, loadVariant('lspv').serverConfig, {
+          auth: fakeAuth, db: fakeDb, repository: new Proxy({}, { get: (_, method) => repository[method] }),
+        });
+        const itemsOnly = await listen(app);
+        try {
+          storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+          const token = loginToken({ scope: 'movements:read movements:write profile:read' });
+          for (const method of ['GET', 'DELETE']) {
+            const response = await itemsOnly.request(`/api/app/movements/departures/${KEY}`, {
+              method, headers: { Authorization: `Bearer ${token}` },
+            });
+            expect([method, response.status]).toEqual([method, 401]);
+            expect((await response.json()).error.code).toBe('unauthenticated');
+          }
+          ['findMovement', 'readMovement', 'loadReaderFacts', 'deleteMovementIf'].forEach(method =>
+            expect([method, repository[method].mock.calls.length]).toEqual([method, 0]));
+          expect(repository.movements[`departure/${KEY}`]).toBeDefined();
+        } finally {
+          await itemsOnly.close();
+        }
+      });
+
+      describe('GET /api/app/movements/counterpart', () => {
+        const HOUR = 60 * 60 * 1000;
+        const DAY = 24 * HOUR;
+        const iso = ms => new Date(ms).toISOString();
+        // A period of today, relative to the clock: the use case checks the
+        // window against the current time.
+        const base = Math.floor(Date.now() / 1000) * 1000;
+        const FROM = iso(base - 6 * HOUR);
+        const TO = iso(base - 2 * HOUR);
+        const QUERY = Object.freeze({ type: 'arrival', immatriculation: 'HB-KLA', location: 'lszh', from: FROM, to: TO });
+        // The arrival from LSZH, recorded by staff, with everything an
+        // arrival holds.
+        const STAFF_ARRIVAL = stored('arrival', policy, {
+          createdBy: 'staff@example.com',
+          dateTime: iso(base - 4 * HOUR),
+          negativeTimestamp: -(base - 4 * HOUR),
+          immatriculation: 'HBKLA',
+          location: 'LSZH',
+          firstname: 'Erika',
+          email: 'erika@example.com',
+        });
+        const readToken = (claims = {}) => loginToken({ scope: 'movements:read', ...claims });
+
+        const ask = (query = QUERY, token = readToken(), target = login) => target.request(
+          `/api/app/movements/counterpart?${new URLSearchParams(query)}`,
+          { headers: token === null ? {} : { Authorization: `Bearer ${token}` } });
+
+        beforeEach(() => {
+          period = [];
+          counterpartLimiter = fakeCounterpartLimiter();
+        });
+
+        const expectNothingChecked = () => {
+          expect(counterpartLimiter.acquire).not.toHaveBeenCalled();
+          expect(repository.loadMovementsOfPeriod).not.toHaveBeenCalled();
+        };
+
+        it('answers found: true for a counterpart recorded by someone else, and nothing else', async () => {
+          period = [['-Nstaff1', STAFF_ARRIVAL]];
+
+          const response = await ask();
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(response.headers.get('x-request-id')).toBeTruthy();
+          expect(await response.text()).toBe('{"found":true}');
+          expect(repository.loadMovementsOfPeriod).toHaveBeenCalledWith('arrival', {
+            fromMs: Date.parse(FROM), toMs: Date.parse(TO),
+          });
+          expect(counterpartLimiter.acquire).toHaveBeenCalledWith(`login:${SUB}`);
+        });
+
+        it('answers found: false when nothing matches', async () => {
+          period = [['-Nstaff1', { ...STAFF_ARRIVAL, location: 'LSZB' }], ['-Nstaff2', { ...STAFF_ARRIVAL, immatriculation: 'HBKLB' }]];
+
+          const response = await ask();
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ found: false });
+        });
+
+        it('checks departures with the type departure', async () => {
+          period = [['-Nd1', { ...STAFF_ARRIVAL, arrivalRoute: undefined, departureRoute: 'N' }]];
+
+          const response = await ask({ ...QUERY, type: 'departure' });
+
+          expect(await response.json()).toEqual({ found: true });
+          expect(repository.loadMovementsOfPeriod).toHaveBeenCalledWith('departure', expect.anything());
+        });
+
+        it('logs each check without token or e-mail', async () => {
+          period = [['-Nstaff1', STAFF_ARRIVAL]];
+          const token = readToken();
+
+          const response = await ask(QUERY, token);
+
+          expect(logger.info).toHaveBeenCalledWith('Movement counterpart check', {
+            requestId: response.headers.get('x-request-id'),
+            uid: `login:${SUB}`,
+            type: 'arrival',
+            immatriculation: 'HBKLA',
+            location: 'LSZH',
+            from: FROM,
+            to: TO,
+            found: true,
+          });
+          const logged = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+          expect(logged).not.toContain('pilot@example.com');
+          expect(logged).not.toContain(token);
+        });
+
+        it('answers 401 without a token', async () => {
+          const response = await ask(QUERY, null);
+
+          expect(response.status).toBe(401);
+          expect(response.headers.get('www-authenticate')).toBe('Bearer');
+          expect((await response.json()).error.code).toBe('unauthenticated');
+          expectNothingChecked();
+        });
+
+        it('answers 403 insufficient-scope to a token without movements:read', async () => {
+          for (const scope of ['movements:write', 'profile:read', 'movements:write profile:read']) {
+            const response = await ask(QUERY, readToken({ scope }));
+
+            expect(response.status).toBe(403);
+            expect(await response.json()).toEqual({
+              error: { code: 'permission-denied', message: 'The token does not allow movements:read', details: { reason: 'insufficient-scope' } },
+            });
+          }
+          expectNothingChecked();
+        });
+
+        it('answers 403 central-login-required to Firebase ID tokens, also of admins and shared sessions', async () => {
+          for (const uid of ['pilot-uid', 'admin-uid', 'guest', 'kiosk']) {
+            const response = await ask(QUERY, `token-${uid}`);
+
+            expect(response.status).toBe(403);
+            expect(await response.json()).toEqual({
+              error: { code: 'permission-denied', message: 'Only for the pilot app', details: { reason: 'central-login-required' } },
+            });
+          }
+          expectNothingChecked();
+        });
+
+        it('answers 429 resource-exhausted beyond the limit, without reading', async () => {
+          counterpartLimiter.acquire.mockResolvedValue(false);
+          period = [['-Nstaff1', STAFF_ARRIVAL]];
+
+          const response = await ask();
+
+          expect(response.status).toBe(429);
+          expect(response.headers.get('retry-after')).toBe(String(17 * 60 + 1));
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({
+            error: { code: 'resource-exhausted', message: 'Too many counterpart checks', details: { reason: 'rate-limited' } },
+          });
+          expect(repository.loadMovementsOfPeriod).not.toHaveBeenCalled();
+          expect(logger.warn).toHaveBeenCalledWith('Movement counterpart check refused: rate limit', {
+            requestId: response.headers.get('x-request-id'), uid: `login:${SUB}`,
+          });
+          expect(logger.info).not.toHaveBeenCalledWith('Movement counterpart check', expect.anything());
+        });
+
+        it('answers 400 for missing or invalid parameters', async () => {
+          const required = ['type', 'immatriculation', 'location', 'from', 'to'].map(field => ({ field, reason: 'required' }));
+          const cases = [
+            [{}, required],
+            [{ ...QUERY, type: 'arrivals' }, [{ field: 'type', reason: 'not-allowed' }]],
+            [{ ...QUERY, immatriculation: '--' }, [{ field: 'immatriculation', reason: 'invalid-format' }]],
+            [{ ...QUERY, immatriculation: 'X'.repeat(21) }, [{ field: 'immatriculation', reason: 'invalid-format' }]],
+            [{ ...QUERY, location: 'LSZ' }, [{ field: 'location', reason: 'invalid-format' }]],
+            [{ ...QUERY, location: 'Wiese bei Chur' }, [{ field: 'location', reason: 'invalid-format' }]],
+            [{ ...QUERY, from: '2026-11-20' }, [{ field: 'from', reason: 'invalid-format' }]],
+            [{ ...QUERY, to: '2026-11-20T10:00:00+01:00' }, [{ field: 'to', reason: 'invalid-format' }]],
+            [{ ...QUERY, from: TO, to: FROM }, [{ field: 'to', reason: 'before-from' }]],
+            [{ ...QUERY, from: iso(base - DAY - 2 * HOUR - 1) }, [{ field: 'to', reason: 'range-too-long' }]],
+            [{ ...QUERY, from: iso(base - 33 * DAY), to: iso(base - 33 * DAY + HOUR) }, [{ field: 'from', reason: 'too-old' }]],
+          ];
+          for (const [query, validationErrors] of cases) {
+            const response = await ask(query);
+            expect(response.status).toBe(400);
+            expect(response.headers.get('cache-control')).toBe('no-store');
+            expect(await response.json()).toEqual({
+              error: { code: 'invalid-argument', message: 'Invalid query', details: { reason: 'validation-failed', validationErrors } },
+            });
+          }
+          expectNothingChecked();
+        });
+
+        it('rejects repeated parameters', async () => {
+          const response = await login.request(
+            `/api/app/movements/counterpart?${new URLSearchParams(QUERY)}&type=departure&location=LSZB`,
+            { headers: { Authorization: `Bearer ${readToken()}` } });
+
+          expect(response.status).toBe(400);
+          expect((await response.json()).error.details.validationErrors).toEqual([
+            { field: 'type', reason: 'not-allowed' }, { field: 'location', reason: 'invalid-format' },
+          ]);
+        });
+
+        it('answers 500 without detail when the read fails', async () => {
+          repository.loadMovementsOfPeriod.mockRejectedValue(new Error('permission denied'));
+
+          const response = await ask();
+
+          expect(response.status).toBe(500);
+          expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+        });
+
+        it('is also served without /api, and not at all where centralLogin is not set', async () => {
+          const response = await login.request(
+            `/app/movements/counterpart?${new URLSearchParams(QUERY)}`, { headers: { Authorization: `Bearer ${readToken()}` } });
+          expect(response.status).toBe(200);
+
+          const app = express();
+          registerMovementRoutes(app, { ...serverConfig, centralLogin: undefined }, {
+            auth: fakeAuth, db: fakeDb, repository: fakeRepository(),
+          });
+          const plain = await listen(app);
+          try {
+            expect((await ask(QUERY, 'token-pilot-uid', plain)).status).toBe(404);
+          } finally {
+            await plain.close();
+          }
+        });
+      });
     });
 
     it('answers 500 when the config lacks the policy fields', async () => {
       const app = express();
+      const brokenRepository = fakeRepository();
+      brokenRepository.movements[`departure/${KEY}`] = stored('departure', policy, { createdBy: 'pilot@example.com' });
       registerMovementRoutes(app, { movementWritesViaApi: true }, {
-        auth: fakeAuth, db: fakeDb, repository: fakeRepository(),
+        auth: fakeAuth, db: fakeDb, repository: brokenRepository,
       });
       const broken = await listen(app);
       try {
@@ -900,9 +1930,81 @@ describe('functions', () => {
         expect(logger.error).toHaveBeenCalledWith('API request failed', expect.objectContaining({
           error: expect.stringContaining('Invalid movement policy config'),
         }));
+
+        for (const method of ['GET', 'DELETE']) {
+          logger.error.mockClear();
+          const one = await broken.request(`/api/app/movements/departures/${KEY}`, {
+            method, headers: { Authorization: 'Bearer token-pilot-uid' },
+          });
+          expect([method, one.status]).toEqual([method, 500]);
+          expect(one.headers.get('cache-control')).toBe('no-store');
+          expect(await one.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+          expect(logger.error).toHaveBeenCalledWith('API request failed', expect.objectContaining({
+            error: expect.stringContaining('Invalid movement policy config'),
+          }));
+        }
+        expect(brokenRepository.movements[`departure/${KEY}`]).toBeDefined();
+        expect(brokenRepository.deleteMovementIf).not.toHaveBeenCalled();
       } finally {
         await broken.close();
       }
+    });
+
+    it('answers 500 on the item routes alone when the config lacks the policy fields', async () => {
+      const app = express();
+      const brokenRepository = fakeRepository();
+      registerMovementItemRoutes(app, {}, { auth: fakeAuth, db: fakeDb, repository: brokenRepository });
+      const broken = await listen(app);
+      try {
+        for (const method of ['GET', 'DELETE']) {
+          const one = await broken.request(`/app/movements/arrivals/${KEY}`, {
+            method, headers: { Authorization: 'Bearer token-pilot-uid' },
+          });
+          expect([method, one.status]).toEqual([method, 500]);
+        }
+        expect(brokenRepository.findMovement).not.toHaveBeenCalled();
+        expect(brokenRepository.deleteMovementIf).not.toHaveBeenCalled();
+      } finally {
+        await broken.close();
+      }
+    });
+
+    it('gives the central login the uid prefix the full view refuses', () => {
+      expect(LOGIN_UID_PREFIX).toBe('login:');
+      expect(CENTRAL_LOGIN_UID_PREFIX).toBe(LOGIN_UID_PREFIX);
+    });
+
+    describe('registerMovementItemRoutes', () => {
+      const routesOf = app => app.router.stack
+        .filter(layer => layer.route)
+        .map(layer => [Object.keys(layer.route.methods).sort(), layer.route.path, layer.route.stack.length]);
+
+      it('registers exactly GET and DELETE of one movement, with and without /api', () => {
+        const app = express();
+        registerMovementItemRoutes(app, serverConfig, { auth: fakeAuth, db: fakeDb, repository: fakeRepository() });
+
+        expect(MOVEMENT_PATHS).toEqual(['/app/movements/:type/:key', '/api/app/movements/:type/:key']);
+        expect(routesOf(app)).toEqual([
+          [['get'], MOVEMENT_PATHS, 4],
+          [['delete'], MOVEMENT_PATHS, 3],
+        ]);
+      });
+
+      it('is part of registerMovementRoutes, after the list and before the payment routes', () => {
+        const app = express();
+        registerMovementRoutes(app, serverConfig, { auth: fakeAuth, db: fakeDb, repository: fakeRepository() });
+
+        const routes = routesOf(app).map(([methods, paths]) => [methods, paths]);
+        const getOne = routes.findIndex(([methods, paths]) => methods[0] === 'get' && JSON.stringify(paths) === JSON.stringify(MOVEMENT_PATHS));
+        expect(getOne).toBeGreaterThan(0);
+        expect(routes[getOne + 1]).toEqual([['delete'], MOVEMENT_PATHS]);
+        expect(routes.filter(([methods]) => methods.includes('delete'))).toHaveLength(1);
+      });
+
+      it('is exported by the movements module', () => {
+        expect(movementsModule.registerMovementItemRoutes).toBe(registerMovementItemRoutes);
+        expect(movementsModule.registerMovementRoutes).toBe(registerMovementRoutes);
+      });
     });
   });
 });

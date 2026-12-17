@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import {connect} from 'react-redux';
 import {generateReport, initReport, setReportDate, setReportParameter} from '../modules/reports';
+import type {ReportFailure} from '../modules/reports/actions';
 import ReportForm from '../components/ReportForm';
 import {RootState} from '../modules';
 
@@ -14,6 +15,7 @@ interface Props {
   date?: ReportDate;
   format?: string;
   generationInProgress?: boolean;
+  failure?: ReportFailure | null;
   initReport: () => void;
   setDate: (date: ReportDate) => void;
   setFormat: (format: string) => void;
@@ -29,6 +31,8 @@ const InvoicesReportFormContainer = (props: Props) => {
   return (
     <ReportForm
       disabled={!props.initialized || props.generationInProgress}
+      failure={props.failure}
+      dataCy="invoices-report"
       date={props.date}
       format={props.format}
       setDate={props.setDate}
@@ -54,6 +58,7 @@ const mapStateToProps = (state: RootState) => {
     date: report.date,
     format: report.parameters.format || 'pdf',
     generationInProgress: report.generationInProgress === true,
+    failure: report.generationFailure || null,
   };
 };
 

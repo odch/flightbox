@@ -1,30 +1,33 @@
 import {all, call, fork, put, takeEvery} from 'redux-saga/effects';
-import {onValue, set} from 'firebase/database';
 import * as actions from './actions';
-import createChannel, {monitor} from '../../../util/createChannel';
-import firebase from '../../../util/firebase';
+import {loadSettingValue} from '../settingsApi';
+import {saveSetting} from '../saveSetting';
+import {error} from '../../../util/log';
 
-export function loadPrivacyPolicyUrl(channel: any) {
-  onValue(firebase('/settings/privacyPolicyUrl'), (snapshot) => {
-    channel.put(actions.privacyPolicyUrlLoaded(snapshot.val()));
+const SETTING = 'privacy-policy-url';
+
+// Public: loaded once at the start, before anybody signs in (the footer
+// links it)
+export function* loadPrivacyPolicyUrl() {
+  try {
+    const url: unknown = yield call(loadSettingValue, SETTING, null);
+    yield put(actions.privacyPolicyUrlLoaded(typeof url === 'string' ? url : null));
+  } catch (e) {
+    error('Failed to load the privacy policy URL', e);
+  }
+}
+
+export function* setPrivacyPolicyUrl(action: ReturnType<typeof actions.setPrivacyPolicyUrl>) {
+  yield call(saveSetting, SETTING, action.payload.url, {
+    saving: actions.setPrivacyPolicyUrlSaving,
+    loaded: (url: unknown) => actions.privacyPolicyUrlLoaded(typeof url === 'string' ? url : null),
+    saved: actions.setPrivacyPolicyUrlSuccess,
   });
 }
 
-export function* setPrivacyPolicyUrl(action: any) {
-  yield put(actions.setPrivacyPolicyUrlSaving());
-  yield call(savePrivacyPolicyUrl, action.payload.url);
-  yield put(actions.setPrivacyPolicyUrlSuccess());
-}
-
-export function savePrivacyPolicyUrl(url: string | null) {
-  return set(firebase('/settings/privacyPolicyUrl'), url);
-}
-
 export default function* sagas() {
-  const channel = createChannel();
   yield all([
-    fork(monitor, channel),
-    fork(loadPrivacyPolicyUrl, channel),
+    fork(loadPrivacyPolicyUrl),
     takeEvery(actions.SET_PRIVACY_POLICY_URL, setPrivacyPolicyUrl),
   ])
 }

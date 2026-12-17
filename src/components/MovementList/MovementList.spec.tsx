@@ -52,8 +52,14 @@ jest.mock('./MovementGroup', () => ({
 
 jest.mock('../MovementDeleteConfirmationDialog', () => ({
   __esModule: true,
-  default: ({ item }: any) => (
-    <div data-testid="delete-confirmation">{item.key}</div>
+  default: ({ item, failure, deleting }: any) => (
+    <div
+      data-testid="delete-confirmation"
+      data-failure={failure === undefined ? 'none' : String(failure)}
+      data-deleting={String(deleting)}
+    >
+      {item.key}
+    </div>
   ),
 }));
 
@@ -215,6 +221,63 @@ describe('<MovementList>', () => {
       expect(getByTestId('delete-confirmation').textContent).toBe(
         'mov-to-delete'
       );
+    });
+
+    it.each(['locked', 'failed'])(
+      'passes the delete failure %s to the dialog',
+      deleteFailure => {
+        const { getByTestId } = render(
+          wrap(
+            <MovementList
+              {...makeProps({
+                deleteConfirmation: { key: 'mov-to-delete' },
+                deleteFailure,
+              })}
+            />
+          )
+        );
+        expect(
+          getByTestId('delete-confirmation').getAttribute('data-failure')
+        ).toBe(deleteFailure);
+      }
+    );
+
+    // Only the dialog of the movement whose delete is running shows it
+    // (spinner, confirm disabled): another dialog opened meanwhile does not.
+    it.each([
+      ['the movement of the dialog', 'mov-to-delete', 'true'],
+      ['another movement', 'other-key', 'false'],
+      ['no movement', null, 'false'],
+    ])('tells the dialog whether a delete runs when %s is being deleted', (label, deletingKey, expected) => {
+      const { getByTestId } = render(
+        wrap(
+          <MovementList
+            {...makeProps({
+              deleteConfirmation: { key: 'mov-to-delete' },
+              deletingKey,
+            })}
+          />
+        )
+      );
+      expect(
+        getByTestId('delete-confirmation').getAttribute('data-deleting')
+      ).toBe(expected);
+    });
+
+    it('passes no failure to the dialog while there is none', () => {
+      const { getByTestId } = render(
+        wrap(
+          <MovementList
+            {...makeProps({
+              deleteConfirmation: { key: 'mov-to-delete' },
+              deleteFailure: null,
+            })}
+          />
+        )
+      );
+      expect(
+        ['none', 'null']
+      ).toContain(getByTestId('delete-confirmation').getAttribute('data-failure'));
     });
   });
 });

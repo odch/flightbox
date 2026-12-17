@@ -3,6 +3,7 @@ import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {matchPath, Navigate, Route, Routes, useLocation, useNavigationType} from 'react-router-dom';
 import LoginPage from '../../containers/LoginPageContainer';
+import CentralSignInConfirmation from '../../containers/CentralSignInConfirmationContainer';
 import Centered from '../Centered';
 import MaterialIcon from '../MaterialIcon';
 import MessagePage from "../../containers/MessagePageContainer";
@@ -51,6 +52,16 @@ const pprRequestPage = (access: PprAccess) => {
   }
 };
 
+// Guest and kiosk share one session and have no profile of their own (the
+// API refuses them); their menu has no link to it either
+const profilePage = (auth: any) => {
+  const data = auth && auth.data;
+  if (data && (data.guest === true || data.kiosk === true)) {
+    return <Navigate to="/" replace/>;
+  }
+  return <ProfilePage/>;
+};
+
 // «Meine PPR-Anfragen»: the requests of the login's email address
 const pprListPage = (access: PprAccess) => {
   if (access === 'member') {
@@ -83,6 +94,11 @@ const App = (props: any) => {
     // unrelated re-renders (auth refresh, showLogin toggle) do not.
   }, [location.key]);
 
+  // The pilot app's sign-in token waits for the visitor (modules/auth).
+  if (props.auth.centralSignInConfirmation) {
+    return <CentralSignInConfirmation/>;
+  }
+
   if (props.auth.initialized !== true) {
     return <Centered><MaterialIcon icon="sync" rotate="left"/> {t('common.loading')}</Centered>;
   }
@@ -93,15 +109,22 @@ const App = (props: any) => {
   }
 
   const pprAccess = getPprAccess(props.auth);
+  const movementDetectionEnabled = typeof __CONF__ !== 'undefined' && __CONF__.movementDetectionEnabled === true;
 
   return (
     <Routes>
       <Route path='/' element={<StartPage/>}/>
       <Route path="/departure/new" element={<DeparturePage/>}/>
       <Route path="/departure/new/:arrivalKey" element={<DeparturePage/>}/>
+      {movementDetectionEnabled && (
+        <Route path="/departure/new/detection/:detectionDate/:detectionRowId" element={<DeparturePage/>}/>
+      )}
       <Route path="/departure/:key" element={<DeparturePage/>}/>
       <Route path="/arrival/new" element={<ArrivalPage/>}/>
       <Route path="/arrival/new/:departureKey" element={<ArrivalPage/>}/>
+      {movementDetectionEnabled && (
+        <Route path="/arrival/new/detection/:detectionDate/:detectionRowId" element={<ArrivalPage/>}/>
+      )}
       <Route path="/arrival/:key" element={<ArrivalPage/>}/>
       <Route path="/arrival/:key/payment" element={<ArrivalPaymentPage/>}/>
       <Route path="/movements" element={<MovementsPage/>}/>
@@ -109,7 +132,7 @@ const App = (props: any) => {
       <Route path="/message" element={<MessagePage/>}/>
       <Route path="/help" element={<HelpPage/>}/>
       <Route path="/aerodrome-status" element={<AerodromeStatusPage/>}/>
-      {(typeof __CONF__ === 'undefined' || __CONF__.profileEnabled !== false) && <Route path="/profile" element={<ProfilePage/>}/>}
+      {(typeof __CONF__ === 'undefined' || __CONF__.profileEnabled !== false) && <Route path="/profile" element={profilePage(props.auth)}/>}
       {pprEnabled() && <Route path="/ppr/new" element={pprRequestPage(pprAccess)}/>}
       {pprEnabled() && <Route path="/ppr" element={pprListPage(pprAccess)}/>}
       {pprEnabled() && <Route path="/ppr/all" element={pprAllRequestsPage(props.auth)}/>}

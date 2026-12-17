@@ -1,3 +1,4 @@
+/** @jest-environment node */
 jest.mock('firebase-functions/v2/https', () => ({
   onRequest: (options, app) => app,
 }));
@@ -13,10 +14,12 @@ jest.mock('./fbAuth', () => ({
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 jest.mock('../ppr/enabled', () => ({
   isPprEnabled: jest.fn(),
-  isPprGuestRequestsEnabled: jest.fn(),
 }));
 jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
 jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));
+
+const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
+const { listen } = require('./http/testing/listen');
 
 const routeLayers = app => app.router.stack.filter(layer => layer.route);
 
@@ -28,7 +31,9 @@ function loadApi(projectConfig, { pprEnabled = false } = {}) {
     loaded = {
       api: require('./index'),
       fbAdminAuth: require('./fbAuth').fbAdminAuth,
+      fbAuthExcludingShared: require('./fbAuth').fbAuthExcludingShared,
       getDatabase: require('firebase-admin/database').getDatabase,
+      getAuth: require('firebase-admin/auth').getAuth,
       pprRoutes: require('../ppr/routes'),
       publicPprRoutes: require('../ppr/publicRoutes'),
     };
@@ -100,12 +105,199 @@ describe('functions', () => {
       });
     });
 
+    describe('customs data of the invoices report', () => {
+      const CUSTOMS = { accessToken: 'customs-token', baseUrl: 'https://customs.example.com', aerodrome: 'LSZT' };
+      const ROUTES = [['invoices', 'invoices'], ['checkouts', 'checkouts']];
+
+      let fetchBefore;
+
+      beforeEach(() => {
+        fetchBefore = global.fetch;
+        global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ invoices: [], checkouts: [] }) }));
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        global.fetch = fetchBefore;
+        console.error.mockRestore();
+      });
+
+      // Runs the route's whole chain like Express: each handler runs only
+      // when the one before called next. `adminAuth` stands in for
+      // fbAdminAuth (by default an admin with the given uid).
+      const callRoute = async (endpoint, query, { uid = 'admin-uid', adminAuth } = {}) => {
+        const loaded = loadApi({ reportApiEnabled: false });
+        loaded.getDatabase.mockReturnValue(createMemoryDb({ settings: { customsDeclarationApp: CUSTOMS } }));
+        loaded.fbAdminAuth.mockImplementation(adminAuth || ((req, res, next) => {
+          req.fbUserId = uid;
+          next();
+        }));
+        const layer = findRoute(loaded.api, `/api/customs/${endpoint}`);
+        const headers = {};
+        const res = {
+          status: jest.fn(() => res),
+          send: jest.fn(() => res),
+          set: jest.fn((name, value) => {
+            headers[name.toLowerCase()] = value;
+            return res;
+          }),
+        };
+        const req = { query };
+        for (const { handle } of layer.route.stack) {
+          let proceed = false;
+          await handle(req, res, () => {
+            proceed = true;
+          });
+          if (!proceed) {
+            break;
+          }
+        }
+        return { layer, res, headers, fbAdminAuth: loaded.fbAdminAuth };
+      };
+
+      it.each(ROUTES)('serves the customs %s to admins only', async endpoint => {
+        const { layer, fbAdminAuth } = await callRoute(endpoint, { year: '2026', month: '3' });
+
+        expect(layer.route.path).toEqual([`/customs/${endpoint}`, `/api/customs/${endpoint}`]);
+        expect(layer.route.stack.map(({ handle }) => handle)).toContain(fbAdminAuth);
+      });
+
+      it.each(ROUTES)('marks the customs %s as not cacheable when it serves them', async endpoint => {
+        const { res, headers } = await callRoute(endpoint, { year: '2026', month: '3' });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(headers['cache-control']).toBe('no-store');
+      });
+
+      it.each(ROUTES)('marks the refusal of an invalid query for the customs %s as not cacheable', async endpoint => {
+        const { res, headers } = await callRoute(endpoint, { year: '2026', month: '13' });
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(headers['cache-control']).toBe('no-store');
+      });
+
+      it.each(ROUTES)('marks the refusal of a non-admin for the customs %s as not cacheable', async endpoint => {
+        const refuse = (req, res) => {
+          res.status(403).send('Forbidden: Admins only');
+        };
+        const { res, headers } = await callRoute(endpoint, { year: '2026', month: '3' }, { adminAuth: refuse });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(headers['cache-control']).toBe('no-store');
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['guest', 'invoices'], ['guest', 'checkouts'], ['kiosk', 'invoices'], ['kiosk', 'checkouts'],
+      ])('refuses the shared %s session the customs %s even with an admin entry', async (uid, endpoint) => {
+        // An invalid query too: the shared session learns nothing about it
+        for (const query of [{ year: '2026', month: '3' }, { year: '2026', month: '13' }]) {
+          const { res, headers } = await callRoute(endpoint, query, { uid });
+
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.send).toHaveBeenCalledWith('Forbidden: Admins only');
+          expect(headers['cache-control']).toBe('no-store');
+        }
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+
+      it.each(ROUTES)('asks the customs app for the %s of the validated month', async endpoint => {
+        const { res } = await callRoute(endpoint, { year: '2026', month: '03' });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(global.fetch.mock.calls[0][0])
+          .toBe(`https://customs.example.com/api/${endpoint}?ad=LSZT&year=2026&month=3`);
+      });
+
+      it.each([
+        ['a second aerodrome in the month', { year: '2026', month: '1&ad=LSXY' }],
+        ['a fragment in the month', { year: '2026', month: '1#' }],
+        ['a repeated month', { year: '2026', month: ['1', '2'] }],
+        ['a year outside the bounds', { year: '1999', month: '1' }],
+        ['a month outside the bounds', { year: '2026', month: '13' }],
+        ['no month', { year: '2026' }],
+        ['an unknown parameter', { year: '2026', month: '1', ad: 'LSXY' }],
+      ])('answers 400 for %s without calling the customs app', async (_, query) => {
+        for (const [endpoint] of ROUTES) {
+          const { res } = await callRoute(endpoint, query);
+
+          expect(res.status).toHaveBeenCalledWith(400);
+          expect(res.send).toHaveBeenCalledWith({ error: 'Invalid query' });
+        }
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('customs prepopulated form', () => {
+      const { loadVariant } = require('../movements/domain/testing/projectPolicies');
+      const { serverConfig } = loadVariant('lsze');
+      const DEPARTURE = {
+        createdBy: 'pilot@example.com', dateTime: '2026-06-16T10:00:00.000Z', immatriculation: 'HBABC',
+        location: 'LSZH', mtow: 1000, aircraftCategory: 'Flugzeug', duration: '01:30', email: 'pilot@example.com',
+      };
+
+      beforeEach(() => {
+        jest.spyOn(console, 'info').mockImplementation(() => undefined);
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        console.info.mockRestore();
+        console.error.mockRestore();
+      });
+
+      const callRoute = async ({ api, getDatabase }, db, req) => {
+        getDatabase.mockReturnValue(db);
+        const layer = findRoute(api, '/api/customs/prepopulated-forms');
+        const res = { status: jest.fn(() => res), send: jest.fn(() => res) };
+        const stack = layer.route.stack;
+        await stack[stack.length - 1].handle(req, res, jest.fn());
+        return res;
+      };
+
+      it('serves the customs prepopulated form to users that are not guest or kiosk', () => {
+        const { api, fbAuthExcludingShared } = loadApi({ ...serverConfig, reportApiEnabled: false });
+        const layer = findRoute(api, '/api/customs/prepopulated-forms');
+
+        expect(layer.route.methods).toEqual({ post: true });
+        expect(layer.route.path).toEqual(['/customs/prepopulated-forms', '/api/customs/prepopulated-forms']);
+        expect(layer.route.stack[0].handle).toBe(fbAuthExcludingShared);
+        expect(layer.route.stack).toHaveLength(2);
+      });
+
+      it('builds the form of another pilot\'s movement for nobody (404)', async () => {
+        const loaded = loadApi({ ...serverConfig, reportApiEnabled: false });
+        const db = createMemoryDb({ departures: { k1: DEPARTURE } });
+
+        const res = await callRoute(loaded, db, {
+          body: { movementType: 'departure', movementKey: 'k1' }, fbUserId: 'other-uid', fbUserEmail: 'other@example.com',
+        });
+
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(res.send).toHaveBeenCalledWith({ error: 'Movement not found' });
+        expect(console.info).not.toHaveBeenCalled();
+      });
+
+      it('builds the form of the owner\'s movement (503 while customs is not configured)', async () => {
+        const loaded = loadApi({ ...serverConfig, reportApiEnabled: false });
+        const db = createMemoryDb({ departures: { k1: DEPARTURE } });
+
+        const res = await callRoute(loaded, db, {
+          body: { movementType: 'departure', movementKey: 'k1' }, fbUserId: 'pilot-uid', fbUserEmail: 'pilot@example.com',
+        });
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(console.info).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('has no report or API key routes for tenants without an API feature', () => {
       const { api } = loadApi({ reportApiEnabled: false });
       const paths = routeLayers(api).map(layer => layer.route.path).flat();
 
       expect(paths).toContain('/api/aerodrome/status');
-      expect(paths.filter(path => path.includes('reports') || path.includes('api-keys'))).toEqual([]);
+      expect(paths.filter(path => path.includes('/v1/reports') || path.includes('api-keys'))).toEqual([]);
     });
 
     it('serves the airstat report to API keys and admins when the tenant enables it', async () => {
@@ -122,14 +314,24 @@ describe('functions', () => {
       expect(fbAdminAuth).toHaveBeenCalledWith(req, {}, next);
     });
 
-    it('has no movement routes unless the tenant enables movementWritesViaApi or centralLogin', () => {
+    it('serves only one movement and its delete unless the tenant enables movementWritesViaApi or centralLogin', () => {
       [
         { reportApiEnabled: false, movementWritesViaApi: false },
         { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
       ].forEach(config => {
         const { api } = loadApi(config);
-        const paths = routeLayers(api).map(layer => layer.route.path).flat();
-        expect(paths.filter(path => path.includes('movements'))).toEqual([]);
+        const movementLayers = routeLayers(api).filter(layer =>
+          [].concat(layer.route.path).some(path => path.includes('/app/movements')));
+
+        expect(movementLayers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+          [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
+          [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
+        ]);
+        // GET: requestId, appAuth, requireScope, handler; DELETE: requestId,
+        // appAuth, handler.
+        expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([4, 3]);
+        expect(movementLayers[0].route.stack[0].name).toBe('requestId');
+        expect(movementLayers[1].route.stack[0].name).toBe('requestId');
       });
     });
 
@@ -143,13 +345,16 @@ describe('functions', () => {
         [['post'], ['/app/movements/:type', '/api/app/movements/:type']],
         [['patch'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
         [['get'], ['/app/movements', '/api/app/movements']],
+        [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
+        [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
         [['get'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
         [['post'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
       ]);
       // Writes: requestId, appAuth, requireScope, JSON body, handler; the
-      // list: requestId, appAuth, requireScope, handler.
+      // list and one movement: requestId, appAuth, requireScope, handler;
+      // its delete: requestId, appAuth, handler.
       // Payment: requestId, appAuth, requireScope, (JSON body,) handler.
-      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 5]);
+      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 3, 4, 5]);
     });
 
     it('serves the movement API to central login clients when the tenant sets centralLogin', () => {
@@ -161,6 +366,58 @@ describe('functions', () => {
         '/api/app/movements/:type', '/api/app/movements/:type/:key', '/api/app/movements',
         '/api/app/movements/arrivals/:key/payment',
       ]));
+      const deletes = routeLayers(api).filter(layer => layer.route.methods.delete === true
+        && [].concat(layer.route.path).includes('/api/app/movements/:type/:key'));
+      expect(deletes).toHaveLength(1);
+      expect(deletes[0].route.path).toEqual(['/app/movements/:type/:key', '/api/app/movements/:type/:key']);
+    });
+
+    it('serves the counterpart check to the pilot app only where the tenant sets centralLogin', () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const counterpartLayers = config => routeLayers(loadApi(config).api).filter(layer =>
+        [].concat(layer.route.path).includes('/api/app/movements/counterpart'));
+
+      const layers = counterpartLayers({ reportApiEnabled: false, movementWritesViaApi: true, centralLogin });
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/app/movements/counterpart', '/api/app/movements/counterpart']],
+      ]);
+      // requestId, appAuth, requireCentralLogin, requireScope, handler.
+      expect(layers[0].route.stack.map(layer => layer.name)).toEqual(
+        expect.arrayContaining(['requestId', 'requireCentralLogin']));
+      expect(layers[0].route.stack).toHaveLength(5);
+
+      expect(counterpartLayers({ reportApiEnabled: false, movementWritesViaApi: true })).toEqual([]);
+    });
+
+    it('serves the pilot app its configuration and the profile on every instance with a generated config', () => {
+      const { api } = loadApi({ firebaseProjectId: 'lszo-prod', reportApiEnabled: false, movementWritesViaApi: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => ['/api/app/config', '/api/app/profile'].includes(path)));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/app/config', '/api/app/config']],
+        [['get'], ['/app/profile', '/api/app/profile']],
+        [['put'], ['/app/profile', '/api/app/profile']],
+      ]);
+      // Config: requestId, handler (no login); profile: requestId, appAuth,
+      // requireScope, handler; its update also requireCentralLogin and
+      // jsonBody.
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([2, 4, 6]);
+    });
+
+    it('serves the movement API and the pilot app routes to central login clients', () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const { api } = loadApi({ firebaseProjectId: 'lszm-test', reportApiEnabled: false, movementWritesViaApi: false, centralLogin });
+      const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+      expect(paths).toEqual(expect.arrayContaining(['/api/app/movements', '/api/app/config', '/api/app/profile']));
+    });
+
+    it('has no pilot app routes without a generated config', () => {
+      const { api } = loadApi({ reportApiEnabled: false, movementWritesViaApi: false, movementDetectionEnabled: false });
+      const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+      expect(paths.filter(path => path.includes('/app/config') || path.includes('/app/profile'))).toEqual([]);
     });
 
     it('serves the help text to users and lets admins change it', () => {
@@ -189,6 +446,616 @@ describe('functions', () => {
       ]);
       // requestId, appAuth, requireAdmin, handler
       expect(layers.map(layer => layer.route.stack.length)).toEqual([4, 4, 4]);
+    });
+
+    it('serves the aircraft register and the aerodromes to signed-in users', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path === '/api/aircraft-register' || path.startsWith('/api/aerodromes')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/aircraft-register', '/api/aircraft-register']],
+        [['get'], ['/aerodromes', '/api/aerodromes']],
+        [['get'], ['/aerodromes/:icao', '/api/aerodromes/:icao']],
+      ]);
+      // requestId, appAuth, handler
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([3, 3, 3]);
+    });
+
+    it('lets signed-in users read the aircraft lists and admins change them', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path.startsWith('/api/settings/club-aircraft')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/settings/club-aircraft', '/api/settings/club-aircraft']],
+        [['put'], ['/settings/club-aircraft/:registration', '/api/settings/club-aircraft/:registration']],
+        [['delete'], ['/settings/club-aircraft/:registration', '/api/settings/club-aircraft/:registration']],
+      ]);
+      // GET: requestId, appAuth, handler; changes also requireAdmin
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([3, 4, 4]);
+    });
+
+    it('lets signed-in users send messages and admins read and remove them', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path.startsWith('/api/messages')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/messages', '/api/messages']],
+        [['post'], ['/messages', '/api/messages']],
+        [['delete'], ['/messages/:key', '/api/messages/:key']],
+      ]);
+      // GET, DELETE: requestId, appAuth, requireAdmin, handler;
+      // POST: requestId, appAuth, jsonBody, handler
+      expect(layers.map(layer => layer.route.stack.map(entry => entry.name))).toEqual([
+        ['requestId', expect.any(String), 'requireAdmin', expect.any(String)],
+        ['requestId', expect.any(String), expect.any(String), expect.any(String)],
+        ['requestId', expect.any(String), 'requireAdmin', expect.any(String)],
+      ]);
+    });
+
+    it('serves the session, the own profile and passkeys to signed-in users', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => ['/api/users/me/session', '/api/users/me/profile', '/api/users/me/passkeys']
+          .some(prefix => path.startsWith(prefix))));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/users/me/session', '/api/users/me/session']],
+        [['get'], ['/users/me/profile', '/api/users/me/profile']],
+        [['patch'], ['/users/me/profile', '/api/users/me/profile']],
+        [['post'], ['/users/me/profile/privacy-policy-acceptance', '/api/users/me/profile/privacy-policy-acceptance']],
+        [['post'], ['/users/me/profile/aircrafts', '/api/users/me/profile/aircrafts']],
+        [['put'], ['/users/me/profile/aircrafts/:immatriculation', '/api/users/me/profile/aircrafts/:immatriculation']],
+        [['delete'], ['/users/me/profile/aircrafts/:immatriculation', '/api/users/me/profile/aircrafts/:immatriculation']],
+        [['get'], ['/users/me/passkeys', '/api/users/me/passkeys']],
+      ]);
+      // GET, POST privacy acceptance, DELETE: requestId, appAuth, handler;
+      // PATCH, POST aircraft, PUT: requestId, appAuth, jsonBody, handler
+      const withoutBody = ['requestId', expect.any(String), expect.any(String)];
+      const withBody = ['requestId', expect.any(String), expect.any(String), expect.any(String)];
+      expect(layers.map(layer => layer.route.stack.map(entry => entry.name))).toEqual([
+        withoutBody, withoutBody, withBody, withoutBody, withBody, withBody, withoutBody, withoutBody,
+      ]);
+    });
+
+    it('serves the account routes also on projects with shared access', () => {
+      const { api } = loadApi({ reportApiEnabled: false, loginForm: 'usernamePassword', firebaseProjectId: 'lspv-test' });
+      const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+      expect(paths).toEqual(expect.arrayContaining([
+        '/api/users/me/session', '/api/users/me/profile', '/api/users/me/profile/privacy-policy-acceptance',
+        '/api/users/me/profile/aircrafts', '/api/users/me/profile/aircrafts/:immatriculation', '/api/users/me/passkeys',
+      ]));
+    });
+
+    // Guards against a later {loginTokens} in registerAccountRoutes: an
+    // access token of the central login must never reach these routes.
+    it('never lets central login tokens into the account routes', async () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const { api, getAuth, getDatabase } = loadApi({ reportApiEnabled: false, centralLogin });
+      const verifyIdToken = jest.fn().mockRejectedValue(Object.assign(new Error('x'), { code: 'auth/argument-error' }));
+      getAuth.mockReturnValue({ verifyIdToken });
+      getDatabase.mockClear();
+      const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+      const token = [
+        part({ alg: 'RS256', typ: 'at+jwt', kid: 'k1' }),
+        part({ iss: centralLogin.issuer, sub: 'acc-1', aud: centralLogin.audience, email: 'pilot@example.com' }),
+        'c2lnbmF0dXJl',
+      ].join('.');
+
+      const server = await listen(api);
+      try {
+        const requests = [
+          ['GET', '/api/users/me/session'],
+          ['GET', '/api/users/me/profile'],
+          ['PATCH', '/api/users/me/profile', { firstname: 'Pilot' }],
+          ['POST', '/api/users/me/profile/privacy-policy-acceptance'],
+          ['POST', '/api/users/me/profile/aircrafts', { immatriculation: 'HBKOF' }],
+          ['PUT', '/api/users/me/profile/aircrafts/HBKOF', { immatriculation: 'HBKOF' }],
+          ['DELETE', '/api/users/me/profile/aircrafts/HBKOF'],
+          ['GET', '/api/users/me/passkeys'],
+          ['GET', '/users/me/session'],
+          ['PATCH', '/users/me/profile', { firstname: 'Pilot' }],
+        ];
+        for (const [method, path, body] of requests) {
+          verifyIdToken.mockClear();
+          const headers = { Authorization: `Bearer ${token}` };
+          if (body) {
+            headers['Content-Type'] = 'application/json';
+          }
+          const response = await server.request(path, {
+            method,
+            headers,
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+
+          expect(response.status).toBe(401);
+          expect(response.headers.get('www-authenticate')).toBe('Bearer');
+          expect((await response.json()).error.code).toBe('unauthenticated');
+          expect(verifyIdToken).toHaveBeenCalledWith(token, true);
+        }
+        expect(getDatabase).not.toHaveBeenCalled();
+      } finally {
+        await server.close();
+      }
+    });
+
+    // The default composition of registerAccountRoutes: the project config
+    // of index.js (loginForm decides whether the read-access list counts)
+    // and the stores on the Admin SDK database, end to end.
+    describe('account routes with the project config and the Admin SDK stores', () => {
+      const PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', email_verified: true };
+      const SEED = {
+        logins: { 'pilot-uid': { links: false } },
+        settings: { readAccess: { 'pilot@example%2Ecom': true } },
+        profiles: { 'pilot-uid': { firstname: 'P', aircrafts: [{ immatriculation: 'HBKOF' }] } },
+      };
+
+      async function withAccountApi(projectConfig, run) {
+        const { api, getAuth, getDatabase } = loadApi({ reportApiEnabled: false, ...projectConfig });
+        const verifyIdToken = jest.fn(async () => ({ ...PILOT }));
+        getAuth.mockReturnValue({ verifyIdToken });
+        const db = createMemoryDb(SEED);
+        getDatabase.mockReturnValue(db);
+        const server = await listen(api);
+        const request = (method, path, body) => server.request(path, {
+          method,
+          headers: {
+            Authorization: 'Bearer id-token',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+        try {
+          await run({ request, db, verifyIdToken });
+        } finally {
+          await server.close();
+        }
+      }
+
+      it('gives a verified, listed login read access where the project has personal logins', async () => {
+        await withAccountApi({ loginForm: 'email' }, async ({ request, verifyIdToken }) => {
+          const session = await request('GET', '/api/users/me/session');
+          expect(session.status).toBe(200);
+          expect(await session.json()).toEqual({
+            session: {
+              admin: false,
+              readAccess: true,
+              links: false,
+              hintsDismissable: true,
+              movementDetectionVisible: false,
+            },
+          });
+          expect(verifyIdToken).toHaveBeenCalledWith('id-token', true);
+
+          const profile = await request('GET', '/api/users/me/profile');
+          expect(profile.status).toBe(200);
+          expect(await profile.json()).toEqual({
+            profile: {
+              firstname: 'P',
+              aircrafts: [{ immatriculation: 'HBKOF', aircraftType: null, mtow: null, aircraftCategory: null }],
+            },
+          });
+        });
+      });
+
+      it.each([
+        ['shared access', { loginForm: 'usernamePassword' }],
+        ['no login form', {}],
+      ])('gives no read access on a project with %s', async (_, projectConfig) => {
+        await withAccountApi(projectConfig, async ({ request }) => {
+          const session = await request('GET', '/api/users/me/session');
+          expect(session.status).toBe(200);
+          expect((await session.json()).session).toEqual({
+            admin: false,
+            readAccess: false,
+            links: false,
+            hintsDismissable: true,
+            movementDetectionVisible: false,
+          });
+        });
+      });
+
+      it('writes the own profile in the database through the transaction store', async () => {
+        await withAccountApi({ loginForm: 'email' }, async ({ request, db }) => {
+          const patch = await request('PATCH', '/api/users/me/profile', { lastname: ' Pilot ', firstname: null });
+          expect(patch.status).toBe(200);
+          expect((await patch.json()).profile).toEqual({
+            lastname: 'Pilot',
+            aircrafts: [{ immatriculation: 'HBKOF', aircraftType: null, mtow: null, aircraftCategory: null }],
+          });
+
+          const add = await request('POST', '/api/users/me/profile/aircrafts', { immatriculation: 'HBAAA' });
+          expect(add.status).toBe(200);
+
+          expect(db.read('/profiles')).toEqual({
+            'pilot-uid': { lastname: 'Pilot', aircrafts: [{ immatriculation: 'HBAAA' }, { immatriculation: 'HBKOF' }] },
+          });
+          expect(db.read('/logins')).toEqual(SEED.logins);
+          expect(db.read('/settings')).toEqual(SEED.settings);
+        });
+      });
+    });
+
+    describe('report data routes', () => {
+      const REPORT_PATHS = ['/reports/airstat', '/reports/landings/arrivals', '/reports/invoices/arrivals'];
+      const REPORT_QUERIES = {
+        '/reports/airstat': 'year=2026&month=3&internal=true',
+        '/reports/landings/arrivals': 'year=2026&month=3',
+        '/reports/invoices/arrivals': 'year=2026&month=3',
+      };
+      const SIX_PATHS = REPORT_PATHS.flatMap(path => [path, `/api${path}`]);
+      // Exactly these paths: /v1/reports/airstat of the API keys ends the
+      // same way
+      const reportLayers = api => routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => SIX_PATHS.includes(path)));
+      const AERODROME = { ICAO: 'LSZE', runways: [{ name: '12', type: 'A' }, { name: '30', type: 'A' }] };
+
+      it.each([
+        ['without an API feature', { reportApiEnabled: false }],
+        ['with personal logins', { reportApiEnabled: false, loginForm: 'email' }],
+        ['with the API features', { reportApiEnabled: true, movementWritesViaApi: true, aerodrome: AERODROME }],
+      ])('serves the report data to admins on every project (%s)', (_, projectConfig) => {
+        const { api } = loadApi(projectConfig);
+        const layers = reportLayers(api);
+
+        expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual(
+          REPORT_PATHS.map(path => [['get'], [path, `/api${path}`]]));
+        const chain = ['requestId', 'noStore', expect.any(String), 'requireAdmin', expect.any(String)];
+        expect(layers.map(layer => layer.route.stack.map(entry => entry.name))).toEqual([chain, chain, chain]);
+      });
+
+      // The API-key report stays as it is, next to the admins' route
+      it('keeps the airstat report of the API keys where the tenant enables it', () => {
+        const { api } = loadApi({ reportApiEnabled: true, aerodrome: AERODROME });
+        const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+        expect(paths.filter(path => path.endsWith('/reports/airstat'))).toEqual([
+          '/reports/airstat', '/api/reports/airstat', '/v1/reports/airstat', '/api/v1/reports/airstat',
+        ]);
+        expect(findRoute(api, '/api/v1/reports/airstat').route.path)
+          .toEqual(['/v1/reports/airstat', '/api/v1/reports/airstat']);
+      });
+
+      // Guards against a later {loginTokens} on these routes: an access token
+      // of the central login must never reach the report data.
+      it('never lets central login tokens into the report routes', async () => {
+        const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+        const { api, getAuth, getDatabase } = loadApi({ reportApiEnabled: true, centralLogin });
+        const verifyIdToken = jest.fn().mockRejectedValue(Object.assign(new Error('x'), { code: 'auth/argument-error' }));
+        getAuth.mockReturnValue({ verifyIdToken });
+        getDatabase.mockClear();
+        const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+        const token = [
+          part({ alg: 'RS256', typ: 'at+jwt', kid: 'k1' }),
+          part({ iss: centralLogin.issuer, sub: 'acc-1', aud: centralLogin.audience, email: 'admin@example.com' }),
+          'c2lnbmF0dXJl',
+        ].join('.');
+
+        const server = await listen(api);
+        try {
+          for (const path of SIX_PATHS) {
+            verifyIdToken.mockClear();
+            const report = path.replace(/^\/api/, '');
+            const response = await server.request(`${path}?${REPORT_QUERIES[report]}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+
+            expect(response.status).toBe(401);
+            expect(response.headers.get('www-authenticate')).toBe('Bearer');
+            expect(response.headers.get('cache-control')).toBe('no-store');
+            expect((await response.json()).error.code).toBe('unauthenticated');
+            expect(verifyIdToken).toHaveBeenCalledWith(token, true);
+          }
+          expect(getDatabase).not.toHaveBeenCalled();
+        } finally {
+          await server.close();
+        }
+      });
+
+      // The default composition of registerReportDataRoutes: the project
+      // config of index.js and the store on the Admin SDK database, end to
+      // end. ONE fake database per test, so its calls hold every read.
+      describe('report routes with the project config and the Admin SDK database', () => {
+        const { createFakeRtdb } = require('../reports/airstat/testing/fakeRtdb');
+
+        const TOKENS = {
+          'token-a1': { uid: 'a1' },
+          'token-p1': { uid: 'p1', email: 'pilot@example.com', email_verified: true },
+          'token-r1': { uid: 'r1', email: 'reader@example.com', email_verified: true },
+          'token-guest': { uid: 'guest' },
+          'token-kiosk': { uid: 'kiosk' },
+        };
+        // In March 2026 (Zurich): one departure, one arrival paid by invoice
+        const MOVEMENTS = {
+          departures: {
+            '-Nd1': {
+              dateTime: '2026-03-10T09:00:00.000Z', immatriculation: 'HBKOF', aircraftCategory: 'Flugzeug',
+              flightType: 'private', departureRoute: 'N', runway: '30', location: 'LSZH', passengerCount: 0,
+              lastname: 'Muster', firstname: 'Max', email: 'max@example.com', phone: '+41 79 123 45 67',
+              memberNr: '4711', mtow: 750, remarks: 'Rundflug',
+            },
+          },
+          arrivals: {
+            '-Na1': {
+              dateTime: '2026-03-10T11:00:00.000Z', immatriculation: 'HBKOF', aircraftCategory: 'Flugzeug',
+              flightType: 'private', arrivalRoute: 'N', runway: '30', location: 'LSZH', passengerCount: 0,
+              landingCount: 1, goAroundCount: 0, landingFeeTotal: 20, goAroundFeeTotal: 0,
+              feeTotalNet: 18.57, feeVat: 1.43, feeRoundingDifference: 0, feeTotalGross: 20,
+              lastname: 'Muster', firstname: 'Max', email: 'max@example.com', phone: '+41 79 123 45 67',
+              memberNr: '4711', mtow: 750, remarks: 'Zurück',
+              paymentMethod: { method: 'invoice', invoiceRecipientName: 'MG Ragaz', status: 'completed' },
+            },
+          },
+        };
+        // The reference data of the airstat CSV
+        const REFERENCE = { aerodromes: { LSZH: { name: 'Zürich' } }, settings: { aircrafts: { club: { HBKOF: true } } } };
+        const AIRSTAT_HEADER = 'ARP,TYPMO,ACREG,TYPTR,NUMMO,ORIDE,PAX,DATMO,TIMMO,PIMO,TYPPI,DIRDE,CID,CDT,CDM';
+        // A data row without CDT and CDM, the time of the generation
+        const rowOf = line => line.split(',').filter((cell, index) => index !== 13 && index !== 14).join(',');
+
+        async function withReportApi(projectConfig, seed, run) {
+          const { api, getAuth, getDatabase } = loadApi(projectConfig);
+          const verifyIdToken = jest.fn(async token => {
+            if (!TOKENS[token]) {
+              throw Object.assign(new Error('x'), { code: 'auth/argument-error' });
+            }
+            return { ...TOKENS[token] };
+          });
+          getAuth.mockReturnValue({ verifyIdToken });
+          const fake = createFakeRtdb(seed);
+          getDatabase.mockReturnValue(fake);
+          const server = await listen(api);
+          const request = (path, uid) => server.request(path, { headers: { Authorization: `Bearer token-${uid}` } });
+          try {
+            await run({ request, fake });
+          } finally {
+            await server.close();
+          }
+        }
+
+        it.each([
+          ['with member management', { reportApiEnabled: false, memberManagement: true, aerodrome: AERODROME },
+            'ND1,4711,'],
+          ['without member management', { aerodrome: AERODROME }, 'ND1,'],
+        ])('answers an admin the airstat CSV of the month %s', async (_, projectConfig, keyAndMember) => {
+          await withReportApi(projectConfig, { admins: { a1: true }, ...REFERENCE, ...MOVEMENTS },
+            async ({ request, fake }) => {
+              const response = await request('/api/reports/airstat?year=2026&month=3&internal=true', 'a1');
+
+              expect(response.status).toBe(200);
+              expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+              expect(response.headers.get('content-disposition'))
+                .toBe('attachment; filename="ARP_LSZE_032026_internal.csv"');
+              expect(response.headers.get('cache-control')).toBe('no-store');
+              const lines = (await response.text()).split('\n');
+              expect(lines[0].startsWith(`${AIRSTAT_HEADER},KEY,`)).toBe(true);
+              expect(lines.slice(1).map(rowOf)).toEqual([
+                `LSZE,D,HBKOF,42,1,LSZH,0,20260310,1000,30,A,N,LSZE,${keyAndMember}`
+                  + 'Muster,max@example.com,750,1,,,Rundflug,0,0,0,,',
+                `LSZE,A,HBKOF,42,1,LSZH,0,20260310,1200,30,A,N,LSZE,${keyAndMember.replace('ND1', 'NA1')}`
+                  + 'Muster,max@example.com,750,1,,,Zurück,20,1,0,invoice,MG Ragaz',
+                '',
+              ]);
+              expect(fake.calls.map(call => call.path)).toEqual([
+                '/admins/a1', '/departures', '/arrivals', '/settings/aircrafts/club', '/settings/aircrafts/homeBase',
+                '/aerodromes',
+              ]);
+            });
+        });
+
+        it('answers an admin the airstat CSV without personal data, with the semicolon', async () => {
+          await withReportApi({ aerodrome: AERODROME }, { admins: { a1: true }, ...REFERENCE, ...MOVEMENTS },
+            async ({ request }) => {
+              const response = await request('/reports/airstat?year=2026&month=3&delimiter=semicolon', 'a1');
+
+              expect(response.status).toBe(200);
+              expect(response.headers.get('content-disposition')).toBe('attachment; filename="ARP_LSZE_032026.csv"');
+              const csv = await response.text();
+              expect(csv.split('\n')[0]).toBe(AIRSTAT_HEADER.replace(/,/g, ';'));
+              expect(csv.split('\n')).toHaveLength(4);
+              ['Muster', 'max@example.com', 'Rundflug', '4711', 'MG Ragaz'].forEach(value =>
+                expect(csv).not.toContain(value));
+            });
+        });
+
+        it('tells an admin which movements the airstat CSV cannot render', async () => {
+          const movements = {
+            ...MOVEMENTS,
+            arrivals: { '-Na1': { ...MOVEMENTS.arrivals['-Na1'], flightType: 'bogus' } },
+          };
+          await withReportApi({ aerodrome: AERODROME }, { admins: { a1: true }, ...REFERENCE, ...movements },
+            async ({ request }) => {
+              const response = await request('/api/reports/airstat?year=2026&month=3', 'a1');
+
+              expect(response.status).toBe(422);
+              expect(response.headers.get('cache-control')).toBe('no-store');
+              expect((await response.json()).error.details).toEqual({
+                reason: 'invalid-movement-data',
+                problems: [{ code: 'unknown_flight_type', list: 'arrivals', reference: 'NA1', value: 'bogus' }],
+              });
+            });
+        });
+
+        it('answers an admin the landings and the invoices of the month', async () => {
+          await withReportApi({}, { admins: { a1: true }, ...MOVEMENTS }, async ({ request }) => {
+            const landings = await request('/reports/landings/arrivals?year=2026&month=3', 'a1');
+            expect(landings.status).toBe(200);
+            expect(await landings.json()).toEqual({
+              arrivals: [{ key: '-Na1', immatriculation: 'HBKOF', mtow: 750, landingCount: 1 }],
+            });
+
+            const invoices = await request('/reports/invoices/arrivals?year=2026&month=3', 'a1');
+            expect(invoices.status).toBe(200);
+            expect(await invoices.json()).toEqual({
+              arrivals: [{
+                key: '-Na1', dateTime: '2026-03-10T11:00:00.000Z', immatriculation: 'HBKOF', mtow: 750,
+                firstname: 'Max', lastname: 'Muster', email: 'max@example.com', flightType: 'private',
+                feeTotalNet: 18.57, feeVat: 1.43, feeRoundingDifference: 0, feeTotalGross: 20, landingFeeTotal: 20,
+                paymentMethod: { method: 'invoice', invoiceRecipientName: 'MG Ragaz' },
+              }],
+            });
+          });
+        });
+
+        it.each(SIX_PATHS)('refuses a pilot %s and reads only the admin entry', async path => {
+          await withReportApi({ reportApiEnabled: false, memberManagement: true }, { admins: { a1: true }, ...MOVEMENTS },
+            async ({ request, fake }) => {
+              const response = await request(`${path}?${REPORT_QUERIES[path.replace(/^\/api/, '')]}`, 'p1');
+
+              expect(response.status).toBe(403);
+              expect(await response.json()).toEqual({
+                error: { code: 'permission-denied', message: 'Admins only', details: { reason: 'admin-required' } },
+              });
+              expect(fake.calls.map(call => call.path)).toEqual(['/admins/p1']);
+            });
+        });
+
+        // requireAdmin alone would let them in: the shared sessions are
+        // refused by the use case of the default composition
+        it.each(['guest', 'kiosk'])('refuses the %s session with an admin entry and reads no movement', async uid => {
+          await withReportApi({ reportApiEnabled: false, memberManagement: true },
+            { admins: { a1: true, [uid]: true }, ...MOVEMENTS }, async ({ request, fake }) => {
+              for (const path of SIX_PATHS) {
+                const response = await request(`${path}?${REPORT_QUERIES[path.replace(/^\/api/, '')]}`, uid);
+
+                expect(response.status).toBe(403);
+                expect((await response.json()).error).toEqual({
+                  code: 'permission-denied', message: 'Admins only', details: { reason: 'admin-required' },
+                });
+              }
+              expect(fake.calls.map(call => call.path)).toEqual(SIX_PATHS.map(() => `/admins/${uid}`));
+            });
+        });
+
+        // The database rules let such logins run the reports' queries; the
+        // routes do not.
+        it('refuses the reports to a login with read access', async () => {
+          const seed = {
+            admins: { a1: true },
+            logins: { r1: { links: false } },
+            settings: { readAccess: { 'reader@example%2Ecom': true } },
+            ...MOVEMENTS,
+          };
+          await withReportApi({ loginForm: 'email' }, seed, async ({ request, fake }) => {
+            const session = await request('/api/users/me/session', 'r1');
+            expect(session.status).toBe(200);
+            expect((await session.json()).session).toEqual(expect.objectContaining({ admin: false, readAccess: true }));
+
+            const before = fake.calls.length;
+            for (const path of SIX_PATHS) {
+              const response = await request(`${path}?${REPORT_QUERIES[path.replace(/^\/api/, '')]}`, 'r1');
+
+              expect(response.status).toBe(403);
+              expect((await response.json()).error).toEqual({
+                code: 'permission-denied', message: 'Admins only', details: { reason: 'admin-required' },
+              });
+            }
+            expect(fake.calls.slice(before).map(call => call.path)).toEqual(SIX_PATHS.map(() => '/admins/r1'));
+          });
+        });
+      });
+    });
+
+    it('lets admins read and change the aerodrome status, everybody read it', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => path.startsWith('/api/aerodrome/status')));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/v1/aerodrome/status', '/api/v1/aerodrome/status', '/aerodrome/status', '/api/aerodrome/status']],
+        [['get'], ['/aerodrome/status/history', '/api/aerodrome/status/history']],
+        [['post'], ['/aerodrome/status/history', '/api/aerodrome/status/history']],
+      ]);
+      // The current status without a sign-in; the history requestId,
+      // appAuth, requireAdmin, (jsonBody,) handler
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([1, 4, 5]);
+      expect(layers.slice(1).map(layer => layer.route.stack[2].name)).toEqual(['requireAdmin', 'requireAdmin']);
+    });
+
+    it('has no movement detection routes without the flag', () => {
+      [{ reportApiEnabled: false }, { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
+        { reportApiEnabled: false, movementDetectionEnabled: false }, { movementDetectionEnabled: 'true' }]
+        .forEach(config => {
+          const { api } = loadApi(config);
+          const paths = routeLayers(api).map(layer => layer.route.path).flat();
+          expect(paths.filter(path => path.includes('movement-detections'))).toEqual([]);
+        });
+    });
+
+    it('registers the ingest and action routes on both path forms with the flag', async () => {
+      const { api, fbAdminAuth } = loadApi({
+        reportApiEnabled: false, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+      });
+      const ingest = routeLayers(api).find(layer => layer.route.methods.put
+        && layer.route.path.includes('/api/v1/movement-detections/:date/:source'));
+      const actions = routeLayers(api).find(layer => layer.route.methods.post
+        && layer.route.path.includes('/api/v1/movement-detections/:date/actions'));
+
+      expect(ingest.route.path).toEqual(['/v1/movement-detections/:date/:source', '/api/v1/movement-detections/:date/:source']);
+      expect(actions.route.path).toEqual(['/v1/movement-detections/:date/actions', '/api/v1/movement-detections/:date/actions']);
+      expect(actions.route.stack[0].handle).toBe(fbAdminAuth);
+
+      // The ingest takes the job's service token; a Firebase ID token goes to
+      // the admin check.
+      const req = { headers: { authorization: 'Bearer eyJ.id.token' }, query: {} };
+      const next = jest.fn();
+      await ingest.route.stack[0].handle(req, {}, next);
+      expect(fbAdminAuth).toHaveBeenCalledWith(req, {}, next);
+    });
+
+    describe('ingest route service token', () => {
+      const TOKEN = 'a'.repeat(20) + 'B'.repeat(20);
+      const sha256 = value => require('crypto').createHash('sha256').update(value).digest('hex');
+      const load = data => {
+        const loaded = loadApi({
+          reportApiEnabled: true, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+        });
+        const db = createMemoryDb(data);
+        loaded.getDatabase.mockReturnValue(db);
+        const ingest = routeLayers(loaded.api).find(layer => layer.route.methods.put
+          && layer.route.path.includes('/api/v1/movement-detections/:date/:source'));
+        return { ...loaded, db, ingest };
+      };
+      const call = async (layer, token) => {
+        const req = { headers: { authorization: `Bearer ${token}` }, query: {} };
+        const res = { status: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis(), setHeader: jest.fn() };
+        const next = jest.fn();
+        await layer.route.stack[0].handle(req, res, next);
+        return { req, res, next };
+      };
+      const stored = { serviceTokens: { movementDetection: { sha256: sha256(TOKEN) } } };
+
+      it('lets the token whose hash is stored through', async () => {
+        const { ingest, fbAdminAuth } = load(stored);
+        const { req, next } = await call(ingest, TOKEN);
+        expect(next).toHaveBeenCalled();
+        expect(req.serviceCaller).toBe('movement-detection');
+        expect(fbAdminAuth).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['another token', stored, 'b'.repeat(40)],
+        ['no stored hash', {}, TOKEN],
+        ['an API key', stored, `fbx_${'c'.repeat(40)}`],
+      ])('rejects %s', async (_, data, token) => {
+        const { ingest, fbAdminAuth } = load(data);
+        const { res, next } = await call(ingest, token);
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(res.send).toHaveBeenCalledWith({ error: 'invalid_token' });
+        expect(next).not.toHaveBeenCalled();
+        expect(fbAdminAuth).not.toHaveBeenCalled();
+      });
+
+      it('has no API key routes when only movement detection is enabled', () => {
+        const { api } = loadApi({
+          reportApiEnabled: false, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+        });
+        const paths = routeLayers(api).map(layer => layer.route.path).flat();
+        expect(paths.filter(path => path.includes('api-keys') || path.includes('/v1/reports'))).toEqual([]);
+      });
     });
 
     it('lets admins manage API keys when the tenant has an API feature', () => {

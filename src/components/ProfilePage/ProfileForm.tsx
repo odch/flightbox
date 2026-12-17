@@ -1,9 +1,9 @@
 import PropTypes from 'prop-types'
 import FieldSet from '../wizards/FieldSet'
 import { useTranslation } from 'react-i18next';
-import {Field, Form} from 'react-final-form'
+import {Field, Form, useForm} from 'react-final-form'
 import {renderInputField, renderPhoneField} from '../wizards/renderField'
-import React from 'react'
+import React, {useEffect, useRef} from 'react'
 import Button from '../Button'
 import styled from 'styled-components'
 
@@ -26,6 +26,33 @@ const StyledSectionTitle = styled.h1`
   margin-bottom: 1em;
 `
 
+// The profile is loaded at sign-in and again when the page mounts, and
+// each answer is a new object (with a new aircraft list): final-form's
+// default comparison (shallow) would re-initialize the form with an equal
+// answer and drop what the pilot typed meanwhile. A changed profile (e.g.
+// the answer of a save) still re-initializes it. The profile is the API's
+// JSON, so its JSON text compares its content.
+const sameContent = (a?: object, b?: object) => JSON.stringify(a) === JSON.stringify(b)
+
+// After a successful save (a new savedCount) the form shows the stored
+// profile and is pristine again, also when that equals the loaded one: the
+// server trims the texts, so 'Hans ' saved over 'Hans' answers the loaded
+// profile, which sameContent does not take over. A failed save keeps what
+// was typed.
+function ReinitializeAfterSave({savedCount, profile}: {savedCount: number; profile?: object}) {
+  const form = useForm()
+  const shownCount = useRef(savedCount)
+
+  useEffect(() => {
+    if (savedCount !== shownCount.current) {
+      shownCount.current = savedCount
+      form.reset(profile)
+    }
+  }, [savedCount])
+
+  return null
+}
+
 function ProfileForm(props) {
   const { t } = useTranslation();
 
@@ -34,9 +61,10 @@ function ProfileForm(props) {
   }
 
   return (
-    <Form onSubmit={handleSubmit} initialValues={props.profile}>
+    <Form onSubmit={handleSubmit} initialValues={props.profile} initialValuesEqual={sameContent}>
       {({handleSubmit, dirty, form}) => (
         <StyledForm onSubmit={handleSubmit}>
+          <ReinitializeAfterSave savedCount={props.savedCount || 0} profile={props.profile}/>
           <StyledSectionTitle>{t('profile.defaultValues')}</StyledSectionTitle>
           <div>{t('profile.defaultValuesDesc')}</div>
           <StyledSection>
@@ -84,6 +112,7 @@ function ProfileForm(props) {
               icon="save"
               disabled={!dirty || props.saving}
               loading={props.saving}
+              dataCy="profile-save"
               primary/>
           </StyledSection>
         </StyledForm>
@@ -95,6 +124,7 @@ function ProfileForm(props) {
 ProfileForm.propTypes = {
   profile: PropTypes.object,
   saving: PropTypes.bool,
+  savedCount: PropTypes.number,
   saveProfile: PropTypes.func.isRequired
 }
 

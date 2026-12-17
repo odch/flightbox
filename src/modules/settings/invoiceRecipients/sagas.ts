@@ -1,81 +1,92 @@
-import {all, call, fork, select, take, takeEvery} from 'redux-saga/effects';
-import {onValue, set} from 'firebase/database';
+import {actionChannel, all, call, put, take, takeLatest} from 'redux-saga/effects';
 import * as actions from './actions';
-import { InvoiceRecipient } from './actions';
-import createChannel, {monitor} from '../../../util/createChannel';
-import firebase from '../../../util/firebase';
+import {InvoiceRecipient} from './actions';
+import {getIdToken} from '../../../util/firebase';
+import {error} from '../../../util/log';
+import {changeSettingList, entryPath, loadSettingList} from '../settingsApi';
+import {reloadCustomsSyncStatus} from '../customsSyncStatus/actions';
+
+// The invoice recipients through the settings API (admins only), changed
+// entry by entry; each answer holds the whole list.
+const LIST = 'invoice-recipients';
+const FIELD = 'recipients';
 
 export const invoiceRecipientsSelector = (state: any): InvoiceRecipient[] => state.settings.invoiceRecipients.recipients;
 
-export function loadRecipients(channel: any) {
-  onValue(firebase('/settings/invoiceRecipients'), (snapshot) => {
-    channel.put(actions.loadInvoiceRecipientSettingsSuccess(snapshot.val() || []));
-  });
+export function recipientsOf(list: unknown[]): InvoiceRecipient[] {
+  return list
+    .filter((entry: any) => entry && typeof entry === 'object' && typeof entry.name === 'string')
+    .map((entry: any) => ({
+      name: entry.name,
+      emails: Array.isArray(entry.emails) ? entry.emails.filter((email: unknown) => typeof email === 'string') : [],
+    }));
 }
 
-export function* watchLoadRecipients(channel: any) {
-  yield take(actions.LOAD_INVOICE_RECIPIENT_SETTINGS);
-  yield call(loadRecipients, channel)
+// Loaded each time the admin page opens
+export function* loadRecipients() {
+  try {
+    const token: string = yield call(getIdToken);
+    const list: unknown[] = yield call(loadSettingList, LIST, FIELD, token);
+    yield put(actions.loadInvoiceRecipientSettingsSuccess(recipientsOf(list)));
+  } catch (e) {
+    error('Failed to load the invoice recipients', e);
+  }
 }
 
-export function* addInvoiceRecipient(action: any) {
-  const currentRecipients: InvoiceRecipient[] = yield select(invoiceRecipientsSelector)
-  const newRecipients = [
-    ...currentRecipients,
-    {
-      name: action.payload.name
-    }
-  ]
-  yield call(saveInvoiceRecipients, newRecipients);
+type ChangeAction =
+  | ReturnType<typeof actions.addInvoiceRecipient>
+  | ReturnType<typeof actions.removeInvoiceRecipient>
+  | ReturnType<typeof actions.addInvoiceRecipientEmail>
+  | ReturnType<typeof actions.removeInvoiceRecipientEmail>;
+
+// The request of a change: the entry's path, PUT adds and DELETE removes
+export function requestOf(action: ChangeAction): {method: 'PUT' | 'DELETE'; path: string} {
+  switch (action.type) {
+    case actions.ADD_INVOICE_RECIPIENT:
+      return {method: 'PUT', path: entryPath(LIST, action.payload.name)};
+    case actions.REMOVE_INVOICE_RECIPIENT:
+      return {method: 'DELETE', path: entryPath(LIST, action.payload.name)};
+    case actions.ADD_INVOICE_RECIPIENT_EMAIL:
+      return {method: 'PUT', path: entryPath(LIST, action.payload.name, 'emails', action.payload.email)};
+    default:
+      return {method: 'DELETE', path: entryPath(LIST, action.payload.name, 'emails', (action as any).payload.email)};
+  }
 }
 
-export function* addInvoiceRecipientEmail(action: any) {
-  const currentRecipients: InvoiceRecipient[] = yield select(invoiceRecipientsSelector)
-  const newRecipients = currentRecipients.map(recipient =>
-    recipient.name === action.payload.name
-      ? ({
-        ...recipient,
-        emails: [
-          ...(recipient.emails || []),
-          action.payload.email
-        ]
-      })
-      : recipient
-  )
-  yield call(saveInvoiceRecipients, newRecipients);
+// A refused change (e.g. a full list) shows the stored list again. The
+// list is pushed to the customs app (functions/invoiceRecipients), whose
+// status is read again a moment later.
+export function* changeRecipients(action: ChangeAction) {
+  try {
+    const token: string = yield call(getIdToken);
+    const {method, path} = requestOf(action);
+    const list: unknown[] = yield call(changeSettingList, method, path, FIELD, token);
+    yield put(actions.loadInvoiceRecipientSettingsSuccess(recipientsOf(list)));
+    yield put(reloadCustomsSyncStatus());
+  } catch (e) {
+    error('Failed to change the invoice recipients', e);
+    yield call(loadRecipients);
+  }
 }
 
-export function* removeInvoiceRecipient(action: any) {
-  const currentRecipients: InvoiceRecipient[] = yield select(invoiceRecipientsSelector)
-  const newRecipients = currentRecipients.filter(recipient => recipient.name !== action.payload.name)
-  yield call(saveInvoiceRecipients, newRecipients);
-}
-
-export function* removeInvoiceRecipientEmail(action: any) {
-  const currentRecipients: InvoiceRecipient[] = yield select(invoiceRecipientsSelector)
-  const newRecipients = currentRecipients.map(recipient =>
-    recipient.name === action.payload.name
-      ? ({
-        ...recipient,
-        emails: (recipient.emails || []).filter(email => email !== action.payload.email)
-      })
-      : recipient
-  )
-  yield call(saveInvoiceRecipients, newRecipients);
-}
-
-export function saveInvoiceRecipients(invoiceRecipients: InvoiceRecipient[]) {
-  return set(firebase('/settings/invoiceRecipients'), invoiceRecipients);
+// One change after the other: each answer holds the whole list, so answers
+// of changes sent at the same time could arrive in the wrong order.
+export function* changeRecipientsInTurn() {
+  const changes = yield actionChannel([
+    actions.ADD_INVOICE_RECIPIENT,
+    actions.ADD_INVOICE_RECIPIENT_EMAIL,
+    actions.REMOVE_INVOICE_RECIPIENT,
+    actions.REMOVE_INVOICE_RECIPIENT_EMAIL,
+  ]);
+  while (true) {
+    const action: ChangeAction = yield take(changes);
+    yield call(changeRecipients, action);
+  }
 }
 
 export default function* sagas() {
-  const channel = createChannel();
   yield all([
-    fork(monitor, channel),
-    fork(watchLoadRecipients, channel),
-    takeEvery(actions.ADD_INVOICE_RECIPIENT, addInvoiceRecipient),
-    takeEvery(actions.ADD_INVOICE_RECIPIENT_EMAIL, addInvoiceRecipientEmail),
-    takeEvery(actions.REMOVE_INVOICE_RECIPIENT, removeInvoiceRecipient),
-    takeEvery(actions.REMOVE_INVOICE_RECIPIENT_EMAIL, removeInvoiceRecipientEmail),
+    takeLatest(actions.LOAD_INVOICE_RECIPIENT_SETTINGS, loadRecipients),
+    call(changeRecipientsInTurn),
   ])
 }

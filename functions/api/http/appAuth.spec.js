@@ -9,7 +9,9 @@ const express = require('express');
 const logger = require('firebase-functions/logger');
 const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
-const { appAuth, resolveActor, loginActor, bearerToken, requireScope, requireAdmin } = require('./appAuth');
+const {
+  appAuth, resolveActor, loginActor, bearerToken, requireScope, requireCentralLogin, requireAdmin, isAdmin,
+} = require('./appAuth');
 const { LoginTokenRejected } = require('./loginTokens');
 const { requestId } = require('./requestId');
 const { listen } = require('./testing/listen');
@@ -436,6 +438,37 @@ describe('functions', () => {
       });
     });
 
+    describe('requireCentralLogin', () => {
+      const run = (actor) => {
+        const req = { actor, requestId: 'r1', get: () => undefined };
+        const res = { status: jest.fn(() => res), json: jest.fn(() => res), set: jest.fn(() => res) };
+        const next = jest.fn();
+        requireCentralLogin(req, res, next);
+        return { res, next };
+      };
+
+      it('lets callers with a token of the central login through', () => {
+        expect(run(loginActor({ sub: 'a', email: 'a@b.ch', scopes: ['movements:read'] })).next).toHaveBeenCalled();
+      });
+
+      it('answers 403 central-login-required for Firebase actors, also admins, guest and kiosk', () => {
+        [
+          { uid: 'u1', isAdmin: false },
+          { uid: 'admin-uid', isAdmin: true },
+          { uid: 'guest', isGuest: true },
+          { uid: 'kiosk', isKiosk: true },
+          undefined,
+        ].forEach(actor => {
+          const { res, next } = run(actor);
+          expect(next).not.toHaveBeenCalled();
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.json).toHaveBeenCalledWith({
+            error: { code: 'permission-denied', message: 'Only for the pilot app', details: { reason: 'central-login-required' } },
+          });
+        });
+      });
+    });
+
     describe('requireAdmin', () => {
       const run = (actor) => {
         const req = { actor, requestId: 'r1', get: () => undefined };
@@ -463,6 +496,35 @@ describe('functions', () => {
             error: { code: 'permission-denied', message: 'Admins only', details: { reason: 'admin-required' } },
           });
         });
+      });
+    });
+
+    // Exported for the customs prepopulated form (owner or admin).
+    describe('isAdmin', () => {
+      it('is true only for /admins/<uid> === true', async () => {
+        const db = fakeDb({ a1: true, a2: 'true', a3: 1, a4: false, a5: { x: true } });
+
+        expect(await isAdmin(db, 'a1')).toBe(true);
+        expect(await isAdmin(db, 'a2')).toBe(false);
+        expect(await isAdmin(db, 'a3')).toBe(false);
+        expect(await isAdmin(db, 'a4')).toBe(false);
+        expect(await isAdmin(db, 'a5')).toBe(false);
+        expect(await isAdmin(db, 'nobody')).toBe(false);
+        expect(db.ref.mock.calls.map(([path]) => path)).toEqual([
+          '/admins/a1', '/admins/a2', '/admins/a3', '/admins/a4', '/admins/a5', '/admins/nobody',
+        ]);
+      });
+
+      it.each(['a.b', 'a#b', 'a$b', 'a[b', 'a]b', 'a/b', '../admins', '', null, undefined])(
+        'is false for the uid %p without reading', async uid => {
+          const db = fakeDb({ 'a.b': true, a: true });
+
+          expect(await isAdmin(db, uid)).toBe(false);
+          expect(db.ref).not.toHaveBeenCalled();
+        });
+
+      it('passes read failures on', async () => {
+        await expect(isAdmin(fakeDb({}, { error: new Error('permission denied') }), 'a1')).rejects.toThrow('permission denied');
       });
     });
 

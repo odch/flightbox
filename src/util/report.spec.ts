@@ -7,42 +7,86 @@ global.__CONF__ = {
   memberManagement: false,
 };
 
-// invoicesExcel is a thin wrapper, but it is the one place that forwards
-// (year, month, options) into the InvoicesExcelReport constructor — nothing
-// else in the suite goes through this file, so an argument-order slip here
-// (e.g. swapping year/month) would otherwise go uncaught.
-jest.mock('./InvoicesExcelReport', () => {
+// Each report class is replaced by one whose generate() returns the promise
+// the test sets; the constructor arguments are recorded.
+function mockReportClass() {
   const construct = jest.fn();
-  const MockInvoicesExcelReport = jest.fn().mockImplementation(function (this: any, ...args: any[]) {
+  const generate = jest.fn();
+  const MockReport = jest.fn().mockImplementation(function (this: any, ...args: any[]) {
     construct(...args);
-    this.generate = jest.fn().mockResolvedValue('the-blob');
+    this.generate = generate;
   });
-  (MockInvoicesExcelReport as any).__construct = construct;
-  return {__esModule: true, default: MockInvoicesExcelReport};
-});
+  (MockReport as any).__construct = construct;
+  (MockReport as any).__generate = generate;
+  return {__esModule: true, default: MockReport};
+}
+
+jest.mock('./MovementReport', () => mockReportClass());
+jest.mock('./LandingsReport', () => mockReportClass());
+jest.mock('./YearlySummaryReport', () => mockReportClass());
+jest.mock('./InvoicesReport', () => mockReportClass());
+jest.mock('./InvoicesExcelReport', () => mockReportClass());
+
+import * as report from './report';
+
+// A rejected promise that code which drops it cannot turn into an unhandled
+// rejection, which would end the whole test run; awaiting it still rejects
+function rejectionOf(failure: unknown): Promise<never> {
+  const rejected = Promise.reject(failure);
+  rejected.catch(() => undefined);
+  return rejected;
+}
+
+const classOf = (name: string) => require(`./${name}`).default as any;
+
+// A report that never settles fails fast instead of waiting for the jest
+// timeout
+function settledWithin<T>(promise: Promise<T>, ms = 1000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<T>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The report promise did not settle')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+const CASES: Array<[string, string, () => Promise<unknown>, unknown[]]> = [
+  ['airstat', 'MovementReport', () => report.airstat(2024, 11, {internal: true}), [2024, 11, {internal: true}]],
+  ['landings', 'LandingsReport', () => report.landings(2024, 11, {}), [2024, 11, {}]],
+  ['yearlySummary', 'YearlySummaryReport', () => report.yearlySummary(2024, {}), [2024, {}]],
+  ['invoices', 'InvoicesReport', () => report.invoices(2024, 11, {}), [2024, 11, {}]],
+  ['invoicesExcel', 'InvoicesExcelReport', () => report.invoicesExcel(2024, 11, {format: 'excel'}),
+    [2024, 11, {format: 'excel'}]],
+];
 
 describe('util', () => {
   describe('report', () => {
-    describe('invoicesExcel', () => {
-      it('forwards year, month and options to InvoicesExcelReport and resolves with its result', async () => {
-        const {invoicesExcel} = require('./report');
-        const InvoicesExcelReport = require('./InvoicesExcelReport').default;
-        const options = {format: 'excel'};
+    beforeEach(() => {
+      CASES.forEach(([, name]) => {
+        classOf(name).__construct.mockClear();
+        classOf(name).__generate.mockReset();
+      });
+    });
 
-        const result = await invoicesExcel(2024, 11, options);
+    describe.each(CASES)('%s', (_, name, run, args) => {
+      it('forwards its arguments to the report and resolves with what generate() resolves', async () => {
+        const result = {the: `${name} result`};
+        classOf(name).__generate.mockResolvedValue(result);
 
-        expect((InvoicesExcelReport as any).__construct).toHaveBeenCalledWith(2024, 11, options);
-        expect(result).toBe('the-blob');
+        await expect(settledWithin(run())).resolves.toBe(result);
+
+        expect(classOf(name).__construct).toHaveBeenCalledTimes(1);
+        expect(classOf(name).__construct).toHaveBeenCalledWith(...args);
+        expect(classOf(name).__generate).toHaveBeenCalledTimes(1);
+        expect(classOf(name).__generate).toHaveBeenCalledWith();
       });
 
-      it('propagates a rejection instead of swallowing it', async () => {
-        const InvoicesExcelReport = require('./InvoicesExcelReport').default;
-        InvoicesExcelReport.mockImplementationOnce(function (this: any) {
-          this.generate = jest.fn().mockRejectedValue(new Error('failed'));
-        });
-        const {invoicesExcel} = require('./report');
+      // The saga ends the loading state and shows a message only when the
+      // report rejects
+      it('rejects with the rejection of generate()', async () => {
+        const failure = new Error(`${name} failed`);
+        classOf(name).__generate.mockImplementation(() => rejectionOf(failure));
 
-        await expect(invoicesExcel(2024, 11, {})).rejects.toThrow('failed');
+        await expect(settledWithin(run())).rejects.toBe(failure);
       });
     });
   });

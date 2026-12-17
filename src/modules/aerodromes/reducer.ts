@@ -10,18 +10,8 @@ interface AerodromesState {
 }
 
 function aerodromesLoaded(state: AerodromesState, action: AerodromesAction & { type: typeof actions.AERODROMES_LOADED }) {
-  const snapshot = action.payload.snapshot as any;
-
-  const aerodromes: any[] = [];
-
-  snapshot.forEach((item: any) => {
-    const aerodrome = item.val();
-    aerodrome.key = item.key;
-    aerodromes.unshift(aerodrome);
-  });
-
   return Object.assign({}, state, {
-    data: new ImmutableItemsArray(aerodromes),
+    data: new ImmutableItemsArray(action.payload.aerodromes),
     loading: false,
   });
 }
@@ -32,9 +22,17 @@ function setLoading(state: AerodromesState) {
   });
 }
 
+// The aerodromes loaded before stay; the next list or dropdown loads them again
+function loadFailed(state: AerodromesState) {
+  return Object.assign({}, state, {
+    loading: false,
+  });
+}
+
 const ACTION_HANDLERS = {
   [actions.AERODROMES_LOADED]: aerodromesLoaded,
   [actions.SET_AERODROMES_LOADING]: setLoading,
+  [actions.LOAD_AERODROMES_FAILED]: loadFailed,
 };
 
 const INITIAL_STATE: AerodromesState = {

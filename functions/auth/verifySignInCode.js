@@ -6,53 +6,13 @@ const { getDatabase } = require('firebase-admin/database');
 const crypto = require('crypto');
 const cors = require('cors')({origin: true});
 const { normalizeEmail } = require('./signInEmail');
+const { getOrCreateVerifiedUser, SharedSessionUser } = require('./verifiedUser');
 
 const MAX_ATTEMPTS = 5;
 const CODE_PATTERN = /^\d{6}$/;
 
 const hashCode = (code) => {
   return crypto.createHash('sha256').update(code).digest('hex');
-};
-
-/**
- * Returns the Firebase Auth user for an email whose ownership was just proven
- * with a sign-in code, creating it if needed.
- */
-const getOrCreateVerifiedUser = async (auth, email) => {
-  let user;
-  try {
-    user = await auth.getUserByEmail(email);
-  } catch (e) {
-    if (e.code !== 'auth/user-not-found') {
-      throw e;
-    }
-    try {
-      return await auth.createUser({ email, emailVerified: true });
-    } catch (createError) {
-      // Lost a race against a concurrent sign-in creating the same user.
-      if (createError.code !== 'auth/email-already-exists') {
-        throw createError;
-      }
-      user = await auth.getUserByEmail(email);
-    }
-  }
-
-  if (!user.emailVerified) {
-    // Nobody had proven ownership of this address before, so the account
-    // may have been registered with a password through the public API key
-    // (and the password possibly unlinked again). The code proves ownership
-    // now: replace the password and end existing sessions so whoever
-    // pre-registered the address cannot keep using it. Accounts created by
-    // earlier code sign-ins are unverified too; their owner is signed out on
-    // other devices once.
-    user = await auth.updateUser(user.uid, {
-      emailVerified: true,
-      password: crypto.randomBytes(32).toString('base64url'),
-    });
-    await auth.revokeRefreshTokens(user.uid);
-  }
-
-  return user;
 };
 
 const validateRequest = (method, body) => {
@@ -144,7 +104,18 @@ exports.verifySignInCode = onRequest({ region: 'europe-west1' }, (req, res) => {
         return res.status(400).json({ error: 'Invalid or expired code' });
       }
 
-      const user = await getOrCreateVerifiedUser(getAuth(), normalizedEmail);
+      let user;
+      try {
+        user = await getOrCreateVerifiedUser(getAuth(), normalizedEmail);
+      } catch (error) {
+        if (error instanceof SharedSessionUser) {
+          // The address stayed on a shared user (verifiedUser.js): answered
+          // like a wrong code; logged by the session, never the address.
+          console.warn('Sign-in code refused: the address belongs to a shared session', { uid: error.uid });
+          return res.status(400).json({ error: 'Invalid or expired code' });
+        }
+        throw error;
+      }
       const customToken = await getAuth().createCustomToken(user.uid, { email: normalizedEmail });
       res.status(200).json({ token: customToken });
     } catch (error) {

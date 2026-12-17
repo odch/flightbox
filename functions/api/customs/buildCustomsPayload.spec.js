@@ -17,23 +17,45 @@ const makeSnapshot = (val) => ({
 //   db.ref('/arrivals').child(key).once()
 //   db.ref('/aerodromes').child(icao).once()
 //   db.ref('/settings/customsDeclarationApp').once()
-const makeDb = ({ departures = {}, arrivals = {}, aerodromes = {}, customsSettings = null }) => ({
-  ref: (path) => {
-    if (path === '/departures') {
-      return { child: (k) => ({ once: async () => makeSnapshot(departures[k] ?? null) }) }
-    }
-    if (path === '/arrivals') {
-      return { child: (k) => ({ once: async () => makeSnapshot(arrivals[k] ?? null) }) }
-    }
-    if (path === '/aerodromes') {
-      return { child: (icao) => ({ once: async () => makeSnapshot(aerodromes[icao] ?? null) }) }
-    }
-    if (path === '/settings/customsDeclarationApp') {
-      return { once: async () => makeSnapshot(customsSettings) }
-    }
-    throw new Error(`unexpected ref path: ${path}`)
-  },
-})
+// `reads` records each path read ("/departures/<key>", "/aerodromes/<icao>",
+// "/settings/customsDeclarationApp"); ref is a mock.
+const makeDb = ({ departures = {}, arrivals = {}, aerodromes = {}, customsSettings = null }) => {
+  const reads = []
+  const childOf = (path, values) => ({
+    child: (k) => ({
+      once: async () => {
+        reads.push(`${path}/${k}`)
+        return makeSnapshot(values[k] ?? null)
+      },
+    }),
+  })
+  return {
+    reads,
+    ref: jest.fn((path) => {
+      if (path === '/departures') {
+        return childOf(path, departures)
+      }
+      if (path === '/arrivals') {
+        return childOf(path, arrivals)
+      }
+      if (path === '/aerodromes') {
+        return childOf(path, aerodromes)
+      }
+      if (path === '/settings/customsDeclarationApp') {
+        return {
+          once: async () => {
+            reads.push(path)
+            return makeSnapshot(customsSettings)
+          },
+        }
+      }
+      throw new Error(`unexpected ref path: ${path}`)
+    }),
+  }
+}
+
+// The route allows the owner or an admin; these cases are about the payload.
+const ANYONE = { mayUse: () => true }
 
 describe('functions/api/customs/buildCustomsPayload', () => {
   describe('pure helpers', () => {
@@ -103,7 +125,7 @@ describe('functions/api/customs/buildCustomsPayload', () => {
         customsSettings,
       })
 
-      const payload = await buildCustomsPayload(db, 'departure', 'mov-1')
+      const payload = await buildCustomsPayload(db, 'departure', 'mov-1', ANYONE)
 
       expect(payload).toEqual({
         aerodromeId: 'lszm', // from server config, lowercased — never the client
@@ -141,7 +163,7 @@ describe('functions/api/customs/buildCustomsPayload', () => {
         customsSettings,
       })
 
-      const payload = await buildCustomsPayload(db, 'arrival', 'arr-9')
+      const payload = await buildCustomsPayload(db, 'arrival', 'arr-9', ANYONE)
 
       expect(payload.externalId).toBe('arr-9')
       expect(payload.data).toMatchObject({
@@ -159,13 +181,13 @@ describe('functions/api/customs/buildCustomsPayload', () => {
 
     it('returns null when the movement does not exist', async () => {
       const db = makeDb({ departures: {}, customsSettings })
-      const payload = await buildCustomsPayload(db, 'departure', 'missing')
+      const payload = await buildCustomsPayload(db, 'departure', 'missing', ANYONE)
       expect(payload).toBeNull()
     })
 
     it('returns null for an unknown movement type', async () => {
       const db = makeDb({ customsSettings })
-      const payload = await buildCustomsPayload(db, 'taxi', 'mov-1')
+      const payload = await buildCustomsPayload(db, 'taxi', 'mov-1', ANYONE)
       expect(payload).toBeNull()
     })
 
@@ -175,7 +197,7 @@ describe('functions/api/customs/buildCustomsPayload', () => {
         aerodromes: { LFLY: { country: 'FR', name: 'Lyon' } },
         customsSettings: null,
       })
-      const payload = await buildCustomsPayload(db, 'departure', 'mov-2')
+      const payload = await buildCustomsPayload(db, 'departure', 'mov-2', ANYONE)
       expect(payload.aerodromeId).toBeNull()
     })
 
@@ -185,12 +207,102 @@ describe('functions/api/customs/buildCustomsPayload', () => {
         aerodromes: {},
         customsSettings,
       })
-      const payload = await buildCustomsPayload(db, 'departure', 'mov-3')
+      const payload = await buildCustomsPayload(db, 'departure', 'mov-3', ANYONE)
       expect(payload.data.arrivalCountry).toBeUndefined()
       expect(payload.data.arrivalLocation).toBeUndefined()
       // Date/time still resolve from dateTime even without the aerodrome record.
       expect(payload.data.date).toBe('17.08.2026')
       expect(payload.data.departureTime).toBe('09:00')
+    })
+  })
+
+  // Who may use the movement is the caller's to decide (owner or admin,
+  // functions/api/customs/prepopulatedFormRoute.js); without that check no
+  // movement is read at all.
+  describe('mayUse and the key', () => {
+    const stored = {
+      createdBy: 'pilot@example.ch',
+      dateTime: '2026-08-17T08:00:00.000Z',
+      duration: '01:30',
+      location: 'LFLY',
+      immatriculation: 'HBKLA',
+      aircraftCategory: 'Flugzeug',
+    }
+    const dbWith = (movement = stored) => makeDb({
+      departures: { 'mov-1': movement },
+      aerodromes: { LFLY: { country: 'FR', name: 'Lyon' } },
+      customsSettings: { aerodrome: 'LSZM' },
+    })
+
+    it.each([
+      ['no options', undefined],
+      ['empty options', {}],
+      ['a mayUse that is no function', { mayUse: true }],
+      ['null options', null],
+    ])('rejects with a TypeError for %s, reading nothing', async (label, options) => {
+      const db = dbWith()
+      const call = options === undefined
+        ? buildCustomsPayload(db, 'departure', 'mov-1')
+        : buildCustomsPayload(db, 'departure', 'mov-1', options)
+
+      await expect(call).rejects.toThrow(TypeError)
+      expect(db.ref).not.toHaveBeenCalled()
+    })
+
+    it('answers null when mayUse refuses, reading nothing else', async () => {
+      const db = dbWith()
+      const mayUse = jest.fn(() => false)
+
+      expect(await buildCustomsPayload(db, 'departure', 'mov-1', { mayUse })).toBeNull()
+      expect(db.reads).toEqual(['/departures/mov-1'])
+    })
+
+    it('asks mayUse with the stored movement', async () => {
+      const db = dbWith()
+      const mayUse = jest.fn(() => true)
+
+      const payload = await buildCustomsPayload(db, 'departure', 'mov-1', { mayUse })
+
+      expect(mayUse).toHaveBeenCalledTimes(1)
+      expect(mayUse).toHaveBeenCalledWith(stored)
+      expect(payload).toMatchObject({ aerodromeId: 'lszm', externalId: 'mov-1', data: { registration: 'HBKLA' } })
+    })
+
+    it('does not ask mayUse when nothing is stored', async () => {
+      const db = dbWith()
+      const mayUse = jest.fn(() => true)
+
+      expect(await buildCustomsPayload(db, 'departure', 'none', { mayUse })).toBeNull()
+      expect(mayUse).not.toHaveBeenCalled()
+      expect(db.reads).toEqual(['/departures/none'])
+    })
+
+    it.each(['a/b', 'a.b', '-x/../y', '', 'k'.repeat(129), 'a#b', 'a$b', 'a[1]', 7, null])(
+      'answers null for the key %p without reading', async key => {
+        const db = dbWith()
+
+        expect(await buildCustomsPayload(db, 'departure', key, ANYONE)).toBeNull()
+        expect(db.ref).not.toHaveBeenCalled()
+      })
+
+    it.each(['LS/ZH', 'a.b', 'LSZH#', '', 'X'.repeat(11)])(
+      'does not read the aerodrome for the location %p, and still builds the payload', async location => {
+        const db = dbWith({ ...stored, location })
+
+        const payload = await buildCustomsPayload(db, 'departure', 'mov-1', ANYONE)
+
+        expect(db.reads.filter(path => path.startsWith('/aerodromes'))).toEqual([])
+        expect(payload.data).toMatchObject({ registration: 'HBKLA', date: '17.08.2026', departureTime: '10:00' })
+        expect(payload.data.arrivalCountry).toBeUndefined()
+      })
+
+    it('reads the aerodrome of a well-formed location, upper-cased', async () => {
+      const db = dbWith({ ...stored, location: 'lfly' })
+
+      const payload = await buildCustomsPayload(db, 'departure', 'mov-1', ANYONE)
+
+      expect(db.reads).toContain('/aerodromes/LFLY')
+      expect(payload.data.arrivalCountry).toBe('FR')
     })
   })
 })

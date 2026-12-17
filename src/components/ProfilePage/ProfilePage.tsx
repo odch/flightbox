@@ -10,6 +10,7 @@ import AircraftList from './AircraftList'
 import PasskeyManager from './PasskeyManager'
 import type { Aircraft } from '../../modules/profile/migration'
 import type { Passkey } from '../../modules/auth'
+import { openCentralProfile } from '../../util/centralSignIn'
 
 const Content = styled.div`
   padding: 2em;
@@ -24,6 +25,13 @@ const FormLayout = styled.div`
 interface ProfilePageProps {
   profile: Record<string, unknown> | undefined;
   saving: boolean;
+  /** The successful saves (state.profile.savedCount), for ProfileForm */
+  savedCount: number;
+  /**
+   * A profile taken over from the pilot app: its profile page there, which
+   * opens instead of this one.
+   */
+  centralEditUrl?: string | null;
   loadProfile: () => void;
   saveProfile: (values: Record<string, unknown>) => void;
   addAircraft: (aircraft: Aircraft) => void;
@@ -44,6 +52,8 @@ interface ProfilePageProps {
 const ProfilePage: React.FC<ProfilePageProps> = ({
   profile,
   saving,
+  savedCount,
+  centralEditUrl = null,
   loadProfile,
   saveProfile,
   addAircraft,
@@ -66,7 +76,13 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
     loadProfile();
   }, []);
 
-  if (!profile) {
+  useEffect(() => {
+    if (centralEditUrl) {
+      openCentralProfile(centralEditUrl);
+    }
+  }, [centralEditUrl]);
+
+  if (!profile || centralEditUrl) {
     return <Centered><MaterialIcon icon="sync" rotate="left"/> {t('profile.loading')}</Centered>;
   }
 
@@ -75,7 +91,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
       <Content>
         <JumpNavigation/>
         <FormLayout>
-          <ProfileForm profile={profile} saveProfile={saveProfile} saving={saving}/>
+          <ProfileForm profile={profile} saveProfile={saveProfile} saving={saving} savedCount={savedCount}/>
           <AircraftList
             aircrafts={(profile.aircrafts as Aircraft[]) || []}
             addAircraft={addAircraft}

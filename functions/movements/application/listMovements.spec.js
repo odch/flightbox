@@ -10,11 +10,20 @@ const TO = Date.parse('2026-11-20T23:59:59.999Z');
 
 // all: the reader is an admin; listed: the reader's address is on the read
 // access list.
-function repositoryWith({ all = false, listed = false, departures = [], arrivals = [] } = {}) {
+// associations: what loadMovementAssociations answers, owners what
+// findMovementOwners and times what findMovementTimes answers ('type/key'
+// -> stored entry / createdBy / ms).
+function repositoryWith({
+  all = false, listed = false, departures = [], arrivals = [], associations = {}, owners = {}, times = {}, based = [],
+} = {}) {
   const lists = { departure: departures, arrival: arrivals };
   return {
     loadReaderFacts: jest.fn(async () => ({ appUid: all ? 'reader' : null, admin: all, onReadAccessList: listed })),
     listMovements: jest.fn(async (type, query) => lists[type].slice(0, query.limit)),
+    loadMovementAssociations: jest.fn(async () => new Map(Object.entries(associations))),
+    findMovementOwners: jest.fn(async () => new Map(Object.entries(owners))),
+    findMovementTimes: jest.fn(async () => new Map(Object.entries(times))),
+    loadBasedAircraft: jest.fn(async () => new Set(based)),
   };
 }
 
@@ -58,7 +67,7 @@ describe('functions', () => {
       expect(repository.listMovements).toHaveBeenCalledWith(
         'arrival', expect.objectContaining({ owner: null }), { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
       expect(movements).toEqual([
-        { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF' },
+        { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF', homeBase: false, landingFeePayable: true },
         expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' }),
       ]);
     });
@@ -73,7 +82,43 @@ describe('functions', () => {
 
       expect(repository.listMovements).toHaveBeenCalledWith(
         'arrival', expect.objectContaining({ owner: null }), { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
-      expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z' }]);
+      expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', homeBase: false, landingFeePayable: true }]);
+    });
+
+    describe('mine', () => {
+      it('gives a reader who may see all only their own movements, read by owner', async () => {
+        const repository = repositoryWith({
+          all: true,
+          arrivals: [
+            ['a1', { ...at('2026-11-20T09:15:00.000Z'), createdBy: 'other@example.com', firstname: 'Erika' }],
+            ['a2', { ...at('2026-11-20T10:00:00.000Z'), createdBy: 'pilot@example.com', firstname: 'Hans' }],
+          ],
+        });
+
+        const { movements } = await list(repository, { types: ['arrival'], mine: true });
+
+        expect(repository.listMovements).toHaveBeenCalledWith(
+          'arrival', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 },
+          { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
+        expect(movements).toEqual([expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' })]);
+      });
+
+      it('changes nothing for a pilot', async () => {
+        const repository = repositoryWith();
+
+        await list(repository, { types: ['departure'], mine: true });
+
+        expect(repository.listMovements).toHaveBeenCalledWith(
+          'departure', expect.objectContaining({ owner: 'pilot@example.com' }), expect.anything());
+      });
+
+      it('gives a reader without e-mail nothing', async () => {
+        const repository = repositoryWith({ all: true });
+
+        expect(await list(repository, { actor: { ...PILOT, email: undefined }, mine: true }))
+          .toEqual({ movements: [], truncated: false });
+        expect(repository.listMovements).not.toHaveBeenCalled();
+      });
     });
 
     it('gives a listed address that is not verified only its own movements', async () => {
@@ -104,6 +149,176 @@ describe('functions', () => {
 
       expect(result.truncated).toBe(true);
       expect(result.movements).toHaveLength(2);
+    });
+
+    it('says of each movement whether its aircraft is based at the aerodrome, reading the list once', async () => {
+      const own = (iso, immatriculation) => ({ ...at(iso), createdBy: 'pilot@example.com', immatriculation });
+      const repository = repositoryWith({
+        departures: [['d1', own('2026-11-20T08:00:00.000Z', 'HBKOF')], ['d2', own('2026-11-20T09:00:00.000Z', 'HBSGT')]],
+        arrivals: [['a1', { ...at('2026-11-20T10:00:00.000Z'), createdBy: 'pilot@example.com' }]],
+        based: ['HBKOF', 'HBPIV'],
+      });
+
+      const { movements } = await list(repository);
+
+      expect(movements.map(m => [m.key, m.homeBase])).toEqual([['d1', true], ['d2', false], ['a1', false]]);
+      expect(repository.loadBasedAircraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('says of each arrival whether its pilot pays the landing fee in Flightbox', async () => {
+      const own = (iso, immatriculation) => ({ ...at(iso), createdBy: 'pilot@example.com', immatriculation });
+      const repository = () => repositoryWith({
+        departures: [['d1', own('2026-11-20T08:00:00.000Z', 'HBETX')]],
+        arrivals: [['a1', own('2026-11-20T09:00:00.000Z', 'HBETX')], ['a2', own('2026-11-20T10:00:00.000Z', 'HBSGT')]],
+        based: ['HBETX'],
+      });
+      const payable = movements => movements.map(m => [m.key, m.landingFeePayable]);
+
+      // lsze: based aircraft pay there too (homebasePayment).
+      expect(payable((await list(repository())).movements)).toEqual([['d1', undefined], ['a1', true], ['a2', true]]);
+      // Elsewhere a based aircraft's fee is billed otherwise.
+      const { movements } = await list(repository(), { policy: { ...policy, homebasePayment: false } });
+      expect(payable(movements)).toEqual([['d1', undefined], ['a1', false], ['a2', true]]);
+    });
+
+    describe('associatedMovement', () => {
+      const own = iso => ({ ...at(iso), createdBy: 'pilot@example.com' });
+      const associated = movements => movements.map(m => [m.key, m.associatedMovement]);
+      const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
+
+      it('loads the stored associations of the listed movements once, as the caller', async () => {
+        const repository = repositoryWith({
+          departures: [['d1', own('2026-11-20T08:00:00.000Z')]],
+          arrivals: [['a1', own('2026-11-20T10:00:00.000Z')]],
+        });
+
+        await list(repository);
+
+        expect(repository.loadMovementAssociations).toHaveBeenCalledTimes(1);
+        expect(repository.loadMovementAssociations).toHaveBeenCalledWith(
+          [{ type: 'departure', key: 'd1' }, { type: 'arrival', key: 'a1' }], CALLER);
+      });
+
+      it('is left out while not determined, says none, and ignores a stray stored field', async () => {
+        const repository = repositoryWith({
+          departures: [
+            ['d1', { ...own('2026-11-20T08:00:00.000Z'), associatedMovement: { type: 'arrival', key: 'x' } }],
+            ['d2', own('2026-11-20T09:00:00.000Z')],
+            ['d3', own('2026-11-20T10:00:00.000Z')],
+          ],
+          associations: { 'departure/d2': { type: 'none' }, 'departure/d3': { type: 'glider', key: 'k' } },
+        });
+
+        const { movements } = await list(repository);
+
+        expect(associated(movements)).toEqual([['d1', undefined], ['d2', { type: 'none' }], ['d3', undefined]]);
+        expect(movements[0]).not.toHaveProperty('associatedMovement');
+        expect(repository.findMovementOwners).not.toHaveBeenCalled();
+      });
+
+      it('names a pilot\'s own associated movement found in the list, without a read', async () => {
+        const repository = repositoryWith({
+          departures: [['d1', own('2026-11-20T08:00:00.000Z')]],
+          arrivals: [['a1', own('2026-11-20T10:00:00.000Z')]],
+          associations: { 'departure/d1': { key: 'a1', type: 'arrival' }, 'arrival/a1': { key: 'd1', type: 'departure' } },
+        });
+
+        const { movements } = await list(repository);
+
+        expect(associated(movements)).toEqual([
+          ['d1', { type: 'arrival', key: 'a1', position: 'after' }],
+          ['a1', { type: 'departure', key: 'd1', position: 'before' }],
+        ]);
+        expect(repository.findMovementOwners).not.toHaveBeenCalled();
+        expect(repository.findMovementTimes).not.toHaveBeenCalled();
+      });
+
+      it('says whether an associated movement outside the list lies before or after, also another pilot\'s', async () => {
+        // A visiting aircraft: Flightbox pairs its departure with the arrival before it.
+        const repository = repositoryWith({
+          departures: [
+            ['d1', own('2026-11-20T08:00:00.000Z')],
+            ['d2', own('2026-11-20T09:00:00.000Z')],
+            ['d3', own('2026-11-20T10:00:00.000Z')],
+          ],
+          associations: {
+            'departure/d1': { key: 'a-before', type: 'arrival' },
+            'departure/d2': { key: 'a-after', type: 'arrival' },
+            'departure/d3': { key: 'a-gone', type: 'arrival' },
+          },
+          owners: { 'arrival/a-before': 'other@example.com', 'arrival/a-after': 'pilot@example.com' },
+          times: {
+            'arrival/a-before': Date.parse('2026-11-19T15:00:00.000Z'),
+            'arrival/a-after': Date.parse('2026-11-21T08:30:00.000Z'),
+          },
+        });
+
+        const { movements } = await list(repository, { types: ['departure'] });
+
+        expect(associated(movements)).toEqual([
+          ['d1', { type: 'arrival', position: 'before' }],
+          ['d2', { type: 'arrival', key: 'a-after', position: 'after' }],
+          ['d3', { type: 'arrival' }],
+        ]);
+        expect(repository.findMovementTimes).toHaveBeenCalledTimes(1);
+        expect(repository.findMovementTimes).toHaveBeenCalledWith(
+          [{ type: 'arrival', key: 'a-before' }, { type: 'arrival', key: 'a-after' }, { type: 'arrival', key: 'a-gone' }]);
+      });
+
+      it('reads the others once each, as the caller, and names only the own', async () => {
+        const repository = repositoryWith({
+          departures: [
+            ['d1', own('2026-11-20T08:00:00.000Z')],
+            ['d2', own('2026-11-20T09:00:00.000Z')],
+            ['d3', own('2026-11-20T10:00:00.000Z')],
+            ['d4', own('2026-11-20T11:00:00.000Z')],
+          ],
+          associations: {
+            'departure/d1': { key: 'a-out', type: 'arrival' },
+            'departure/d2': { key: 'a-other', type: 'arrival' },
+            'departure/d3': { key: 'a-other', type: 'arrival' },
+            'departure/d4': { key: 'a-denied', type: 'arrival' },
+          },
+          owners: { 'arrival/a-out': 'pilot@example.com', 'arrival/a-other': 'other@example.com' },
+        });
+
+        const { movements } = await list(repository, { types: ['departure'] });
+
+        expect(associated(movements)).toEqual([
+          ['d1', { type: 'arrival', key: 'a-out' }],
+          ['d2', { type: 'arrival' }],
+          ['d3', { type: 'arrival' }],
+          ['d4', { type: 'arrival' }],
+        ]);
+        expect(repository.findMovementOwners).toHaveBeenCalledTimes(1);
+        expect(repository.findMovementOwners).toHaveBeenCalledWith(
+          [{ type: 'arrival', key: 'a-out' }, { type: 'arrival', key: 'a-other' }, { type: 'arrival', key: 'a-denied' }],
+          CALLER);
+      });
+
+      it('names every associated movement to a reader who may see all, without owner reads', async () => {
+        const repository = repositoryWith({
+          all: true,
+          departures: [['d1', { ...at('2026-11-20T08:00:00.000Z'), createdBy: 'other@example.com' }]],
+          associations: { 'departure/d1': { key: 'a1', type: 'arrival' } },
+        });
+
+        const { movements } = await list(repository);
+
+        expect(associated(movements)).toEqual([['d1', { type: 'arrival', key: 'a1' }]]);
+        expect(repository.findMovementOwners).not.toHaveBeenCalled();
+        expect(repository.findMovementTimes).toHaveBeenCalledWith([{ type: 'arrival', key: 'a1' }]);
+      });
+
+      it('reads no associations for an empty list', async () => {
+        const repository = repositoryWith();
+
+        await list(repository);
+
+        expect(repository.loadMovementAssociations).not.toHaveBeenCalled();
+        expect(repository.findMovementTimes).not.toHaveBeenCalled();
+        expect(repository.loadBasedAircraft).not.toHaveBeenCalled();
+      });
     });
 
     it('gives a caller without e-mail and without the right to see all nothing', async () => {

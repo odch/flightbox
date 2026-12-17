@@ -31,7 +31,7 @@ const DeleteDialog = ({question, onConfirm, onCancel, confirmLabel, confirmIcon 
       <Question>{question}</Question>
       <ButtonContainer>
         <Button label={t('common.cancel')} onClick={onCancel} neutral/>
-        <Button label={confirmLabel || t('common.delete')} icon={confirmIcon} danger onClick={onConfirm}/>
+        <Button label={confirmLabel || t('common.delete')} icon={confirmIcon} danger onClick={onConfirm} dataCy="delete-dialog-confirm"/>
       </ButtonContainer>
     </div>
   )

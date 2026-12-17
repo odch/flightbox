@@ -15,6 +15,14 @@ const MOVEMENT_PATHS = {
   arrival: 'arrivals',
 }
 
+// The characters of push keys; anything else is no movement the app created,
+// and no database path is built from it.
+const MOVEMENT_KEY = /^[-0-9A-Za-z_]{1,128}$/
+
+// The aerodrome is looked up by the stored, free-text location only when it
+// looks like a code, so no database path is built from anything else.
+const AERODROME_CODE = /^[A-Z0-9]{2,10}$/
+
 const getCustomsAircraftType = (aircraftCategory) => {
   if (['Hubschrauber', 'Eigenbauhubschrauber'].includes(aircraftCategory)) {
     return 'helicopter'
@@ -90,13 +98,30 @@ const getDirectionDependingData = (movementType, movement, aerodrome, localTime)
   }
 }
 
+const readAerodrome = async (db, icao) => {
+  if (!AERODROME_CODE.test(icao)) {
+    return {}
+  }
+  const aerodromeSnapshot = await db.ref('/aerodromes').child(icao).once('value')
+  return aerodromeSnapshot.val() || {}
+}
+
 /**
  * Build the customs payload for a stored movement.
- * @returns the payload object, or null if the movement does not exist.
+ * `mayUse(movement)` is required: whether the caller may use the stored
+ * movement (owner or admin, see prepopulatedFormRoute.js). There is no
+ * default, so a caller that forgets the check gets an error, not any
+ * movement.
+ * @returns the payload object, or null if there is no such movement the
+ * caller may use (or the key is no movement key).
  */
-const buildCustomsPayload = async (db, movementType, movementKey) => {
-  const path = MOVEMENT_PATHS[movementType]
-  if (!path) {
+const buildCustomsPayload = async (db, movementType, movementKey, options) => {
+  const { mayUse } = options || {}
+  if (typeof mayUse !== 'function') {
+    throw new TypeError('buildCustomsPayload needs mayUse(movement)')
+  }
+  const path = Object.prototype.hasOwnProperty.call(MOVEMENT_PATHS, movementType) ? MOVEMENT_PATHS[movementType] : null
+  if (!path || typeof movementKey !== 'string' || !MOVEMENT_KEY.test(movementKey)) {
     return null
   }
 
@@ -105,10 +130,12 @@ const buildCustomsPayload = async (db, movementType, movementKey) => {
     return null
   }
   const movement = movementSnapshot.val()
+  if (!mayUse(movement)) {
+    return null
+  }
 
   const icao = String(movement.location || '').toUpperCase()
-  const aerodromeSnapshot = await db.ref('/aerodromes').child(icao).once('value')
-  const aerodrome = aerodromeSnapshot.val() || {}
+  const aerodrome = await readAerodrome(db, icao)
 
   // The home aerodrome is taken from server config, never the client. It is the
   // same identifier the customs integration is keyed by (also used as `?ad=`).

@@ -146,7 +146,7 @@ describe('PprSettingsForm', () => {
     it('opens the links for the aerodrome\'s website, with the guest access where it is set', () => {
       const token = '0f8fad5b-d9cb-469f-a165-70867728950e';
       (global as any).__CONF__ = {
-        ...ONE_TYPE, appUrl: 'https://lspl-test.web.app', ppr: true, pprGuestRequests: true, loginForm: 'email',
+        ...ONE_TYPE, appUrl: 'https://lspl-test.web.app', ppr: true, loginForm: 'email',
       };
       const props = { settings: loadedSettings, loadPprSettings: jest.fn(), savePprSettings: jest.fn(), guestAccessToken: token };
       const { container } = renderWithTheme(<PprSettingsForm {...props} />);

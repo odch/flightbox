@@ -11,8 +11,10 @@ import {
 import {cancelWizard} from '../modules/ui/movements';
 import {
   editMovement,
+  leaveWizard,
   initNewMovement,
   initNewMovementFromMovement,
+  initNewMovementFromDetection,
   saveMovement,
 } from '../modules/movements';
 import {loadLockDate} from '../modules/settings/lockDate';
@@ -36,23 +38,33 @@ const mapStateToProps = (state: RootState, ownProps: any) => {
         && !mayChangeMovement(state.auth.data as MovementChanger | undefined, values));
   }
 
+  // The landing fees are computed from the club and the home-base aircraft
+  // lists, so the pages wait until both are in the store
+  const aircrafts = state.settings.aircrafts || {};
+  const missingLists = ['club', 'homeBase'].filter(type => !aircrafts[type]);
+  const aircraftListsFailed = missingLists.some(type => aircrafts.loadFailed?.[type] === true);
+
   return {
     auth: state.auth,
     route: ownProps.route,
     wizard: state.ui.wizard,
     lockDateLoading,
     locked,
+    aircraftListsLoading: missingLists.length > 0,
+    aircraftListsFailed,
   };
 };
 
 const mapActionCreators = {
   initNewMovement,
   initNewMovementFromMovement,
+  initNewMovementFromDetection,
   editMovement,
   updateValues,
   nextPage,
   previousPage,
   cancel: cancelWizard,
+  leaveWizard,
   finish,
   saveMovement,
   unsetCommitError,

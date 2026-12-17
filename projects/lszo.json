@@ -2,6 +2,10 @@
   "aerodrome": {
     "name": "Luzern-Beromünster",
     "ICAO": "LSZO",
+    "referencePoint": {
+      "lat": 47.1897,
+      "lon": 8.2047
+    },
     "runways": [
       {
         "name": "15",
@@ -40,13 +44,21 @@
       "firebaseProjectId": "lszo-test",
       "firebaseDatabaseUrl": "https://lszo-test-eu.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyB6YhIf-vJBbSFgNZxcUH5NTk1MRWJGIAU",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "centralLogin": {
+        "issuer": "https://app.dev.flightbox.aero",
+        "jwksUri": "https://app.dev.flightbox.aero/oidc/jwks",
+        "audience": "flightbox-lszo-test",
+        "webClientId": "flightbox-web-lszo-test",
+        "profileUrl": "https://app.dev.flightbox.aero/flightbox/profile"
+      }
     },
     "production": {
       "firebaseProjectId": "lszo-prod",
       "firebaseDatabaseUrl": "https://lszo-prod-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyCSNFVN4__gWMYKLYfxyg6Dr7SIvzpdpgE",
-      "passkeysEnabled": true
+      "passkeysEnabled": true,
+      "appUrl": "https://lszo.flightbox.aero"
     }
   },
   "theme": "lszo",

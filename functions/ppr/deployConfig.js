@@ -7,7 +7,7 @@ const { httpsOrigin } = require('./httpsOrigin')
 const loadGeneratedConfig = () => require('../ppr-config.generated.js')
 
 // The deploy workflows write functions/ppr-config.generated.js with
-// tasks/generatePprConfig.js: { enabled, guestRequests, firebaseProjectId }
+// tasks/generatePprConfig.js: { enabled, firebaseProjectId }
 // plus the aerodromeName, themeColor and appUrl the project sets, and the
 // runwayChoices (with noRunwayIfHelicopter) of its runways. It is read
 // at module load (enabled.js: during deploy source analysis, where

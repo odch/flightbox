@@ -16,6 +16,8 @@ deployed tenant should not use `extends`.
 * `aerodrome`
   * `name`
   * `ICAO`
+  * `referencePoint`
+  * `timeZone`
   * `runways`
   * `noRunwayIfHelicopter`
   * `departureRoutes`
@@ -29,19 +31,22 @@ deployed tenant should not use `extends`.
 * `themeColor`
 * `title`
 * `enabledFlightTypes`
+* `departureCommitRequirements`
 * `confirmPassengerCountAbove`
 * `reportApiEnabled`
 * `movementWritesViaApi`
 * `centralLogin`
+* `centralLoginOnly`
 * `customsSelfDeclarationEnabled`
 * `ppr`
-* `pprGuestRequests`
+* `movementDetectionEnabled`
+* `movementDetection`
 
 ### `aerodrome`
 
 #### `name`
 
-Human readable name of the aerodrome.
+Human readable name of the aerodrome. Required: the functions deploy fails without it.
 
 Example: `"Lommis"`
 
@@ -50,6 +55,24 @@ Example: `"Lommis"`
 ICAO code of the aerodrome.
 
 Example: `"LSZT"`
+
+#### `referencePoint`
+
+The aerodrome reference point (ARP, see the AIP) in WGS 84 degrees, `{lat, lon}` with exactly these two numbers.
+The pilot app gets it as the aerodrome's `location` (`GET /api/app/config`, see «Pilot app» in the README).
+Optional: without it the pilot app gets the reference point of `movementDetection`, if the project has that
+block, else `null`. A value in another form fails the functions deploy. Set on `lsze` (the point of its movement
+detection) and `lszm`.
+
+Example (Mollis, AIP 47°04'43"N 009°03'54"E): `{ "lat": 47.0786, "lon": 9.065 }`
+
+#### `timeZone`
+
+The aerodrome's IANA time zone, for the pilot app (`GET /api/app/config`). Optional: without it the pilot app gets
+the time zone of `movementDetection`, if the project has that block, else `Europe/Zurich`. An unknown time zone
+fails the functions deploy.
+
+Example: `"Europe/Zurich"`
 
 #### `runways`
 
@@ -73,7 +96,8 @@ Example: `true`
 
 #### `departureRoutes`
 
-Array of all departure routes. Each route is described with `name` and `label`.
+Array of all departure routes. Each route is described with `name` and `label` (both required: the functions deploy
+fails without them).
 
 Example:
 
@@ -207,8 +231,11 @@ when the database holds the strategy under `/settings/landingFeesStrategy` (set 
 function `computeArrivalFeesOnWrite` then recomputes the fee fields of every arrival that is written, from the app or
 the API, with MTOW and category from the aircraft register where the registration is known, and records where they came
 from in `aircraftDataSource` (`registry` or `manual`). Only strategies ported to `functions/fees/landingFeeStrategies`
-can be used this way: `lspl`, `lsze` and `lszm` (each with a parity test against the app's tariff). Arrivals stored
-before are priced at their next change.
+can be used this way: `lspl`, `lsze`, `lszm` and `lszo`, and `default` for a project without a strategy of its own:
+its `landingFees` and `goAroundFees` (top level, as the app has them; e.g. `lszt`), which the functions get with the
+generated config (`feeTables`, validated by `tasks/generateServerConfig.js`). Each has a parity test against the app's
+tariff. `default` without `landingFees` prices nothing (logged, like an unknown strategy). Arrivals stored before are
+priced at their next change.
 
 ### `environments`
 
@@ -217,10 +244,12 @@ Description of the environments. Each environment description consists of the fo
 * `firebaseDatabaseUrl`: The URL of the Realtime Database.
 * `firebaseApiKey`: The Firebase web API key.
 * `appUrl`: The https origin the app is served from, e.g. `https://lspl-test.web.app` (no path, query or fragment).
+  The production instances are served at `https://<project>.flightbox.aero`, e.g. `https://lspl.flightbox.aero`.
   The aerodrome's e-mail about an open PPR request links to the request in the admin area, and the pilot's PPR e-mails
-  link to the status of the request; without `appUrl` they have no links, and the deploy log warns about it where
-  `ppr` is on. Required for `pprGuestRequests` (the deploy fails without it), optional otherwise; a value in another
-  form fails the deploy.
+  link to the status of the request. Required where `ppr` is on (the deploy fails without it): a pilot who requested
+  without login (see `ppr`) follows the request by these links only. Optional otherwise; a value in another form
+  fails the deploy. The pilot app gets it (`GET /api/app/config`), without `appUrl` as
+  `https://<firebaseProjectId>.web.app`.
 
 #### `test`
 
@@ -232,9 +261,12 @@ Description of the production environment.
 
 A property set in an environment replaces the top-level property of the same name in the app's configuration
 and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
-`aerodrome`; for PPR `ppr`, `pprGuestRequests`, `themeColor`, `appUrl` and the aerodrome's `name`, `runways` and
-`noRunwayIfHelicopter`), e.g.
-`"reportApiEnabled": true` in `test` only. `theme`, the landing and go-around fees and `privacySettings` are
+`movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
+`departureCommitRequirements`; for PPR `ppr`, `themeColor`, `appUrl` and the aerodrome's
+`name`, `runways` and `noRunwayIfHelicopter`), e.g.
+`"reportApiEnabled": true` in `test` only. `movementDetectionEnabled` and `movementDetection` are only ever set in
+`environments.test` (see below), so production cannot enable them by accident. `theme`, the landing and go-around
+fees and `privacySettings` are
 always read from the top level.
 
 `enabledFlightTypes`, `loginForm` and `lockOnDateTime` must be set at the top level: the database rules are
@@ -251,7 +283,8 @@ The name of the theme to use (must exist in the `theme` directory in the project
 
 The main colour of the theme as a hex colour (`#rgb`, `#rrggbb` or `#rrggbbaa`) or a CSS colour name; keep it the same
 as the theme's main colour. The browser's theme colour and the web app manifest use it, and so do the header and the
-button of the PPR e-mails. A value in another form fails the deploy.
+button of the PPR e-mails. A value in another form fails the deploy. The pilot app gets it as `#rrggbb`
+(`GET /api/app/config`; `#rgb` written out, `null` for the other forms or without a colour).
 
 Example: `"#027ABB"`
 
@@ -271,7 +304,21 @@ Available flight types: `private`, `commercial`, `instruction`, `aerotow`, `para
 
 Enabled by default (`projects/default.json`): `private`, `instruction`.
 
+The pilot app gets them in the configured order (`GET /api/app/config`); the web app shows them in its own order.
+
 Example: `["private", "commercial"]`
+
+### `departureCommitRequirements`
+
+What a pilot confirms before recording a departure (the departure wizard's last dialog). Each entry is
+`{"de": "...", "en": "..."}` (`en` optional, the German text otherwise), optionally with `styles` (CSS properties
+for the entry, e.g. a red warning), or a plain string shown in every language. The pilot app gets the texts without
+the styles (`GET /api/app/config`); an entry without a German text fails the functions deploy.
+
+Default (`projects/default.json`): five requirements (valid documents, mass and balance, runway length, recency for
+passenger flights, pre-flight check).
+
+Example: `[{ "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }]`
 
 ### `confirmPassengerCountAbove`
 
@@ -288,12 +335,19 @@ Enables the airstat report API (`GET /api/v1/reports/airstat`) in the Cloud Func
 endpoints and the "API-Zugriff" tab in the admin area, where admins create the keys for external programs.
 Disabled by default.
 
+The export tab of the admin area (airstat, landings, yearly summary, invoice recipients) does not depend on this
+flag: it reads its data through the admin routes of the API on every project (README, «Admin reports»); its airstat
+CSV comes from the same engine as the report API.
+
 The functions get this flag and the aerodrome data they need from `functions/project-config.generated.json`, which
 the deploy writes with `node tasks/generateServerConfig.js <project> <test|production> <file> [<Firebase project>]`
 (with the Firebase project given, a config for another project fails instead of being ignored at runtime).
 The generated config holds only whitelisted fields: the feature flags, `memberManagement`, `loginForm`,
-`lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, `centralLogin` (if set) and, of the
-`aerodrome`, the `ICAO`, the runways (name and type) and the names of the departure and arrival routes.
+`lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, the payment methods, `homebasePayment`,
+`themeColor`, `appUrl`, the texts of `departureCommitRequirements`, `centralLogin` (if set), `movementDetection`
+(with its flag) and, of the `aerodrome`, the `ICAO`, `name`, time zone and reference point, the runways (name and
+type) and the names and labels of the departure and arrival routes. The functions use it whenever it was generated
+for their Firebase project, also without a feature flag: every instance answers `GET /api/app/config` from it.
 
 Example: `true`
 
@@ -308,12 +362,13 @@ other API clients (the Open Digital MCP hub) cannot record movements the app wou
 helicopters where `aerodrome.noRunwayIfHelicopter` is set, and a flight type that exists for the aircraft category
 (e.g. `glider_*` only for gliders; reason `not-for-aircraft-category`). A new movement is checked as a whole; a
 change only in what it writes, so movements stored before without a runway can still be changed. They write as
-the signed-in user, so the database rules still apply to every write. Deleting movements and reading them still
-go to the database directly. Disabled by default; without it the app writes to the database as before.
+the signed-in user, so the database rules still apply to every write. Reading one movement and deleting movements
+go through the API on every project (see README, «One movement and its delete»); listing movements still reads the
+database directly. Disabled by default; without it the app writes to the database as before.
 
 Both the app and the functions read it: the app from its configuration, the functions, like `reportApiEnabled`,
 from `functions/project-config.generated.json`. Set it in an environment to try it on test first
-(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` test.
+(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` test and on `lspl`.
 
 In the app (`src/modules/movements/remoteApi.ts`), the writes go to
 `https://europe-west1-<firebaseProjectId>.cloudfunctions.net/api/app/movements/...` with the user's ID token,
@@ -358,17 +413,17 @@ Example: `true`
 
 ### `centralLogin`
 
-Offers the movement API (the routes of `movementWritesViaApi`) and lets it accept access tokens of the central
-login (the Open Digital account, `odch/odch-login`), next to the Firebase ID tokens of the app. With `centralLogin`
-alone the routes exist for API clients, while the app keeps writing to the database directly. The Open Digital MCP hub
-(`odch/mcp-hub`) uses them to record departures and arrivals for a pilot from an AI client (Claude etc.): it
-exchanges the pilot's token at the login (token exchange, RFC 8693) for a token for exactly this instance and
-calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
+Offers the movement API (the routes of `movementWritesViaApi`) and lets it and the pilot's profile
+(`GET /api/app/profile`, see «Pilot app» in the README) accept access tokens of the central login (the Flightbox
+account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of the app. With `centralLogin` alone the routes exist for API clients, while the app keeps writing to the database
+directly. The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record
+departures and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login
+(token exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
 
 ```json
 "centralLogin": {
   "issuer": "https://<login origin>",
-  "jwksUri": "https://<login origin>/jwks",
+  "jwksUri": "https://<login origin>/oidc/jwks",
   "audience": "flightbox-lsze-test"
 }
 ```
@@ -377,9 +432,130 @@ calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?f
   as login tokens, all others go through Firebase as before.
 * `jwksUri`: the login's signing keys (cached for 10 minutes, refetched when a token names an unknown key).
 * `audience`: the name of this instance at the login; a token for another instance is rejected.
+* `webClientId` (optional): the client of this instance's web app at the login, for the silent sign-in (below).
+* `profileUrl` (optional, needs `webClientId`): where the pilot app answers a pilot's profile, `https://<app
+  origin>/flightbox/profile`; the silent sign-in then takes the pilot's name, phone and aircraft over (below).
+
+#### Silent sign-in (`webClientId`)
+
+With `webClientId`, a pilot who is signed in to the login (e.g. through the pilot app) is signed in to this
+instance's web app without a page. A visitor without a session is sent to the login once per browser tab
+(`<issuer>/oidc/auth` with `prompt=none`, `scope=openid email`, PKCE S256, `state` and `nonce`); the login sends
+them back to `<appUrl>/central-sign-in` at once, with a code if they are signed in there and with
+`error=login_required` otherwise, and the app shows its login page as before. The code is redeemed by the api
+function (`POST /api/auth/central`, `functions/centralSignIn`) with the PKCE verifier the page kept: it checks the
+ID token (ES256, `iss`, `aud` = `webClientId`, `nonce`), reads the verified address from the login's userinfo and
+answers a Firebase custom token for the user with that address, created if needed, exactly as the e-mail code
+sign-in does (an address on the shared guest or kiosk user: below). Not for kiosk, guest and on-site links (`kt`,
+`t`, `guestOnly`), not offline, only on the origin of `appUrl`, and not after the pilot signed out of this web app
+(until their next sign-in here). Needs `loginForm` `email`. The login must register the client with this redirect
+URI (`FLIGHTBOX_WEB_CLIENTS` in `odch/flightbox-app`, services/login), e.g.
+`flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`; LSZE, LSZM, LSPL, LSZO and LSZT have it on test
+only.
+
+An address that is set on the shared guest or kiosk user (their sessions can set one with the public API key) never
+signs in as that session: here or with an e-mail code it is moved off the shared user, which gets a random
+placeholder address in the domain `shared-session.invalid`, and its owner gets an own user
+(`functions/auth/verifiedUser.js`). The release does not delete the shared user or revoke its tokens itself;
+Firebase may end its sessions as for any change of address. If the address cannot be moved, the sign-in is refused
+(`401` here, like a wrong code with an e-mail code).
+
+While the guest or kiosk user carries an address (the one its sessions set, or the placeholder after a release), the
+database rules and the movement API take that address as the owner of the movements these sessions record: every
+guest (or kiosk) session can list, read, change and delete them, with the names, phones and e-mail addresses in
+them. Movements recorded under a parked address belong to its owner after the release. So after the warning
+`Moved an address off a shared session` (it names the uid, `guest` or `kiosk`), delete that user in Authentication
+in the Firebase console: the next guest or kiosk sign-in creates it again without an address, and the shared
+sessions signed in at that time sign in again once.
+
+A link with `?signIn=central` (the pilot app's «Flightbox … öffnen») asks for the sign-in: the request goes
+without `prompt=none`, also after the pilot signed out here and in a tab that tried already. A pilot signed in to
+the login is signed in at once; anyone else sees the login's page (passkey or e-mail code) and comes back signed
+in, or to the login page here when they cancel. The parameter is removed from the URL first, so a reload does not
+ask again. Not for kiosk, guest and on-site links, not offline; a visitor signed in here stays signed in as is.
+
+#### Sign-in tokens of the pilot app
+
+The pilot app's link also carries a sign-in token in the fragment (`<appUrl>/?signIn=central#signInToken=<jwt>`,
+so it reaches no server, log or `Referer`): it signs the pilot in without the login's session, which an installed
+pilot app (iOS keeps its cookies apart from the browser's) or a browser blocking cookies does not have. The
+pilot app gets it from the login by token exchange with its own sign-in, for this instance only, where the login
+allows the scope `sign-in` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`); never for an MCP
+client. `GET /api/app/config` answers `centralLogin.signIn: true` where this works (the instances with
+`webClientId`).
+
+The page takes the token from the URL before anything reads it (Sentry redacts `signInToken=` and `profileToken=`
+all the same) and
+sends it to the api function (`POST /api/auth/central/token`, `{token}`), which accepts only a JWT (`typ`
+`at+jwt`, ES256, a key of the login's JWKS) with `iss` = `issuer`, `aud` exactly `audience` (this instance),
+`scope` exactly `sign-in` (no other scope: API tokens are no sign-in tokens, and the API accepts no sign-in token),
+the pilot app acting for itself (`act` = `{client_id}` of the token's `client_id`, no nested `act` as a token of
+an MCP client would carry), a verified address, a `jti`, at most 2 minutes from `iat` to `exp` (as the login
+issues them) and not expired.
+Each `jti` signs in once: the function takes it in `centralSignInTokens/<jti>` (`{expiry}`, a database
+transaction, before the sign-in; no client may read or write there, see `firebase-rules-template.json`) and
+removes entries a minute after their token expired. It then answers a Firebase custom token for the user with that
+address, as the silent sign-in does (the profile comes with the profile token, below). A token that does not hold is
+answered `401` and logged with the reason, never the token; the page then asks the login as above. Not for kiosk,
+guest and on-site links; a visitor signed in here stays signed in as is.
+
+Anyone with an account can have such a token for themselves and send the link to someone else, who would be
+signed in to that account (login CSRF). So the page redeems a token at once only for the account last signed in
+here in this browser (any personal sign-in with a verified address, also a restored session; kept in `localStorage` as
+a SHA-256 digest of the address, also after a sign-out). For any other account it first asks the visitor to
+continue as the token's address (read from the token without checking it; the function checks it): «Fortfahren»
+redeems the token, «Abbrechen» shows the login page without redeeming it. Like Google's «Continue as», this asks
+once per browser (and instance: each has its own origin) and again only for another account.
+
+With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
+the ID token (which carries the verified address in that case), an access token for the pilot app's profile
+(5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name
+in the pilot app, it writes them, the phone and the pilot's aircraft (the app's favourites, up to 20) to
+`profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the single-aircraft
+fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it; `/profiles` is locked
+for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app keeps theirs.
+Reading or writing the profile never fails the sign-in: the function logs a warning (`Central profile not taken over`,
+without token or profile) and signs the pilot in. LSZE and LSZM have it on test only
+(`https://app.dev.flightbox.aero/flightbox/profile`).
+
+After that the pilot app keeps the profile the same: when the pilot changes name, phone or aircraft in the app, it
+sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README) to each instance whose
+`GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with `profileUrl`). Only profiles with
+`centralProfileSyncedAt` follow; where that fails, the next silent sign-in or link of the pilot app (below) takes
+the profile over again. The login must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in
+`odch/flightbox-app`).
+
+A pilot the pilot app's link signs in (sign-in token, above) or finds signed in here has not passed the silent
+sign-in, so the link carries a profile token next to the sign-in token (`#signInToken=<jwt>&profileToken=<jwt>`)
+where `GET /api/app/config` answers `centralLogin.profileToken: true` (the instances with `profileUrl`). The pilot
+app gets it from the login by token exchange with its own sign-in: an access token for its profile endpoint
+(`profileUrl`) with the scope `pilot-profile:read` alone, for 2 minutes, never for an MCP client. The page takes it
+from the URL with the sign-in token and keeps it in memory only. At the first personal session (signed in by the
+link or before), it sends it with the session's Firebase ID token to the api function (`POST
+/api/auth/central/profile`, `Authorization: Bearer <ID token>`, `{token}`) where the session's address is the token's
+(read without checking the token), and drops it otherwise. The function accepts it only as for a
+sign-in token, with `aud` exactly `profileUrl` and `scope` exactly `pilot-profile:read`, and only for a session with
+a verified address equal to the token's (`403` otherwise, logged with the reason, never the token; no guest or
+kiosk session). It then reads the profile at `profileUrl` with the token and takes it over as the silent sign-in
+does (`{applied: true}`; `{applied: false}` where the pilot has no profile in the app, keeping theirs); the page
+loads the profile only after that. A link of one pilot thus never changes another's profile. The token is not redeemed once:
+within its 2 minutes it reads the same pilot's profile again, no more.
+
+In the web app, for such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) «Profil» opens
+the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. The question after
+a departure or arrival whether to save the aircraft (or the pilot's details) in the profile is not asked, nor, after
+the sign-in, whether to add a passkey (`passkeysEnabled`): the pilot signs in with the pilot app's account, which has
+its passkeys. Passkeys added here before keep working at the login page here.
+
+Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
+signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot
+here, admin rights included, on other instances and here through a link with `?signIn=central`. For the same reason, revoking a user's Firebase sessions does not lock them out while
+they are signed in to the login: disable their Firebase user (or their login account) instead.
 
 Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`,
-`email_verified`) and the scope `movements:write` (needed to write) and/or `movements:read` (needed to list). The
+`email_verified`) and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to
+list) and `profile:read` (needed for the pilot's profile); a route answers `403` (`insufficient-scope`) to a token
+without the scope it needs, so a token with `profile:read` alone reaches no movement route. The
 caller is the pilot with that address: the movement domain and the database rules (`auth.token.email`, through
 `auth_variable_override`) check ownership exactly as for a pilot signed in to the app with the same address, so the
 pilot sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are
@@ -394,6 +570,33 @@ without personal data, only their operational fields (`functions/movements/domai
 location, route, runway, counts, fees, payment method and status; not the pilot's name, e-mail, phone, member
 number, remarks, route description, customs form or invoice recipient). The API reads as the caller
 (`auth_variable_override`; for an admin as their app user), so the read rules apply as in the app.
+One movement by its key (`GET /api/app/movements/<departures|arrivals>/<key>`, scope `movements:read`) follows the
+same rules: `{movement}` as the list would give it, `404` when the caller may read none by that key.
+
+Each movement has `homeBase`: whether its aircraft is a club or home-base aircraft of the aerodrome
+(`/settings/aircrafts/club`, `/homeBase`, which any signed-in user may read in the app; read once per list with
+the Admin SDK), as the landing fee and the pairing below see it. A client that suggests the flight back after a
+departure expects it only for an aircraft based there. Each arrival also has `landingFeePayable`: whether its pilot pays
+the landing fee in Flightbox, as the arrival wizard and the payment API decide (not for a based aircraft unless
+`homebasePayment`; Flightbox still computes the fee, which is billed otherwise). A client shows a fee without payment
+method as open only where it is `true`.
+
+Each movement has `associatedMovement`, a view of what Flightbox stores for it in `/movementAssociations`
+(`functions/associatedMovements`: the movement of the same aircraft it paired it with, the arrival of a
+departure or the reverse), filtered by whether the caller may read that movement
+(`functions/movements/domain/associatedMovementView.js`): absent while not determined (nothing or something
+malformed stored); `{"type": "none"}` when there is none; `{"type", "key"}` as stored when the associated
+movement is readable by the rules above (the caller's own, or any for admins and the logins with read access);
+`{"type"}` without the key when it is another pilot's. Both with `"position"`: `"before"` or `"after"`, where the
+associated movement lies in time (left out when a time is unknown or both are the same). Flightbox pairs a departure
+with the next arrival for circuits and for an aircraft based at the aerodrome (its flight), but a visiting aircraft's
+departure with the arrival before it and that arrival with the departure after it (its stay at the aerodrome, not a
+flight): clients that show flights take a departure's associated arrival as its flight's only when it lies `after`.
+The associations are read as the caller, per type one query of the key range of the listed movements (the few it
+does not return one by one). For a pilot, an associated movement not in the list itself is checked with one read of
+its `createdBy`, as the caller (at most 10 reads at once); a read the rules deny or that fails counts as not
+readable. The time of an associated movement not in the list is read by the server (its `negativeTimestamp`, at most
+10 reads at once), also for another pilot's: only `position` reaches the caller.
 
 Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`): the API
 offers exactly what the app's arrival wizard offers the caller (`functions/movements/domain/paymentOptions.js`,
@@ -405,13 +608,54 @@ state}` (`state`: `open`, `pending`, `paid`, `arranged`); `POST {method, invoice
 the arrival like any change (ownership, lock), and for `checkout` also pushes the `/card-payments` entry the app writes
 (amount = the arrival's `feeTotalGross` in cents), waits up to 10 seconds for the payment service's checkout URL and
 answers `{method, checkoutUrl}` (`null` when the service did not answer in time). `updateArrivalPaymentStatus` marks
-the arrival paid as for the app.
+the arrival paid as for the app. For a caller of the central login (the pilot app and its MCP) the entry carries
+`returnTo: 'app'` (the only value the rules accept): the payment service (odch/flightbox-stripe) then sends the pilot
+back from the checkout to the pilot app's page of the arrival (its `APP_RETURN_URL`) instead of this web app, where
+the pilot is mostly not signed in; without `APP_RETURN_URL` as before.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.
-Set on `lsze` and `lszm` test, with the dev login (`odch-login-dev`) at its `*.run.app` address until
-`login.opendigital.ch` exists. For landing fees on arrivals recorded through the API, the instance also needs
-`/settings/landingFeesStrategy` (see `landingFeesStrategy`).
+Set on:
+
+* `test` of `lsze`, `lszm`, `lspl`, `lszo` and `lszt`, with the dev environment of the pilot app: issuer
+  `https://app.dev.flightbox.aero`, keys `https://app.dev.flightbox.aero/oidc/jwks`, audiences
+  `flightbox-<project>-test` (e.g. `flightbox-lspl-test`).
+
+No production environment sets it yet. There it would be the pilot app's production: issuer
+`https://app.flightbox.aero`, keys `https://app.flightbox.aero/oidc/jwks`, audience `flightbox-<project>-prod`.
+
+The app of these instances keeps writing movements to the database directly (it reads one movement and deletes
+through the API on every instance; `movementWritesViaApi` is on `lsze` test and on `lspl`).
+
+The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
+arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see
+`landingFeesStrategy`).
+
+### `centralLoginOnly`
+
+The login page offers the central login alone (the Flightbox account of the pilot app, see `centralLogin`): a
+text on the account, a button «Anmelden» and the hint that an account is created at the first sign-in, in place of
+the e-mail code and the passkeys of this instance. The button sends the request of the silent sign-in without
+`prompt=none` (as a link with `?signIn=central`, also after a sign-out here): a pilot signed in to the login is
+signed in at once, anyone else signs in there with a passkey or a code by e-mail and comes back signed in. A
+visitor signed in to the login still gets in without the page (the silent sign-in). Where the answer does not match
+the request or the code cannot be redeemed, the page says the sign-in failed; a visitor who is not signed in there
+or cancelled there sees the page as before.
+
+The guest session of a link with the guest access token (`?t=`, also `guestOnly`) stays, below the button as
+«Als Gast fortfahren»; on the login of a PPR request (`/ppr/new`) the page says what PPR is as before. Kiosk and
+username/password logins are unchanged.
+
+The page does not ask to accept the aerodrome's privacy policy, and the sign-in records no
+`privacyPolicyAcceptedAt` in the profile: the login's own policy applies to the sign-in, the aerodrome's is linked in
+the footer of the pages after it.
+
+Set it per environment. Needs `centralLogin.webClientId` (the silent sign-in, so `loginForm` `email` too) and
+`passkeysEnabled` off: the login keeps the pilots' passkeys. The functions deploy and the build of the app fail
+otherwise (`tasks/generateServerConfig.js`). The functions keep answering the e-mail code and passkey sign-in of this
+instance; only the page no longer offers them. Disabled by default. Enabled on `lspl` test.
+
+Example: `true` (in `environments.test`)
 
 ### `customsSelfDeclarationEnabled`
 
@@ -426,7 +670,9 @@ Example: `true`
 
 Enables PPR (prior permission required) requests: pilots ask for permission to fly in and see the status of
 their requests in the app, the aerodrome gets an e-mail for each new request, admins approve or reject requests
-in the "PPR-Anfragen" tab, and pilots get an e-mail with the decision. Disabled by default.
+in the "PPR-Anfragen" tab, and pilots get an e-mail with the decision. Disabled by default. Needs `appUrl` in the
+same environment (see `environments`): the deploy fails without it. Guests can request PPR without login where the
+guest access token is set (see «Requests without login» below).
 
 The pilot gets a receipt for a request that waits for an answer, and the answer by e-mail (a request answered on
 submission gets the answer only). Each of these e-mails links to the status of the request
@@ -487,12 +733,13 @@ In the privacy tab ("Datenschutz"), which is shown when `privacySettings` or `pp
 after the planned date requests are deleted (a whole number from 1 to 3650, stored at `/settings/ppr/retentionDays`).
 As for movements and messages, nothing is deleted while no value is set.
 
-Example: `true`
+Example: `true` in `environments.test`, next to `appUrl`
 
-### `pprGuestRequests`
+#### Requests without login
 
-Lets guest sessions and logins without an e-mail address (username/password) send PPR requests without login. It
-only counts where `ppr` is on. Disabled by default.
+Guest sessions and logins without an e-mail address (username/password) send PPR requests without login, wherever
+`ppr` is on. Guest sessions are only started with the guest access token, so the aerodrome decides with the token
+whether guests can request PPR: with no token set, nobody gets a guest session.
 
 Pilots follow a link on the aerodrome's website (see below) to the login page of the PPR request, which names the
 aerodrome and offers the e-mail code login and passkeys as usual (the profile fills in the form, and the requests
@@ -502,20 +749,17 @@ details and an e-mail address, which nobody confirms, and follows the request wi
 `ppr`). Requests without login are answered automatically as configured, are marked in the "PPR-Anfragen" tab and in
 the aerodrome's e-mail ("Ohne Anmeldung gestellt – E-Mail-Adresse nicht bestätigt"), and belong to no login: they
 never appear under «Meine PPR-Anfragen», also not after a later login with that address. Kiosk sessions never get PPR.
-Without the flag, guest sessions and logins without an e-mail address get no PPR request.
 
 The e-mail code login and the guest session are offered where `loginForm` is `email`. On username/password projects
-the login page offers that login: its logins have no e-mail address and request without login where the flag is on,
-and pilots without such a login cannot request PPR there.
+the login page offers that login: its logins have no e-mail address and request without login, and pilots without
+such a login cannot request PPR there.
 
 A client (IP address; IPv6 by its /64 network) can send 10 requests without login per hour, and at most 5 per hour
 and 10 per day go to the same mailbox (`+tags` and the dots of Gmail addresses count as one mailbox). The limits are
 counted in the database under hashes of the addresses (`/pprGuestRateLimits`), and the daily cleanup prunes them.
 
-Before turning it on:
+Before setting the guest access token where `ppr` is on:
 
-* Set `appUrl` in the same environment: the receipt links to the status of the request, so the deploy fails without
-  it.
 * Set the SMTP settings (`/settings/emailSmtp`), as for the e-mail code login.
 * Set the link to the privacy policy in the privacy tab (shown with `privacySettings`): the login page links it, also
   for the guest session.
@@ -523,16 +767,13 @@ Before turning it on:
   all guest sessions; links with the old token still show «Als Gast fortfahren», which then fails, so update the
   published links and QR codes right away.
 
-In the Cloud Functions the flag decides at deploy time whether the endpoint for requests without login
-(`POST /ppr/guest-requests`) exists; it takes the ID token of a guest session or a login without an e-mail address,
-so renewing the guest access token stops it for guests. The status endpoints exist wherever `ppr` is on and need no
-login, since every pilot's e-mails link to the status page. The deploy writes the flag as `guestRequests` to
-`functions/ppr-config.generated.js` (see `ppr`); a value other than `true`, `false` or `null` fails the deploy. These
-endpoints are served only on the function's own URL, not through Firebase Hosting (`/api/ppr`); they accept JSON
+In the Cloud Functions the endpoint for requests without login (`POST /ppr/guest-requests`) exists wherever `ppr` is
+on; it takes the ID token of a guest session or a login without an e-mail address, so renewing or removing the guest
+access token stops it for guests. The status endpoints need no login, since every pilot's e-mails link to the status
+page. These endpoints are served only on the function's own URL, not through Firebase Hosting (`/api/ppr`); they accept JSON
 only, and browsers let only the app's pages call them (CORS): `appUrl`, `https://<Firebase project>.web.app`,
 `https://<Firebase project>.firebaseapp.com` and the dev server (`http://localhost:<port>`,
-`http://127.0.0.1:<port>`, `http://0.0.0.0:<port>`). For local work, write the flag into the generated file too:
-`echo "module.exports = { enabled: true, guestRequests: true, firebaseProjectId: '<project>' };" > functions/ppr-config.generated.js`.
+`http://127.0.0.1:<port>`, `http://0.0.0.0:<port>`).
 
 #### Links for the aerodrome's website
 
@@ -541,8 +782,7 @@ each; the aerodrome chooses where to use which:
 
 * With the login: `<appUrl>/ppr`, e.g. `https://lspl-test.web.app/ppr`; the app turns it into `<appUrl>/#/ppr/new`,
   which can be linked as well. On the dev server, `http://0.0.0.0:8080/ppr` works the same way.
-* With the guest access too, where the guest access token is set, `pprGuestRequests` is on and `loginForm` is
-  `email`: `<appUrl>/#/ppr/new?t=<guest access token>`. The token is in the fragment, like in the guest access link,
+* With the guest access too, where the guest access token is set and `loginForm` is `email`: `<appUrl>/#/ppr/new?t=<guest access token>`. The token is in the fragment, like in the guest access link,
   so browsers send it to no server, and the app removes it from the address once the guest session has started.
   Whoever has this link can also record movements as guest, as with the guest access link.
 
@@ -550,7 +790,202 @@ An admin who opens a link is logged in and gets the form of logged-in pilots; a 
 see. Use a plain link or button, e.g. "PPR-Anfrage stellen": the app cannot be shown in an iframe on another site
 (`X-Frame-Options: DENY` and `frame-ancestors 'none'` in `firebase.json`).
 
-Example: `true` in `environments.test`, next to `ppr` and `appUrl`
+### `movementDetectionEnabled`
+
+Enables the operator check ("Abgleich"): movements detected from public tracking data (ADS-B from adsb.lol, FLARM
+from the Open Glider Network) are compared with the movements recorded in Flightbox, and admins follow up on detected
+but unrecorded movements in the "Abgleich" tab of the admin area. With the flag on, the Cloud Functions get
+- `PUT /api/v1/movement-detections/<date>/<adsb|ogn>` (upload of the detection job with its service token, or an
+  admin),
+- `POST /api/v1/movement-detections/<date>/actions` (operator actions, admins only),
+- the triggers `movementDetectionsOnDepartureWrite` and `movementDetectionsOnArrivalWrite`, which recompute the
+  matching of a day when a movement of that day is created, changed or deleted,
+- the daily cleanup `scheduledCleanupMovementDetections` (03:45 Zurich time),
+
+and the database rules get the admin-readable node `/movementDetections`. Requires `movementDetection`. Disabled by
+default. With the flag off nothing of the above exists: no functions, no routes, no rules node, no admin tab.
+
+The "Abgleich" tab and the node are not for every admin: only admins whose login has
+`/logins/<uid>/movementDetectionVisible` set to `true` see the tab, and the rules let only them read the node. Set it
+by hand in the Firebase console of the database (`<uid>` is the user's UID in Authentication); remove it to hide the
+tab again. The app reads it through `GET /api/users/me/session`. Other admins notice nothing of the feature.
+
+Set it, together with `movementDetection`, at the top level for test and production, or in `environments.test` to
+try it on test first. Currently enabled on LSZE and LSZT (top level: test and production; LSZT from its circuit,
+ADS-B only).
+
+Example: `true`
+
+### `movementDetection`
+
+Geometry and matching rules of the movement detection. Validated by `tasks/generateServerConfig.js` whenever it is
+present (also with the flag off); unknown keys are an error. All fields are required unless marked optional.
+
+| Field | Meaning |
+|---|---|
+| `timeZone` | `"Europe/Zurich"` (the only supported value). |
+| `referencePoint.lat`, `referencePoint.lon` | Aerodrome reference point (runway middle). |
+| `fieldElevationGeomFt` | WGS84 geometric height of the field (ft). |
+| `fieldElevationBaroFt` | Barometric elevation of the field (ft). |
+| `nearRadiusM` | Radius (m) around the reference point that counts as "near". |
+| `lowAglFt` | Height above ground (ft) below which a point counts as "low". |
+| `segmentGapS` | A gap in a trace above this (s) splits it into segments. |
+| `stoppedMaxGsKt` | Ground speed (kt) below which the aircraft counts as stopped. |
+| `touchAndGoMaxAglFt` | Touch-and-go if the lowest height is below this, else a low pass (ignored); `0 < x <= lowAglFt`. |
+| `runwayTrack.windowS`, `.minGsKt`, `.maxDistM`, `.maxAglFt`, `.points` | Points used to estimate the runway heading: within `windowS` of the event, faster than `minGsKt`, closer than `maxDistM`, lower than `maxAglFt`; the first `points` (takeoff) or last `points` (landing). |
+| `runways` | Non-empty list of `{name, headingDeg}`; `name` is a name of `aerodrome.runways`, `headingDeg` the true heading in `[0, 360)`. The nearest heading wins. |
+| `sectorRingM` | Ring (m, beyond `nearRadiusM`) where the bearing of the sector is taken: after a take-off, before a landing. |
+| `departureSectors` | Sectors of take-offs: list of `{name, fromDeg, toDeg}`, integer degrees `[fromDeg, toDeg)`, wrapping through 0 when `fromDeg > toDeg`; `name` must be a name of `departureRoutes`; sectors must not overlap (gaps are allowed, a take-off in a gap has no sector). The sector prefills the route of "Erfassen" and is compared with the recorded route. |
+| `arrivalSectors` | Sectors of landings, the same way; `name` must be a name of `arrivalRoutes`. |
+| `adsb.enabled` | Whether ADS-B detections are accepted. |
+| `adsb.box` | `{minLat, maxLat, minLon, maxLon}` extraction box; must contain the reference point. |
+| `adsb.maxAltBaroFt` | Points above this barometric altitude (ft) are dropped. |
+| `ogn.enabled` | Whether OGN detections are accepted. |
+| `ogn.airfieldCode` | Airfield code of the OGN flight book (`/^[A-Z0-9]{3,8}$/`). |
+| `ogn.maxAgeH` | OGN data older than this (hours, at most 24) is never fetched or stored. |
+| `matching.timeToleranceMin` | Time tolerance (min) of the 1:1 matching. |
+| `matching.absorbBeforeMin`, `matching.absorbAfterMin` | Window `[t - before, t + after]` (min) in which an arrival with several landings (circuits, landing count > 1, go-arounds) takes the detections of its aircraft. |
+| `matching.duplicateWindowS` | Window (s) in which ADS-B and OGN detections of the same movement are merged. |
+| `gliders.aerotowed` | `"expected"` or `"not_expected"`: towed glider flights. |
+| `gliders.untowed` | `"expected"` or `"not_expected"`: glider flights without tow. With `not_expected` a glider is still expected when its registration is in `selfLaunchRegistrations` or has a Flightbox movement that day. |
+| `gliders.selfLaunchRegistrations` | Optional list of registrations (`/^[A-Z0-9]{1,20}$/`) of known self-launchers. |
+| `gliders.towPlanes` | `"daily_count"` (tow planes are compared per aircraft and day by landing count) or `"per_event"`. |
+| `gliders.towCountTolerance` | A tow plane is flagged when fewer than `detected - tolerance` landings are recorded. |
+| `gliders.towPlaneRegistrations` | Optional list of registrations that are always tow planes (in addition to OGN `towing`). |
+| `notExpectedCategories` | Categories (`powered`, `glider`, `helicopter`, `other`, `unknown`) that are never reported as missing. |
+| `retentionDays` | Days the detections are kept (1 to 400); shortened to `/settings/movementRetentionDays` when that is shorter. |
+| `ognRetentionDays` | Days OGN detections are kept (1 to `retentionDays`); detections in clarification are kept until it is closed. |
+| `circuit` | Optional: the fixed traffic circuit of the aerodrome (see below). |
+
+Example (LSZE, top level):
+
+```json
+"movementDetectionEnabled": true,
+"movementDetection": {
+  "timeZone": "Europe/Zurich",
+  "referencePoint": { "lat": 47.0137, "lon": 9.4845 },
+  "fieldElevationGeomFt": 1830,
+  "fieldElevationBaroFt": 1620,
+  "nearRadiusM": 1500,
+  "lowAglFt": 350,
+  "segmentGapS": 600,
+  "stoppedMaxGsKt": 8,
+  "touchAndGoMaxAglFt": 120,
+  "runwayTrack": { "windowS": 240, "minGsKt": 35, "maxDistM": 900, "maxAglFt": 200, "points": 8 },
+  "runways": [
+    { "name": "12", "headingDeg": 120 },
+    { "name": "30", "headingDeg": 300 }
+  ],
+  "sectorRingM": 4000,
+  "departureSectors": [
+    { "name": "W", "fromDeg": 270, "toDeg": 330 },
+    { "name": "N", "fromDeg": 330, "toDeg": 45 },
+    { "name": "O", "fromDeg": 45, "toDeg": 200 }
+  ],
+  "arrivalSectors": [
+    { "name": "W", "fromDeg": 270, "toDeg": 330 },
+    { "name": "N", "fromDeg": 330, "toDeg": 45 },
+    { "name": "O", "fromDeg": 45, "toDeg": 200 }
+  ],
+  "adsb": {
+    "enabled": true,
+    "box": { "minLat": 46.95, "maxLat": 47.06, "minLon": 9.38, "maxLon": 9.58 },
+    "maxAltBaroFt": 5000
+  },
+  "ogn": { "enabled": true, "airfieldCode": "LSZE", "maxAgeH": 24 },
+  "matching": { "timeToleranceMin": 30, "absorbBeforeMin": 120, "absorbAfterMin": 30, "duplicateWindowS": 300 },
+  "gliders": {
+    "aerotowed": "not_expected",
+    "untowed": "not_expected",
+    "selfLaunchRegistrations": [],
+    "towPlanes": "daily_count",
+    "towCountTolerance": 1,
+    "towPlaneRegistrations": []
+  },
+  "notExpectedCategories": ["other"],
+  "retentionDays": 90,
+  "ognRetentionDays": 7
+}
+```
+
+#### `movementDetection.circuit`
+
+Where ADS-B reception ends a few hundred feet above the field, the generic detection (low and near the field) misses
+most movements. With a `circuit` block, the ADS-B detections come from the legs of the aerodrome's fixed circuit
+instead (`tasks/movementDetection/circuit.js`):
+- take-off: the aircraft appears near the field low and climbing, or climbs out of a low pass over the field; the
+  runway follows from the climb-out track (or the side of the crosswind turn);
+- landing: a descending base (heading for the centreline) or final at one end of the runway, or a downwind leg after
+  which the aircraft is lost near the field; the runway follows from the approach end or the downwind direction. A
+  descent from the overhead join to the downwind is not taken for a base;
+- touch-and-go: a landing after which the aircraft flies again within 5 minutes.
+
+It suits aerodromes with one runway, a circuit on one side only and joining via the overhead (no straight-in).
+Heights come from the geometric altitude; baro-only traces are ignored, since the ADS-B baro altitude is not
+corrected for the QNH. OGN detections are not affected.
+
+| Field | Meaning |
+|---|---|
+| `axisDeg` | True heading of the runway axis in one direction (`[0, 360)`); both directions need a runway in `runways` within 30 degrees. |
+| `side` | `"left"` or `"right"`: the side of the circuit, seen in the direction of `axisDeg`. |
+| `runwayHalfLengthM` | Half the runway length (m); `referencePoint` is the runway middle. |
+| `downwind.minOffsetM`, `downwind.maxOffsetM` | Distance band (m) of the downwind from the runway axis. |
+| `downwind.maxAlongM` | Downwind points at most this far (m) along the axis from the runway middle. |
+| `downwind.minAglFt`, `downwind.maxAglFt` | Height band (ft above the field) of the downwind. |
+
+Example (LSZT: runway 06/24, circuit south of the field, downwind 2300 ft AMSL for fixed gear and 2600 ft for
+retractable gear, i.e. about 760 and 1060 ft above the field; joining via the overhead):
+
+```json
+"circuit": {
+  "axisDeg": 63,
+  "side": "right",
+  "runwayHalfLengthM": 275,
+  "downwind": { "minOffsetM": 350, "maxOffsetM": 2300, "maxAlongM": 3000, "minAglFt": 450, "maxAglFt": 1400 }
+}
+```
+
+Do not use `null` values in the block (the build cannot packinize them).
+
+The detections are uploaded by the GitHub workflow `Movement detection` (`.github/workflows/movement-detection.yml`).
+The job reads only this block and never sees Flightbox personal data.
+- ADS-B (daily 05:37 UTC, retried at 09:17 UTC): the job `adsb` downloads the adsb.lol archive of the previous day
+  **once** (`run.js --all --source adsb --out-dir payloads`) and writes the payload of every project/env that has
+  the flag and `adsb.enabled` on to `payloads/<project>_<env>.json`.
+- The job `upload` then runs per GitHub environment of the matrix (one Firebase project each). It uploads that
+  file (`run.js --project <p> --env <e> --source adsb --in payloads/<p>_<e>.json`), or, for OGN (daily 21:07 UTC),
+  fetches and uploads the flight book of the day.
+- A project/env that the `adsb` job finds enabled but that is missing from the matrix is detected and not
+  uploaded; a matrix entry without an enabled config logs "disabled" and exits successfully.
+
+**Service token.** The upload authenticates with a service token, not with an API key or a user:
+- the token is the environment secret `MOVEMENT_DETECTION_TOKEN` of the GitHub environment (at least 32 characters);
+- each run first stores its SHA-256 at `/serviceTokens/movementDetection` (`{"sha256": "<hex>"}`) with
+  `firebase database:set`, so changing the secret takes effect on the next run, without a deploy;
+- the API compares the hash in constant time. The database rules give no client access to `/serviceTokens`;
+- the token can do nothing but upload detections. An environment without the secret is skipped with a notice.
+
+Attribution: the operator check contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL). OGN data is
+never older than 24 hours when fetched or stored, and devices that are not tracked or not identified are dropped.
+
+**Maintainer TODO (setup)** per GitHub environment of the matrix (currently `lsze_test`, `lsze_prod`, `lszt_test`
+and `lszt_prod`):
+1. Generate a token, e.g. `openssl rand -base64 32`, and store it as environment secret `MOVEMENT_DETECTION_TOKEN`.
+   To rotate it, store a new value; the next run replaces the hash.
+2. Make sure the environment has the secret `FIREBASE_TOKEN` and the variables `PROJECT`, `FIREBASE_PROJECT` and
+   `FIREBASE_RTDB_NAME` (the deploy workflows use the same ones).
+3. Allow `develop` (the default branch, where the schedule runs) as a deployment branch of the environment.
+4. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections.
+5. Start the workflow once by hand ("Run workflow", source `adsb`) and check the "Abgleich" tab.
+
+**Teardown** (turning the flag off again), in this order:
+1. Remove the environment from the matrix of the workflow.
+2. Delete the secret `MOVEMENT_DETECTION_TOKEN` and remove `/serviceTokens/movementDetection` from the database.
+3. `firebase functions:delete movementDetectionsOnDepartureWrite movementDetectionsOnArrivalWrite
+   scheduledCleanupMovementDetections --region europe-west1 --project <firebase project> --force` (the
+   non-interactive `firebase deploy --only functions` aborts when it would have to delete functions).
+4. Remove `/movementDetections` from the database.
+5. Set the flag to false or remove it together with the block, and deploy.
 
 ## Full example
 

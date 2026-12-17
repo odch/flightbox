@@ -15,6 +15,7 @@ const ArrivalPaymentPage = (props: any) => {
     initMovement,
     editMovement,
     initNewMovement,
+    leaveWizard,
     wizard,
     lockDateLoading,
     finish,
@@ -30,6 +31,13 @@ const ArrivalPaymentPage = (props: any) => {
     } else {
       initNewMovement();
     }
+    // A load for this page that is still running must not initialize the
+    // next wizard (sagas: initWizard).
+    return () => {
+      if (typeof leaveWizard === 'function') {
+        leaveWizard();
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

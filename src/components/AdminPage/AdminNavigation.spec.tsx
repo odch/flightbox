@@ -74,4 +74,22 @@ describe('AdminNavigation', () => {
     expect(screen.queryByRole('button', {name: /API-Zugriff/})).toBeNull();
     expect(screen.getByRole('button', {name: /Export/})).toBeInTheDocument();
   });
+
+  it('shows the operator check tab after the help page tab', () => {
+    const onTabChange = jest.fn();
+    renderWithTheme(<AdminNavigation activeTab="export" hiddenTabs={[]} onTabChange={onTabChange}/>);
+
+    const tab = screen.getByRole('button', {name: /Abgleich/});
+    expect(tab).toHaveAttribute('data-cy', 'operator-check');
+    const keys = screen.getAllByRole('button').map(button => button.getAttribute('data-cy'));
+    expect(keys.indexOf('operator-check')).toBe(keys.indexOf('help-text') + 1);
+
+    fireEvent.click(tab);
+    expect(onTabChange).toHaveBeenCalledWith('operator-check');
+  });
+
+  it('hides the operator check tab', () => {
+    renderWithTheme(<AdminNavigation activeTab="export" hiddenTabs={['operator-check']} onTabChange={jest.fn()}/>);
+    expect(screen.queryByRole('button', {name: /Abgleich/})).toBeNull();
+  });
 });

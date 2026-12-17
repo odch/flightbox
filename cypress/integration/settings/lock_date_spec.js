@@ -7,30 +7,33 @@ describe('settings', () => {
 
     after(() => {
       cy.window().then(win => {
-        win.firebase.getRef('/settings/lockDate').remove();
+        win.firebase.saveSetting('lock-date', null);
       });
       cy.logout();
     });
 
     it('sets and clears the lock date', () => {
+      cy.intercept('PUT', '**/api/settings/lock-date').as('saveLockDate');
       cy.visit('#/admin');
 
       cy.get(`[data-cy=lock-movements]`).click();
 
       cy.get(`[data-cy=lock-date]`).click();
       cy.get(`.rdp-day:not(.rdp-disabled) .rdp-day_button`).first().click();
+      cy.wait('@saveLockDate');
 
       cy.window().then(win =>
-        win.firebase.getRef('/settings/lockDate').once('value').then(snapshot => {
-          expect(snapshot.val()).to.not.be.null;
+        win.firebase.loadSetting('lock-date').then(value => {
+          expect(value).to.not.be.null;
         })
       );
 
       cy.get(`[data-cy=lock-date]`).find('button[type=button]').click();
+      cy.wait('@saveLockDate');
 
       cy.window().then(win =>
-        win.firebase.getRef('/settings/lockDate').once('value').then(snapshot => {
-          expect(snapshot.val()).to.be.null;
+        win.firebase.loadSetting('lock-date').then(value => {
+          expect(value).to.be.null;
         })
       );
     });

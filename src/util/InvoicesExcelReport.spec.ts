@@ -24,13 +24,6 @@ describe('util', () => {
 
       jest.resetModules();
       jest.mock('./firebase');
-      jest.mock('firebase/database', () => ({
-        get: jest.fn(),
-        query: jest.fn(ref => ref),
-        orderByChild: jest.fn(),
-        startAt: jest.fn(),
-        endAt: jest.fn(),
-      }));
 
       const module = require('./InvoicesExcelReport');
       InvoicesExcelReport = module.default;

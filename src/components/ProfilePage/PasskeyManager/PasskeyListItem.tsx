@@ -75,9 +75,9 @@ const DeleteButton = styled(DialogButton)`
   }
 `;
 
-const formatDate = (timestamp: number) => {
-  return dates.formatDate(new Date(timestamp).toISOString());
-};
+// The API answers null for a credential without a valid time
+const formatDate = (timestamp: number | null) =>
+  timestamp === null ? '' : dates.formatDate(new Date(timestamp).toISOString());
 
 interface Props {
   passkey: Passkey;

@@ -11,7 +11,6 @@ module.exports = {
     '!<rootDir>/test/'
   ],
   moduleNameMapper: {
-    '^csv-stringify/browser/esm$': 'csv-stringify',
     'theme\\/[a-z]+': '<rootDir>/test/themeMock.js',
     '\\.(png|jpg|jpeg|gif|svg|css)$': '<rootDir>/test/fileMock.js'
   },

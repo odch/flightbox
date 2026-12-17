@@ -53,6 +53,8 @@ const MovementList = (props: any) => {
       item={props.deleteConfirmation}
       confirm={props.deleteItem}
       hide={props.hideDeleteConfirmationDialog}
+      failure={props.deleteFailure}
+      deleting={!!props.deletingKey && props.deletingKey === props.deleteConfirmation.key}
     />
   ) : null;
 
@@ -151,6 +153,9 @@ const MovementList = (props: any) => {
   loading: PropTypes.bool.isRequired,
   loadingFailed: PropTypes.bool.isRequired,
   deleteConfirmation: PropTypes.object,
+  deleteFailure: PropTypes.oneOf(['locked', 'failed']),
+  // The key of the movement whose delete is running, if any
+  deletingKey: PropTypes.string,
   deleteItem: PropTypes.func.isRequired,
   hideDeleteConfirmationDialog: PropTypes.func.isRequired,
   showDeleteConfirmationDialog: PropTypes.func.isRequired,

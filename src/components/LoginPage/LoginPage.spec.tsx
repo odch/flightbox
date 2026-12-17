@@ -16,6 +16,10 @@ jest.mock('../../containers/EmailLoginFormContainer', () => ({ queryToken, ppr }
 ));
 jest.mock('../AerodromeStatusBanner', () => () => <div data-testid="aerodrome-status"/>);
 jest.mock('../../containers/UsernamePasswordLoginFormContainer', () => () => <div data-testid="password-login"/>);
+jest.mock('../../containers/CentralLoginFormContainer', () => ({ queryToken, guestOnly, ppr }: any) => (
+  <div data-testid="central-login" data-query-token={queryToken || ''} data-guest-only={String(!!guestOnly)}
+    data-ppr={String(!!ppr)}/>
+));
 
 import LoginPage from './LoginPage';
 
@@ -33,7 +37,7 @@ const renderAt = (path: string, props = {}) => render(
 
 describe('LoginPage', () => {
   beforeEach(() => {
-    (global as any).__CONF__ = { ppr: true, pprGuestRequests: true, loginForm: 'email', aerodrome: { name: 'Langenthal' } };
+    (global as any).__CONF__ = { ppr: true, loginForm: 'email', aerodrome: { name: 'Langenthal' } };
   });
 
   afterEach(() => {
@@ -76,15 +80,7 @@ describe('LoginPage', () => {
       expect(screen.getByTestId('email-login')).toHaveAttribute('data-query-token', token);
     });
 
-    // A guest session would land on the start page, without PPR
-    it('offers no guest session where requests without login are off', () => {
-      (global as any).__CONF__.pprGuestRequests = false;
-      renderAt('/ppr/new?t=0f8fad5b-d9cb-469f-a165-70867728950e');
-      expect(screen.getByTestId('email-login')).toHaveAttribute('data-query-token', '');
-    });
-
-    it('keeps the guest access for the movements on other pages, whatever the PPR flags', () => {
-      (global as any).__CONF__.pprGuestRequests = false;
+    it('keeps the guest access for the movements on other pages', () => {
       renderAt('/?t=0f8fad5b-d9cb-469f-a165-70867728950e');
       expect(screen.getByTestId('email-login')).toHaveAttribute('data-query-token', '0f8fad5b-d9cb-469f-a165-70867728950e');
     });
@@ -122,6 +118,49 @@ describe('LoginPage', () => {
     it('does not ask without a link to a web page', () => {
       renderAt('/', { privacyPolicyUrl: 'javascript:alert(1)' });
       expect(screen.queryByText('legal.privacyConsent')).toBeNull();
+    });
+  });
+
+  describe('the central login alone (centralLoginOnly)', () => {
+    const TOKEN = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+    beforeEach(() => {
+      (global as any).__CONF__.centralLoginOnly = true;
+      (global as any).__CENTRAL_SIGN_IN__ = {
+        issuer: 'https://login.example.ch',
+        jwksUri: 'https://login.example.ch/oidc/jwks',
+        clientId: 'flightbox-web-lspl-test',
+        redirectUri: 'https://lspl-test.web.app/central-sign-in',
+      };
+    });
+
+    afterEach(() => {
+      delete (global as any).__CENTRAL_SIGN_IN__;
+    });
+
+    it('offers it in place of the e-mail code, without asking to accept the aerodrome\'s policy', () => {
+      renderAt('/', { privacyPolicyUrl: 'https://aerodrome.ch/privacy', emailSent: false });
+
+      expect(screen.getByTestId('central-login')).toBeTruthy();
+      expect(screen.queryByTestId('email-login')).toBeNull();
+      expect(screen.queryByText('legal.privacyConsent')).toBeNull();
+    });
+
+    it('hands on the guest access of the link and the PPR request', () => {
+      renderAt(`/ppr/new?t=${TOKEN}`);
+
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('ppr.requestFor:{"aerodrome":"Langenthal"}');
+      expect(screen.getByTestId('aerodrome-status')).toBeTruthy();
+      expect(screen.getByTestId('central-login')).toHaveAttribute('data-query-token', TOKEN);
+      expect(screen.getByTestId('central-login')).toHaveAttribute('data-ppr', 'true');
+    });
+
+    it('keeps the e-mail code without the silent sign-in, whose request it sends', () => {
+      delete (global as any).__CENTRAL_SIGN_IN__;
+      renderAt('/');
+
+      expect(screen.getByTestId('email-login')).toBeTruthy();
+      expect(screen.queryByTestId('central-login')).toBeNull();
     });
   });
 });

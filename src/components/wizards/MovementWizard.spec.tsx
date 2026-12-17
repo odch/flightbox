@@ -108,6 +108,7 @@ const createProps = (overrides: any = {}) => ({
   unsetCommitError: overrides.unsetCommitError || jest.fn(),
   loadLockDate: overrides.loadLockDate || jest.fn(),
   loadAircraftSettings: overrides.loadAircraftSettings || jest.fn(),
+  leaveWizard: overrides.leaveWizard || jest.fn(),
 });
 
 describe('MovementWizard', () => {
@@ -153,6 +154,22 @@ describe('MovementWizard', () => {
       expect(initMovement).toHaveBeenCalled();
       expect(initNewMovement).not.toHaveBeenCalled();
       expect(editMovement).not.toHaveBeenCalled();
+    });
+  });
+
+  // A load for this wizard may still be running when its page goes (the
+  // API can take seconds): leaving tells the sagas to drop it.
+  describe('leaving', () => {
+    it('calls leaveWizard when it unmounts, not before', () => {
+      const leaveWizard = jest.fn();
+      const { rerender, unmount } = render(<MovementWizard {...createProps({ leaveWizard })} />);
+      rerender(<MovementWizard {...createProps({ leaveWizard })} />);
+
+      expect(leaveWizard).not.toHaveBeenCalled();
+
+      unmount();
+
+      expect(leaveWizard).toHaveBeenCalledTimes(1);
     });
   });
 

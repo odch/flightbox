@@ -10,6 +10,7 @@ import {
 import {cancelWizard} from '../modules/ui/movements';
 import {
   editMovement,
+  leaveWizard,
   initNewMovement,
   initNewMovementFromMovement,
   saveMovement,
@@ -47,6 +48,7 @@ const mapActionCreators = {
   nextPage,
   previousPage,
   cancel: cancelWizard,
+  leaveWizard,
   finish,
   saveMovement,
   unsetCommitError,

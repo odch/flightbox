@@ -1,16 +1,18 @@
-import {all, call, fork, put, select, takeEvery} from 'redux-saga/effects'
-import {get} from 'firebase/database';
+import {all, call, fork, put, race, select, take, takeEvery} from 'redux-saga/effects'
 import * as actions from './actions';
-import {Passkey} from './actions';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
 import createChannel from '../../util/createChannel';
-import firebase, {
+import {
   authenticate as fbAuth,
   requestSignInCode as fbRequestSignInCode,
   verifyOtpCode as fbVerifyOtpCode,
   unauth as fbUnauth,
-  watchAuthState
+  watchAuthState,
+  getIdToken,
+  currentUid
 } from '../../util/firebase';
+import * as remote from './remote';
+import {SessionFlags} from './remote';
 import {
   registerPasskey as fbRegisterPasskey,
   authenticateWithPasskey as fbAuthenticateWithPasskey,
@@ -18,37 +20,65 @@ import {
 } from '../../util/webauthn';
 import {error as logError} from '../../util/log';
 import {getKioskAuthQueryToken} from '../../util/getAuthQueryToken'
+import {
+  allowCentralSignIn,
+  askCentralSignIn,
+  CentralSignInResult,
+  exchangeCentralSignInCode,
+  isRememberedAccount,
+  redeemCentralSignInToken,
+  rememberSignedInAccount,
+  shouldStartCentralSignIn,
+  startCentralSignIn,
+  takeCentralSignInCallback,
+  linkTokenEmail,
+  takeCentralSignInToken,
+  turnOffCentralSignIn
+} from '../../util/centralSignIn'
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams'
-import {emailKey} from '../../util/emailKey'
 import i18n from '../../i18n'
 
-export function getLoginData(uid: string) {
-  return get(firebase('/logins/' + uid))
-    .then(snapshot => {
-      if (snapshot.exists()) {
-        return snapshot.val();
-      }
-      return null;
-    })
-    .catch(() => null);
-}
+// The flags of a login without record, and of every session whose flags
+// cannot be loaded
+export const DEFAULT_SESSION_FLAGS: SessionFlags = Object.freeze({
+  admin: false,
+  readAccess: false,
+  links: true,
+  hintsDismissable: true,
+  movementDetectionVisible: false,
+});
+
+// The flags of the kiosk when its own cannot be loaded: its login record
+// hides the menu with the sign-out (links: false), so a failed or slow
+// request must not let a passer-by sign the public terminal out. Every
+// other session keeps the defaults.
+const KIOSK_FALLBACK_FLAGS: SessionFlags = Object.freeze({...DEFAULT_SESSION_FLAGS, links: false});
+
+const fallbackFlagsOf = (uid: string): SessionFlags =>
+  uid === 'kiosk' ? KIOSK_FALLBACK_FLAGS : DEFAULT_SESSION_FLAGS;
 
 /**
- * Whether the login has read access: its verified address is on the list the
- * admins keep (/settings/readAccess), so the database rules let it read all
- * movements. Only where logins are personal; never for the shared guest and
- * kiosk sessions or an address that is not verified, whose entry the rules do
- * not let them read. A failure counts as no read access.
+ * The session flags of `uid` from the API (GET /users/me/session): the UI
+ * admin flag, links, hints and detections of its login record, and whether
+ * its login has read access to all movements. Any failure, the timeout of
+ * the request included, gives the defaults (for the kiosk without links)
+ * and is logged.
  */
-export function loadReadAccess(uid: string, email: unknown, emailVerified: unknown): Promise<boolean> {
-  const personalLogins = typeof __CONF__ !== 'undefined' && __CONF__.loginForm === 'email';
-  if (!personalLogins || uid === 'guest' || uid === 'kiosk' || emailVerified !== true
-    || typeof email !== 'string' || email === '') {
-    return Promise.resolve(false);
+export async function loadSessionFlags(uid: string): Promise<SessionFlags | null> {
+  // The flags of `uid`, or null when another sign-in or a sign-out overtook
+  // its event: the flags of one user never go into another's authData.
+  if (currentUid() !== uid) {
+    return null;
   }
-  return get(firebase('/settings/readAccess/' + emailKey(email.toLowerCase())))
-    .then(snapshot => snapshot.val() === true)
-    .catch(() => false);
+  let flags: SessionFlags;
+  try {
+    // getIdToken() takes the current user synchronously, right after the check
+    flags = await remote.loadSession(await getIdToken());
+  } catch (e) {
+    logError('Failed to load the session', e);
+    flags = fallbackFlagsOf(uid);
+  }
+  return currentUid() === uid ? flags : null;
 }
 
 export function* doUsernamePasswordAuthentication(action: any) {
@@ -155,11 +185,20 @@ export function* doKioskTokenAuthentication(action: any) {
 }
 
 export function* doFirebaseAuthentication(action: any) {
+  const shared = !!action.payload.shared;
   try {
-    yield call(fbAuth, action.payload.token, !!action.payload.shared);
+    yield call(fbAuth, action.payload.token, shared);
   } catch (e) {
     logError('Firebase authentication failed', e);
     yield put(action.payload.failureAction);
+    return;
+  }
+  // A personal sign-in (not the shared guest and kiosk sessions): the
+  // silent sign-in may run again after a sign-out. Here and not on every
+  // authentication event: a tab restoring its session while another one
+  // signs out would allow it again and undo the sign-out.
+  if (!shared) {
+    yield call(allowCentralSignIn);
   }
 }
 
@@ -192,20 +231,13 @@ export function* doRegisterPasskey() {
 export function* doLoadPasskeys() {
   try {
     const authData = yield select(authDataSelector);
-    if (!authData || !authData.uid) {
+    // The shared guest and kiosk sessions have no passkeys of their own
+    if (!authData || !authData.uid || authData.guest || authData.kiosk) {
       yield put(actions.loadPasskeysSuccess([]));
       return;
     }
-    const snapshot = yield call(get, firebase(`/webauthnCredentials/${authData.uid}`));
-    const value = snapshot.exists() ? snapshot.val() : null;
-    const passkeys: Passkey[] = value
-      ? Object.keys(value).map(credentialId => ({
-          credentialId,
-          deviceName: value[credentialId].deviceName,
-          createdAt: value[credentialId].createdAt,
-          lastUsedAt: value[credentialId].lastUsedAt || null,
-        }))
-      : [];
+    const token = yield call(getIdToken);
+    const passkeys = yield call(remote.loadPasskeys, token);
     yield put(actions.loadPasskeysSuccess(passkeys));
   } catch (e) {
     logError('Failed to load passkeys', e);
@@ -226,8 +258,139 @@ export function* doRemovePasskey(action: any) {
 }
 
 export function* doLogout() {
+  // Signed out on purpose: no silent sign-in through the central login
+  // until the next personal sign-in here.
+  yield call(turnOffCentralSignIn);
   yield call(fbUnauth);
   window.location.href = '/'
+}
+
+// The login's answers for a visitor not signed in there (prompt=none) or
+// who cancelled there: the login page, without a failure.
+const NOT_SIGNED_IN_ERRORS = [
+  'login_required',
+  'interaction_required',
+  'consent_required',
+  'account_selection_required',
+  'access_denied',
+];
+
+/**
+ * The login's answer to the silent sign-in (util/centralSignIn): redeems its
+ * code for a Firebase session (not on-site: no card terminal). Without a
+ * code the login page shows as before; when anything else fails, too, with
+ * the failure (shown where the central login is the only one).
+ */
+export function* doCompleteCentralSignIn(result: CentralSignInResult) {
+  if (!('code' in result)) {
+    yield put(NOT_SIGNED_IN_ERRORS.includes(result.error)
+      ? actions.markAuthenticationInitialized()
+      : actions.centralSignInFailure());
+    return;
+  }
+  try {
+    window.localStorage.setItem('isLocalSignIn', 'false');
+    const token = yield call(exchangeCentralSignInCode, result);
+    yield put(actions.requestFirebaseAuthentication(token, actions.centralSignInFailure()));
+  } catch (e) {
+    logError('Central sign-in failed', e);
+    yield put(actions.centralSignInFailure());
+  }
+}
+
+/**
+ * The login page's button where the central login is the only one
+ * (util/centralSignIn, centralLoginOnly): leaves the page for the login,
+ * which sends the visitor back signed in.
+ */
+export function* doRequestCentralSignIn() {
+  try {
+    yield call(askCentralSignIn);
+  } catch (e) {
+    logError('Central sign-in could not start', e);
+    yield put(actions.centralSignInFailure());
+  }
+}
+
+/**
+ * The pilot app's sign-in token (util/centralSignIn): redeems it for a
+ * Firebase session (not on-site). Whether it got a token to sign in with;
+ * false when the function refused it or could not be reached.
+ */
+export function* doSignInWithCentralToken(signInToken: string) {
+  try {
+    const token = yield call(redeemCentralSignInToken, signInToken);
+    window.localStorage.setItem('isLocalSignIn', 'false');
+    yield put(actions.requestFirebaseAuthentication(token, actions.markAuthenticationInitialized()));
+    return true;
+  } catch (e) {
+    logError('Sign-in with the pilot app\'s token failed', e);
+    return false;
+  }
+}
+
+// A session came up meanwhile, e.g. signed in in another tab.
+const signedInMeanwhile = (action: any) =>
+  action.type === actions.FIREBASE_AUTHENTICATION_EVENT && !!action.payload.authData;
+
+/**
+ * The pilot app's sign-in token (util/centralSignIn): signs in at once when
+ * this browser last signed in here with the token's account; else asks the
+ * visitor first to continue as its address, as a link with someone else's
+ * token would sign them in to that account. Whether the visitor is dealt
+ * with: signed in, declined (then the login page shows) or signed in
+ * meanwhile; false when the token holds no address or the function refused
+ * it.
+ */
+export function* signInWithCentralToken(signInToken: string) {
+  const email = yield call(linkTokenEmail, signInToken);
+  if (!email) {
+    return false;
+  }
+  if (!(yield call(isRememberedAccount, email))) {
+    yield put(actions.askCentralSignInConfirmation(email));
+    const answer = yield race({
+      confirmed: take(actions.CONFIRM_CENTRAL_SIGN_IN),
+      declined: take(actions.DECLINE_CENTRAL_SIGN_IN),
+      signedIn: take(signedInMeanwhile),
+    });
+    if (answer.declined) {
+      yield put(actions.markAuthenticationInitialized());
+      return true;
+    }
+    if (!answer.confirmed) {
+      return true;
+    }
+  }
+  return yield call(doSignInWithCentralToken, signInToken);
+}
+
+/**
+ * No session here: the login's answer if the page is one, else the pilot
+ * app's sign-in token if the page was opened with one, else (or when that
+ * fails) the silent sign-in once per tab where it applies, else the login
+ * page.
+ */
+export function* signInWithoutSession() {
+  const result = yield call(takeCentralSignInCallback);
+  if (result) {
+    yield call(doCompleteCentralSignIn, result);
+    return;
+  }
+  const signInToken = yield call(takeCentralSignInToken);
+  if (signInToken && (yield call(signInWithCentralToken, signInToken))) {
+    return;
+  }
+  if (yield call(shouldStartCentralSignIn)) {
+    try {
+      // Leaves the page; the login sends the visitor back.
+      yield call(startCentralSignIn);
+      return;
+    } catch (e) {
+      logError('Central sign-in could not start', e);
+    }
+  }
+  yield put(actions.markAuthenticationInitialized());
 }
 
 export function* doListenFirebaseAuthentication(action: any) {
@@ -236,12 +399,14 @@ export function* doListenFirebaseAuthentication(action: any) {
   let authData: any = null;
 
   if (authenticated) {
-    const { uid, expires, token, email, emailVerified } = action.payload.authData;
+    const { uid, expires, token, email } = action.payload.authData;
 
-    const [loginData, readAccess] = yield all([
-      call(getLoginData, uid),
-      call(loadReadAccess, uid, email, emailVerified),
-    ])
+    const flags: SessionFlags | null = yield call(loadSessionFlags, uid)
+    if (flags === null) {
+      // A later sign-in or sign-out overtook this event; its own event puts
+      // the current state
+      return
+    }
     const guest = uid === 'guest'
     const kiosk = uid === 'kiosk'
     const local = guest || kiosk || window.localStorage.getItem('isLocalSignIn') === 'true'
@@ -249,24 +414,33 @@ export function* doListenFirebaseAuthentication(action: any) {
       uid,
       expiration: expires * 1000,
       token,
-      admin: loginData && loginData.admin === true,
-      readAccess,
+      // The UI admin flag: rights are checked by the server (/admins)
+      admin: flags.admin,
+      readAccess: flags.readAccess,
       guest,
       kiosk,
       local,
-      links: !loginData || loginData.links !== false,
-      hintsDismissable: !loginData || loginData.hintsDismissable !== false,
+      // Set by hand in the console (/logins/<uid>)
+      links: flags.links,
+      hintsDismissable: flags.hintsDismissable,
+      movementDetectionVisible: flags.movementDetectionVisible,
       email
     }
   }
 
   yield put(actions.firebaseAuthenticationEvent(authData));
 
+  // A personal account with a verified address: the pilot app's sign-in
+  // token for it signs in without asking in this browser.
+  if (authData && !authData.guest && !authData.kiosk && action.payload.authData.emailVerified === true) {
+    yield call(rememberSignedInAccount, authData.email);
+  }
+
   if (!authenticated) {
     if (isSignInWithKioskAccessToken()) {
       yield put(actions.authenticateAsKiosk(getKioskAuthQueryToken(window.location)!))
     } else {
-      yield put(actions.markAuthenticationInitialized());
+      yield call(signInWithoutSession);
     }
   }
 }
@@ -313,6 +487,7 @@ export default function* sagas() {
     takeEvery(actions.REGISTER_PASSKEY, doRegisterPasskey),
     takeEvery(actions.LOAD_PASSKEYS, doLoadPasskeys),
     takeEvery(actions.REMOVE_PASSKEY, doRemovePasskey),
+    takeEvery(actions.REQUEST_CENTRAL_SIGN_IN, doRequestCentralSignIn),
     fork(monitorFirebaseAuthentication, createFbAuthenticationChannel()),
   ])
 }

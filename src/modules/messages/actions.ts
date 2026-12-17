@@ -1,6 +1,9 @@
+import type {Message} from './remote';
+
 export const LOAD_MESSAGES = 'LOAD_MESSAGES' as const;
 export const SET_MESSAGES_LOADING = 'SET_MESSAGES_LOADING' as const;
 export const MESSAGES_LOADED = 'MESSAGES_LOADED' as const;
+export const LOAD_MESSAGES_FAILED = 'LOAD_MESSAGES_FAILED' as const;
 export const SELECT_MESSAGE = 'SELECT_MESSAGE' as const;
 export const SAVE_MESSAGE = 'SAVE_MESSAGE' as const;
 export const SAVE_MESSAGE_SUCCESS = 'SAVE_MESSAGE_SUCCESS' as const;
@@ -11,7 +14,8 @@ export const CONFIRM_SAVE_MESSAGE_SUCCESS = 'CONFIRM_SAVE_MESSAGE_SUCCESS' as co
 export type MessagesAction =
   | { type: typeof LOAD_MESSAGES }
   | { type: typeof SET_MESSAGES_LOADING }
-  | { type: typeof MESSAGES_LOADED; payload: { snapshot: unknown } }
+  | { type: typeof MESSAGES_LOADED; payload: { messages: Message[] } }
+  | { type: typeof LOAD_MESSAGES_FAILED }
   | { type: typeof SELECT_MESSAGE; payload: { key: string } }
   | { type: typeof SAVE_MESSAGE; payload: { values: unknown } }
   | { type: typeof SAVE_MESSAGE_SUCCESS }
@@ -31,12 +35,18 @@ export function setMessagesLoading() {
   };
 }
 
-export function messagesLoaded(snapshot: unknown) {
+export function messagesLoaded(messages: Message[]) {
   return {
     type: MESSAGES_LOADED,
     payload: {
-      snapshot,
+      messages,
     },
+  };
+}
+
+export function loadMessagesFailed() {
+  return {
+    type: LOAD_MESSAGES_FAILED,
   };
 }
 

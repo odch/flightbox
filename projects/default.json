@@ -34,6 +34,5 @@
   "privacySettings": false,
   "profileEnabled": true,
   "passkeysEnabled": false,
-  "ppr": false,
-  "pprGuestRequests": false
+  "ppr": false
 }

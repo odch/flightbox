@@ -62,13 +62,23 @@ function paymentState(arrival) {
 }
 
 /**
+ * Pure. Whether the pilot pays an arrival's landing fee in Flightbox, as
+ * the app's arrival wizard decides: not for a club or home-base aircraft
+ * (isHomeBase) unless the aerodrome sets homebasePayment; those fees are
+ * billed otherwise, though Flightbox computes them.
+ */
+function landingFeePayable(policy, isHomeBase) {
+  return isHomeBase !== true || policy.homebasePayment === true;
+}
+
+/**
  * Pure. {due, amount, currency, options: [{method, invoiceRecipientName?}],
  * state}; options are empty when nothing is due.
  */
 function paymentOptions({ arrival, policy, caller, isHomeBase, invoiceRecipientNames }) {
   const amount = typeof arrival.feeTotalGross === 'number' ? arrival.feeTotalGross : null;
   const state = paymentState(arrival);
-  const due = (isHomeBase !== true || policy.homebasePayment === true) && amount !== null && amount > 0;
+  const due = landingFeePayable(policy, isHomeBase) && amount !== null && amount > 0;
   if (!due) {
     return { due: false, amount, currency: 'CHF', options: [], state };
   }
@@ -89,7 +99,16 @@ function paymentOptions({ arrival, policy, caller, isHomeBase, invoiceRecipientN
  * status. The amount is the arrival's fee in cents, which
  * updateArrivalPaymentStatus.js checks before it marks the arrival paid.
  */
-function checkoutPayment(key, arrival, { owner, now }) {
+// Where the payment service sends the pilot after the checkout page:
+// 'app' for a pilot of the pilot app (a token of the central login, uid
+// login:<account>), whom the service sends to the pilot app's page
+// (its APP_RETURN_URL); for anyone else nothing, and the service sends
+// them to this instance's web app, as for a payment started there.
+function checkoutReturn(actor) {
+  return typeof actor.uid === 'string' && actor.uid.startsWith('login:') ? 'app' : undefined;
+}
+
+function checkoutPayment(key, arrival, { owner, now, returnTo }) {
   const payment = {
     amount: Math.round(arrival.feeTotalGross * 100),
     currency: 'CHF',
@@ -107,6 +126,9 @@ function checkoutPayment(key, arrival, { owner, now }) {
   if (owner) {
     payment.owner = owner;
   }
+  if (returnTo) {
+    payment.returnTo = returnTo;
+  }
   if (arrival.landingFeeCode) {
     payment.landingFeeCode = arrival.landingFeeCode;
   }
@@ -119,4 +141,7 @@ function checkoutPayment(key, arrival, { owner, now }) {
   return Object.fromEntries(Object.entries(payment).filter(([, value]) => value !== undefined && value !== null));
 }
 
-module.exports = { paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutPayment, referenceNumber };
+module.exports = {
+  paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutPayment, checkoutReturn, referenceNumber,
+  landingFeePayable,
+};

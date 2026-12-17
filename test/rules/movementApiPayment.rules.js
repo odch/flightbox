@@ -8,6 +8,8 @@
  *  - an online payment records the method (pending) on the arrival and
  *    pushes the /card-payments entry as the caller; the rules accept both;
  *    a stand-in for the payment service answers with the checkout URL;
+ *    the entry sends the pilot back to the pilot app (returnTo 'app'), and
+ *    the rules accept no other value there;
  *  - an invoice to a recipient the pilot is listed for is recorded;
  *  - the rules still deny writing a payment method on another pilot's
  *    arrival, sent straight through the adapter.
@@ -89,6 +91,15 @@ async function main() {
     assert.strictEqual(payments[0].amount, 3000);
     assert.strictEqual(payments[0].arrivalReference, 'own1');
     assert.strictEqual(payments[0].owner, 'login:sub-1');
+    assert.strictEqual(payments[0].returnTo, 'app');
+  });
+
+  await check('the rules accept no other return than the pilot app\'s', async () => {
+    const entry = { amount: 3000, currency: 'CHF', arrivalReference: 'own1', refNr: '0001', timestamp: 1, status: 'pending', owner: 'login:sub-1' };
+    const auth = { uid: 'login:sub-1', token: { email: 'pilot@example.com' } };
+    const error = await rest.write('POST', 'card-payments', { ...entry, returnTo: 'https://evil.example.com' }, auth)
+      .then(() => null, e => e);
+    assert.ok(error instanceof RulesRejectedError, `expected a rules rejection, got ${error}`);
   });
 
   await check('an invoice to the pilot\'s recipient is recorded', async () => {

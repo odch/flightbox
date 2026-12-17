@@ -6,7 +6,7 @@ jest.mock('firebase-functions/logger', () => ({ error: jest.fn(), info: jest.fn(
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const logger = require('firebase-functions/logger');
-const { createLoginTokenVerifier, LoginTokenRejected } = require('./loginTokens');
+const { createLoginTokenVerifier, LoginTokenRejected, ACCEPTED_SCOPES } = require('./loginTokens');
 const { validateCentralLogin } = require('./centralLoginConfig');
 
 const CONFIG = Object.freeze({
@@ -119,18 +119,34 @@ describe('functions', () => {
       expect(await rejection(sign(other.privateKey, {}, { kid: 'unknown' }))).toBe('unknown key');
     });
 
-    it('requires a verified e-mail, a subject and the movements scope', async () => {
+    it('requires a verified e-mail, a subject and a scope of this instance', async () => {
       expect(await rejection(sign(keys.privateKey, { email: undefined }))).toBe('no verified e-mail');
       expect(await rejection(sign(keys.privateKey, { email_verified: false }))).toBe('no verified e-mail');
       expect(await rejection(sign(keys.privateKey, { sub: 'a/b' }))).toBe('subject');
       expect(await rejection(sign(keys.privateKey, { scope: 'openid email' }))).toBe('scope');
+      expect(await rejection(sign(keys.privateKey, { scope: 'profile:delete profile movements' }))).toBe('scope');
     });
 
-    it('accepts movements:read and returns only the movement scopes', async () => {
+    it('accepts movements:read and returns only the scopes of this instance', async () => {
       await expect(verifier.verify(sign(keys.privateKey, { scope: 'movements:read' })))
         .resolves.toEqual({ sub: SUB, email: 'pilot@example.com', scopes: ['movements:read'] });
       await expect(verifier.verify(sign(keys.privateKey, { scope: 'openid movements:read movements:write account' })))
         .resolves.toEqual({ sub: SUB, email: 'pilot@example.com', scopes: ['movements:read', 'movements:write'] });
+    });
+
+    it('accepts profile:read, alone or with the movement scopes', async () => {
+      await expect(verifier.verify(sign(keys.privateKey, { scope: 'profile:read' })))
+        .resolves.toEqual({ sub: SUB, email: 'pilot@example.com', scopes: ['profile:read'] });
+      await expect(verifier.verify(sign(keys.privateKey, { scope: 'movements:write movements:read profile:read' })))
+        .resolves.toEqual({
+          sub: SUB, email: 'pilot@example.com', scopes: ['movements:write', 'movements:read', 'profile:read'],
+        });
+      expect(ACCEPTED_SCOPES).toEqual(['movements:write', 'movements:read', 'profile:read', 'profile:write']);
+    });
+
+    it('accepts profile:write, the pilot app\'s own', async () => {
+      await expect(verifier.verify(sign(keys.privateKey, { scope: 'profile:write' })))
+        .resolves.toEqual({ sub: SUB, email: 'pilot@example.com', scopes: ['profile:write'] });
     });
 
     it('caches the keys and refetches for an unknown kid, rate limited', async () => {
@@ -183,6 +199,12 @@ describe('functions', () => {
     it('accepts a complete config', () => {
       expect(validateCentralLogin(CONFIG)).toBe(CONFIG);
       expect(validateCentralLogin({ ...CONFIG, issuer: 'http://localhost:4000', jwksUri: 'http://localhost:4000/jwks' })).toBeTruthy();
+      expect(validateCentralLogin({ ...CONFIG, webClientId: 'flightbox-web-lsze-test' })).toBeTruthy();
+      expect(validateCentralLogin({
+        ...CONFIG,
+        webClientId: 'flightbox-web-lsze-test',
+        profileUrl: 'https://login.example.ch/flightbox/profile',
+      })).toBeTruthy();
     });
 
     it.each([
@@ -197,6 +219,12 @@ describe('functions', () => {
       [{ ...CONFIG, jwksUri: 'https://login.example.ch/jwks?x=1' }, 'jwksUri'],
       [{ ...CONFIG, audience: 'Flightbox LSZE' }, 'audience'],
       [{ ...CONFIG, audience: 42 }, 'audience'],
+      [{ ...CONFIG, webClientId: 'Flightbox LSZE' }, 'webClientId'],
+      [{ ...CONFIG, webClientId: null }, 'webClientId'],
+      [{ ...CONFIG, profileUrl: 'https://login.example.ch/flightbox/profile' }, 'profileUrl needs webClientId'],
+      [{ ...CONFIG, webClientId: 'fb-web', profileUrl: 'http://login.example.ch/flightbox/profile' }, 'profileUrl'],
+      [{ ...CONFIG, webClientId: 'fb-web', profileUrl: 'https://login.example.ch/p?x=1' }, 'profileUrl'],
+      [{ ...CONFIG, webClientId: 'fb-web', profileUrl: 42 }, 'profileUrl'],
     ])('rejects %j', (config, message) => {
       expect(() => validateCentralLogin(config)).toThrow(message);
     });

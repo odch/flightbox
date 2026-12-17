@@ -1,15 +1,14 @@
-import {call, put} from 'redux-saga/effects';
+import {all, call, fork, put, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import firebase from '../../../util/firebase';
-import {onValue, set} from 'firebase/database';
-import FakeFirebaseSnapshot from '../../../../test/FakeFirebaseSnapshot';
+import {loadSettingValue} from '../settingsApi';
+import {saveSetting} from '../saveSetting';
+import {error} from '../../../util/log';
 
 jest.mock('../../../util/firebase');
-jest.mock('firebase/database', () => ({
-  onValue: jest.fn(),
-  set: jest.fn(),
-}));
+jest.mock('../../../util/log', () => ({error: jest.fn()}));
+
+const URL = 'https://example.ch/datenschutz';
 
 describe('modules', () => {
   describe('settings', () => {
@@ -17,62 +16,53 @@ describe('modules', () => {
       describe('sagas', () => {
         beforeEach(() => {
           jest.clearAllMocks();
-          (firebase as jest.Mock).mockReturnValue({});
+        });
+
+        it('should load the URL at the start and save changes', () => {
+          expect(sagas.default().next().value).toEqual(all([
+            fork(sagas.loadPrivacyPolicyUrl),
+            takeEvery(actions.SET_PRIVACY_POLICY_URL, sagas.setPrivacyPolicyUrl),
+          ]));
         });
 
         describe('loadPrivacyPolicyUrl', () => {
-          it('should register onValue listener', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadPrivacyPolicyUrl(channel);
-            expect(onValue).toHaveBeenCalledWith(expect.anything(), expect.any(Function));
+          it('should load the public URL without a token', () => {
+            const generator: any = sagas.loadPrivacyPolicyUrl();
+
+            expect(generator.next().value).toEqual(call(loadSettingValue, 'privacy-policy-url', null));
+            expect(generator.next(URL).value).toEqual(put(actions.privacyPolicyUrlLoaded(URL)));
+            expect(generator.next().done).toEqual(true);
           });
 
-          it('should put privacyPolicyUrlLoaded when firebase value changes', () => {
-            const channel = {put: jest.fn()};
-            sagas.loadPrivacyPolicyUrl(channel);
+          it('should take anything but a string as no URL', () => {
+            const generator: any = sagas.loadPrivacyPolicyUrl();
+            generator.next();
 
-            const callback = (onValue as jest.Mock).mock.calls[0][1];
-            const url = 'https://example.com/privacy';
-            const snapshot = new FakeFirebaseSnapshot('privacyPolicyUrl', url);
-            callback(snapshot);
+            expect(generator.next(42).value).toEqual(put(actions.privacyPolicyUrlLoaded(null)));
+          });
 
-            expect(channel.put).toHaveBeenCalledWith(actions.privacyPolicyUrlLoaded(url));
+          it('should log a failure', () => {
+            const generator: any = sagas.loadPrivacyPolicyUrl();
+            generator.next();
+
+            expect(generator.throw(new Error('offline')).done).toEqual(true);
+            expect(error).toHaveBeenCalledWith('Failed to load the privacy policy URL', expect.any(Error));
           });
         });
 
         describe('setPrivacyPolicyUrl', () => {
-          it('should dispatch saving, save the url, and dispatch success', () => {
-            const url = 'https://example.com/privacy';
-            const action = actions.setPrivacyPolicyUrl(url);
-            const generator = sagas.setPrivacyPolicyUrl(action);
+          it('should save the URL through the API', () => {
+            const generator: any = sagas.setPrivacyPolicyUrl(actions.setPrivacyPolicyUrl(URL));
+            const effect: any = generator.next().value;
 
-            expect(generator.next().value).toEqual(put(actions.setPrivacyPolicyUrlSaving()));
-            expect(generator.next().value).toEqual(call(sagas.savePrivacyPolicyUrl, url));
-            expect(generator.next().value).toEqual(put(actions.setPrivacyPolicyUrlSuccess()));
+            expect(effect.payload.fn).toBe(saveSetting);
+            const [name, url, {saving, loaded, saved}] = effect.payload.args;
+            expect([name, url]).toEqual(['privacy-policy-url', URL]);
+            expect(saving).toBe(actions.setPrivacyPolicyUrlSaving);
+            expect(saved).toBe(actions.setPrivacyPolicyUrlSuccess);
+            expect(loaded(URL)).toEqual(actions.privacyPolicyUrlLoaded(URL));
+            expect(loaded(undefined)).toEqual(actions.privacyPolicyUrlLoaded(null));
             expect(generator.next().done).toEqual(true);
-          });
-        });
-
-        describe('savePrivacyPolicyUrl', () => {
-          it('calls set with the url', async () => {
-            const mockRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (set as jest.Mock).mockResolvedValue(undefined);
-
-            await sagas.savePrivacyPolicyUrl('https://example.com/privacy');
-
-            expect(firebase).toHaveBeenCalledWith('/settings/privacyPolicyUrl');
-            expect(set).toHaveBeenCalledWith(mockRef, 'https://example.com/privacy');
-          });
-
-          it('calls set with null', async () => {
-            const mockRef = {};
-            (firebase as jest.Mock).mockReturnValue(mockRef);
-            (set as jest.Mock).mockResolvedValue(undefined);
-
-            await sagas.savePrivacyPolicyUrl(null);
-
-            expect(set).toHaveBeenCalledWith(mockRef, null);
           });
         });
       });

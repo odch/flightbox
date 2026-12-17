@@ -6,6 +6,7 @@ import MaterialIcon from '../MaterialIcon';
 import SuccessMessage from '../SuccessMessage';
 import { addAircraft, updateAircraft, saveProfile } from '../../modules/profile';
 import { toAircraftsArray, Aircraft } from '../../modules/profile/migration';
+import { centralProfileEditUrl } from '../../util/centralSignIn';
 
 const Bar = styled.div`
   display: inline-flex;
@@ -65,6 +66,8 @@ interface SaveProfilePromptProps {
   wizardValues: Record<string, any>;
   profileAircrafts: Aircraft[];
   profileHasPersonalData: boolean;
+  /** Taken over from the pilot app: changed there, so no question here. */
+  centralProfile?: boolean;
   auth: any;
   addAircraft: (aircraft: Aircraft) => void;
   updateAircraft: (index: number, aircraft: Aircraft) => void;
@@ -75,6 +78,7 @@ const SaveProfilePrompt: React.FC<SaveProfilePromptProps> = ({
   wizardValues,
   profileAircrafts,
   profileHasPersonalData,
+  centralProfile = false,
   auth,
   addAircraft,
   updateAircraft,
@@ -88,7 +92,7 @@ const SaveProfilePrompt: React.FC<SaveProfilePromptProps> = ({
     return null;
   }
 
-  if (!auth || auth.guest || auth.kiosk) {
+  if (!auth || auth.guest || auth.kiosk || centralProfile) {
     return null;
   }
 
@@ -174,6 +178,7 @@ const mapStateToProps = (state: any) => {
     wizardValues: state.ui.wizard.values,
     profileAircrafts: aircrafts,
     profileHasPersonalData: !!(profile?.firstname && profile?.lastname),
+    centralProfile: centralProfileEditUrl(profile) !== null,
     auth: state.auth.data,
   };
 };

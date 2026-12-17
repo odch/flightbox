@@ -3,17 +3,21 @@ const path = require('path');
 const webpack = require('webpack');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { GenerateSW } = require('workbox-webpack-plugin');
+const { buildCentralSignIn, buildCentralLoginOnly } = require('./tasks/generateServerConfig');
 
 const projectName = process.env.npm_config_project || 'lszt';
 
 const projectConf = projects.load(projectName);
 
-const env = process.env.ENV === 'production'
-  ? projectConf.environments.production
-  : projectConf.environments.test;
+const envName = process.env.ENV === 'production' ? 'production' : 'test';
+const env = projectConf.environments[envName];
 
 const { environments, ...projectConfWithoutEnvironments } = projectConf;
 const mergedConf = { ...projectConfWithoutEnvironments, ...env };
+
+// The app reads centralLoginOnly from __CONF__; a flag without what it needs
+// (tasks/generateServerConfig.js) fails the build.
+buildCentralLoginOnly(projectName, envName, mergedConf);
 
 const globals = {
   __DEV__: process.env.DEV || false,
@@ -25,7 +29,10 @@ const globals = {
   __FIREBASE_API_KEY__: JSON.stringify(env.firebaseApiKey),
   __LANDING_FEES_STRATEGY__: JSON.stringify(projectConf.aerodrome.landingFeesStrategy),
   __LANDING_FEES__: JSON.stringify(projectConf.aerodrome.landingFees),
-  __GO_AROUND_FEES__: JSON.stringify(projectConf.aerodrome.goAroundFees)
+  __GO_AROUND_FEES__: JSON.stringify(projectConf.aerodrome.goAroundFees),
+  // The silent sign-in through the central login, as the functions get it
+  // (tasks/generateServerConfig.js); null where the environment has none.
+  __CENTRAL_SIGN_IN__: JSON.stringify(buildCentralSignIn(projectName, envName, mergedConf))
 };
 
 module.exports = {
@@ -112,7 +119,12 @@ module.exports = {
         // make every user download code they may never run.
         exclude: [/\.map$/, /index\.html$/, /^chunk\./],
         runtimeCaching: [{
-          urlPattern: ({request}) => request.mode === 'navigate',
+          // Not the login's answer to the silent sign-in: its URL holds the
+          // authorization code (src/util/centralSignIn.ts, CALLBACK_PATH),
+          // and the cache keys pages by their full URL. The function is
+          // copied into the service worker as source, so no constants.
+          urlPattern: ({request, url}) => request.mode === 'navigate'
+            && url.pathname !== '/central-sign-in',
           handler: 'NetworkFirst',
           options: {
             cacheName: 'html-cache',

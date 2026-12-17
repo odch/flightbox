@@ -1,30 +1,32 @@
 import {all, call, fork, put, takeEvery} from 'redux-saga/effects';
-import {onValue, set} from 'firebase/database';
 import * as actions from './actions';
-import createChannel, {monitor} from '../../../util/createChannel';
-import firebase from '../../../util/firebase';
+import {loadSettingValue} from '../settingsApi';
+import {saveSetting} from '../saveSetting';
+import {error} from '../../../util/log';
 
-export function loadAerodromeStatusBannerEnabled(channel: any) {
-  onValue(firebase('/settings/aerodromeStatusBannerEnabled'), (snapshot) => {
-    channel.put(actions.aerodromeStatusBannerEnabledLoaded(snapshot.val() === true));
+const SETTING = 'aerodrome-status-banner';
+
+// Public: loaded once at the start, before anybody signs in
+export function* loadAerodromeStatusBannerEnabled() {
+  try {
+    const enabled: unknown = yield call(loadSettingValue, SETTING, null);
+    yield put(actions.aerodromeStatusBannerEnabledLoaded(enabled === true));
+  } catch (e) {
+    error('Failed to load whether the aerodrome status banner is shown', e);
+  }
+}
+
+export function* setAerodromeStatusBannerEnabled(action: ReturnType<typeof actions.setAerodromeStatusBannerEnabled>) {
+  yield call(saveSetting, SETTING, action.payload.enabled, {
+    saving: actions.setAerodromeStatusBannerEnabledSaving,
+    loaded: (enabled: unknown) => actions.aerodromeStatusBannerEnabledLoaded(enabled === true),
+    saved: actions.setAerodromeStatusBannerEnabledSuccess,
   });
 }
 
-export function* setAerodromeStatusBannerEnabled(action: any) {
-  yield put(actions.setAerodromeStatusBannerEnabledSaving());
-  yield call(saveAerodromeStatusBannerEnabled, action.payload.enabled);
-  yield put(actions.setAerodromeStatusBannerEnabledSuccess());
-}
-
-export function saveAerodromeStatusBannerEnabled(enabled: boolean) {
-  return set(firebase('/settings/aerodromeStatusBannerEnabled'), enabled);
-}
-
 export default function* sagas() {
-  const channel = createChannel();
   yield all([
-    fork(monitor, channel),
-    fork(loadAerodromeStatusBannerEnabled, channel),
+    fork(loadAerodromeStatusBannerEnabled),
     takeEvery(actions.SET_AERODROME_STATUS_BANNER_ENABLED, setAerodromeStatusBannerEnabled),
   ])
 }

@@ -234,4 +234,90 @@ describe('functions', () => {
       });
     });
   });
+
+  // What functions/api/index.js mounts: the settings with one value and the
+  // lists come with registerSettingsRoutes, on the store it is given
+  describe('settings/http/settingsRoutes with the settings store', () => {
+    let server;
+    let settingStore;
+
+    beforeAll(async () => {
+      const app = express();
+      registerSettingsRoutes(app, {
+        auth: fakeAuth,
+        db: fakeDb,
+        settingStore: new Proxy({}, { get: (_, method) => settingStore[method] }),
+      });
+      server = await listen(app);
+    });
+
+    afterAll(() => server.close());
+
+    beforeEach(() => {
+      settingStore = {
+        load: jest.fn(async node => ({
+          privacyPolicyUrl: 'https://www.example.ch/datenschutz',
+          lockDate: 1765843200000,
+          invoiceRecipients: [{ name: 'Motorfluggruppe', emails: ['kasse@example.com'] }],
+        })[node] ?? null),
+        save: jest.fn(async () => undefined),
+        change: jest.fn(async (node, change) => change(null)),
+      };
+    });
+
+    const request = (path, { uid, method = 'GET', body } = {}) =>
+      server.request(path, {
+        method,
+        headers: {
+          ...(uid ? { Authorization: `Bearer token-${uid}` } : {}),
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    it('serves a public setting without a sign-in', async () => {
+      const response = await request('/api/settings/privacy-policy-url');
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ value: 'https://www.example.ch/datenschutz' });
+      expect(settingStore.load).toHaveBeenCalledWith('privacyPolicyUrl');
+    });
+
+    it('serves the lock date to signed-in users only', async () => {
+      expect((await request('/api/settings/lock-date')).status).toBe(401);
+
+      const response = await request('/api/settings/lock-date', { uid: 'guest' });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ value: 1765843200000 });
+    });
+
+    it('lets admins only change a setting', async () => {
+      const pilot = await request('/api/settings/lock-date', { uid: 'pilot-uid', method: 'PUT', body: { value: null } });
+      expect(pilot.status).toBe(403);
+
+      const admin = await request('/api/settings/lock-date', { uid: 'admin-uid', method: 'PUT', body: { value: null } });
+      expect(admin.status).toBe(200);
+      expect(settingStore.save).toHaveBeenCalledTimes(1);
+      expect(settingStore.save).toHaveBeenCalledWith('lockDate', null);
+    });
+
+    it('serves the lists to admins only', async () => {
+      expect((await request('/api/settings/invoice-recipients', { uid: 'pilot-uid' })).status).toBe(403);
+
+      const response = await request('/api/settings/invoice-recipients', { uid: 'admin-uid' });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        recipients: [{ name: 'Motorfluggruppe', emails: ['kasse@example.com'] }],
+      });
+    });
+
+    it('changes a list for admins', async () => {
+      const response = await request('/api/settings/customs-self-declaration-emails/pilot%40example.com',
+        { uid: 'admin-uid', method: 'PUT' });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ emails: ['pilot@example.com'] });
+      expect(settingStore.change).toHaveBeenCalledWith('customsSelfDeclarationEmails', expect.any(Function));
+    });
+  });
 });

@@ -19,6 +19,7 @@ import AdminReadAccessPage from './subpages/AdminReadAccessPage';
 import AdminPrivacySettingsPage from './subpages/AdminPrivacySettingsPage';
 import AdminApiAccessPage from './subpages/AdminApiAccessPage';
 import AdminPprPage from './subpages/AdminPprPage';
+import AdminOperatorCheckPage from './subpages/AdminOperatorCheckPage';
 import Content from './Content';
 import objectToArray from '../../util/objectToArray';
 import fullHeight from '../../style/fullHeight';
@@ -61,6 +62,7 @@ const SUBPAGES: Record<string, React.ComponentType> = {
   'privacy': AdminPrivacySettingsPage,
   'api-access': AdminApiAccessPage,
   'ppr': AdminPprPage,
+  'operator-check': AdminOperatorCheckPage,
 };
 
 const DEFAULT_TAB = 'export';
@@ -77,6 +79,10 @@ const AdminPage = ({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = auth.data.admin === true;
+  // Per login (/logins/<uid>/movementDetectionVisible, which the app gets
+  // from GET /users/me/session), like the rules.
+  const movementDetectionVisible = __CONF__.movementDetectionEnabled === true
+    && auth.data.movementDetectionVisible === true;
   const customsSelfDeclarationEnabled = __CONF__.customsSelfDeclarationEnabled === true;
 
   useEffect(() => {
@@ -130,6 +136,9 @@ const AdminPage = ({
   // The privacy tab holds the privacy settings and the PPR retention
   if (__CONF__.privacySettings !== true && __CONF__.ppr !== true) {
     hiddenTabs.push('privacy');
+  }
+  if (!movementDetectionVisible) {
+    hiddenTabs.push('operator-check');
   }
   // API keys are only of use with a feature they give access to. OR further
   // API features in here.

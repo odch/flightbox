@@ -2,6 +2,7 @@
 
 const {
   monthRange,
+  dayRange,
   isoUtcToLocal,
   creationStamp,
   isStoredDateTime,
@@ -40,6 +41,35 @@ describe('functions', () => {
         [Symbol('year'), 1],
       ])('throws a RangeError for (%p, %p)', (year, month) => {
         expect(() => monthRange(year, month)).toThrow(RangeError);
+      });
+    });
+
+    describe('dayRange', () => {
+      const hours = ({ startAt, endAt }) => (Date.parse(endAt) + 1 - Date.parse(startAt)) / 3600000;
+
+      it.each([
+        ['2026-07-14', '2026-07-13T22:00:00.000Z', '2026-07-14T21:59:59.999Z', 24],
+        ['2026-01-15', '2026-01-14T23:00:00.000Z', '2026-01-15T22:59:59.999Z', 24],
+        ['2026-03-29', '2026-03-28T23:00:00.000Z', '2026-03-29T21:59:59.999Z', 23],
+        ['2026-10-25', '2026-10-24T22:00:00.000Z', '2026-10-25T22:59:59.999Z', 25],
+        ['2026-12-31', '2026-12-30T23:00:00.000Z', '2026-12-31T22:59:59.999Z', 24],
+        ['2024-02-29', '2024-02-28T23:00:00.000Z', '2024-02-29T22:59:59.999Z', 24],
+      ])('returns the bounds of %s', (date, startAt, endAt, length) => {
+        const range = dayRange(date);
+        expect(range).toEqual({ startAt, endAt });
+        expect(hours(range)).toBe(length);
+      });
+
+      it('ends 1 ms before the start of the next day', () => {
+        expect(Date.parse(dayRange('2026-10-25').endAt) + 1).toBe(Date.parse(dayRange('2026-10-26').startAt));
+        expect(Date.parse(dayRange('2026-03-28').endAt) + 1).toBe(Date.parse(dayRange('2026-03-29').startAt));
+      });
+
+      it.each([
+        ['2026-02-30'], ['2025-02-29'], ['2026-13-01'], ['2026-7-14'], ['2026-07-14T00:00:00.000Z'],
+        ['1999-12-31'], ['2100-01-01'], [''], [20260714], [undefined], [null],
+      ])('throws a RangeError for %p', (value) => {
+        expect(() => dayRange(value)).toThrow(RangeError);
       });
     });
 

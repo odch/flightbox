@@ -1,5 +1,6 @@
 import Download from './Download';
-import MovementReport from "./MovementReport";
+import {getIdToken} from './firebase';
+import {loadAirstatCsv} from '../modules/reports/remote';
 import {
   isCommercialFlightAirstatType,
   isHelicopterAirstatType,
@@ -20,27 +21,28 @@ class YearlySummaryReport {
     this.delimiter = this.options.delimiter || ',';
   }
 
-  generate(callback) {
-    this.readMovementData().then(data => this.build(data, callback));
+  async generate() {
+    const data = await this.readMovementData();
+    return this.build(data);
   }
 
-  readMovementData() {
-    const months: any[] = [];
+  // The airstat CSVs of the twelve months, in calendar order, from the
+  // server; without the internal columns and with the comma, at which
+  // getMonthSummary reads the columns
+  async readMovementData() {
+    const token = await getIdToken();
+    const months: Promise<string>[] = [];
     for (let month = 1; month <= 12; month++) {
-      months.push(new Promise(resolve => {
-        new MovementReport(this.year, month, {
-          download: false,
-        }).generate(data => resolve(data));
-      }));
+      months.push(loadAirstatCsv(this.year, month, {internal: false, delimiter: ','}, token));
     }
     return Promise.all(months);
   }
 
-  build(movementData, callback) {
+  build(movementData) {
     const content = 'data:text/csv;charset=utf-8,' + this.buildContent(movementData);
     const filename = 'summary_' + this.year + '.csv';
     const download = new Download(filename, 'text/csv;charset=utf-8;', content);
-    callback(download);
+    return download;
   }
 
   buildContent(months) {

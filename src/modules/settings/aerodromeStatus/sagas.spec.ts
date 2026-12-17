@@ -2,45 +2,24 @@ import {call, put, select, delay} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import * as remote from './remote';
-import FakeFirebaseSnapshot from '../../../../test/FakeFirebaseSnapshot';
 import ImmutableItemsArray from "../../../util/ImmutableItemsArray"
+import {getIdToken} from '../../../util/firebase';
 
 jest.mock('../../../util/firebase');
-jest.mock('firebase/database', () => ({
-  get: jest.fn(),
-  push: jest.fn(),
-  query: jest.fn(r => r),
-  orderByChild: jest.fn(),
-  limitToLast: jest.fn(),
-}));
 
 describe('modules', () => {
   describe('settings', () => {
     describe('aerodromeStatus', () => {
       describe('sagas', () => {
         describe('loadAerodromeStatus', () => {
-          it('should load status', () => {
-            const generator = sagas.loadAerodromeStatus();
+          it('should load the last changes through the API, the newest as the current status', () => {
+            const generator: any = sagas.loadAerodromeStatus();
 
             expect(generator.next().value).toEqual(put(actions.aerodromeStatusLoading()));
-            expect(generator.next().value).toEqual(call(remote.loadLatest));
+            expect(generator.next().value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value).toEqual(call(remote.loadHistory, 'id-token'));
 
-            const snapshot = new FakeFirebaseSnapshot('status', [new FakeFirebaseSnapshot('status1', {
-              status: 'open',
-              details: '',
-              timestamp: new Date('2020-03-15T10:00:00.000Z').getTime(),
-              by: '23524'
-            }), new FakeFirebaseSnapshot('status2', {
-              status: 'restricted',
-              details: 'Eine Landung pro Pilot pro Tag.',
-              timestamp: new Date('2020-03-17T11:15:00.000Z').getTime(),
-              by: '10424'
-            })]);
-
-            expect(generator.next(snapshot).value).toEqual(put(actions.aerodromeStatusLoaded({
-              status: 'restricted',
-              details: 'Eine Landung pro Pilot pro Tag.'
-            }, new ImmutableItemsArray([{
+            const history = [{
               key: 'status2',
               status: 'restricted',
               details: 'Eine Landung pro Pilot pro Tag.',
@@ -52,119 +31,37 @@ describe('modules', () => {
               details: '',
               timestamp: 1584266400000,
               by: '23524'
-            }]))));
+            }];
 
-            expect(generator.next().done).toEqual(true);
-          });
-        });
-
-        describe('saveAerodromeStatus', () => {
-          afterEach(() => {
-            jest.restoreAllMocks();
-          });
-
-          it('should save status', () => {
-            const now = new Date('2020-03-29T11:00:00.000Z')
-            jest.spyOn(global, 'Date').mockImplementationOnce(() => now);
-
-            const action = actions.saveAerodromeStatus({
+            expect(generator.next(history).value).toEqual(put(actions.aerodromeStatusLoaded({
               status: 'restricted',
-              details: 'Eine Landung pro Person pro Tag.'
-            })
+              details: 'Eine Landung pro Pilot pro Tag.'
+            }, new ImmutableItemsArray(history))));
 
-            const generator = sagas.saveAerodromeStatus(action);
-
-            expect(generator.next().value).toEqual(put(actions.setAerodromeStatusSaving()));
-            expect(generator.next().value).toEqual(select(sagas.authSelector));
-
-            const auth = {
-              admin: true,
-              uid: '30004',
-              name: 'Hans Meier',
-              email: 'hans@example.ch'
-            }
-
-            expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
-
-            const profile = { firstname: 'Hans', lastname: 'Meier' };
-
-            const saveEffect = generator.next(profile).value
-            const data = (saveEffect as any).payload.args[0]
-
-            expect(data.status).toEqual('restricted');
-            expect(data.details).toEqual('Eine Landung pro Person pro Tag.');
-            expect(data.by).toEqual('Hans Meier');
-            expect(data.uid).toEqual('30004');
-            expect(data.firstname).toEqual('Hans');
-            expect(data.lastname).toEqual('Meier');
-            expect(data.email).toEqual('hans@example.ch');
-            expect(data.timestamp).toEqual(now.getTime());
-
-            expect(generator.next().value).toEqual(put(actions.saveAerodromeStatusSuccess()));
-            expect(generator.next().value).toEqual(call(sagas.loadAerodromeStatus));
             expect(generator.next().done).toEqual(true);
           });
 
-          it('should use uid as by when name is not set and persist null profile fields', () => {
-            const action = actions.saveAerodromeStatus({
-              status: 'open',
+          it('should take a change without a text as one with an empty text', () => {
+            const generator: any = sagas.loadAerodromeStatus();
+            generator.next();
+            generator.next();
+            generator.next('id-token');
+
+            const history = [{key: 'status1', status: 'closed', timestamp: 1}];
+            expect(generator.next(history).value).toEqual(put(actions.aerodromeStatusLoaded({
+              status: 'closed',
               details: ''
-            });
-
-            const generator = sagas.saveAerodromeStatus(action);
-
-            expect(generator.next().value).toEqual(put(actions.setAerodromeStatusSaving()));
-            expect(generator.next().value).toEqual(select(sagas.authSelector));
-
-            const auth = { admin: true, uid: 'user-123' };
-            expect(generator.next(auth).value).toEqual(select(sagas.profileSelector));
-
-            const saveEffect = generator.next({}).value;
-            const data = (saveEffect as any).payload.args[0];
-
-            expect(data.by).toEqual('user-123');
-            expect(data.uid).toEqual('user-123');
-            expect(data.firstname).toBeNull();
-            expect(data.lastname).toBeNull();
-            expect(data.email).toBeNull();
+            }, new ImmutableItemsArray(history))));
           });
 
-          it('should handle error silently when auth check fails', () => {
-            const action = actions.saveAerodromeStatus({ status: 'open', details: '' });
-            const generator = sagas.saveAerodromeStatus(action);
-
-            expect(generator.next().value).toEqual(put(actions.setAerodromeStatusSaving()));
-            expect(generator.next().value).toEqual(select(sagas.authSelector));
-
-            // After auth select, saga continues with profile select before the admin check.
-            expect(generator.next(null).value).toEqual(select(sagas.profileSelector));
-
-            // Profile resolved -> admin check throws because auth is null.
-            const result = generator.next({});
-            expect(result.done).toEqual(true);
-          });
-        });
-
-        describe('loadAerodromeStatus error path', () => {
-          it('should handle error silently', () => {
-            const generator = sagas.loadAerodromeStatus();
+          it('should handle an empty history', () => {
+            const generator: any = sagas.loadAerodromeStatus();
 
             expect(generator.next().value).toEqual(put(actions.aerodromeStatusLoading()));
+            expect(generator.next().value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value).toEqual(call(remote.loadHistory, 'id-token'));
 
-            const error = new Error('load failed');
-            const result = generator.throw(error);
-            expect(result.done).toEqual(true);
-          });
-
-          it('should handle empty status list', () => {
-            const generator = sagas.loadAerodromeStatus();
-
-            expect(generator.next().value).toEqual(put(actions.aerodromeStatusLoading()));
-            expect(generator.next().value).toEqual(call(remote.loadLatest));
-
-            const emptySnapshot = new FakeFirebaseSnapshot('status', []);
-
-            expect(generator.next(emptySnapshot).value).toEqual(
+            expect(generator.next([]).value).toEqual(
               put(actions.aerodromeStatusLoaded({
                 status: null,
                 details: ''
@@ -172,6 +69,59 @@ describe('modules', () => {
             );
 
             expect(generator.next().done).toEqual(true);
+          });
+
+          it('should handle an error silently', () => {
+            const generator: any = sagas.loadAerodromeStatus();
+
+            expect(generator.next().value).toEqual(put(actions.aerodromeStatusLoading()));
+            expect(generator.next().value).toEqual(call(getIdToken));
+
+            const result = generator.throw(new Error('load failed'));
+            expect(result.done).toEqual(true);
+          });
+        });
+
+        describe('saveAerodromeStatus', () => {
+          it('should send the status and its text, the server adds who and when', () => {
+            const action = actions.saveAerodromeStatus({
+              status: 'restricted',
+              details: 'Eine Landung pro Person pro Tag.',
+              by: 'spoofed',
+            } as any)
+
+            const generator: any = sagas.saveAerodromeStatus(action);
+
+            expect(generator.next().value).toEqual(put(actions.setAerodromeStatusSaving()));
+            expect(generator.next().value).toEqual(select(sagas.authSelector));
+            expect(generator.next({admin: true, uid: '30004'}).value).toEqual(call(getIdToken));
+            expect(generator.next('id-token').value).toEqual(call(remote.save, {
+              status: 'restricted',
+              details: 'Eine Landung pro Person pro Tag.'
+            }, 'id-token'));
+            expect(generator.next().value).toEqual(put(actions.saveAerodromeStatusSuccess()));
+            expect(generator.next().value).toEqual(call(sagas.loadAerodromeStatus));
+            expect(generator.next().done).toEqual(true);
+          });
+
+          it('should send nothing when the user is no admin', () => {
+            for (const auth of [null, {admin: false, uid: 'pilot'}]) {
+              const generator: any = sagas.saveAerodromeStatus(actions.saveAerodromeStatus({status: 'open', details: ''}));
+
+              expect(generator.next().value).toEqual(put(actions.setAerodromeStatusSaving()));
+              expect(generator.next().value).toEqual(select(sagas.authSelector));
+              expect(generator.next(auth).done).toEqual(true);
+            }
+          });
+
+          it('should handle a failed request silently', () => {
+            const generator: any = sagas.saveAerodromeStatus(actions.saveAerodromeStatus({status: 'open', details: ''}));
+            generator.next();
+            generator.next();
+            generator.next({admin: true, uid: '30004'});
+            generator.next('id-token');
+
+            expect(generator.throw(new Error('403')).done).toEqual(true);
           });
         });
 

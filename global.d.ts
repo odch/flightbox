@@ -48,3 +48,10 @@ declare var __FIREBASE_API_KEY__: string;
 declare var __LANDING_FEES_STRATEGY__: string;
 declare var __LANDING_FEES__: any;
 declare var __GO_AROUND_FEES__: any;
+declare var __CENTRAL_SIGN_IN__: {
+  issuer: string;
+  jwksUri: string;
+  clientId: string;
+  redirectUri: string;
+  profileUrl?: string;
+} | null;

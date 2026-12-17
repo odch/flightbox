@@ -246,14 +246,14 @@
       ".write": false
     },
     "aircrafts": {
-      ".read": "auth !== null",
-      ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+      ".read": false,
+      ".write": false,
       ".indexOn": [
         "type"
       ]
     },
     "aerodromes": {
-      ".read": "auth !== null",
+      ".read": false,
       ".write": false,
       ".indexOn": [
         "name"
@@ -261,69 +261,48 @@
     },
     "settings": {
       "lockDate": {
-        ".read": "auth !== null",
-        ".write":  "auth !== null && root.child('admins/' + auth.uid).val() === true"
+        ".read": false,
+        ".write": false
       },
       "guestAccessToken": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write":  false
+        ".read": false,
+        ".write": false
       },
       "kioskAccessToken": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write":  false
+        ".read": false,
+        ".write": false
       },
       "aircrafts": {
-        "homeBase": {
-          ".read": "auth !== null",
-          ".write":  "auth !== null && root.child('admins/' + auth.uid).val() === true"
-        },
-        "club": {
-          ".read": "auth !== null",
-          ".write":  "auth !== null && root.child('admins/' + auth.uid).val() === true"
-        },
-        "custom": {
-          ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-          ".write": false
-        },
-        "$other": {
-          ".validate": false
-        }
+        ".read": false,
+        ".write": false
       },
       "invoiceRecipients": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true"
+        ".read": false,
+        ".write": false
       },
       "customsSelfDeclarationEmails": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.hasChildren()",
-        "$index": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val() === newData.val().toLowerCase() && newData.val().contains('@') && !newData.val().contains(' ')"
-        }
+        ".read": false,
+        ".write": false
       },
       "customsSyncStatus": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+        ".read": false,
         ".write": false
       },
       "privacyPolicyUrl": {
-        ".read": true,
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isString()"
+        ".read": false,
+        ".write": false
       },
       "movementRetentionDays": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isNumber() && newData.val() > 0"
+        ".read": false,
+        ".write": false
       },
       "messageRetentionDays": {
-        ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isNumber() && newData.val() > 0"
+        ".read": false,
+        ".write": false
       },
       "aerodromeStatusBannerEnabled": {
-        ".read": true,
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true",
-        ".validate": "newData.isBoolean()"
+        ".read": false,
+        ".write": false
       },
       "helpText": {
         ".read": false,
@@ -331,97 +310,29 @@
       },
       "readAccess": {
         ".read": false,
-        ".write": false,
-        "$email": {
-          ".read": "{readAccessEntryRead}"
-        }
+        ".write": false
       },
       "$other": {
         ".validate": false
       }
     },
     "messages": {
-      ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+      ".read": false,
+      ".write": false,
       ".indexOn": [
         "negativeTimestamp"
-      ],
-      "$message_id": {
-        ".write": "auth !== null && !data.exists() && newData.exists()",
-        ".validate": "newData.hasChildren(['name', 'email', 'message', 'timestamp', 'negativeTimestamp'])",
-        "name": {
-          ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length > 0"
-        },
-        "email": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().matches(/^(([^<>()\\[\\]\\.,;:\\s@\"]+(\\.[^<>()\\[\\]\\.,;:\\s@\"]+)*)|(\".+\"))@((\\[[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}])|(([a-zA-Z\\-0-9]+\\.)+[a-zA-Z]{2,}))$/)"
-        },
-        "phone": {
-          ".validate": "newData.isString() && newData.val().length <= 30"
-        },
-        "message": {
-          ".validate": "newData.isString() && newData.val().length <= 5000 && newData.val().length > 0"
-        },
-        "timestamp": {
-          ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() === newData.parent().child('negativeTimestamp').val() * -1"
-        },
-        "negativeTimestamp": {
-          ".validate": "newData.isNumber() && newData.val() < 0 && newData.val() === newData.parent().child('timestamp').val() * -1"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ]
     },
     "logins": {
-      ".write": false,
-      "$login_id": {
-        ".read": "auth !== null && $login_id === auth.uid",
-        "admin": {
-          ".validate": "newData.isBoolean()"
-        },
-        "links": {
-          ".validate": "newData.isBoolean()"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ".read": false,
+      ".write": false
     },
     "status": {
-      ".read": "auth !== null && root.child('admins/' + auth.uid).val() === true",
+      ".read": false,
+      ".write": false,
       ".indexOn": [
         "timestamp"
-      ],
-      "$status_id": {
-        ".write": "auth !== null && root.child('admins/' + auth.uid).val() === true && !data.exists() && newData.exists()",
-        ".validate": "newData.hasChildren(['status', 'details', 'timestamp', 'by'])",
-        "status": {
-          ".validate": "newData.val() === 'open' || newData.val() === 'restricted' || newData.val() === 'closed'"
-        },
-        "details": {
-          ".validate": "newData.isString()"
-        },
-        "timestamp": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "by": {
-          ".validate": "newData.isString() && newData.val().length > 0"
-        },
-        "uid": {
-          ".validate": "newData.isString() && newData.val().length > 0"
-        },
-        "firstname": {
-          ".validate": "newData.isString()"
-        },
-        "lastname": {
-          ".validate": "newData.isString()"
-        },
-        "email": {
-          ".validate": "newData.isString()"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ]
     },
     "card-payments": {
       "$card_payment_id": {
@@ -482,6 +393,9 @@
         "goAroundFeeTotal": {
           ".validate": "newData.isNumber() && newData.val() > 0"
         },
+        "returnTo": {
+          ".validate": "newData.val() === 'app'"
+        },
         "$other": {
           ".validate": false
         }
@@ -496,6 +410,11 @@
       ".read": false,
       ".write": false
     },
+    "centralSignInTokens": {
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["expiry"]
+    },
     "staticAuthRateLimits": {
       ".read": false,
       ".write": false
@@ -505,10 +424,8 @@
       ".write": false
     },
     "webauthnCredentials": {
-      ".write": false,
-      "$uid": {
-        ".read": "auth !== null && ($uid === auth.uid || root.child('logins/' + auth.uid + '/admin').val() === true)"
-      }
+      ".read": false,
+      ".write": false
     },
     "webauthnChallenges": {
       ".read": false,
@@ -520,66 +437,8 @@
       ".write": false
     },
     "profiles": {
-      "$profile_id": {
-        ".read": "auth !== null && $profile_id === auth.uid",
-        ".write": "auth !== null && $profile_id === auth.uid",
-        "memberNr": {
-          ".validate": "newData.isString() && newData.val().length <= 50"
-        },
-        "email": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().matches(/^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,4}$/)"
-        },
-        "firstname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "lastname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "phone": {
-          ".validate": "newData.isString() && newData.val().length <= 30 && newData.val().length > 0"
-        },
-        "immatriculation": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "aircraftType": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "aircraftCategory": {
-          ".validate": "{aircraftCategory}"
-        },
-        "mtow": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "privacyPolicyAcceptedAt": {
-          ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/)"
-        },
-        "aircrafts": {
-          "$index": {
-            ".validate": "newData.hasChildren(['immatriculation'])",
-            "immatriculation": {
-              ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-            },
-            "aircraftType": {
-              ".validate": "newData.isString()"
-            },
-            "aircraftCategory": {
-              ".validate": "{aircraftCategory}"
-            },
-            "mtow": {
-              ".validate": "newData.isNumber() && newData.val() > 0"
-            },
-            "$other": {
-              ".validate": false
-            }
-          }
-        },
-        "language": {
-          ".validate": "newData.isString() && newData.val().matches(/^(de|en)$/)"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ".read": false,
+      ".write": false
     }
   }
 }

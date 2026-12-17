@@ -10,18 +10,8 @@ interface AircraftsState {
 }
 
 function aircraftsLoaded(state: AircraftsState, action: AircraftsAction & { type: typeof actions.AIRCRAFTS_LOADED }) {
-  const snapshot = action.payload.snapshot as any;
-
-  const aircrafts: any[] = [];
-
-  snapshot.forEach((item: any) => {
-    const aircraft = item.val();
-    aircraft.key = item.key;
-    aircrafts.unshift(aircraft);
-  });
-
   return Object.assign({}, state, {
-    data: new ImmutableItemsArray(aircrafts),
+    data: new ImmutableItemsArray(action.payload.aircrafts),
     loading: false,
   });
 }
@@ -32,9 +22,17 @@ function setLoading(state: AircraftsState) {
   });
 }
 
+// The aircraft loaded before stay; the next dropdown loads them again
+function loadFailed(state: AircraftsState) {
+  return Object.assign({}, state, {
+    loading: false,
+  });
+}
+
 const ACTION_HANDLERS = {
   [actions.AIRCRAFTS_LOADED]: aircraftsLoaded,
   [actions.SET_AIRCRAFTS_LOADING]: setLoading,
+  [actions.LOAD_AIRCRAFTS_FAILED]: loadFailed,
 };
 
 const INITIAL_STATE: AircraftsState = {

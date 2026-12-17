@@ -35,7 +35,8 @@ describe('UsageHint', () => {
     const curl = screen.getByTestId('api-status-curl-example').textContent;
     expect(curl).toBe(`curl "${base}/aerodrome/status"`);
     expect(curl).not.toContain('Authorization');
-    expect(screen.getByText(/last_update_user mit Name und E-Mail-Adresse/)).toBeInTheDocument();
+    const description = screen.getByText(/last_update_by mit dem Namen der Person/).textContent;
+    expect(description).not.toMatch(/E-Mail-Adresse|last_update_user/);
   });
 
   it('lists the error answers of the API', () => {

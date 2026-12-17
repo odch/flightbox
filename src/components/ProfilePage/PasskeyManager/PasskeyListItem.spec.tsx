@@ -30,6 +30,27 @@ describe('PasskeyListItem', () => {
     expect(screen.getByText(/profile.passkeysCreatedAt:/)).toBeInTheDocument();
   });
 
+  // The API answers null for a credential without a valid createdAt
+  describe('without a creation date', () => {
+    const undated: Passkey = { ...basePasskey, createdAt: null };
+
+    it('renders the item without a date', () => {
+      const { container } = renderWithTheme(<PasskeyListItem passkey={undated} onRemove={jest.fn()} />);
+      expect(screen.getByText('Mac')).toBeInTheDocument();
+      expect(screen.getByText('profile.passkeysCreatedAt')).toBeInTheDocument();
+      expect(screen.queryByText(/profile.passkeysCreatedAt:/)).not.toBeInTheDocument();
+      expect(container.textContent).not.toMatch(/1970/);
+    });
+
+    it('renders the confirmation without a date', () => {
+      renderWithTheme(<PasskeyListItem passkey={undated} onRemove={jest.fn()} />);
+      fireEvent.click(screen.getByTestId('icon-delete'));
+      expect(screen.getByText('profile.passkeysRemoveConfirm')).toBeInTheDocument();
+      expect(screen.getAllByText('profile.passkeysCreatedAt')).toHaveLength(2);
+      expect(screen.queryByText(/1970/)).not.toBeInTheDocument();
+    });
+  });
+
   it('shows "never used" when lastUsedAt is null', () => {
     renderWithTheme(<PasskeyListItem passkey={basePasskey} onRemove={jest.fn()} />);
     expect(screen.getByText('profile.passkeysLastUsedNever')).toBeInTheDocument();

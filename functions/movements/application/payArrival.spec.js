@@ -65,9 +65,18 @@ describe('functions', () => {
         'arrival', KEY, expect.objectContaining({ paymentMethod: { method: 'checkout', status: 'pending' } }), PILOT);
       expect(repository.createCardPayment).toHaveBeenCalledWith(expect.objectContaining({
         amount: 3000, currency: 'CHF', method: 'checkout', arrivalReference: KEY, refNr: '4567', status: 'pending', owner: 'login:s1',
+        returnTo: 'app',
       }), PILOT);
       // The method is recorded before the payment exists, so a paid payment always finds it pending.
       expect(repository.updateMovement.mock.invocationCallOrder[0]).toBeLessThan(repository.createCardPayment.mock.invocationCallOrder[0]);
+    });
+
+    it('sends only a pilot of the pilot app back to the pilot app from the checkout', async () => {
+      const webPilot = { uid: 'firebase-uid-1', email: 'pilot@example.com', isAdmin: false, isGuest: false, isKiosk: false };
+      const repository = repositoryWith({ arrival: arrival() });
+
+      expect((await run(payArrival, repository, { actor: webPilot, choice: { method: 'checkout' } })).ok).toBe(true);
+      expect(repository.createCardPayment.mock.calls[0][0]).not.toHaveProperty('returnTo');
     });
 
     it('records an invoice to an offered recipient only', async () => {

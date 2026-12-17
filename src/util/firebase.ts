@@ -15,7 +15,10 @@ import {
   get,
   push,
   remove,
+  update,
 } from 'firebase/database';
+import { changeSettingList, loadSettingList, loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
+import { appApiRequest } from './appApi';
 
 function initialize() {
   if (getApps().length > 0) {
@@ -119,6 +122,13 @@ export function isSignedIn() {
   return !!getAuth().currentUser;
 }
 
+// The uid of the signed-in user, null when nobody is
+export function currentUid(): string | null {
+  initialize();
+  const user = getAuth().currentUser;
+  return user ? user.uid : null;
+}
+
 export default firebase;
 
 if ((window as any).Cypress) {
@@ -132,7 +142,17 @@ if ((window as any).Cypress) {
         once: () => get(dbRef),
         remove: () => remove(dbRef),
         push: (data) => push(dbRef, data),
+        update: (data) => update(dbRef, data),
       };
-    }
+    },
+    // The settings are locked in the database: Cypress reads and changes
+    // them through the API, as the signed-in user (e.g. 'lock-date').
+    loadSetting: async (name) => loadSettingValue(name, await getIdToken()),
+    saveSetting: async (name, value) => saveSettingValue(name, value, await getIdToken()),
+    // The lists among the settings (e.g. 'club-aircraft', 'registrations')
+    loadSettingList: async (path, field) => loadSettingList(path, field, await getIdToken()),
+    changeSettingList: async (method, path, field) => changeSettingList(method, path, field, await getIdToken()),
+    // Any other request to the app API, e.g. ('GET', 'messages')
+    apiRequest: async (method, path, body) => appApiRequest(method, path, await getIdToken(), body),
   };
 }

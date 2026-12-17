@@ -5,6 +5,7 @@ import CommitFailureDialog from '../CommitFailureDialog';
 import Centered from '../Centered';
 import VerticalHeaderLayout from '../VerticalHeaderLayout';
 import MaterialIcon from '../MaterialIcon';
+import Button from '../Button';
 import {getFromItemKey} from '../../util/reference-number';
 import Breadcrumbs from './Breadcrumbs';
 import { WizardState } from '../../modules/ui/wizard/reducer';
@@ -41,12 +42,19 @@ interface MovementWizardProps {
   newMovementLabel: string;
   updateMovementLabel: string;
   lockDateLoading: boolean;
+  // Pages that need the club and home-base aircraft lists (the arrival
+  // wizard) wait for them and offer to load them again when they fail
+  aircraftListsLoading?: boolean;
+  aircraftListsFailed?: boolean;
   locked: boolean;
   className?: string;
 
   initNewMovement: () => void;
   editMovement: (key: string) => void;
   initMovement?: (() => void) | null;
+  // Called when the wizard unmounts: a load for it that is still running
+  // must not initialize the next wizard (sagas: initWizard).
+  leaveWizard?: () => void;
   updateValues: (values: Record<string, unknown>) => void;
   nextPage: () => void;
   previousPage: () => void;
@@ -74,6 +82,11 @@ const MovementWizard = (props: MovementWizardProps) => {
     } else {
       props.initNewMovement();
     }
+    return () => {
+      if (typeof props.leaveWizard === 'function') {
+        props.leaveWizard();
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -104,7 +117,23 @@ const MovementWizard = (props: MovementWizardProps) => {
   const currentPageDialog = props.pages[props.wizard.page - 1].dialog;
 
   const getMiddleItem = () => {
-    if (props.wizard.initialized !== true || props.lockDateLoading === true) {
+    if (props.aircraftListsFailed === true) {
+      return (
+        <Centered data-cy="aircraft-lists-failed">
+          <p role="alert">{t('wizard.aircraftListsFailed')}</p>
+          <Button
+            label={t('wizard.retry')}
+            icon="refresh"
+            onClick={() => props.loadAircraftSettings()}
+            dataCy="aircraft-lists-retry"
+          />
+        </Centered>
+      );
+    }
+
+    if (props.wizard.initialized !== true
+      || props.lockDateLoading === true
+      || props.aircraftListsLoading === true) {
       return <Centered><MaterialIcon icon="sync" rotate="left"/> {t('wizard.loading')}</Centered>;
     }
 

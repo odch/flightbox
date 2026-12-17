@@ -14,7 +14,12 @@
  *    verified, or the former allMovements flag, give no more than the own;
  *  - queries the API would never make for a pilot (unbounded, another
  *    pilot's index), sent straight through the adapter, are denied by the
- *    rules.
+ *    rules;
+ *  - the associated movement (from /movementAssociations) comes with its
+ *    key to a pilot only when it is their own (also outside the period,
+ *    read as the pilot), otherwise with its type only; admins get every
+ *    key; 'none' as stored, nothing while not determined; with whether it
+ *    lies before or after (its time read by the server, for anyone's).
  * Only ID token verification and the app user lookup are faked.
  */
 'use strict';
@@ -143,6 +148,20 @@ async function main() {
   });
   await db.ref('arrivals').set({
     pilotArr: movement('arrival', 'pilot@example.com', '2026-11-20T09:15:00.000Z'),
+    otherArr: movement('arrival', 'other@example.com', '2026-11-21T09:00:00.000Z'),
+  });
+  // As functions/associatedMovements stores them. Outside the period:
+  // pilotOld (the pilot's) and otherArr (another pilot's). otherDep has
+  // none; pilotDep's is not determined yet in the first checks.
+  await db.ref('movementAssociations').set({
+    departures: {
+      otherDep: { type: 'none', key: 'stale' },
+      pilotOld: { type: 'arrival', key: 'pilotArr' },
+    },
+    arrivals: {
+      pilotArr: { type: 'departure', key: 'pilotOld' },
+      otherArr: { type: 'departure', key: 'pilotDep' },
+    },
   });
 
   const repository = createRtdbMovementRepository({
@@ -223,6 +242,83 @@ async function main() {
     const rest = createDatabaseRestClient({ app: () => app });
     await rejectedByRules(rest.read('departures', { orderBy: 'negativeTimestamp', startAt: -Date.parse(TO), endAt: -Date.parse(FROM) },
       { uid: 'login:sub-1', token: { email: 'pilot@example.com' } }));
+  });
+
+  const associated = movements => movements.map(m => [m.key, m.associatedMovement]);
+
+  await check('a pilot gets the own associated movement with key; none and undetermined as stored', async () => {
+    const movements = await get('pilot-uid');
+    assert.deepStrictEqual(associated(movements), [
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
+      ['pilotDep', undefined],
+    ]);
+    assert.ok(!('associatedMovement' in movements[1]));
+  });
+
+  await db.ref('movementAssociations/departures/pilotDep').set({ type: 'arrival', key: 'otherArr' });
+
+  await check('another pilot\'s associated movement comes with its type only', async () => {
+    const movements = await get('pilot-uid');
+    assert.deepStrictEqual(associated(movements), [
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
+      ['pilotDep', { type: 'arrival', position: 'after' }],
+    ]);
+    assert.ok(!JSON.stringify(movements).includes('otherArr'));
+  });
+
+  await check('so for a pilot with a token of the central login', async () => {
+    assert.deepStrictEqual(associated(await listFor(login('sub-1', 'pilot@example.com'))), [
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
+      ['pilotDep', { type: 'arrival', position: 'after' }],
+    ]);
+  });
+
+  await check('an admin gets every associated movement with key', async () => {
+    assert.deepStrictEqual(associated(await get('admin-uid')), [
+      ['pilotArr', { type: 'departure', key: 'pilotOld', position: 'before' }],
+      ['otherDep', { type: 'none' }],
+      ['pilotDep', { type: 'arrival', key: 'otherArr', position: 'after' }],
+    ]);
+  });
+
+  await check('each movement says whether its aircraft is based here', async () => {
+    const before = await get('admin-uid');
+    assert.ok(before.every(m => m.homeBase === false));
+    const registration = before[0].immatriculation;
+    await db.ref('settings/aircrafts/club').set({ [registration]: true });
+    const after = await get('admin-uid');
+    assert.ok(after.every(m => m.homeBase === (m.immatriculation === registration)));
+    await db.ref('settings/aircrafts/club').set(null);
+  });
+
+  await check('the server reads the times of associated movements, whoever created them', async () => {
+    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const times = await repo.findMovementTimes([{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'gone' }]);
+    assert.deepStrictEqual([...times], [['arrival/otherArr', Date.parse('2026-11-21T09:00:00.000Z')]]);
+  });
+
+  await check('the rules deny a pilot the owner of another pilot\'s movement', async () => {
+    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const owners = await repo.findMovementOwners(
+      [{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'pilotOld' }],
+      { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true });
+    assert.deepStrictEqual([...owners], [['departure/pilotOld', 'pilot@example.com']]);
+    const rest = createDatabaseRestClient({ app: () => app });
+    await rejectedByRules(rest.read('arrivals/otherArr/createdBy', null,
+      { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } }));
+  });
+
+  await check('the key range query of the associations is allowed to a pilot', async () => {
+    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const associations = await repo.loadMovementAssociations(
+      [{ type: 'departure', key: 'otherDep' }, { type: 'departure', key: 'pilotOld' }],
+      { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true });
+    assert.deepStrictEqual([...associations.keys()], ['departure/otherDep', 'departure/pilotOld']);
+    const rest = createDatabaseRestClient({ app: () => app });
+    const range = await rest.read('movementAssociations/departures',
+      { orderBy: '$key', startAt: 'otherDep', endAt: 'pilotOld', limitToFirst: 10 },
+      { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } });
+    assert.deepStrictEqual(Object.keys(range).sort(), ['otherDep', 'pilotDep', 'pilotOld']);
   });
 
   await check('the rules deny a pilot the index of another pilot', async () => {

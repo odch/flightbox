@@ -11,6 +11,7 @@ const {
   consumeChallenge,
   verifyAuthenticatedUser,
 } = require('./webauthnHelpers');
+const { isSharedUid } = require('./sharedSessions');
 
 function deriveDeviceName(userAgent) {
   if (typeof userAgent !== 'string' || !userAgent) return 'Passkey';
@@ -50,6 +51,11 @@ exports.verifyWebauthnRegistration = onRequest({ region: 'europe-west1' }, (req,
       }
 
       const { uid } = authContext;
+      // Before the body is read or a challenge is used up: no passkey for
+      // the fixed uid of a shared session
+      if (isSharedUid(uid)) {
+        return res.status(403).json({ error: 'Not available to shared sessions' });
+      }
       const { challengeKey, attestationResponse, userAgent } = req.body || {};
 
       if (!challengeKey || !attestationResponse) {
