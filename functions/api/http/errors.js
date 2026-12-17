@@ -10,6 +10,7 @@ const STATUS_BY_CODE = Object.freeze({
   'permission-denied': 403,
   'not-found': 404,
   'failed-precondition': 409,
+  'unprocessable-entity': 422,
   'resource-exhausted': 429,
   internal: 500,
 });

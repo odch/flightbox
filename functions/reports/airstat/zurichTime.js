@@ -1,10 +1,10 @@
 'use strict';
 
 // Europe/Zurich wall-clock helpers built on Intl only (no tz dependency).
-// Ports dates.isoUtcToLocal and the month bounds MovementReport queries
+// Ports dates.isoUtcToLocal and the month bounds of a report
 // (dates.isoStartOfDay(first day) .. dates.isoEndOfDay(last day)).
-// Parity with the client is checked for 2000-2099 only: Intl leaves years
-// before 1000 unpadded, and moment-timezone has no DST data after 2499.
+// Limited to 2000-2099: Intl leaves years before 1000 unpadded, and
+// moment-timezone has no DST data after 2499.
 
 const TIMEZONE = 'Europe/Zurich';
 const MIN_YEAR = 2000;

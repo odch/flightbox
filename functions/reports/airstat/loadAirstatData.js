@@ -1,6 +1,6 @@
 'use strict';
 
-// Reads what MovementReport reads, with an injected Admin SDK database:
+// Reads what the airstat report needs, with an injected Admin SDK database:
 // the movements of one month and the reference data for the record fields.
 // DataSnapshot.forEach stops at a callback that returns a truthy value, so
 // every callback here has a block body.
@@ -28,9 +28,8 @@ async function loadMovementRange(db, { startAt, endAt }) {
   return entries;
 }
 
-// Plain objects like the client's maps (aircrafts.ts, aerodromes.ts), so
-// lookups behave the same. Aerodromes keep only whether the value is truthy,
-// which is all getLocation checks.
+// Plain objects keyed by registration and ICAO code. Aerodromes keep only
+// whether the value is truthy, which is all getLocation checks.
 async function loadReferenceData(db) {
   const [club, homeBase, aerodromes] = await Promise.all([
     '/settings/aircrafts/club',

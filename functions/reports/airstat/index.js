@@ -1,16 +1,15 @@
 'use strict';
 
-// Server-side airstat (BAZL) report: the CSV the admin export builds in the
-// browser (src/util/MovementReport.ts), for one Europe/Zurich month, with or
-// without the internal columns. src/util/MovementReport.parity.spec.js checks
-// that both produce the same bytes. Intended differences from the download:
-// - CDT/CDM are in Zurich time (the client uses the browser's time zone).
-// - Nothing is cut off at '#' (the browser download stops there).
-// - A movement the client cannot render fails the whole report with an
-//   AirstatDataError listing every such movement (the client export hangs),
-//   and so does a dateTime outside the form the database rules allow.
-// - Movements at the same minute are ordered by registration in de-CH, the
-//   client uses the browser's locale (see movements.js).
+// The airstat (BAZL) report: the CSV of one Europe/Zurich month, with or
+// without the internal columns, for the admins' export and the yearly
+// summary (GET /reports/airstat) and for API keys (GET /v1/reports/airstat).
+// It writes the file the browser used to build, except:
+// - CDT/CDM are in Zurich time (the browser used its own time zone).
+// - A movement the report cannot render fails the whole report with an
+//   AirstatDataError listing every such movement, and so does a dateTime
+//   outside the form the database rules allow.
+// - Movements at the same minute are ordered by registration in de-CH, not
+//   in the browser's locale (see movements.js).
 
 const { MIN_YEAR, MAX_YEAR, monthRange, creationStamp } = require('./zurichTime');
 const { DELIMITERS } = require('./csv');
@@ -65,7 +64,7 @@ function validateConfig(config) {
   }
 }
 
-// MovementReport.getFileName, e.g. ARP_LSZE_092026_internal.csv.
+// The file name of the admins' download, e.g. ARP_LSZE_092026_internal.csv.
 function airstatFileName(icao, year, month, internal) {
   const mm = String(month).padStart(2, '0');
   return `ARP_${icao}_${mm}${year}${internal ? '_internal' : ''}.csv`;

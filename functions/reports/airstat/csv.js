@@ -1,12 +1,12 @@
 'use strict';
 
-// CSV writer matching the client export: src/util/writeCsv.ts, which
-// neutralizes every cell and then runs csv-stringify 6.9.0 with only the
-// `delimiter` option. Parity is checked by src/util/airstatOracles/csv.spec.js.
+// CSV writer of the airstat report. It writes the bytes the admins' export
+// wrote when the browser built the file: every cell neutralized, then
+// formatted as csv-stringify 6.9.0 does with only the `delimiter` option.
 
 const DELIMITERS = [',', ';'];
 
-// Copy of src/util/neutralizeCsvValue.ts (formula-injection guard).
+// As src/util/neutralizeCsvValue.ts (formula-injection guard).
 function neutralizeCsvValue(value) {
   if (typeof value === 'string' && /^[=+\-@\t\r]/.test(value)) {
     return `'${value}`;
@@ -48,8 +48,8 @@ function formatCell(value, delimiter) {
 }
 
 function formatRow(row, delimiter) {
-  // The client rejects strings and treats objects as keyed records; neither
-  // is a valid row here, so fail instead of emitting a silently wrong line.
+  // A string or a keyed record is no valid row here: fail instead of
+  // emitting a silently wrong line.
   if (!Array.isArray(row)) {
     throw new TypeError('CSV row must be an array');
   }
@@ -72,9 +72,9 @@ function toCsv(rows, delimiter = ',') {
   for (const row of rows) {
     csv += formatRow(row, delimiter);
   }
-  // The client encodes each record to UTF-8, which turns lone surrogates into
-  // U+FFFD. A delimiter or LF always separates cells, so one pass over the
-  // whole text pairs nothing the client would not.
+  // Lone surrogates become U+FFFD, as encoding each record to UTF-8 does. A
+  // delimiter or LF always separates cells, so one pass over the whole text
+  // pairs no surrogates of different cells.
   return csv.toWellFormed();
 }
 
