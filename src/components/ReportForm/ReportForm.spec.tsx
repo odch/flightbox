@@ -2,7 +2,8 @@ import React from 'react';
 import { renderWithTheme, screen, fireEvent } from '../../../test/renderWithTheme';
 
 // Keys as they are, except the failure texts, which come from the German
-// locale (own keys only), so the tests see what an admin reads
+// locale (own keys only) with their values filled in as i18next does, so the
+// tests see what an admin reads
 jest.mock('react-i18next', () => {
   const de = require('../../locales/de.json');
   const PREFIX = 'report.failure.';
@@ -11,8 +12,10 @@ jest.mock('react-i18next', () => {
     const name = key.slice(PREFIX.length);
     return texts && Object.prototype.hasOwnProperty.call(texts, name) ? texts[name] : key;
   };
+  const withValues = (text, values = {}) =>
+    text.replace(/{{\s*(\w+)\s*}}/g, (_, name) => String(values[name]));
   return {
-    useTranslation: () => ({ t: key => (key.startsWith(PREFIX) ? failureText(key) : key) }),
+    useTranslation: () => ({ t: (key, values) => (key.startsWith(PREFIX) ? withValues(failureText(key), values) : key) }),
     withTranslation: () => Component => Component,
     Trans: ({ i18nKey }) => i18nKey,
   };
@@ -307,6 +310,77 @@ describe('ReportForm', () => {
 
     // Names of Object.prototype members would resolve in a plain lookup and
     // hand a function to t(); an unknown value must never reach the page
+    describe('movements that cannot be reported', () => {
+      const TEXT = 'Einige Bewegungen können nicht in den Bericht übernommen werden. '
+        + 'Bitte korrigieren Sie die Bewegungen mit diesen Referenznummern: ';
+
+      it('names the movements to correct by their reference numbers', () => {
+        renderWithTheme(<ReportForm {...baseProps}
+          failure={{ kind: 'invalidMovements', references: ['DBAD', 'AODD'] } as any} />);
+
+        const alert = screen.getByRole('alert');
+        expect(alert.getAttribute('data-cy')).toBe('report-error');
+        expect(alert.getAttribute('data-failure')).toBe('invalidMovements');
+        expect(alert.textContent).toBe(`${TEXT}DBAD, AODD`);
+      });
+
+      it('names a single movement', () => {
+        renderWithTheme(<ReportForm {...baseProps} failure={{ kind: 'invalidMovements', references: ['NA1'] } as any} />);
+
+        expect(screen.getByRole('alert').textContent).toBe(`${TEXT}NA1`);
+      });
+
+      it('shows a reference number as text, never as markup', () => {
+        const { container } = renderWithTheme(<ReportForm {...baseProps}
+          failure={{ kind: 'invalidMovements', references: ['<b>NA1</b>'] } as any} />);
+
+        expect(screen.getByRole('alert').textContent).toBe(`${TEXT}<b>NA1</b>`);
+        expect(container.querySelector('[role="alert"] b')).toBeNull();
+      });
+
+      it('asks to correct the movements of the period when the server named none', () => {
+        renderWithTheme(<ReportForm {...baseProps} failure={{ kind: 'invalidMovements', references: [] } as any} />);
+
+        const alert = screen.getByRole('alert');
+        expect(alert.getAttribute('data-failure')).toBe('invalidMovements');
+        expect(alert.textContent).toBe('Einige Bewegungen können nicht in den Bericht übernommen werden. '
+          + 'Bitte korrigieren Sie die Bewegungen dieses Zeitraums.');
+      });
+
+      it('keeps the download button usable', () => {
+        renderWithTheme(<ReportForm {...baseProps} failure={{ kind: 'invalidMovements', references: ['NA1'] } as any} />);
+        expect((screen.getByTestId('submit-button') as HTMLButtonElement).disabled).toBe(false);
+      });
+
+      describe.each([
+        ['an unknown kind', { kind: 'unknown', references: ['NA1'] }],
+        ['a kind of Object.prototype', { kind: 'constructor', references: ['NA1'] }],
+        ['no reference numbers', { kind: 'invalidMovements' }],
+        ['reference numbers that are no list', { kind: 'invalidMovements', references: 'NA1' }],
+        ['a reference number that is no text', { kind: 'invalidMovements', references: ['NA1', 7] }],
+        ['an inherited kind', Object.create({ kind: 'invalidMovements', references: ['NA1'] })],
+        ['an array', ['invalidMovements']],
+      ])('for %s', (_, failure) => {
+        let consoleError;
+
+        beforeEach(() => {
+          consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        });
+
+        afterEach(() => {
+          consoleError.mockRestore();
+        });
+
+        it('tells a plain failure', () => {
+          renderWithTheme(<ReportForm {...baseProps} failure={failure as any} />);
+
+          const alert = screen.getByRole('alert');
+          expect(alert.getAttribute('data-failure')).toBe('failed');
+          expect(alert.textContent).toBe(TEXTS.failed);
+        });
+      });
+    });
+
     describe.each(['unknown', 'constructor', 'toString', '__proto__', 'hasOwnProperty'])('for %s', failure => {
       let consoleError;
 

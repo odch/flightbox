@@ -379,6 +379,35 @@ describe('modules', () => {
           expect(result.landings).toStrictEqual({ date: { year: 2026, month: 1 }, parameters: {} });
         });
 
+        // The message names the movements an admin has to correct
+        it('stores movements that cannot be reported with their reference numbers', () => {
+          const failure = { kind: 'invalidMovements' as const, references: ['DBAD', 'AODD'] };
+
+          const result = reducer({
+            airstat: { date: { year: 2026, month: 3 }, parameters: {}, generationInProgress: true },
+          }, actions.setReportGenerationFailure('airstat', failure));
+
+          expect(result.airstat).toStrictEqual({
+            date: { year: 2026, month: 3 },
+            parameters: {},
+            generationInProgress: true,
+            generationFailure: { kind: 'invalidMovements', references: ['DBAD', 'AODD'] },
+          });
+        });
+
+        it('removes the movements that cannot be reported with a new period, parameter or attempt', () => {
+          const failure = { kind: 'invalidMovements' as const, references: ['NA1'] };
+          const failed = reducer({ airstat: { date: { year: 2026, month: 3 }, parameters: {} } },
+            actions.setReportGenerationFailure('airstat', failure));
+
+          expect(reducer(failed, actions.setReportDate('airstat', { year: 2026, month: 4 })).airstat)
+            .not.toHaveProperty('generationFailure');
+          expect(reducer(failed, actions.setReportParameter('airstat', 'internal', true)).airstat)
+            .not.toHaveProperty('generationFailure');
+          expect(reducer(failed, actions.setReportGenerationInProgress('airstat', true)).airstat)
+            .not.toHaveProperty('generationFailure');
+        });
+
         it('does not change the state it was given', () => {
           const state = { monthly: { date: { year: 2026, month: 1 }, parameters: {} } };
 

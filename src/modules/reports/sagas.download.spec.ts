@@ -3,7 +3,7 @@ import * as actions from './actions';
 import * as sagas from './sagas';
 import rootSaga from './sagas';
 import {error} from '../../util/log';
-import {invoices, landings} from '../../util/report';
+import {airstat, invoices, landings, yearlySummary} from '../../util/report';
 
 jest.mock('../../util/log', () => ({error: jest.fn()}));
 
@@ -17,7 +17,45 @@ jest.mock('../../util/report', () => ({
 
 jest.mock('../../util/downloadBlob', () => jest.fn());
 
-const STATE = {reports: {invoices: {date: {year: 2024, month: 11}, parameters: {}}}};
+const STATE = {
+  reports: {
+    invoices: {date: {year: 2024, month: 11}, parameters: {}},
+    airstat: {date: {year: 2026, month: 3}, parameters: {internal: true}},
+    yearlySummary: {date: {year: 2026}, parameters: {}},
+  },
+};
+
+// What the airstat CSV request rejects with when the API answers 422: the
+// month holds movements the report cannot render
+async function invalidMovementsError() {
+  (global as any).__FIREBASE_PROJECT_ID__ = 'test-project';
+  const body = JSON.stringify({
+    error: {
+      code: 'unprocessable-entity',
+      message: 'Some movements of this month cannot be reported. Correct them and try again.',
+      details: {
+        reason: 'invalid-movement-data',
+        problems: [
+          {code: 'invalid_date_time', list: 'departures', reference: 'DBAD', value: '2026-03-15T10:00:00Z'},
+          {code: 'unknown_flight_type', list: 'arrivals', reference: 'AODD', value: 'bogus'},
+        ],
+      },
+    },
+  });
+  (global as any).fetch = jest.fn().mockResolvedValue({
+    ok: false,
+    status: 422,
+    headers: {get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null)},
+    text: () => Promise.resolve(body),
+    json: () => Promise.resolve(JSON.parse(body)),
+  });
+  const {loadAirstatCsv} = jest.requireActual('./remote');
+  return loadAirstatCsv(2026, 3, {internal: true, delimiter: ','}, 'id-token').then(
+    () => {
+      throw new Error('The request did not fail');
+    },
+    (e: unknown) => e);
+}
 
 // Runs the whole saga, its effects included, and collects what it dispatches
 async function runGenerate(report: string) {
@@ -58,6 +96,37 @@ describe('modules', () => {
         (error as jest.Mock).mockClear();
         (invoices as jest.Mock).mockReset();
         (landings as jest.Mock).mockReset();
+        (airstat as jest.Mock).mockReset();
+        (yearlySummary as jest.Mock).mockReset();
+      });
+
+      it.each(['airstat', 'yearlySummary'])(
+        'tells on the %s form which movements cannot be reported', async report => {
+          const failure = await invalidMovementsError();
+          ((report === 'airstat' ? airstat : yearlySummary) as jest.Mock).mockImplementation(() => rejectionOf(failure));
+
+          const dispatched = await runGenerate(report);
+
+          expect(dispatched).toEqual([
+            actions.setReportGenerationInProgress(report, true),
+            actions.setReportGenerationFailure(report, {kind: 'invalidMovements', references: ['DBAD', 'AODD']}),
+            actions.setReportGenerationInProgress(report, false),
+          ]);
+          expect(error).toHaveBeenCalledWith('Failed to generate the report', failure);
+        });
+
+      it('downloads the airstat CSV the report resolves with', async () => {
+        const download = {start: jest.fn()};
+        (airstat as jest.Mock).mockResolvedValue(download);
+
+        const dispatched = await runGenerate('airstat');
+
+        expect(airstat).toHaveBeenCalledWith(2026, 3, {internal: true});
+        expect(download.start).toHaveBeenCalledTimes(1);
+        expect(dispatched).toEqual([
+          actions.setReportGenerationInProgress('airstat', true),
+          actions.setReportGenerationInProgress('airstat', false),
+        ]);
       });
 
       // The root saga of the reports, as the store runs it: a failed report

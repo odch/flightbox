@@ -1,14 +1,5 @@
 import {getIdToken} from './firebase';
-import {findAerodrome, loadAerodromes} from './referenceDataApi';
-
-// The aerodromes by ICAO code, through the API (functions/referenceData)
-export async function fetch(): Promise<Record<string, any>> {
-  const aerodromes: Record<string, any> = {};
-  (await loadAerodromes(await getIdToken())).forEach(({icao, ...fields}) => {
-    aerodromes[icao] = fields;
-  });
-  return aerodromes;
-}
+import {findAerodrome} from './referenceDataApi';
 
 // Whether the pilot has to confirm the location: it is no known aerodrome,
 // or that could not be checked

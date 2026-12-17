@@ -346,9 +346,9 @@ $ curl -H "Authorization: Bearer fbx_..." \
 
 #### Admin reports ####
 
-These routes serve the reports of the export tab of the admin area, on every project (`functions/reports`). Each
-route answers one Europe/Zurich calendar month by the movements' `dateTime` (the bounds of the airstat engine,
-`monthRange`):
+The export tab of the admin area gets the data of its reports from these routes, on every project
+(`functions/reports`); the database is not read by the app for them. Each route answers one Europe/Zurich calendar
+month by the movements' `dateTime` (the bounds of the airstat engine, `monthRange`):
 
 * `GET /api/reports/airstat?year=2026&month=9&internal=false&delimiter=comma`: `200` with the airstat (BAZL) CSV of
   the engine (`functions/reports/airstat`, the same as the [airstat report](#airstat-report) of the API),

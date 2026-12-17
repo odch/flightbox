@@ -1,36 +1,15 @@
 jest.mock('./firebase');
-jest.mock('./referenceDataApi', () => ({loadAerodromes: jest.fn(), findAerodrome: jest.fn()}));
+jest.mock('./referenceDataApi', () => ({findAerodrome: jest.fn()}));
 
 import {getIdToken} from './firebase';
-import {findAerodrome, loadAerodromes} from './referenceDataApi';
-import {fetch, isUnknown} from './aerodromes';
+import {findAerodrome} from './referenceDataApi';
+import {isUnknown} from './aerodromes';
 
 describe('util', () => {
   describe('aerodromes', () => {
     beforeEach(() => {
       jest.clearAllMocks();
       (getIdToken as jest.Mock).mockResolvedValue('id-token');
-    });
-
-    describe('fetch', () => {
-      it('resolves with the aerodromes by code, through the API', async () => {
-        (loadAerodromes as jest.Mock).mockResolvedValue([
-          {icao: 'LSZT', name: 'LOMMIS', country: 'CH'},
-          {icao: 'LSPV', name: 'WANGEN-LACHEN'},
-        ]);
-
-        expect(await fetch()).toEqual({
-          LSZT: {name: 'LOMMIS', country: 'CH'},
-          LSPV: {name: 'WANGEN-LACHEN'},
-        });
-        expect(loadAerodromes).toHaveBeenCalledWith('id-token');
-      });
-
-      it('resolves with an empty object when no aerodromes', async () => {
-        (loadAerodromes as jest.Mock).mockResolvedValue([]);
-
-        expect(await fetch()).toEqual({});
-      });
     });
 
     describe('isUnknown', () => {

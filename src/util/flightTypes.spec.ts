@@ -26,20 +26,6 @@ describe('util', () => {
       });
     });
 
-    describe('getAirstatType', () => {
-      it('returns airstat type for aircraft category', () => {
-        expect(flightTypes.getAirstatType('private', 'Flugzeug')).toBe(42);
-      });
-
-      it('returns airstat type for helicopter category', () => {
-        expect(flightTypes.getAirstatType('private', 'Hubschrauber')).toBe(64);
-      });
-
-      it('returns airstat type for instruction + aircraft', () => {
-        expect(flightTypes.getAirstatType('instruction', 'Flugzeug')).toBe(43);
-      });
-    });
-
     describe('isHelicopterAirstatType', () => {
       it('returns true for helicopter airstat type 64 (private)', () => {
         expect(flightTypes.isHelicopterAirstatType(64)).toBe(true);

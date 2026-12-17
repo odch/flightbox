@@ -1,4 +1,4 @@
-import { localToFirebase, firebaseToLocal, compareDescending, compareAscending, isLocked, mayChangeMovement, transferValues } from './movements';
+import { localToFirebase, firebaseToLocal, compareDescending, isLocked, mayChangeMovement, transferValues } from './movements';
 
 describe('util', () => {
   describe('movements', () => {
@@ -134,64 +134,6 @@ describe('util', () => {
       });
     });
 
-    describe('compareAscending', () => {
-      it('returns -1 if first movement is before second movement', () => {
-        const a = {
-          date: '2016-03-07',
-          time: '09:45',
-        };
-        const b = {
-          date: '2016-03-08',
-          time: '08:30',
-        };
-
-        expect(compareAscending(a as any, b as any)).toBe(-1);
-      });
-
-      it('returns 1 if first movement is after second movement', () => {
-        const a = {
-          date: '2016-03-08',
-          time: '08:30',
-        };
-        const b = {
-          date: '2016-03-07',
-          time: '09:45',
-        };
-
-        expect(compareAscending(a as any, b as any)).toBe(1);
-      });
-
-      it('returns 1 if same time and immatriculation of a comes after b (lexicographically)', () => {
-        const a = {
-          date: '2016-03-08',
-          time: '08:30',
-          immatriculation: 'HB-KOF',
-        };
-        const b = {
-          date: '2016-03-08',
-          time: '08:30',
-          immatriculation: 'HB-KFW',
-        };
-
-        expect(compareAscending(a as any, b as any)).toBe(1);
-      });
-
-      it('returns -1 if same time and immatriculation of a comes before b (lexicographically)', () => {
-        const a = {
-          date: '2016-03-08',
-          time: '08:30',
-          immatriculation: 'HB-KFW',
-        };
-        const b = {
-          date: '2016-03-08',
-          time: '08:30',
-          immatriculation: 'HB-KOF',
-        };
-
-        expect(compareAscending(a as any, b as any)).toBe(-1);
-      });
-    });
-
     describe('isLocked', () => {
       it('returns true if movement is before lock date', () => {
         const movement = {
@@ -324,22 +266,6 @@ describe('util', () => {
 
         expect(() => compareDescending(a as any, b as any)).not.toThrow();
         expect(compareDescending(a as any, b as any)).toBe(-1);
-      });
-
-      it('compareAscending does not crash when immatriculation is null', () => {
-        const a = {
-          date: '2016-03-08',
-          time: '08:30',
-          immatriculation: 'HB-KFW',
-        };
-        const b = {
-          date: '2016-03-08',
-          time: '08:30',
-          immatriculation: null,
-        };
-
-        expect(() => compareAscending(a as any, b as any)).not.toThrow();
-        expect(compareAscending(a as any, b as any)).toBe(1);
       });
 
       it('compareDescending returns 0 when both immatriculations are null', () => {

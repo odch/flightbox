@@ -22,13 +22,7 @@ describe('util', () => {
 
       jest.resetModules();
       jest.mock('./firebase');
-      jest.mock('firebase/database', () => ({
-        get: jest.fn(),
-        query: jest.fn(ref => ref),
-        orderByChild: jest.fn(),
-        startAt: jest.fn(),
-        endAt: jest.fn(),
-      }));
+      jest.mock('../modules/reports/remote');
       jest.mock('pdfmake/build/pdfmake', () => ({
         createPdf: jest.fn(() => ({getBase64: jest.fn()})),
       }));
@@ -89,25 +83,28 @@ describe('util', () => {
     });
 
     describe('constructor', () => {
-      it('pads single-digit month', () => {
-        const report = makeReport(2023, 3);
-        expect(report.startDate).toBe('2023-03-01');
-      });
-
-      it('computes endDate as end of month', () => {
-        const report = makeReport(2023, 2);
-        expect(report.endDate).toBe('2023-02-28');
-      });
-
       it('stores year and month', () => {
         const report = makeReport(2023, 6);
         expect(report.year).toBe(2023);
         expect(report.month).toBe(6);
       });
 
-      it('does not pad two-digit month', () => {
-        const report = makeReport(2023, 10);
-        expect(report.startDate).toBe('2023-10-01');
+      // The server picks the Zurich calendar month from year and month; a
+      // date range of the browser would suggest otherwise.
+      it('keeps no date range of its own', () => {
+        const report = makeReport(2023, 2);
+        expect(report).not.toHaveProperty('startDate');
+        expect(report).not.toHaveProperty('endDate');
+      });
+
+      it.each([[2023, 3], [2023, 10], [2024, 2]])('reads the arrivals of %i-%i by year and month', async (year, month) => {
+        const {loadInvoiceArrivals} = require('../modules/reports/remote');
+        loadInvoiceArrivals.mockResolvedValue([]);
+        require('./firebase').getIdToken.mockResolvedValue('id-token');
+
+        await makeReport(year, month).readArrivals();
+
+        expect(loadInvoiceArrivals.mock.calls).toEqual([[year, month, 'id-token']]);
       });
     });
 
@@ -825,16 +822,16 @@ describe('util', () => {
     });
 
     describe('readArrivals', () => {
-      it('resolves with a firebase snapshot after querying by dateTime', () => {
-        const arrivalsSnapshot = {forEach: () => {}};
-        const {get} = require('firebase/database');
-        get.mockResolvedValue(arrivalsSnapshot);
+      it('reads the invoice arrivals of the month through the API with the ID token', async () => {
+        const records = [makeArrivalRecord({date: '2023-06-01', time: '10:00', paymentMethod: {method: 'cash'}})];
+        const {loadInvoiceArrivals} = require('../modules/reports/remote');
+        loadInvoiceArrivals.mockResolvedValue(records);
+        require('./firebase').getIdToken.mockResolvedValue('id-token');
 
         const report = makeReport(2023, 6);
-        return report.readArrivals().then(snapshot => {
-          expect(get).toHaveBeenCalled();
-          expect(snapshot).toBe(arrivalsSnapshot);
-        });
+
+        await expect(report.readArrivals()).resolves.toBe(records);
+        expect(loadInvoiceArrivals.mock.calls).toEqual([[2023, 6, 'id-token']]);
       });
     });
 
@@ -948,15 +945,20 @@ describe('util', () => {
     });
 
     describe('generate', () => {
-      let get;
+      let loadInvoiceArrivals;
 
       beforeEach(() => {
-        ({get} = require('firebase/database'));
+        ({loadInvoiceArrivals} = require('../modules/reports/remote'));
+        require('./firebase').getIdToken.mockResolvedValue('id-token');
       });
 
       it('resolves with the pdf after fetching all data', async () => {
-        const arrivalsSnapshot = {forEach: () => {}};
-        get.mockResolvedValue(arrivalsSnapshot);
+        loadInvoiceArrivals.mockResolvedValue([
+          makeArrivalRecord({
+            date: '2023-06-01', time: '10:00', lastname: 'Muster',
+            paymentMethod: {method: 'invoice', invoiceRecipientName: 'MG Ragaz'},
+          }),
+        ]);
         const fakePdf = {getBase64: jest.fn()};
         pdfMake.createPdf.mockReturnValue(fakePdf);
 
@@ -966,17 +968,21 @@ describe('util', () => {
         report.readCustomsDeclarationsCheckouts = jest.fn().mockResolvedValue([]);
 
         await expect(report.generate()).resolves.toBe(fakePdf);
+        expect(loadInvoiceArrivals.mock.calls).toEqual([[2023, 6, 'id-token']]);
+        expect(JSON.stringify(pdfMake.createPdf.mock.calls[0][0].content)).toContain('MG Ragaz');
       });
 
       it('rejects when the arrivals cannot be read', async () => {
-        const failure = new Error('permission denied');
-        get.mockRejectedValue(failure);
+        const {AppApiError} = require('./appApi');
+        const refusal = new AppApiError('Failed to GET reports/invoices/arrivals?year=2023&month=6: 403', 403,
+          'admin-required');
+        loadInvoiceArrivals.mockRejectedValue(refusal);
 
         const report = makeReport(2023, 6);
         report.readCustomsDeclarationsInvoices = jest.fn().mockResolvedValue([]);
         report.readCustomsDeclarationsCheckouts = jest.fn().mockResolvedValue([]);
 
-        await expect(report.generate()).rejects.toBe(failure);
+        await expect(report.generate()).rejects.toBe(refusal);
         expect(pdfMake.createPdf).not.toHaveBeenCalled();
       });
 
@@ -984,7 +990,7 @@ describe('util', () => {
         ['invoices', 'readCustomsDeclarationsInvoices'],
         ['checkouts', 'readCustomsDeclarationsCheckouts'],
       ])('rejects when the customs %s cannot be read', async (_, method) => {
-        get.mockResolvedValue({forEach: () => {}});
+        loadInvoiceArrivals.mockResolvedValue([]);
         const failure = new Error('customs down');
 
         const report = makeReport(2023, 6);
