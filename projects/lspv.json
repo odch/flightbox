@@ -84,7 +84,8 @@
     },
     "production": {
       "firebaseProjectId": "lspv-prod",
-      "firebaseApiKey": "AIzaSyD90-U2s9Ypmzjz66NpMQmr4o9dgU1K2Ys"
+      "firebaseApiKey": "AIzaSyD90-U2s9Ypmzjz66NpMQmr4o9dgU1K2Ys",
+      "appUrl": "https://lspv.flightbox.aero"
     }
   },
   "theme": "lspv",

@@ -244,6 +244,7 @@ Description of the environments. Each environment description consists of the fo
 * `firebaseDatabaseUrl`: The URL of the Realtime Database.
 * `firebaseApiKey`: The Firebase web API key.
 * `appUrl`: The https origin the app is served from, e.g. `https://lspl-test.web.app` (no path, query or fragment).
+  The production instances are served at `https://<project>.flightbox.aero`, e.g. `https://lspl.flightbox.aero`.
   The aerodrome's e-mail about an open PPR request links to the request in the admin area, and the pilot's PPR e-mails
   link to the status of the request. Required where `ppr` is on (the deploy fails without it): a pilot who requested
   without login (see `ppr`) follows the request by these links only. Optional otherwise; a value in another form
