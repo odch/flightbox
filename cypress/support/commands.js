@@ -23,10 +23,11 @@ Cypress.Commands.add('loginEmail', () => {
     });
 });
 
+// Waits for the sign-out: Firebase keeps the session in IndexedDB, which
+// the test isolation does not clear, so a sign-out still running when the
+// next test visits the app would restore the old session there.
 Cypress.Commands.add('logout', () => {
-  cy.window().then(win => {
-    win.firebase.unauth();
-  })
+  cy.window().then(win => win.firebase.unauth());
 });
 
 // Removes every child under `path` individually. The security rules grant write

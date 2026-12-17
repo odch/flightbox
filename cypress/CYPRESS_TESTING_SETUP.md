@@ -14,6 +14,10 @@ Auth endpoint: `https://europe-west1-cypress-testing.cloudfunctions.net/auth`
 | `foo`    | `bar`    | user  |
 | `admin`  | `12345`  | admin |
 
+The admin needs `/logins/admin/admin = true` (the flag of the user interface,
+which the app gets from `GET /users/me/session`; `admin_spec.js`) and
+`/admins/admin = true` (the rights of the API and the database rules).
+
 ## Email user login (for `loginEmail` command)
 
 The `cy.loginEmail()` command authenticates as `cypress-pilot@example.com` via the
@@ -63,7 +67,9 @@ from what runs there (`.github/scripts/deploy-cypress-testing.sh --if-changed`):
 * All PRs share this project: once rules that lock a node are deployed, the
   Cypress runs of branches whose app or specs still access that node directly
   fail until they take the change over (e.g. `resetMovementsTestData` clearing
-  the lock date).
+  the lock date). Once the rules that lock `/logins` and `/profiles` are
+  deployed, the runs of branches that still read them (e.g. `admin_spec.js`)
+  fail.
 
 The workflow «Deploy (cypress-testing)» (`.github/workflows/deploy-cypress-testing.yml`)
 deploys a chosen branch by hand («Run workflow»), e.g. for a local Cypress run.
@@ -116,6 +122,23 @@ removes it again with `DELETE messages/<key>`) and the aerodrome status
 (`/status` is locked; `cypress/integration/settings/aerodrome_status_spec.js`
 sets `open` with the text `Cypress`, then changes the text on the admin page,
 so the current status of this project is `open` with a text `Cypress <time>`).
+
+`/logins`, `/profiles`, `/webauthnCredentials` and `/settings/readAccess` are
+locked as well: the session flags, the profile and the passkeys go through
+`apiRequest` (`users/me/session`, `users/me/profile…`, `users/me/passkeys`).
+The specs rely on a clean state of foo: no `memberNr`, `email`, `firstname`,
+`lastname`, `phone` or `language` in its profile and no aircraft at all.
+`create_departure_spec.js` and `create_arrival_spec.js` need it: with names or
+exactly one aircraft the wizard prefills them, and `type()` appends to the
+prefilled values. `cypress/integration/user/profile_spec.js` resets foo to that
+state before and after its run (removing the leftovers of an aborted run, such
+as `HBZ<digits>` aircraft, too), and in between saves names, adds, changes and
+removes an `HBZ<digits>` aircraft and switches the language. To repair it by
+hand, as foo:
+`win.firebase.apiRequest('PATCH', 'users/me/profile', {memberNr: null, email:
+null, firstname: null, lastname: null, phone: null, language: null})`, and
+`win.firebase.apiRequest('DELETE', 'users/me/profile/aircrafts/<registration>')`
+for each aircraft.
 
 ## Aerodrome settings (already in place)
 
