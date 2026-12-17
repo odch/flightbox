@@ -1,4 +1,4 @@
-import {call, put, select} from 'redux-saga/effects';
+import {call, cancelled, put, select, takeLatest} from 'redux-saga/effects';
 import {runSaga, stdChannel} from 'redux-saga';
 import dates from '../../util/dates';
 import ImmutableItemsArray from '../../util/ImmutableItemsArray';
@@ -14,17 +14,35 @@ import {onChildAdded, onChildChanged, onChildRemoved} from 'firebase/database';
 import {history} from '../../history'
 import {getIdToken} from '../../util/firebase'
 import * as log from '../../util/log'
+import {AppApiError} from '../../util/appApi'
+import * as uiActions from '../ui/movements/actions'
+import {error as logError} from '../../util/log'
 
 jest.mock('./remote');
+jest.mock('../../util/log', () => ({error: jest.fn()}));
 jest.mock('firebase/database', () => ({
   onChildAdded: jest.fn(() => jest.fn()),
   onChildChanged: jest.fn(() => jest.fn()),
   onChildRemoved: jest.fn(() => jest.fn()),
 }));
 
+// The predicate of remote.ts (automocked above) as it decides: only the
+// API's own 404 with reason not-found means "none, or not yours".
+const isApiNotFound = (e: unknown) => e instanceof AppApiError && e.status === 404 && e.reason === 'not-found';
+
+const apiError = (status: number, reason: string | null) =>
+  new AppApiError(`Failed: ${status}`, status, reason);
+
 describe('modules', () => {
   describe('movements', () => {
     describe('sagas', () => {
+      beforeEach(() => {
+        if (typeof (remote as any).isMovementNotFound === 'function') {
+          (remote.isMovementNotFound as jest.Mock).mockImplementation(isApiNotFound);
+        }
+        (logError as jest.Mock).mockClear();
+      });
+
       describe('getDepartureDefaultValues', () => {
         it('should return departure default values', () => {
           const generator = sagas.getDepartureDefaultValues();
@@ -173,20 +191,18 @@ describe('modules', () => {
           expect(next.done).toEqual(true);
         });
 
-        it('should read the movement remotely when nothing was saved', () => {
+        it('should read the movement through the API when nothing was saved', () => {
           const generator = sagas.loadSourceMovement('arrival', 'arrival-key');
 
           expect(generator.next().value).toEqual(select(sagas.lastSavedMovementSelector));
 
-          expect(generator.next(null).value).toEqual(call(remote.loadByKey, '/arrivals', 'arrival-key'));
+          expect(generator.next(null).value).toEqual(select(sagas.movementSelector, 'arrival-key'));
+          expect(generator.next(undefined).value).toEqual(call(remote.loadMovementByKey, 'arrival', 'arrival-key'));
 
-          const snapshot = new FakeFirebaseSnapshot('arrival-key', {
+          const next = generator.next({
             immatriculation: 'HBKOF',
             dateTime: '2016-10-09T14:00:00.000Z',
-            negativeTimestamp: -1476021600000
           });
-
-          const next = generator.next(snapshot);
 
           expect(next.value).toEqual({
             key: 'arrival-key',
@@ -198,49 +214,150 @@ describe('modules', () => {
           expect(next.done).toEqual(true);
         });
 
-        it('should read the movement remotely when another movement was saved last', () => {
+        it('should read the movement through the API when another movement was saved last', () => {
           const generator = sagas.loadSourceMovement('arrival', 'arrival-key');
 
           generator.next();
 
           expect(generator.next({...cached, key: 'another-key'}).value)
-            .toEqual(call(remote.loadByKey, '/arrivals', 'arrival-key'));
+            .toEqual(select(sagas.movementSelector, 'arrival-key'));
+          expect(generator.next(undefined).value)
+            .toEqual(call(remote.loadMovementByKey, 'arrival', 'arrival-key'));
         });
 
-        it('should read the movement remotely when the saved movement is of another type', () => {
+        it('should read the movement through the API when the saved movement is of another type', () => {
           const generator = sagas.loadSourceMovement('arrival', 'arrival-key');
 
           generator.next();
 
           expect(generator.next({...cached, type: 'departure'}).value)
-            .toEqual(call(remote.loadByKey, '/arrivals', 'arrival-key'));
+            .toEqual(select(sagas.movementSelector, 'arrival-key'));
+          expect(generator.next(undefined).value)
+            .toEqual(call(remote.loadMovementByKey, 'arrival', 'arrival-key'));
         });
 
-        it('should return null when the movement does not exist', () => {
+        it('should return null when there is none the user may read', () => {
           const generator = sagas.loadSourceMovement('departure', 'departure-key');
 
           generator.next();
-          generator.next(null);
+          expect(generator.next(null).value).toEqual(select(sagas.movementSelector, 'departure-key'));
+          expect(generator.next(undefined).value).toEqual(call(remote.loadMovementByKey, 'departure', 'departure-key'));
 
-          const next = generator.next(new FakeFirebaseSnapshot('departure-key', null));
+          const next = generator.next(null);
 
           expect(next.value).toEqual(null);
           expect(next.done).toEqual(true);
+          // None the user may read is a normal answer, not a failure.
+          expect(logError).not.toHaveBeenCalled();
         });
 
-        // The root cause of the reported kiosk bug. The movement read rules
-        // reject this read, and that has to resolve to "no source movement" so
-        // the wizard still opens; an escaping rejection would strand the pilot.
-        it('should return null when the read is denied', () => {
+        // The root cause of the reported kiosk bug: a failed read has to
+        // resolve to "no source movement" so the wizard still opens; an
+        // escaping rejection would strand the pilot. Also for a 404 that is
+        // not the API's own (functions without the route).
+        it.each([
+          ['a denied or failed request', apiError(500, null)],
+          ['a 404 without the API envelope', apiError(404, null)],
+          ['a network error', new TypeError('Failed to fetch')],
+          ['an answer of an older API', new Error('older API')],
+        ])('should return null on %s', (label, failure) => {
           const generator = sagas.loadSourceMovement('arrival', 'arrival-key');
 
           generator.next();
           generator.next(null);
+          expect(generator.next(undefined).value).toEqual(call(remote.loadMovementByKey, 'arrival', 'arrival-key'));
 
-          const next = generator.throw(new Error('Permission denied'));
+          const next = generator.throw(failure);
 
           expect(next.value).toEqual(null);
           expect(next.done).toEqual(true);
+        });
+
+        // Every rejection that reaches the catch is a real failure (the
+        // API's own 404 resolves to null): it must reach the log (Sentry)
+        // like in the other readers, not only show as an empty form.
+        it.each([
+          ['a denied or failed request', apiError(500, null)],
+          ['a 404 without the API envelope', apiError(404, null)],
+          ['a network error', new TypeError('Failed to fetch')],
+          ['an answer of an older API', new Error('older API')],
+        ])('should log %s', (label, failure) => {
+          const generator = sagas.loadSourceMovement('arrival', 'arrival-key');
+
+          generator.next();
+          generator.next(null);
+          expect(generator.next(undefined).value).toEqual(call(remote.loadMovementByKey, 'arrival', 'arrival-key'));
+          generator.throw(failure);
+
+          expect(logError).toHaveBeenCalledTimes(1);
+          expect(logError).toHaveBeenCalledWith('Failed to load source movement', failure);
+        });
+
+        it('should throw for an unknown movement type', () => {
+          const generator = sagas.loadSourceMovement('landing', 'landing-key');
+
+          generator.next();
+
+          expect(() => generator.next(null)).toThrow();
+        });
+      });
+
+      // The movement a new wizard prefills from is usually a row of the
+      // list on screen ('Abflug/Ankunft erfassen'): it comes from the state,
+      // as the database read used to answer from the list's cache, instead
+      // of an API round trip (cold start: seconds of loading screen). The
+      // state holds only movements the user may see, so this widens nothing.
+      describe('loadSourceMovement from the list', () => {
+        const LISTED = {
+          key: 'arrival-key',
+          type: 'arrival',
+          immatriculation: 'HBKOF',
+          date: '2016-10-09',
+          time: '16:00',
+          negativeTimestamp: -1476021600000,
+        };
+
+        const run = (items: any[], movementType: string, key: string) => runSaga({
+          dispatch: () => {},
+          getState: () => ({movements: {data: new ImmutableItemsArray(items), lastSaved: null}}),
+        }, sagas.loadSourceMovement, movementType, key).toPromise();
+
+        beforeEach(() => {
+          (remote.loadMovementByKey as jest.Mock).mockReset();
+        });
+
+        it('should take the movement from the list without asking the API', async () => {
+          const result = await run([LISTED], 'arrival', 'arrival-key');
+
+          expect(result).toEqual(LISTED);
+          expect(remote.loadMovementByKey).not.toHaveBeenCalled();
+        });
+
+        it('should ask the API when the list holds another type under the key', async () => {
+          (remote.loadMovementByKey as jest.Mock).mockResolvedValue({
+            immatriculation: 'HBABC',
+            dateTime: '2016-10-09T14:00:00.000Z',
+          });
+
+          const result = await run([{...LISTED, type: 'departure'}], 'arrival', 'arrival-key');
+
+          expect(remote.loadMovementByKey).toHaveBeenCalledWith('arrival', 'arrival-key');
+          expect(result).toEqual({
+            key: 'arrival-key',
+            type: 'arrival',
+            immatriculation: 'HBABC',
+            date: '2016-10-09',
+            time: '16:00',
+          });
+        });
+
+        it('should ask the API when the movement is not in the list', async () => {
+          (remote.loadMovementByKey as jest.Mock).mockResolvedValue(null);
+
+          const result = await run([{...LISTED, key: 'other-key'}], 'arrival', 'arrival-key');
+
+          expect(remote.loadMovementByKey).toHaveBeenCalledWith('arrival', 'arrival-key');
+          expect(result).toBeNull();
         });
       });
 
@@ -563,19 +680,152 @@ describe('modules', () => {
       });
 
       describe('deleteMovement', () => {
-        it('should delete a movement and call the success action', () => {
-          const successAction = () => ({
-            type: 'SUCCESS'
-          });
-          const action = actions.deleteMovement('departure', 'movement-key', successAction);
+        const successAction = () => ({
+          type: 'SUCCESS'
+        });
+        const channel = {put: jest.fn()};
+        const action = actions.deleteMovement('departure', 'movement-key', successAction);
 
-          const generator = sagas.deleteMovement(action);
+        it('should delete the movement through the API, remove it from the state and call the success action', () => {
+          const generator = sagas.deleteMovement(channel, action);
 
           expect(generator.next().value)
-            .toEqual(call(remote.removeMovement, '/departures', 'movement-key'));
+            .toEqual(call(remote.deleteMovementByKey, 'departure', 'movement-key'));
+          expect(generator.next({}).value)
+            .toEqual(call(sagas.removeMovementFromState, {key: 'movement-key'}, channel));
           expect(generator.next().value)
+            .toEqual(put(uiActions.deleteMovementSucceeded('movement-key')));
+          expect(generator.next().value)
+            .toEqual(select(sagas.deleteConfirmationKeySelector));
+          expect(generator.next('movement-key').value)
             .toEqual(put(successAction()));
+          expect(generator.next().value).toEqual(cancelled());
+          expect(generator.next(false).done).toEqual(true);
+          expect(logError).not.toHaveBeenCalled();
+        });
+
+        // A slow delete of A: meanwhile the dialog was closed (or the one of
+        // B opened). The row of A still goes; the dialog is not A's to close.
+        it.each([
+          ['the dialog of another movement is open', 'other-key'],
+          ['no dialog is open', null],
+        ])('should remove the movement but not call the success action when %s', (label, dialogKey) => {
+          const generator = sagas.deleteMovement(channel, action);
+
+          generator.next();
+          expect(generator.next({}).value)
+            .toEqual(call(sagas.removeMovementFromState, {key: 'movement-key'}, channel));
+          expect(generator.next().value)
+            .toEqual(put(uiActions.deleteMovementSucceeded('movement-key')));
+          expect(generator.next().value)
+            .toEqual(select(sagas.deleteConfirmationKeySelector));
+          expect(generator.next(dialogKey).value).toEqual(cancelled());
+          expect(generator.next(false).done).toEqual(true);
+        });
+
+        it('should read the key of the movement the dialog shows', () => {
+          expect(sagas.deleteConfirmationKeySelector({ui: {movements: {deleteConfirmation: {key: 'k1', type: 'departure'}}}}))
+            .toEqual('k1');
+          expect(sagas.deleteConfirmationKeySelector({ui: {movements: {deleteConfirmation: null}}}))
+            .toBeNull();
+        });
+
+        it('should delete an arrival through the API', () => {
+          const generator = sagas.deleteMovement(channel, actions.deleteMovement('arrival', 'arrival-key', successAction));
+
+          expect(generator.next().value)
+            .toEqual(call(remote.deleteMovementByKey, 'arrival', 'arrival-key'));
+        });
+
+        it('should treat a movement that is gone (404 not-found) as deleted', () => {
+          const generator = sagas.deleteMovement(channel, action);
+
+          generator.next();
+
+          expect(generator.throw(apiError(404, 'not-found')).value)
+            .toEqual(call(sagas.removeMovementFromState, {key: 'movement-key'}, channel));
+          expect(generator.next().value).toEqual(put(uiActions.deleteMovementSucceeded('movement-key')));
+          expect(generator.next().value).toEqual(select(sagas.deleteConfirmationKeySelector));
+          expect(generator.next('movement-key').value).toEqual(put(successAction()));
+          expect(generator.next().value).toEqual(cancelled());
+          expect(generator.next(false).done).toEqual(true);
+          expect(logError).not.toHaveBeenCalled();
+        });
+
+        it('should report a locked movement and keep it', () => {
+          const failure = apiError(409, 'movement-locked');
+          const generator = sagas.deleteMovement(channel, action);
+
+          generator.next();
+
+          expect(generator.throw(failure).value).toEqual(put(uiActions.deleteMovementFailed('movement-key', 'locked')));
+          expect(generator.next().value).toEqual(cancelled());
+          expect(generator.next(false).done).toEqual(true);
+          expect(logError).toHaveBeenCalledWith('Failed to delete movement', failure);
+        });
+
+        // Functions deployed without the route answer Express's HTML
+        // 404; the movement may well exist, so it stays.
+        it.each([
+          ['a 404 without the API envelope', apiError(404, null)],
+          ['a 404 for an unknown type', apiError(404, 'unknown-movement-type')],
+          ['a 403 not-owner', apiError(403, 'not-owner')],
+          ['a 403 shared-session', apiError(403, 'shared-session')],
+          ['a 500', apiError(500, null)],
+          ['a plain error', new Error('Failed to fetch')],
+        ])('should report %s as failed and keep the movement', (label, failure) => {
+          const generator = sagas.deleteMovement(channel, action);
+
+          generator.next();
+
+          expect(generator.throw(failure).value).toEqual(put(uiActions.deleteMovementFailed('movement-key', 'failed')));
+          expect(generator.next().value).toEqual(cancelled());
+          expect(generator.next(false).done).toEqual(true);
+          expect(logError).toHaveBeenCalledWith('Failed to delete movement', failure);
+        });
+
+        // "Locked" only for the API's reason movement-locked (spec 5.2), not for
+        // any 409 or an error that merely carries the reason.
+        it.each([
+          ['a 409 with another reason', apiError(409, 'conflict')],
+          ['a 409 without the envelope', apiError(409, null)],
+          ['a plain error with the reason', Object.assign(new Error('x'), {status: 409, reason: 'movement-locked'})],
+        ])('should report %s as failed, not locked', (label, failure) => {
+          const generator = sagas.deleteMovement(channel, action);
+
+          generator.next();
+
+          expect(generator.throw(failure).value).toEqual(put(uiActions.deleteMovementFailed('movement-key', 'failed')));
+          expect(generator.next().value).toEqual(cancelled());
+          expect(generator.next(false).done).toEqual(true);
+        });
+
+        // A restart of the movements root saga (another watcher threw)
+        // cancels the running delete: its mark must not stay, or the
+        // dialog of this movement keeps the spinner and takes no click.
+        it('should end the delete as failed when it is cancelled during the request', () => {
+          const generator = sagas.deleteMovement(channel, action);
+
+          expect(generator.next().value)
+            .toEqual(call(remote.deleteMovementByKey, 'departure', 'movement-key'));
+          expect(generator.return(undefined).value).toEqual(cancelled());
+          expect(generator.next(true).value)
+            .toEqual(put(uiActions.deleteMovementFailed('movement-key', 'failed')));
           expect(generator.next().done).toEqual(true);
+        });
+
+        it('should be run with the channel of the movements saga', () => {
+          const root = sagas.default();
+          const effects = (root.next().value as any).payload;
+          const argsOf = (pattern: string) => {
+            const effect = effects.find((e: any) => e.type === 'FORK' && e.payload.args && e.payload.args[0] === pattern);
+            return effect && effect.payload.args;
+          };
+
+          const deleteArgs = argsOf(actions.DELETE_MOVEMENT);
+          expect(deleteArgs[1]).toBe(sagas.deleteMovement);
+          expect(deleteArgs[2]).toBeDefined();
+          expect(deleteArgs[2]).toBe(argsOf(actions.LOAD_MOVEMENTS)[2]);
         });
       });
 
@@ -675,7 +925,7 @@ describe('modules', () => {
           expect(generator.next().done).toEqual(true);
         });
 
-        it('should load movement and init movement edit wizard', () => {
+        it('should load the movement through the API and init the movement edit wizard', () => {
           const action = actions.editMovement('departure', 'departure-key');
 
           const generator = sagas.editMovement(action);
@@ -684,15 +934,7 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.movementSelector, 'departure-key'));
 
-          const movement = null;
-
-          expect(generator.next(movement).value).toEqual(call(remote.loadByKey, '/departures', 'departure-key'));
-
-          const snapshot = new FakeFirebaseSnapshot('departure-key', {
-            immatriculation: 'HBABC',
-            dateTime: '2016-10-09T14:00:00.000Z',
-            negativeTimestamp: -1476021600000
-          });
+          expect(generator.next(null).value).toEqual(call(remote.loadMovementByKey, 'departure', 'departure-key'));
 
           const expectedMovementData = {
             type: 'departure',
@@ -702,12 +944,24 @@ describe('modules', () => {
             time: '16:00'
           };
 
-          expect(generator.next(snapshot).value).toEqual(put(actions.wizardInitialized(expectedMovementData)));
+          expect(generator.next({
+            immatriculation: 'HBABC',
+            dateTime: '2016-10-09T14:00:00.000Z',
+          }).value).toEqual(put(actions.wizardInitialized(expectedMovementData)));
 
           expect(generator.next().done).toEqual(true);
         });
 
-        it('should navigate back when movement not found in firebase', () => {
+        it('should load an arrival through the API', () => {
+          const generator = sagas.editMovement(actions.editMovement('arrival', 'arrival-key'));
+
+          generator.next();
+          generator.next();
+
+          expect(generator.next(null).value).toEqual(call(remote.loadMovementByKey, 'arrival', 'arrival-key'));
+        });
+
+        it('should navigate back when there is none the user may read', () => {
           const action = actions.editMovement('departure', 'deleted-key');
 
           const generator = sagas.editMovement(action);
@@ -716,23 +970,24 @@ describe('modules', () => {
 
           expect(generator.next().value).toEqual(select(sagas.movementSelector, 'deleted-key'));
 
-          expect(generator.next(null).value).toEqual(call(remote.loadByKey, '/departures', 'deleted-key'));
+          expect(generator.next(null).value).toEqual(call(remote.loadMovementByKey, 'departure', 'deleted-key'));
 
-          const snapshot = new FakeFirebaseSnapshot('deleted-key', null);
-
-          const pushSpy = jest.spyOn(history, 'push');
-          const result = generator.next(snapshot);
+          const pushSpy = jest.spyOn(history, 'push').mockImplementation(() => {});
+          const result = generator.next(null);
 
           expect(pushSpy).toHaveBeenCalledWith('/');
           expect(result.done).toEqual(true);
           pushSpy.mockRestore();
         });
 
-        // Same failure class as the prefill: the movement belongs to another
-        // pilot (or the session cannot read it at all), so the read is rejected.
-        // It must be swallowed — an escaping rejection restarts the movements
-        // saga and strands the wizard on its spinner.
-        it('should navigate back when the movement cannot be read', () => {
+        // The read failed (or functions without the route answered a 404
+        // without the envelope). It must be swallowed: an escaping rejection
+        // restarts the movements saga and strands the wizard on its spinner.
+        it.each([
+          ['a failed request', apiError(500, null)],
+          ['a 404 without the API envelope', apiError(404, null)],
+          ['an answer of an older API', new Error('Movement answer of an older API')],
+        ])('should navigate back and log on %s', (label, failure) => {
           const action = actions.editMovement('departure', 'foreign-key');
 
           const generator = sagas.editMovement(action);
@@ -740,14 +995,198 @@ describe('modules', () => {
           generator.next();
           generator.next();
 
-          expect(generator.next(null).value).toEqual(call(remote.loadByKey, '/departures', 'foreign-key'));
+          expect(generator.next(null).value).toEqual(call(remote.loadMovementByKey, 'departure', 'foreign-key'));
 
           const pushSpy = jest.spyOn(history, 'push').mockImplementation(() => {});
-          const result = generator.throw(new Error('Permission denied'));
+          const result = generator.throw(failure);
 
           expect(pushSpy).toHaveBeenCalledWith('/');
           expect(result.done).toEqual(true);
+          expect(logError).toHaveBeenCalledWith('Failed to load movement', failure);
           pushSpy.mockRestore();
+        });
+      });
+
+      // A wizard init that waits for the API (seconds on a cold start) must
+      // never land on a later wizard: one takeLatest over every way the
+      // wizard starts, plus cancelling and leaving it. Run through the real
+      // root saga, so the wiring is what is tested.
+      describe('wizard init (root saga)', () => {
+        const KIOSK = {uid: 'kiosk', kiosk: true};
+        const state = {
+          movements: {data: new ImmutableItemsArray([]), lastSaved: null},
+          auth: {data: KIOSK},
+        };
+        const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+        const STORED = {immatriculation: 'HBOLD', dateTime: '2016-10-09T14:00:00.000Z'};
+
+        let reads: Array<{resolve: (v: any) => void; reject: (e: any) => void}>;
+        let pushSpy: jest.SpyInstance;
+
+        function startRoot() {
+          const channel = stdChannel();
+          const dispatched: any[] = [];
+          const task = runSaga({
+            channel,
+            dispatch: (action: any) => dispatched.push(action),
+            getState: () => state,
+          }, sagas.default);
+          const dispatch = (action: any) => channel.put(action);
+          const initialized = () => dispatched
+            .filter(action => action.type === actions.WIZARD_INITIALIZED)
+            .map(action => action.payload.values);
+          return {task, dispatch, initialized};
+        }
+
+        beforeEach(() => {
+          reads = [];
+          (remote.loadMovementByKey as jest.Mock).mockReset();
+          (remote.loadMovementByKey as jest.Mock).mockImplementation(() => new Promise((resolve, reject) => {
+            reads.push({resolve, reject});
+          }));
+          pushSpy = jest.spyOn(history, 'push').mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+          pushSpy.mockRestore();
+        });
+
+        const NEW_DEPARTURE = () => ({
+          type: 'departure',
+          date: dates.localDate(),
+          time: dates.localTimeRounded(15, 'up'),
+        });
+
+        it('puts only the new wizard\'s values when a new departure starts before the edit\'s read answers', async () => {
+          const {task, dispatch, initialized} = startRoot();
+
+          dispatch(actions.editMovement('departure', 'old-key'));
+          expect(remote.loadMovementByKey).toHaveBeenCalledWith('departure', 'old-key');
+          dispatch(actions.initNewMovement('departure'));
+
+          reads[0].resolve(STORED);
+          await flush();
+
+          expect(initialized()).toEqual([NEW_DEPARTURE()]);
+          expect(initialized()[0].key).toBeUndefined();
+          task.cancel();
+        });
+
+        it('does not send the user home when the stale read fails', async () => {
+          const {task, dispatch, initialized} = startRoot();
+
+          dispatch(actions.editMovement('departure', 'old-key'));
+          dispatch(actions.initNewMovement('departure'));
+
+          reads[0].reject(apiError(500, null));
+          await flush();
+
+          expect(pushSpy).not.toHaveBeenCalled();
+          expect(initialized()).toEqual([NEW_DEPARTURE()]);
+          task.cancel();
+        });
+
+        it('puts only the new wizard\'s values when a new wizard starts before a prefill read answers', async () => {
+          const {task, dispatch, initialized} = startRoot();
+
+          dispatch(actions.initNewMovementFromMovement('departure', 'arrival', 'arrival-key'));
+          expect(remote.loadMovementByKey).toHaveBeenCalledWith('arrival', 'arrival-key');
+          dispatch(actions.initNewMovement('departure'));
+
+          reads[0].resolve(STORED);
+          await flush();
+
+          expect(initialized()).toEqual([NEW_DEPARTURE()]);
+          task.cancel();
+        });
+
+        it('puts the values of a later edit, not those of an earlier new wizard', async () => {
+          const {task, dispatch, initialized} = startRoot();
+
+          dispatch(actions.initNewMovementFromMovement('departure', 'arrival', 'arrival-key'));
+          dispatch(actions.editMovement('departure', 'edited-key'));
+
+          reads[1].resolve({immatriculation: 'HBNEW', dateTime: '2016-10-09T14:00:00.000Z'});
+          await flush();
+          reads[0].resolve(STORED);
+          await flush();
+
+          expect(initialized()).toEqual([{
+            key: 'edited-key',
+            type: 'departure',
+            immatriculation: 'HBNEW',
+            date: '2016-10-09',
+            time: '16:00',
+          }]);
+          task.cancel();
+        });
+
+        it.each([
+          ['cancelling the wizard', () => uiActions.cancelWizard()],
+          ['leaving the wizard', () => actions.leaveWizard()],
+        ])('stops a pending read on %s', async (label, leave) => {
+          const {task, dispatch, initialized} = startRoot();
+
+          dispatch(actions.editMovement('departure', 'old-key'));
+          dispatch(leave());
+          reads[0].resolve(STORED);
+          await flush();
+
+          dispatch(actions.editMovement('departure', 'other-key'));
+          dispatch(leave());
+          reads[1].reject(apiError(500, null));
+          await flush();
+
+          expect(initialized()).toEqual([]);
+          expect(pushSpy).not.toHaveBeenCalled();
+          task.cancel();
+        });
+
+        it.each([
+          ['an edit', actions.editMovement('departure', 'k'), sagas.editMovement],
+          ['a new movement', actions.initNewMovement('arrival'), sagas.initNewMovement],
+          ['a prefilled movement', actions.initNewMovementFromMovement('departure', 'arrival', 'k'), sagas.initNewMovementFromMovement],
+        ])('initWizard starts %s', (label, action, saga) => {
+          const generator = sagas.initWizard(action);
+
+          expect(generator.next().value).toEqual(call(saga as any, action));
+          expect(generator.next().done).toBe(true);
+        });
+
+        it.each([
+          ['cancelling', uiActions.cancelWizard()],
+          ['leaving', actions.leaveWizard()],
+        ])('initWizard starts nothing on %s', (label, action) => {
+          expect(sagas.initWizard(action).next().done).toBe(true);
+        });
+
+        it('watches every wizard start, cancel and leave under one takeLatest', () => {
+          const watchers = (sagas.default().next().value as any).payload;
+
+          expect(watchers).toContainEqual(takeLatest([
+            actions.EDIT_MOVEMENT,
+            actions.INIT_NEW_MOVEMENT,
+            actions.INIT_NEW_MOVEMENT_FROM_MOVEMENT,
+            uiActions.CANCEL_WIZARD,
+            actions.LEAVE_WIZARD,
+          ], sagas.initWizard));
+        });
+
+        it('still initializes a wizard nobody left', async () => {
+          const {task, dispatch, initialized} = startRoot();
+
+          dispatch(actions.editMovement('departure', 'old-key'));
+          reads[0].resolve(STORED);
+          await flush();
+
+          expect(initialized()).toEqual([{
+            key: 'old-key',
+            type: 'departure',
+            immatriculation: 'HBOLD',
+            date: '2016-10-09',
+            time: '16:00',
+          }]);
+          task.cancel();
         });
       });
 
@@ -1289,19 +1728,23 @@ describe('modules', () => {
       });
 
       describe('loadMovement', () => {
-        it('should load a departure by key and dispatch addMovementByKey', () => {
+        const ADMIN = {uid: 'admin-uid', email: 'admin@example.com', admin: true};
+        const READ_ACCESS = {uid: 'reader-uid', email: 'reader@example.com', readAccess: true};
+        const PILOT = {uid: 'pilot-uid', email: 'pilot@example.com'};
+        const GUEST = {uid: 'guest', guest: true};
+
+        afterEach(() => {
+          delete (global as any).__CONF__;
+        });
+
+        it('should load a departure by key through the API and dispatch addMovementByKey', () => {
           const action = actions.loadMovement('departure-key', 'departure');
           const generator = sagas.loadMovement(action);
 
-          expect(generator.next().value).toEqual(
-            call(remote.loadByKey, '/departures', 'departure-key')
+          expect(generator.next().value).toEqual(select(sagas.movementSelector, 'departure-key'));
+          expect(generator.next(undefined).value).toEqual(
+            call(remote.loadMovementByKey, 'departure', 'departure-key')
           );
-
-          const snapshot = new FakeFirebaseSnapshot('departure-key', {
-            immatriculation: 'HBABC',
-            dateTime: '2016-10-09T14:00:00.000Z',
-            negativeTimestamp: -1476021600000
-          });
 
           const expectedMovement = {
             immatriculation: 'HBABC',
@@ -1311,64 +1754,193 @@ describe('modules', () => {
             type: 'departure'
           };
 
-          expect(generator.next(snapshot).value).toEqual(
+          expect(generator.next({
+            immatriculation: 'HBABC',
+            dateTime: '2016-10-09T14:00:00.000Z',
+          }).value).toEqual(
             put(actions.addMovementByKey(expectedMovement))
           );
 
           expect(generator.next().done).toEqual(true);
         });
 
-        it('should load an arrival by key and dispatch addMovementByKey', () => {
+        it('should load an arrival by key through the API and dispatch addMovementByKey', () => {
           const action = actions.loadMovement('arrival-key', 'arrival');
           const generator = sagas.loadMovement(action);
 
-          expect(generator.next().value).toEqual(
-            call(remote.loadByKey, '/arrivals', 'arrival-key')
+          expect(generator.next().value).toEqual(select(sagas.movementSelector, 'arrival-key'));
+          expect(generator.next(undefined).value).toEqual(
+            call(remote.loadMovementByKey, 'arrival', 'arrival-key')
           );
 
-          const snapshot = new FakeFirebaseSnapshot('arrival-key', {
+          expect(generator.next({
             immatriculation: 'HBKOF',
             dateTime: '2017-05-03T09:00:00.000Z',
-            negativeTimestamp: -1493802000000
-          });
-
-          expect(generator.next(snapshot).value).toMatchObject({
-            type: 'PUT'
-          });
+          }).value).toEqual(put(actions.addMovementByKey({
+            immatriculation: 'HBKOF',
+            date: '2017-05-03',
+            time: '11:00',
+            key: 'arrival-key',
+            type: 'arrival'
+          })));
 
           expect(generator.next().done).toEqual(true);
         });
 
-        it('should mark the movement unavailable when not found', () => {
+        // Whoever may read every movement learns that there is none (and
+        // may create it); on shared access everybody may.
+        it.each([
+          ['an admin', ADMIN, {loginForm: 'email'}],
+          ['a login with read access', READ_ACCESS, {loginForm: 'email'}],
+          ['a pilot on shared access', PILOT, {loginForm: 'name'}],
+          ['a guest on shared access', GUEST, undefined],
+        ])('should mark the movement unavailable for %s when there is none', (label, auth, conf) => {
+          if (conf !== undefined) {
+            (global as any).__CONF__ = conf;
+          }
           const action = actions.loadMovement('deleted-key', 'departure');
           const generator = sagas.loadMovement(action);
 
-          expect(generator.next().value).toEqual(
-            call(remote.loadByKey, '/departures', 'deleted-key')
+          expect(generator.next().value).toEqual(select(sagas.movementSelector, 'deleted-key'));
+          expect(generator.next(undefined).value).toEqual(
+            call(remote.loadMovementByKey, 'departure', 'deleted-key')
           );
-
-          const snapshot = new FakeFirebaseSnapshot('deleted-key', null);
-
-          expect(generator.next(snapshot).value).toEqual(
+          expect(generator.next(null).value).toEqual(select(sagas.authSelector));
+          expect(generator.next(auth).value).toEqual(
             put(actions.movementByKeyUnavailable('deleted-key'))
           );
           expect(generator.next().done).toEqual(true);
         });
 
-        it('should mark the movement forbidden when the read is rejected', () => {
-          // e.g. an associated return flight owned by another pilot, denied by
-          // the read rules — it exists, it just can't be shown.
+        // A pilot may not tell another's movement from none (the API answers
+        // the same): it may exist, so never offer to create it.
+        it.each([
+          ['a pilot', PILOT],
+          ['a guest', GUEST],
+        ])('should mark the movement forbidden for %s on personal access when there is none', (label, auth) => {
+          (global as any).__CONF__ = {loginForm: 'email'};
           const action = actions.loadMovement('foreign-key', 'arrival');
           const generator = sagas.loadMovement(action);
 
-          expect(generator.next().value).toEqual(
-            call(remote.loadByKey, '/arrivals', 'foreign-key')
+          expect(generator.next().value).toEqual(select(sagas.movementSelector, 'foreign-key'));
+          expect(generator.next(undefined).value).toEqual(
+            call(remote.loadMovementByKey, 'arrival', 'foreign-key')
           );
-
-          expect(generator.throw(new Error('permission_denied')).value).toEqual(
+          expect(generator.next(null).value).toEqual(select(sagas.authSelector));
+          expect(generator.next(auth).value).toEqual(
             put(actions.movementByKeyForbidden('foreign-key'))
           );
           expect(generator.next().done).toEqual(true);
+        });
+
+        it.each([
+          ['a failed request', apiError(500, null)],
+          ['a 404 without the API envelope', apiError(404, null)],
+          ['a network error', new TypeError('Failed to fetch')],
+        ])('should mark the movement forbidden and log on %s', (label, failure) => {
+          const action = actions.loadMovement('foreign-key', 'arrival');
+          const generator = sagas.loadMovement(action);
+
+          expect(generator.next().value).toEqual(select(sagas.movementSelector, 'foreign-key'));
+          expect(generator.next(undefined).value).toEqual(
+            call(remote.loadMovementByKey, 'arrival', 'foreign-key')
+          );
+
+          expect(generator.throw(failure).value).toEqual(
+            put(actions.movementByKeyForbidden('foreign-key'))
+          );
+          expect(generator.next().done).toEqual(true);
+          expect(logError).toHaveBeenCalledWith('Failed to load movement', failure);
+        });
+
+        it('should throw for an unknown movement type', () => {
+          const generator = sagas.loadMovement(actions.loadMovement('landing-key', 'landing'));
+
+          expect(() => generator.next()).toThrow();
+        });
+      });
+
+      // The associated movement under a list row is usually in the list
+      // too (the paired departure or arrival of the page): it comes from the
+      // state instead of one API call per expanded row, as the database read
+      // used to answer from the list's cache.
+      describe('loadMovement from the list', () => {
+        const LISTED = {
+          key: 'departure-key',
+          type: 'departure',
+          immatriculation: 'HBABC',
+          date: '2016-10-09',
+          time: '16:00',
+          negativeTimestamp: -1476021600000,
+        };
+
+        const run = (items: any[], key: string, type: string) => {
+          const dispatched: any[] = [];
+          return runSaga({
+            dispatch: (action: any) => dispatched.push(action),
+            getState: () => ({
+              movements: {data: new ImmutableItemsArray(items)},
+              auth: {data: {uid: 'pilot-uid', email: 'pilot@example.com'}},
+            }),
+          }, sagas.loadMovement, actions.loadMovement(key, type)).toPromise().then(() => dispatched);
+        };
+
+        beforeEach(() => {
+          (remote.loadMovementByKey as jest.Mock).mockReset();
+        });
+
+        it('should take the movement from the list without asking the API', async () => {
+          const dispatched = await run([LISTED], 'departure-key', 'departure');
+
+          expect(remote.loadMovementByKey).not.toHaveBeenCalled();
+          expect(dispatched).toEqual([actions.addMovementByKey(LISTED)]);
+        });
+
+        it('should ask the API when the list holds another type under the key', async () => {
+          (remote.loadMovementByKey as jest.Mock).mockResolvedValue({
+            immatriculation: 'HBKOF',
+            dateTime: '2016-10-09T14:00:00.000Z',
+          });
+
+          const dispatched = await run([{...LISTED, type: 'arrival'}], 'departure-key', 'departure');
+
+          expect(remote.loadMovementByKey).toHaveBeenCalledWith('departure', 'departure-key');
+          expect(dispatched).toEqual([actions.addMovementByKey({
+            immatriculation: 'HBKOF',
+            date: '2016-10-09',
+            time: '16:00',
+            key: 'departure-key',
+            type: 'departure',
+          })]);
+        });
+
+        it('should ask the API when the movement is not in the list', async () => {
+          (remote.loadMovementByKey as jest.Mock).mockResolvedValue({
+            immatriculation: 'HBKOF',
+            dateTime: '2016-10-09T14:00:00.000Z',
+          });
+
+          await run([{...LISTED, key: 'other-key'}], 'departure-key', 'departure');
+
+          expect(remote.loadMovementByKey).toHaveBeenCalledWith('departure', 'departure-key');
+        });
+      });
+
+      describe('personalAccess', () => {
+        afterEach(() => {
+          delete (global as any).__CONF__;
+        });
+
+        it('is true only for the e-mail login', () => {
+          expect(sagas.personalAccess()).toBe(false);
+          (global as any).__CONF__ = {loginForm: 'email'};
+          expect(sagas.personalAccess()).toBe(true);
+          (global as any).__CONF__ = {loginForm: 'name'};
+          expect(sagas.personalAccess()).toBe(false);
+          (global as any).__CONF__ = {};
+          expect(sagas.personalAccess()).toBe(false);
+          (global as any).__CONF__ = null;
+          expect(sagas.personalAccess()).toBe(false);
         });
       });
 

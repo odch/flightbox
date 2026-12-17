@@ -1,4 +1,9 @@
 jest.mock('../../util/firebase');
+// The app API client: requests mocked, the real error class.
+jest.mock('../../util/appApi', () => ({
+  ...jest.requireActual('../../util/appApi'),
+  appApiRequest: jest.fn(),
+}));
 jest.mock('firebase/database', () => ({
   get: jest.fn(),
   child: jest.fn(),
@@ -15,10 +20,12 @@ jest.mock('firebase/database', () => ({
 
 import firebase, {getIdToken} from '../../util/firebase';
 import {get, child, query, orderByChild, startAt, limitToFirst, endAt, onValue, remove, update, push} from 'firebase/database';
+import {appApiRequest, AppApiError} from '../../util/appApi';
 import {
-  loadLimited, loadByKey, removeMovement, saveMovement, movementWritesViaApi,
+  loadLimited, loadMovementByKey, deleteMovementByKey, isMovementNotFound, saveMovement, movementWritesViaApi,
   addMovementAssociationListener, removeMovementAssociationListener
 } from './remote';
+import * as remote from './remote';
 import {toOrderKey} from './pagination';
 
 describe('modules', () => {
@@ -78,24 +85,188 @@ describe('modules', () => {
       });
     });
 
-    describe('loadByKey', () => {
-      it('resolves with snapshot', async () => {
-        const result = await loadByKey('/departures', 'key123');
-        expect(child).toHaveBeenCalledWith(mockRef, 'key123');
-        expect(result).toBe(mockSnapshot);
+    describe('the old database accesses', () => {
+      it('are gone: no movement is loaded by key or removed from the database', () => {
+        expect((remote as any).loadByKey).toBeUndefined();
+        expect((remote as any).removeMovement).toBeUndefined();
       });
     });
 
-    describe('removeMovement', () => {
-      it('resolves when firebase remove succeeds', async () => {
-        await expect(removeMovement('/departures', 'key123')).resolves.toBeUndefined();
-        expect(child).toHaveBeenCalledWith(mockRef, 'key123');
-        expect(remove).toHaveBeenCalledWith(childRef);
+    describe('loadMovementByKey', () => {
+      const request = appApiRequest as jest.Mock;
+      const API_MOVEMENT = {
+        type: 'departure',
+        key: 'k1',
+        dateTime: '2026-06-16T10:00:00.000Z',
+        immatriculation: 'HBKOF',
+        firstname: 'Hans',
+        createdBy: 'pilot@example.com',
+        anonymized: true,
+        homeBase: true,
+        landingFeePayable: false,
+        associatedMovement: {type: 'arrival', key: 'a1'},
+      };
+
+      beforeEach(() => {
+        (getIdToken as jest.Mock).mockResolvedValue('token');
+        request.mockResolvedValue({movement: API_MOVEMENT});
       });
 
-      it('rejects when firebase remove fails', async () => {
-        (remove as jest.Mock).mockRejectedValue(new Error('Permission denied'));
-        await expect(removeMovement('/departures', 'key123')).rejects.toThrow('Permission denied');
+      it('gets the departure through the app API and keeps what the database stores', async () => {
+        const movement = await loadMovementByKey('departure', 'k1');
+
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(request).toHaveBeenCalledWith('GET', 'app/movements/departures/k1', 'token');
+        expect(movement).toEqual({
+          dateTime: '2026-06-16T10:00:00.000Z',
+          immatriculation: 'HBKOF',
+          firstname: 'Hans',
+          createdBy: 'pilot@example.com',
+          anonymized: true,
+        });
+        expect(get).not.toHaveBeenCalled();
+        expect(child).not.toHaveBeenCalled();
+      });
+
+      it('gets an arrival on the arrivals path', async () => {
+        request.mockResolvedValue({movement: {type: 'arrival', key: 'a-1_B', dateTime: '2026-06-16T10:00:00.000Z'}});
+
+        expect(await loadMovementByKey('arrival', 'a-1_B')).toEqual({dateTime: '2026-06-16T10:00:00.000Z'});
+        expect(request).toHaveBeenCalledWith('GET', 'app/movements/arrivals/a-1_B', 'token');
+      });
+
+      // Only push-key characters pass the key check, and none of them needs
+      // encoding, so a valid key reaches the path as it is. Keys that would
+      // need encoding never get a request (the invalid key cases below).
+      it('uses the validated key verbatim in the path', async () => {
+        await loadMovementByKey('departure', '-a_b');
+
+        expect(request).toHaveBeenCalledWith('GET', 'app/movements/departures/-a_b', 'token');
+      });
+
+      it('resolves null for the API\'s own 404 not-found (none, or not the user\'s)', async () => {
+        request.mockRejectedValue(new AppApiError('Failed to GET', 404, 'not-found'));
+
+        await expect(loadMovementByKey('departure', 'k1')).resolves.toBeNull();
+      });
+
+      it.each([
+        ['a 404 without the envelope (functions without the route)', new AppApiError('Failed to GET', 404, null)],
+        ['a 404 for an unknown type', new AppApiError('Failed to GET', 404, 'unknown-movement-type')],
+        ['a 403', new AppApiError('Failed to GET', 403, 'insufficient-scope')],
+        ['a 500', new AppApiError('Failed to GET', 500, null)],
+        ['a network error', new TypeError('Failed to fetch')],
+      ])('rejects with %s', async (label, failure) => {
+        request.mockRejectedValue(failure);
+
+        await expect(loadMovementByKey('departure', 'k1')).rejects.toBe(failure);
+      });
+
+      it('rejects when no ID token can be had, without a request', async () => {
+        (getIdToken as jest.Mock).mockRejectedValue(new Error('Not signed in'));
+
+        await expect(loadMovementByKey('departure', 'k1')).rejects.toThrow('Not signed in');
+        expect(request).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['no movement', {}],
+        ['a null movement', {movement: null}],
+        ['an array', {movement: [{dateTime: '2026-06-16T10:00:00.000Z'}]}],
+        ['a string', {movement: 'movement'}],
+      ])('rejects a malformed answer: %s', async (label, answer) => {
+        request.mockResolvedValue(answer);
+
+        await expect(loadMovementByKey('departure', 'k1')).rejects.toThrow();
+      });
+
+      it('rejects the minimised view of an older API (with own)', async () => {
+        request.mockResolvedValue({movement: {type: 'departure', key: 'k1', own: false, dateTime: '2026-06-16T10:00:00.000Z'}});
+
+        await expect(loadMovementByKey('departure', 'k1')).rejects.toThrow();
+      });
+
+      it.each(['a/b', '', 'a.b', 'k'.repeat(129)])('resolves null for the invalid key %p without a request', async key => {
+        await expect(loadMovementByKey('departure', key)).resolves.toBeNull();
+        expect(request).not.toHaveBeenCalled();
+      });
+
+      it('requests a key of 128 characters (the longest one)', async () => {
+        const longest = `-${'A'.repeat(126)}_`;
+
+        await loadMovementByKey('arrival', longest);
+
+        expect(request).toHaveBeenCalledWith('GET', `app/movements/arrivals/${longest}`, 'token');
+      });
+
+      it('throws for an unknown movement type', async () => {
+        await expect(loadMovementByKey('landing', 'k1')).rejects.toThrow();
+        expect(request).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('isMovementNotFound', () => {
+      it('is true only for the API\'s 404 with reason not-found', () => {
+        expect(isMovementNotFound(new AppApiError('x', 404, 'not-found'))).toBe(true);
+        expect(isMovementNotFound(new AppApiError('x', 404, null))).toBe(false);
+        expect(isMovementNotFound(new AppApiError('x', 404, 'unknown-movement-type'))).toBe(false);
+        expect(isMovementNotFound(new AppApiError('x', 409, 'not-found'))).toBe(false);
+        expect(isMovementNotFound(Object.assign(new Error('x'), {status: 404, reason: 'not-found'}))).toBe(false);
+        expect(isMovementNotFound(null)).toBe(false);
+        expect(isMovementNotFound(undefined)).toBe(false);
+      });
+    });
+
+    describe('deleteMovementByKey', () => {
+      const request = appApiRequest as jest.Mock;
+
+      beforeEach(() => {
+        (getIdToken as jest.Mock).mockResolvedValue('token');
+        request.mockResolvedValue({});
+      });
+
+      it('deletes through the app API', async () => {
+        await expect(deleteMovementByKey('arrival', 'k1')).resolves.toBeUndefined();
+
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(request).toHaveBeenCalledWith('DELETE', 'app/movements/arrivals/k1', 'token');
+        expect(remove).not.toHaveBeenCalled();
+      });
+
+      it('deletes a departure on the departures path', async () => {
+        await deleteMovementByKey('departure', '-Nabc_1');
+
+        expect(request).toHaveBeenCalledWith('DELETE', 'app/movements/departures/-Nabc_1', 'token');
+      });
+
+      it.each([
+        ['locked', new AppApiError('Failed to DELETE', 409, 'movement-locked')],
+        ['not found', new AppApiError('Failed to DELETE', 404, 'not-found')],
+        ['a 404 without the envelope', new AppApiError('Failed to DELETE', 404, null)],
+        ['refused to a shared session', new AppApiError('Failed to DELETE', 403, 'shared-session')],
+        ['a network error', new TypeError('Failed to fetch')],
+      ])('rejects with the error as thrown: %s', async (label, failure) => {
+        request.mockRejectedValue(failure);
+
+        await expect(deleteMovementByKey('departure', 'k1')).rejects.toBe(failure);
+      });
+
+      it.each(['a/b', '', 'a.b', 'k'.repeat(129), '..', 'a?b=1'])('rejects the invalid key %p without a request', async key => {
+        await expect(deleteMovementByKey('departure', key)).rejects.toThrow();
+        expect(request).not.toHaveBeenCalled();
+      });
+
+      it('deletes a key of 128 characters (the longest one)', async () => {
+        const longest = `-${'A'.repeat(126)}_`;
+
+        await deleteMovementByKey('departure', longest);
+
+        expect(request).toHaveBeenCalledWith('DELETE', `app/movements/departures/${longest}`, 'token');
+      });
+
+      it('throws for an unknown movement type', async () => {
+        await expect(deleteMovementByKey('landing', 'k1')).rejects.toThrow();
+        expect(request).not.toHaveBeenCalled();
       });
     });
 

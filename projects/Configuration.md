@@ -358,8 +358,9 @@ other API clients (the Open Digital MCP hub) cannot record movements the app wou
 helicopters where `aerodrome.noRunwayIfHelicopter` is set, and a flight type that exists for the aircraft category
 (e.g. `glider_*` only for gliders; reason `not-for-aircraft-category`). A new movement is checked as a whole; a
 change only in what it writes, so movements stored before without a runway can still be changed. They write as
-the signed-in user, so the database rules still apply to every write. Deleting movements and reading them still
-go to the database directly. Disabled by default; without it the app writes to the database as before.
+the signed-in user, so the database rules still apply to every write. Reading one movement and deleting movements
+go through the API on every project (see README, «One movement and its delete»); listing movements still reads the
+database directly. Disabled by default; without it the app writes to the database as before.
 
 Both the app and the functions read it: the app from its configuration, the functions, like `reportApiEnabled`,
 from `functions/project-config.generated.json`. Set it in an environment to try it on test first
@@ -618,8 +619,8 @@ Set on:
 * `production` of `lsze` and `lszm`, with the pilot app's production: issuer `https://app.flightbox.aero`, keys
   `https://app.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-prod` and `flightbox-lszm-prod`.
 
-The app of these instances keeps writing to the database directly (`movementWritesViaApi` is on `lsze` and `lspl` test
-only).
+The app of these instances keeps writing movements to the database directly (it reads one movement and deletes
+through the API on every instance; `movementWritesViaApi` is on `lsze` and `lspl` test only).
 
 The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
 arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see

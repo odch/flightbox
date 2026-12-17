@@ -1,4 +1,4 @@
-import {call, put, select, takeEvery} from 'redux-saga/effects';
+import {call, put, select, takeLatest} from 'redux-saga/effects';
 import {runSaga} from 'redux-saga';
 import * as actions from './actions';
 import * as sagas from './sagas';
@@ -6,6 +6,7 @@ import {getIdToken, loadValue} from '../../util/firebase';
 import {loadRemote} from '../profile';
 import {error as logError} from '../../util/log';
 import {setPendingRecord} from '../movementDetections/actions';
+import {CANCEL_WIZARD} from '../ui/movements/actions';
 
 jest.mock('./remote');
 jest.mock('../profile/remote');
@@ -197,25 +198,49 @@ describe('modules', () => {
         });
       });
 
+      // The detection prefill starts the wizard like the other inits, under
+      // their one takeLatest (a later start cancels a pending load), and only
+      // where movement detection is on.
       describe('root saga', () => {
-        const watcher = takeEvery(actions.INIT_NEW_MOVEMENT_FROM_DETECTION, sagas.initNewMovementFromDetection);
+        const watcher = takeLatest([
+          actions.EDIT_MOVEMENT,
+          actions.INIT_NEW_MOVEMENT,
+          actions.INIT_NEW_MOVEMENT_FROM_MOVEMENT,
+          actions.INIT_NEW_MOVEMENT_FROM_DETECTION,
+          CANCEL_WIZARD,
+          actions.LEAVE_WIZARD,
+        ], sagas.initWizard);
         const watchers = () => (sagas.default().next().value as any).payload;
+        // Every action type any watcher of the root saga takes, whether
+        // watched alone or in a list of patterns.
+        const watchedTypes = () => watchers()
+          .filter((effect: any) => effect.type === 'FORK' && effect.payload.args)
+          .reduce((types: unknown[], effect: any) => types.concat(effect.payload.args[0]), []);
 
         afterEach(() => {
           delete (global as any).__CONF__;
         });
 
         it('does not watch INIT_NEW_MOVEMENT_FROM_DETECTION when the flag is off', () => {
-          expect(watchers()).not.toContainEqual(watcher);
+          expect(watchedTypes()).toContain(actions.INIT_NEW_MOVEMENT);
+          expect(watchedTypes()).not.toContain(actions.INIT_NEW_MOVEMENT_FROM_DETECTION);
           (global as any).__CONF__ = {movementDetectionEnabled: 'true'};
-          expect(watchers()).not.toContainEqual(watcher);
+          expect(watchedTypes()).not.toContain(actions.INIT_NEW_MOVEMENT_FROM_DETECTION);
           (global as any).__CONF__ = {};
-          expect(watchers()).not.toContainEqual(watcher);
+          expect(watchedTypes()).not.toContain(actions.INIT_NEW_MOVEMENT_FROM_DETECTION);
         });
 
         it('watches INIT_NEW_MOVEMENT_FROM_DETECTION when the flag is on', () => {
           (global as any).__CONF__ = {movementDetectionEnabled: true};
           expect(watchers()).toContainEqual(watcher);
+        });
+
+        it('starts the detection init for INIT_NEW_MOVEMENT_FROM_DETECTION', () => {
+          const action = actions.initNewMovementFromDetection('departure', DATE, ROW_ID);
+          const generator = sagas.initWizard(action);
+
+          expect(generator.next().value).toEqual(call(sagas.initNewMovementFromDetection, action));
+          expect(generator.next().done).toBe(true);
         });
       });
     });

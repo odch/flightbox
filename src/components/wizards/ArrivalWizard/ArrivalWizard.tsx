@@ -74,6 +74,7 @@ ArrivalWizard.propTypes = {
   initNewMovementFromMovement: PropTypes.func.isRequired,
   initNewMovementFromDetection: PropTypes.func,
   editMovement: PropTypes.func.isRequired,
+  leaveWizard: PropTypes.func,
   nextPage: PropTypes.func.isRequired,
   previousPage: PropTypes.func.isRequired,
   cancel: PropTypes.func.isRequired,

@@ -1,8 +1,9 @@
 import {onChildAdded, onChildChanged, onChildRemoved} from 'firebase/database';
 import {getPagination, toOrderKey} from './pagination';
-import {all, call, fork, put, select, takeEvery, takeLatest, takeLeading} from 'redux-saga/effects'
+import {all, call, cancelled, fork, put, select, takeEvery, takeLatest, takeLeading} from 'redux-saga/effects'
 import createChannel, {monitor} from '../../util/createChannel';
 import * as actions from './actions';
+import * as uiActions from '../ui/movements/actions';
 import * as remote from './remote';
 import {addMovementAssociationListener, removeMovementAssociationListener, removeAllAssociationListeners} from './remote';
 import {compareDescending, firebaseToLocal, localToFirebase, transferValues} from '../../util/movements';
@@ -15,6 +16,7 @@ import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {history} from '../../history'
 import {getIdToken, loadValue} from '../../util/firebase'
 import {setPendingRecord} from '../movementDetections/actions'
+import {AppApiError} from '../../util/appApi'
 
 export const stateSelector = (state: any) => state.movements;
 
@@ -30,6 +32,11 @@ export const authSelector = (state: any) => state.auth.data;
 // /users/me/session, auth/sagas.ts loadSessionFlags); the database rules'
 // CAN_SEE_ALL_MOVEMENTS.
 export const canSeeAllMovements = (auth: any) => !!(auth && (auth.admin || auth.readAccess));
+
+// Personal access (loginForm email): pilots see their own movements only.
+// Elsewhere every signed-in user sees all (functions/movements/domain/policy.js).
+export const personalAccess = () =>
+  typeof __CONF__ !== 'undefined' && __CONF__ !== null && __CONF__.loginForm === 'email';
 
 export function* getProfileDefaultValues() {
   if (typeof __CONF__ !== 'undefined' && __CONF__.profileEnabled === false) {
@@ -112,35 +119,44 @@ export function* getArrivalDefaultValues() {
 
 // Resolves the movement a new wizard prefills from. Serves the just-saved
 // movement out of memory: guest/kiosk sessions cannot read their own movements
-// back — they are ownerless and the token carries no email claim — so the read
-// below is denied for them and the cache is the only source.
+// back where access is personal — they are ownerless and the token carries no
+// email claim — so the API answers 404 for them and the cache is the only
+// source.
 //
-// A denied or empty read is a normal outcome here, not an error: it just means
-// there is no source movement, and the wizard opens on plain defaults. Letting
-// it escape instead would send the user to the start page via initMovement's
-// backstop — a dead end for a kiosk pilot who simply wants to file the
-// departure for the arrival they just recorded.
+// A refused, empty or failed read just means there is no source movement,
+// and the wizard opens on plain defaults (a failed read is logged, not
+// thrown). Letting it escape instead would send the user to the start page
+// via initMovement's backstop — a dead end for a kiosk pilot who simply wants
+// to file the departure for the arrival they just recorded.
 export function* loadSourceMovement(movementType: string, key: string) {
   const lastSaved = yield select(lastSavedMovementSelector);
   if (lastSaved && lastSaved.key === key && lastSaved.type === movementType) {
     return lastSaved; // already in local form
   }
 
-  // Resolved outside the try: an unknown movement type is a programming error
+  // Checked outside the try: an unknown movement type is a programming error
   // and must surface, not degrade into a silently unprefilled form.
-  const path = getPathByMovementType(movementType);
+  getPathByMovementType(movementType);
+
+  // Usually a row of the list on screen: take it from there instead of an
+  // API round trip (the database read used to answer from the list's
+  // cache). The list holds only movements this user may see.
+  const listed = yield select(movementSelector, key);
+  if (listed && listed.type === movementType) {
+    return listed;
+  }
 
   try {
-    const snapshot = yield call(remote.loadByKey, path, key);
-    const val = snapshot.val();
+    const val = yield call(remote.loadMovementByKey, movementType, key);
     if (!val) {
       return null;
     }
-    const movement = firebaseToLocal(val);
-    movement.key = snapshot.key;
-    movement.type = movementType;
-    return movement;
+    return toLocalMovement(val, movementType, key);
   } catch (e) {
+    // The API's own 404 resolves to null above, so this is a real failure
+    // (outage, functions without the route, an older API): log it like the
+    // other readers do, then open the wizard on defaults all the same.
+    error('Failed to load source movement', e);
     return null;
   }
 }
@@ -562,39 +578,99 @@ export function* removeMovementFromState(snapshot: any, channel: any) {
   return newState;
 }
 
+// The associated movement under a list entry (AssociatedMovement.tsx).
 export function* loadMovement(action: any) {
   const {key, type} = action.payload;
 
-  const path = getPathByMovementType(type);
+  // Throws for an unknown type (a programming error).
+  getPathByMovementType(type);
+
+  // The paired movement is usually in the list too: take it from there
+  // instead of one API call per expanded row (the database read used to
+  // answer from the list's cache). The list holds only movements this user
+  // may see, so this shows nothing the API would not.
+  const listed = yield select(movementSelector, key);
+  if (listed && listed.type === type) {
+    yield put(actions.addMovementByKey(listed));
+    return;
+  }
 
   try {
-    const snapshot = yield call(remote.loadByKey, path, key);
+    const val = yield call(remote.loadMovementByKey, type, key);
 
-    const val = snapshot.val();
     if (!val) {
-      yield put(actions.movementByKeyUnavailable(key));
+      // The API answers 404 both for none and for another pilot's movement.
+      // Whoever may read every movement (admins, read access, everybody on
+      // shared access) learns that there is none and may create it. A pilot
+      // on personal access cannot tell the two apart: the movement may
+      // exist, so the view says it was recorded by another person instead of
+      // offering a duplicate.
+      const auth = yield select(authSelector);
+      yield put(canSeeAllMovements(auth) || !personalAccess()
+        ? actions.movementByKeyUnavailable(key)
+        : actions.movementByKeyForbidden(key));
       return;
     }
 
-    const movement = firebaseToLocal(val);
-    movement.key = snapshot.key;
-    movement.type = type;
-
-    yield put(actions.addMovementByKey(movement));
+    yield put(actions.addMovementByKey(toLocalMovement(val, type, key)));
   } catch (e) {
-    // The read was rejected — typically the movement belongs to another pilot
-    // (e.g. an associated return flight on a shared aircraft) and is denied by
-    // the read rules. Mark it forbidden so the associated-movement view shows a
-    // "recorded by another person" note rather than offering to create a
-    // duplicate. Do not rethrow — that would restart the movements saga.
+    // The read failed (or functions without the route answered a 404 without
+    // the API's envelope). Mark it forbidden so the associated-movement view
+    // never offers to create a movement that may exist. Do not rethrow —
+    // that would restart the movements saga.
+    error('Failed to load movement', e);
     yield put(actions.movementByKeyForbidden(key));
   }
 }
 
-export function* deleteMovement(action: any) {
+// The key of the movement the open delete dialog shows, if any.
+export const deleteConfirmationKeySelector = (state: any): string | null => {
+  const item = state.ui.movements.deleteConfirmation;
+  return item && typeof item.key === 'string' ? item.key : null;
+};
+
+// The list's delete dialog. Never rethrows (that would restart the movements
+// saga): a refusal keeps the row and the dialog, which shows the failure.
+// The request can take seconds (cold start), and the user may close the
+// dialog and open the one of another movement meanwhile: the outcome belongs
+// to `key` only. The failure goes to the dialog only if it still shows `key`
+// (decided in the ui reducer), the success action (closing the dialog) runs
+// only then; the row goes either way, until the page reloads or the user
+// signs out: the movements reducer keeps the key of every confirmed delete
+// and drops it from any later list write (a late listener event, a load
+// read before the delete).
+// A restart of the movements saga (another watcher threw) cancels the
+// delete: it then ends as failed, so the mark of the running delete never
+// outlives it; the row stays until the listener reports a removal.
+export function* deleteMovement(channel: any, action: any) {
   const {movementType, key, successAction} = action.payload;
-  yield call(remote.removeMovement, getPathByMovementType(movementType), key);
-  yield put(successAction());
+  try {
+    try {
+      yield call(remote.deleteMovementByKey, movementType, key);
+    } catch (e) {
+      // Already gone, or none this user may see (the API's own 404 not-found):
+      // nothing to delete any more. Any other failure, also a 404 without that
+      // reason (functions without the route), keeps the row and the dialog.
+      if (!remote.isMovementNotFound(e)) {
+        error('Failed to delete movement', e);
+        const locked = e instanceof AppApiError && e.reason === 'movement-locked';
+        yield put(uiActions.deleteMovementFailed(key, locked ? 'locked' : 'failed'));
+        return;
+      }
+    }
+    // At once, not only when the live listener reports the removal; the
+    // removal is idempotent, so the listener's later call changes nothing.
+    yield call(removeMovementFromState, {key}, channel);
+    yield put(uiActions.deleteMovementSucceeded(key));
+    const dialogKey = yield select(deleteConfirmationKeySelector);
+    if (dialogKey === key) {
+      yield put(successAction());
+    }
+  } finally {
+    if (yield cancelled()) {
+      yield put(uiActions.deleteMovementFailed(key, 'failed'));
+    }
+  }
 }
 
 export function* initNewMovement(action: any) {
@@ -642,26 +718,63 @@ export function* editMovement(action: any) {
   yield put(actions.startInitializeWizard());
   let movement = yield(select(movementSelector, key));
   if (!movement) {
-    const path = getPathByMovementType(movementType);
-    let snapshot;
+    let val;
     try {
-      snapshot = yield(call(remote.loadByKey, path, key));
+      val = yield(call(remote.loadMovementByKey, movementType, key));
     } catch (e) {
-      // Not readable (another pilot's movement) or a transient failure — send
-      // the user home rather than letting the rejection restart the saga.
+      // A failed read — send the user home rather than letting the rejection
+      // restart the saga.
+      error('Failed to load movement', e);
       history.push('/');
       return;
     }
-    const val = snapshot.val();
     if (!val) {
+      // None, or another pilot's movement (the API answers 404 for both).
       history.push('/');
       return;
     }
-    movement = firebaseToLocal(val);
-    movement.key = snapshot.key;
-    movement.type = movementType;
+    movement = toLocalMovement(val, movementType, key);
   }
   yield put(actions.wizardInitialized(movement));
+}
+
+// Every way a wizard starts, and the ways it is left, under one takeLatest:
+// a load for a wizard (the movement to edit, the one to prefill from) can
+// take seconds through the API, and its late answer must never initialize a
+// later wizard (with the old key, so that saving would change the old
+// movement) or send the user home from the page they went to. A new start,
+// cancelling the wizard or leaving its page cancels a load still running.
+// The detection prefill is watched only where movement detection is on.
+export function* initWizard(action: any) {
+  switch (action.type) {
+    case actions.EDIT_MOVEMENT:
+      yield call(editMovement, action);
+      break;
+    case actions.INIT_NEW_MOVEMENT:
+      yield call(initNewMovement, action);
+      break;
+    case actions.INIT_NEW_MOVEMENT_FROM_MOVEMENT:
+      yield call(initNewMovementFromMovement, action);
+      break;
+    case actions.INIT_NEW_MOVEMENT_FROM_DETECTION:
+      yield call(initNewMovementFromDetection, action);
+      break;
+    default:
+      // CANCEL_WIZARD, LEAVE_WIZARD: nothing to start; takeLatest has
+      // cancelled the load that was running.
+      break;
+  }
+}
+
+export function wizardInitPatterns(): string[] {
+  return [
+    actions.EDIT_MOVEMENT,
+    actions.INIT_NEW_MOVEMENT,
+    actions.INIT_NEW_MOVEMENT_FROM_MOVEMENT,
+    ...(movementDetectionEnabled() ? [actions.INIT_NEW_MOVEMENT_FROM_DETECTION] : []),
+    uiActions.CANCEL_WIZARD,
+    actions.LEAVE_WIZARD,
+  ];
 }
 
 export function* saveMovement() {
@@ -737,6 +850,15 @@ function getPathByMovementType(type: string) {
   }
 }
 
+// A movement as the API gives it (as stored, without key and type) in the
+// local form of the state and the wizard.
+function toLocalMovement(stored: any, movementType: string, key: string) {
+  const movement = firebaseToLocal(stored);
+  movement.key = key;
+  movement.type = movementType;
+  return movement;
+}
+
 const transformSnapshotToLocal = (snapshot: any, movementType: string) => {
   const val = snapshot.val();
   if (!val) return null;
@@ -763,11 +885,6 @@ const movementDetectionEnabled = () =>
 export default function* sagas() {
   const channel = createChannel();
 
-  // Evaluated when the saga starts, never at module load.
-  const featureWatchers = movementDetectionEnabled()
-    ? [takeEvery(actions.INIT_NEW_MOVEMENT_FROM_DETECTION, initNewMovementFromDetection)]
-    : [];
-
   yield all([
     fork(monitor, channel),
     takeEvery(actions.LOAD_MOVEMENTS, loadMovements, channel),
@@ -776,13 +893,11 @@ export default function* sagas() {
     takeEvery(actions.MOVEMENT_CHANGED, movementChanged, channel),
     takeEvery(actions.MOVEMENT_DELETED, movementDeleted, channel),
     takeEvery(actions.LOAD_MOVEMENT, loadMovement),
-    takeEvery(actions.DELETE_MOVEMENT, deleteMovement),
-    takeEvery(actions.INIT_NEW_MOVEMENT, initNewMovement),
-    takeEvery(actions.INIT_NEW_MOVEMENT_FROM_MOVEMENT, initNewMovementFromMovement),
+    takeEvery(actions.DELETE_MOVEMENT, deleteMovement, channel),
+    // The patterns are evaluated when the saga starts, never at module load.
+    takeLatest(wizardInitPatterns(), initWizard),
     watchSaveMovement(),
     takeEvery(actions.SAVE_MOVEMENT_PAYMENT_METHOD, saveMovementPaymentMethod),
-    takeLatest(actions.EDIT_MOVEMENT, editMovement),
     takeEvery(FIREBASE_AUTHENTICATION_EVENT, teardownOnAuthLost),
-    ...featureWatchers,
   ])
 }

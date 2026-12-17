@@ -176,7 +176,9 @@
       "date": "Date:",
       "time": "Time:",
       "deleteButton": "Delete movement",
-      "cancelButton": "Cancel"
+      "cancelButton": "Cancel",
+      "locked": "The movement is locked and can no longer be deleted.",
+      "failed": "The movement could not be deleted. Please try again."
     },
     "type": {
       "departure": "Departure",

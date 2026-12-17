@@ -1,8 +1,9 @@
-import firebase from '../../util/firebase';
+import firebase, {getIdToken} from '../../util/firebase';
 import {
   get, child, query, orderByChild, startAt, limitToFirst,
-  endAt as fbEndAt, onValue, remove, update, push
+  endAt as fbEndAt, onValue, update, push
 } from 'firebase/database';
+import {appApiRequest, AppApiError} from '../../util/appApi';
 import {toOrderKey} from './pagination'
 import {saveMovementViaApi} from './remoteApi'
 
@@ -40,12 +41,72 @@ export function loadLimited(path: string, start: any, limit: number | null | und
   return get(limitedQuery).then(snapshot => ({snapshot, ref: limitedQuery}));
 }
 
-export function loadByKey(path: string, key: string) {
-  return get(child(firebase(path), key));
+// One movement by its key and its delete go through the app API on every
+// project (GET and DELETE app/movements/<type>/<key>, server side
+// functions/movements/http/movementRoutes.js registerMovementItemRoutes).
+
+const API_TYPES: Record<string, string> = {departure: 'departures', arrival: 'arrivals'};
+
+// The characters of push keys, as the API checks them. Anything else is no
+// movement the app created, and is never put into a request path.
+const MOVEMENT_KEY = /^[-0-9A-Za-z_]{1,128}$/;
+
+// What the API adds that the app keeps elsewhere (key, type) or not at all.
+const NOT_STORED = ['type', 'key', 'homeBase', 'landingFeePayable', 'associatedMovement'];
+
+function movementPath(movementType: string, key: string) {
+  const type = Object.prototype.hasOwnProperty.call(API_TYPES, movementType) ? API_TYPES[movementType] : null;
+  if (!type) {
+    throw new Error(`Unknown movement type ${movementType}`);
+  }
+  return `app/movements/${type}/${encodeURIComponent(key)}`;
 }
 
-export function removeMovement(path: string, key: string) {
-  return remove(child(firebase(path), key));
+// Only the API's own answer for "none, or not yours" (404 with reason
+// not-found, functions/movements/http/movementRoutes.js). Any other 404, e.g.
+// Express's HTML 404 of functions deployed without these routes (an older
+// deploy, a rollback), is an error: the movement may well exist.
+export const isMovementNotFound = (e: unknown) =>
+  e instanceof AppApiError && e.status === 404 && e.reason === 'not-found';
+
+// One movement as the database stores it (dateTime, no key/type), or null when
+// there is none the user may read (the API answers 404 not-found for both).
+// Rejects on any other failure.
+export async function loadMovementByKey(movementType: string, key: string): Promise<Record<string, any> | null> {
+  const path = movementPath(movementType, key);
+  if (!MOVEMENT_KEY.test(key)) {
+    return null;
+  }
+  try {
+    const {movement} = await appApiRequest('GET', path, await getIdToken());
+    if (!movement || typeof movement !== 'object' || Array.isArray(movement)) {
+      throw new Error('Malformed movement answer');
+    }
+    // The full view never carries `own`; the minimised view of an older
+    // functions deploy does (and lacks others' personal data). Saving a form
+    // filled from it would wipe those fields, so it is refused.
+    if (Object.prototype.hasOwnProperty.call(movement, 'own')) {
+      throw new Error('Movement answer of an older API');
+    }
+    const stored = {...movement};
+    NOT_STORED.forEach(field => delete stored[field]);
+    return stored;
+  } catch (e) {
+    if (isMovementNotFound(e)) {
+      return null;
+    }
+    throw e;
+  }
+}
+
+// Deletes one movement. Rejects with the AppApiError (status, reason) when
+// the API refuses, e.g. 409 movement-locked or 404 not-found.
+export async function deleteMovementByKey(movementType: string, key: string): Promise<void> {
+  const path = movementPath(movementType, key);
+  if (!MOVEMENT_KEY.test(key)) {
+    throw new Error('Invalid movement key');
+  }
+  await appApiRequest('DELETE', path, await getIdToken());
 }
 
 // Per-aerodrome flag (projects/<name>.json, see projects/Configuration.md).

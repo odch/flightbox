@@ -47,6 +47,9 @@ interface MovementWizardProps {
   initNewMovement: () => void;
   editMovement: (key: string) => void;
   initMovement?: (() => void) | null;
+  // Called when the wizard unmounts: a load for it that is still running
+  // must not initialize the next wizard (sagas: initWizard).
+  leaveWizard?: () => void;
   updateValues: (values: Record<string, unknown>) => void;
   nextPage: () => void;
   previousPage: () => void;
@@ -74,6 +77,11 @@ const MovementWizard = (props: MovementWizardProps) => {
     } else {
       props.initNewMovement();
     }
+    return () => {
+      if (typeof props.leaveWizard === 'function') {
+        props.leaveWizard();
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
