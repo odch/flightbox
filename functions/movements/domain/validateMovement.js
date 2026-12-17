@@ -240,6 +240,15 @@ function schemaFor(type) {
   return SCHEMAS[type];
 }
 
+/**
+ * The fields a movement of `type` may store, as the database rules list
+ * them (the schema mirrors the template's children). Throws a TypeError for
+ * an unknown type.
+ */
+function movementFieldNames(type) {
+  return Object.freeze(Object.keys(schemaFor(type).fields));
+}
+
 const isPresent = (movement, field) =>
   hasOwn(movement, field) && movement[field] !== null && movement[field] !== undefined;
 
@@ -291,4 +300,4 @@ function validateMovement(type, movement, policy, context = {}) {
   return [...missingRequired(schema, movement), ...fieldErrors];
 }
 
-module.exports = { validateMovement, MOVEMENT_TYPES, PAYMENT_METHODS };
+module.exports = { validateMovement, movementFieldNames, MOVEMENT_TYPES, PAYMENT_METHODS };

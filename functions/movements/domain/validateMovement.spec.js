@@ -1,6 +1,6 @@
 'use strict';
 
-const { validateMovement } = require('./validateMovement');
+const { validateMovement, movementFieldNames } = require('./validateMovement');
 const { REASONS } = require('./reasons');
 const { loadVariant } = require('./testing/projectPolicies');
 const { departureInput, arrivalInput, withOwnProto } = require('./testing/movementCases');
@@ -175,6 +175,49 @@ describe('movement domain', () => {
       const copy = JSON.parse(JSON.stringify(movement));
       validateMovement('arrival', movement, policy, { writtenFields: Object.keys(movement) });
       expect(movement).toEqual(copy);
+    });
+  });
+
+  describe('movementFieldNames', () => {
+    it('lists the fields of the departure schema', () => {
+      expect([...movementFieldNames('departure')].sort()).toEqual([
+        'aircraftCategory', 'aircraftType', 'carriageVoucher', 'createdBy', 'createdBy_orderKey',
+        'customsFormId', 'customsFormUrl', 'dateTime', 'departureRoute', 'duration', 'email', 'firstname',
+        'flightType', 'immatriculation', 'lastname', 'location', 'locationCountry', 'locationName',
+        'locationTimezone', 'memberNr', 'mtow', 'negativeTimestamp', 'passengerCount', 'phone',
+        'privacyPolicyAcceptedAt', 'remarks', 'route', 'runway',
+      ]);
+    });
+
+    it('lists the fields of the arrival schema', () => {
+      expect([...movementFieldNames('arrival')].sort()).toEqual([
+        'aircraftCategory', 'aircraftDataSource', 'aircraftType', 'arrivalRoute', 'createdBy',
+        'createdBy_orderKey', 'customsFormId', 'customsFormUrl', 'dateTime', 'email', 'feeRoundingDifference',
+        'feeTotalGross', 'feeTotalNet', 'feeVat', 'firstname', 'flightType', 'goAroundCount', 'goAroundFeeCode',
+        'goAroundFeeSingle', 'goAroundFeeTotal', 'immatriculation', 'landingCount', 'landingFeeCode',
+        'landingFeeSingle', 'landingFeeTotal', 'lastname', 'location', 'locationCountry', 'locationName',
+        'locationTimezone', 'memberNr', 'mtow', 'negativeTimestamp', 'passengerCount', 'paymentMethod', 'phone',
+        'privacyPolicyAcceptedAt', 'remarks', 'runway',
+      ]);
+    });
+
+    it('accepts every listed field and rejects any other as unknown', () => {
+      ['departure', 'arrival'].forEach(type => {
+        const input = type === 'departure' ? departure() : arrival();
+        movementFieldNames(type).forEach(field => {
+          const errors = validateMovement(type, input, policy, { writtenFields: [field] });
+          expect([type, field, errors.filter(error => error.reason === REASONS.UNKNOWN_FIELD)]).toEqual([type, field, []]);
+        });
+      });
+    });
+
+    it('returns a frozen list', () => {
+      expect(Object.isFrozen(movementFieldNames('departure'))).toBe(true);
+      expect(Object.isFrozen(movementFieldNames('arrival'))).toBe(true);
+    });
+
+    it.each(['departures', 'movement', '', undefined, '__proto__', 'constructor'])('throws for the type %p', type => {
+      expect(() => movementFieldNames(type)).toThrow(TypeError);
     });
   });
 });
