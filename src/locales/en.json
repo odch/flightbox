@@ -213,6 +213,8 @@
     "back": "Back",
     "cancel": "Cancel",
     "loading": "Please wait ...",
+    "aircraftListsFailed": "The aircraft lists could not be loaded.",
+    "retry": "Try again",
     "save": "Save",
     "flightType": "Type",
     "runway": "Runway direction",

@@ -31,6 +31,7 @@ export function* loadList(type: string) {
     yield put(actions.loadAircraftSettingsSuccess(type, asSet(list)));
   } catch (e) {
     error(`Failed to load the aircraft list ${type}`, e);
+    yield put(actions.loadAircraftSettingsFailure(type));
   }
 }
 

@@ -53,8 +53,48 @@ describe('modules', () => {
             const generator: any = sagas.loadList('club');
             generator.next();
 
-            expect(generator.throw(new Error('offline')).done).toBe(true);
+            // The failure is put next (see 'loadList failures')
+            generator.throw(new Error('offline'));
             expect(error).toHaveBeenCalledWith('Failed to load the aircraft list club', expect.any(Error));
+          });
+        });
+
+        // Required interface: the action creator
+        // `loadAircraftSettingsFailure(type)` in ./actions, put when loading
+        // the list `type` fails, so the arrival wizard can offer to try again.
+        describe('loadList failures', () => {
+          const failed = (type: string) => (actions as any).loadAircraftSettingsFailure(type);
+
+          it('should put the failure of the list when its token cannot be had', () => {
+            const generator: any = sagas.loadList('club');
+            generator.next();
+
+            const step = generator.throw(new Error('offline'));
+
+            expect(step.done).toBe(false);
+            expect(step.value).toEqual(put(failed('club')));
+            expect(generator.next().done).toBe(true);
+          });
+
+          it('should put the failure of the list when the API refuses it', () => {
+            const generator: any = sagas.loadList('homeBase');
+            generator.next();
+            generator.next('id-token');
+
+            const step = generator.throw(new Error('500'));
+
+            expect(step.done).toBe(false);
+            expect(step.value).toEqual(put(failed('homeBase')));
+            expect(generator.next().done).toBe(true);
+          });
+
+          it('should put no failure when the list loads', () => {
+            const generator: any = sagas.loadList('club');
+            generator.next();
+            generator.next('id-token');
+            generator.next(['HBKOF']);
+
+            expect(generator.next().done).toBe(true);
           });
         });
 
