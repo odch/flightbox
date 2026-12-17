@@ -245,7 +245,7 @@ describe('util', () => {
         currentDb = createFakeRtdb(store);
         const report = new client.MovementReport(year, month, {internal, delimiter, download: false});
         report.creationDate = moment.tz(NOW, 'Europe/Zurich');
-        const expected = await new Promise(resolve => report.generate(resolve));
+        const expected = await report.generate();
         const clientQuery = currentDb.calls.find(call => call.path === '/departures');
 
         const engineDb = createFakeRtdb(store);

@@ -167,10 +167,14 @@ jest.mock('../components/ItemList', () => ({
   default: () => <div data-testid="item-list" />,
 }));
 
-jest.mock('../components/YearlySummaryReportForm', () => ({
-  __esModule: true,
-  default: () => <div data-testid="yearly-summary-report-form" />,
-}));
+// jest.fn() wrappers, so the report wiring tests can inspect the props
+jest.mock('../components/YearlySummaryReportForm', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'yearly-summary-report-form'})),
+  };
+});
 
 // A jest.fn() wrapper (rather than a plain stub) so the invoices format
 // wiring test below can inspect the props InvoicesReportFormContainer passes
@@ -184,10 +188,13 @@ jest.mock('../components/ReportForm', () => {
   };
 });
 
-jest.mock('../components/AirstatReportForm', () => ({
-  __esModule: true,
-  default: () => <div data-testid="airstat-report-form" />,
-}));
+jest.mock('../components/AirstatReportForm', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'airstat-report-form'})),
+  };
+});
 
 jest.mock('../components/wizards/ArrivalWizard/Finish', () => ({
   __esModule: true,
@@ -419,6 +426,79 @@ describe('container mount dispatches', () => {
       report: 'invoices',
       parameterName: 'format',
       parameterValue: 'excel',
+    });
+  });
+
+  describe('report failures and test hooks', () => {
+    const CONTAINERS = [
+      ['AirstatReportFormContainer', 'airstat', '../components/AirstatReportForm', 'airstat-report'],
+      ['LandingsReportFormContainer', 'landings', '../components/ReportForm', 'landings-report'],
+      ['InvoicesReportFormContainer', 'invoices', '../components/ReportForm', 'invoices-report'],
+      ['YearlySummaryReportFormContainer', 'yearlySummary', '../components/YearlySummaryReportForm',
+        'yearly-summary-report'],
+    ];
+    const containerOf = (name: string) => ({
+      AirstatReportFormContainer,
+      LandingsReportFormContainer,
+      InvoicesReportFormContainer,
+      YearlySummaryReportFormContainer,
+    } as any)[name];
+    const formPropsOf = (formModule: string) => lastPropsOf(require(formModule).default);
+
+    it.each(CONTAINERS)('%s passes the failure of its report to the form', (name, report, formModule) => {
+      const store = makeStore({
+        reports: {
+          [report]: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: 'forbidden' },
+          other: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: 'failed' },
+        },
+      });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).failure).toBe('forbidden');
+    });
+
+    it.each(CONTAINERS)('%s passes null without a failure', (name, report, formModule) => {
+      const store = makeStore({
+        reports: {
+          [report]: { date: { year: 2026, month: 9 }, parameters: {} },
+          other: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: 'failed' },
+        },
+      });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).failure).toBeNull();
+    });
+
+    it.each(CONTAINERS)('%s passes null before its report is initialized', (name, _report, formModule) => {
+      const store = makeStore({ reports: {} });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).failure).toBeNull();
+    });
+
+    it.each(CONTAINERS)('%s names its form for the end-to-end tests', (name, report, formModule, dataCy) => {
+      const store = makeStore({ reports: { [report]: { date: { year: 2026, month: 9 }, parameters: {} } } });
+      const Container = containerOf(name);
+
+      render(wrap(store, <Container />));
+
+      expect(formPropsOf(formModule).dataCy).toBe(dataCy);
+    });
+
+    it.each(['invalidDate', 'failed'])('the landings form gets the failure %s as it is', failure => {
+      const store = makeStore({
+        reports: { landings: { date: { year: 2026, month: 9 }, parameters: {}, generationFailure: failure } },
+      });
+
+      render(wrap(store, <LandingsReportFormContainer />));
+
+      expect(formPropsOf('../components/ReportForm').failure).toBe(failure);
     });
   });
 

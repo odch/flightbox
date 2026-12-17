@@ -706,7 +706,12 @@
     "year": "Year",
     "month": "Month",
     "delimiter": "Delimiter",
-    "format": "Format"
+    "format": "Format",
+    "failure": {
+      "forbidden": "Only administrators can create reports.",
+      "invalidDate": "No report can be created for this period.",
+      "failed": "The report could not be created. Please try again."
+    }
   },
   "yearlySummary": {
     "intro": "The yearly summary contains one row per month with the following information:",

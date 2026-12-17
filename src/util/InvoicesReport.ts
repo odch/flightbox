@@ -13,17 +13,16 @@ import pdfFonts from 'pdfmake/build/vfs_fonts';
 
 class InvoicesReport extends InvoicesReportData {
 
-  generate(callback) {
-    Promise.all([
-        this.readArrivals(),
-        this.readCustomsDeclarationsInvoices(),
-        this.readCustomsDeclarationsCheckouts()
-    ]).then(([arrivalsResult, customsInvoices, customsCheckouts]) => {
-      this.build(arrivalsResult, customsInvoices, customsCheckouts, callback);
-    });
+  async generate() {
+    const [arrivalsResult, customsInvoices, customsCheckouts] = await Promise.all([
+      this.readArrivals(),
+      this.readCustomsDeclarationsInvoices(),
+      this.readCustomsDeclarationsCheckouts()
+    ]);
+    return this.build(arrivalsResult, customsInvoices, customsCheckouts);
   }
 
-  build(arrivals, customsInvoices, customsCheckouts, callback) {
+  build(arrivals, customsInvoices, customsCheckouts) {
     const content = this.buildContent(arrivals, customsInvoices, customsCheckouts)
     const docDefinition = {
       pageOrientation: 'landscape',
@@ -39,7 +38,7 @@ class InvoicesReport extends InvoicesReportData {
 
     const pdf = pdfMake.createPdf(docDefinition as any)
 
-    callback(pdf)
+    return pdf
   }
 
   buildContent(arrivals, customsInvoices, customsCheckouts) {

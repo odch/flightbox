@@ -29,14 +29,9 @@ class LandingsReport {
     this.delimiter = this.options.delimiter || ',';
   }
 
-  generate(callback) {
-    const arrivals = this.readArrivals();
-    const aircrafts = fetchAircrafts();
-
-    Promise.all([arrivals, aircrafts])
-      .then(results => {
-        this.build(results[0], results[1], callback);
-      });
+  async generate() {
+    const [arrivals, aircrafts] = await Promise.all([this.readArrivals(), fetchAircrafts()]);
+    return this.build(arrivals, aircrafts);
   }
 
   readArrivals() {
@@ -48,11 +43,11 @@ class LandingsReport {
     ));
   }
 
-  build(arrivals, aircrafts, callback) {
+  build(arrivals, aircrafts) {
     const content = 'data:text/csv;charset=utf-8,' + this.buildContent(arrivals, aircrafts);
     const filename = 'landings_' + this.startDate + '_' + this.endDate + '.csv';
     const download = new Download(filename, 'text/csv;charset=utf-8;', content);
-    callback(download);
+    return download;
   }
 
   buildContent(arrivals, aircrafts) {

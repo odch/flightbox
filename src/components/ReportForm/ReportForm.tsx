@@ -8,6 +8,8 @@ import LabeledComponent from '../LabeledComponent';
 import MonthDropdown from '../MonthDropdown';
 import DelimiterDropdown from './DelimiterDropdown';
 import FormatDropdown from './FormatDropdown';
+import ErrorMessage from '../CommitFailureDialog/ErrorMessage';
+import { ReportFailure } from '../../modules/reports/actions';
 
 const StyledLabeledComponent = styled(LabeledComponent)`
   width: 50%;
@@ -48,6 +50,19 @@ const handleMonthChange = (props, value) => props.setDate({
   month: value
 });
 
+const FAILURE_TEXTS = Object.freeze({
+  forbidden: 'report.failure.forbidden',
+  invalidDate: 'report.failure.invalidDate',
+  failed: 'report.failure.failed',
+});
+
+// Own keys only: a plain lookup would answer members of Object.prototype
+// (constructor, toString) for such a value. Anything unknown is a plain
+// failure, so neither the translation key nor the attribute comes from state.
+const knownFailure = (failure): ReportFailure => (
+  Object.prototype.hasOwnProperty.call(FAILURE_TEXTS, failure) ? failure : 'failed'
+);
+
 const ReportForm = ({
   disabled,
   children,
@@ -62,6 +77,8 @@ const ReportForm = ({
   setFormat,
   generate,
   parameters,
+  failure,
+  dataCy,
 }: {
   disabled?: boolean;
   children?: React.ReactNode;
@@ -76,6 +93,8 @@ const ReportForm = ({
   setFormat?: (format: string) => void;
   generate: (date: any, parameters: any) => void;
   parameters?: any;
+  failure?: ReportFailure | null;
+  dataCy?: string;
 }) => {
   const { t } = useTranslation();
   const year = date && date.year ? date.year : '';
@@ -112,6 +131,7 @@ const ReportForm = ({
   return (
     <form
       className="ReportForm"
+      data-cy={dataCy}
       onSubmit={handleSubmit.bind(null, generate, date, parameters)}
     >
       <fieldset disabled={disabled}>
@@ -125,7 +145,13 @@ const ReportForm = ({
           label={t('common.download')}
           icon="file_download"
           disabled={disabled || !year || !month}
+          dataCy="report-download"
           primary/>
+        {failure && (
+          <ErrorMessage role="alert" data-cy="report-error" data-failure={knownFailure(failure)}>
+            {t(FAILURE_TEXTS[knownFailure(failure)])}
+          </ErrorMessage>
+        )}
       </fieldset>
     </form>
   );
@@ -147,6 +173,8 @@ ReportForm.propTypes = {
   setDelimiter: PropTypes.func,
   setFormat: PropTypes.func,
   generate: PropTypes.func.isRequired,
+  failure: PropTypes.oneOf(['forbidden', 'invalidDate', 'failed']),
+  dataCy: PropTypes.string,
 };
 
 

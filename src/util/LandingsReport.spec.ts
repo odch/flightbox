@@ -303,16 +303,13 @@ describe('util', () => {
     });
 
     describe('build', () => {
-      it('calls callback with a Download object containing CSV content', () => {
+      it('returns a Download object containing CSV content', () => {
         const report = new LandingsReport(2023, 6);
         const arrivals = {forEach: () => {}};
         const aircrafts = {club: {}, homeBase: {}};
 
-        const callback = jest.fn();
-        report.build(arrivals, aircrafts, callback);
+        const download = report.build(arrivals, aircrafts);
 
-        expect(callback).toHaveBeenCalledTimes(1);
-        const download = callback.mock.calls[0][0];
         expect(download.filename).toContain('landings_');
         expect(download.content).toContain('data:text/csv');
       });
@@ -322,12 +319,9 @@ describe('util', () => {
         const arrivals = {forEach: () => {}};
         const aircrafts = {club: {}, homeBase: {}};
 
-        const callback = jest.fn();
-        report.build(arrivals, aircrafts, callback);
+        const download = report.build(arrivals, aircrafts);
 
-        const download = callback.mock.calls[0][0];
-        expect(download.filename).toContain('2023-06-01');
-        expect(download.filename).toContain('2023-06-30');
+        expect(download.filename).toBe('landings_2023-06-01_2023-06-30.csv');
       });
     });
 
@@ -357,21 +351,32 @@ describe('util', () => {
     });
 
     describe('generate', () => {
-      it('calls callback with a Download after fetching arrivals and aircrafts', () => {
+      it('resolves with a Download after fetching arrivals and aircrafts', async () => {
         const mockSnapshot = {forEach: () => {}};
         get.mockResolvedValue(mockSnapshot);
 
         const fetchAircraftsMock = require('./aircrafts').fetch;
         fetchAircraftsMock.mockResolvedValue({club: {}, homeBase: {}});
 
-        const report = new LandingsReport(2023, 6);
+        const download = await new LandingsReport(2023, 6).generate();
 
-        return new Promise<void>(resolve => {
-          report.generate((download) => {
-            expect(download.filename).toContain('landings_');
-            resolve();
-          });
-        });
+        expect(download.filename).toBe('landings_2023-06-01_2023-06-30.csv');
+      });
+
+      it('rejects when the arrivals cannot be read', async () => {
+        const failure = new Error('permission denied');
+        get.mockRejectedValue(failure);
+        require('./aircrafts').fetch.mockResolvedValue({club: {}, homeBase: {}});
+
+        await expect(new LandingsReport(2023, 6).generate()).rejects.toBe(failure);
+      });
+
+      it('rejects when the aircraft lists cannot be read', async () => {
+        get.mockResolvedValue({forEach: () => {}});
+        const failure = new Error('aircrafts down');
+        require('./aircrafts').fetch.mockRejectedValue(failure);
+
+        await expect(new LandingsReport(2023, 6).generate()).rejects.toBe(failure);
       });
     });
   });

@@ -12,6 +12,8 @@ const AirstatReportForm = props => (
     setDate={props.setDate}
     setDelimiter={props.setDelimiter}
     generate={props.generate}
+    failure={props.failure}
+    dataCy={props.dataCy}
   >
     <InternalReportCheckbox internal={props.internal} setInternal={props.setInternal}/>
     {props.internal && <InternalDescription/>}
@@ -30,6 +32,8 @@ AirstatReportForm.propTypes = {
   setInternal: PropTypes.func.isRequired,
   setDelimiter: PropTypes.func.isRequired,
   generate: PropTypes.func.isRequired,
+  failure: PropTypes.oneOf(['forbidden', 'invalidDate', 'failed']),
+  dataCy: PropTypes.string,
 };
 
 export default AirstatReportForm;
