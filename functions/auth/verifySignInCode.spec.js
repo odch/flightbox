@@ -316,6 +316,83 @@ describe('functions', () => {
         expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledWith('uid-race', { email: 'user@example.com' });
       });
 
+      // The guest and kiosk users can carry an address (their sessions can
+      // set one with the public API key), which nobody proved there: the
+      // code moves it off the shared user and signs its owner in with an
+      // own user, never as the shared session, and ends no sessions.
+      // Refusing the address instead would lock its owner out for good.
+      it.each([
+        ['guest', true],
+        ['guest', false],
+        ['kiosk', true],
+        ['kiosk', false],
+      ])('moves the address off the shared %s user and signs its owner in (verified: %s)', async (uid, emailVerified) => {
+        mockAuthAdmin.getUserByEmail.mockResolvedValue({ uid, emailVerified, providerData: [] });
+        mockAuthAdmin.createUser.mockResolvedValue({ uid: 'uid-new', email: 'user@example.com', emailVerified: true });
+        const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const res = await signIn();
+
+          expect(res.status).toHaveBeenCalledWith(200);
+          expect(res.json).toHaveBeenCalledWith({ token: 'custom-token-xyz' });
+          expect(mockAuthAdmin.updateUser).toHaveBeenCalledTimes(1);
+          expect(mockAuthAdmin.updateUser).toHaveBeenCalledWith(uid, {
+            email: expect.stringMatching(/@shared-session\.invalid$/),
+            emailVerified: false,
+          });
+          expect(mockAuthAdmin.createUser).toHaveBeenCalledWith({ email: 'user@example.com', emailVerified: true });
+          expect(mockAuthAdmin.revokeRefreshTokens).not.toHaveBeenCalled();
+          expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledTimes(1);
+          expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledWith('uid-new', { email: 'user@example.com' });
+          expect(consoleWarn).toHaveBeenCalledWith(expect.any(String), { uid });
+          expect(JSON.stringify(consoleWarn.mock.calls)).not.toContain('user@example.com');
+        } finally {
+          consoleWarn.mockRestore();
+        }
+      });
+
+      // Fails closed: answered like a wrong code, the code is used up
+      it.each(['guest', 'kiosk'])('refuses the address when it cannot be moved off the shared %s user', async uid => {
+        mockAuthAdmin.getUserByEmail.mockResolvedValue({ uid, emailVerified: true, providerData: [] });
+        mockAuthAdmin.updateUser.mockRejectedValue(Object.assign(new Error('internal'), { code: 'auth/internal-error' }));
+        const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const res = await signIn();
+
+          expect(res.status).toHaveBeenCalledWith(400);
+          expect(res.json).toHaveBeenCalledWith({ error: 'Invalid or expired code' });
+          expect(records).toEqual({});
+          expect(mockAuthAdmin.createUser).not.toHaveBeenCalled();
+          expect(mockAuthAdmin.revokeRefreshTokens).not.toHaveBeenCalled();
+          expect(mockAuthAdmin.createCustomToken).not.toHaveBeenCalled();
+          expect(consoleWarn).toHaveBeenCalledWith(expect.any(String), { uid });
+          expect(JSON.stringify(consoleWarn.mock.calls)).not.toContain('user@example.com');
+        } finally {
+          consoleWarn.mockRestore();
+        }
+      });
+
+      it('refuses the shared user found after a lost creation race', async () => {
+        const notFound = Object.assign(new Error('User not found'), { code: 'auth/user-not-found' });
+        const exists = Object.assign(new Error('Email exists'), { code: 'auth/email-already-exists' });
+        mockAuthAdmin.getUserByEmail
+          .mockRejectedValueOnce(notFound)
+          .mockResolvedValueOnce({ uid: 'guest', emailVerified: false, providerData: [] });
+        mockAuthAdmin.createUser.mockRejectedValue(exists);
+        const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const res = await signIn();
+
+          expect(res.status).toHaveBeenCalledWith(400);
+          expect(res.json).toHaveBeenCalledWith({ error: 'Invalid or expired code' });
+          expect(mockAuthAdmin.updateUser).not.toHaveBeenCalled();
+          expect(mockAuthAdmin.revokeRefreshTokens).not.toHaveBeenCalled();
+          expect(mockAuthAdmin.createCustomToken).not.toHaveBeenCalled();
+        } finally {
+          consoleWarn.mockRestore();
+        }
+      });
+
       it('fails on other user creation errors', async () => {
         const notFound = Object.assign(new Error('User not found'), { code: 'auth/user-not-found' });
         mockAuthAdmin.getUserByEmail.mockRejectedValue(notFound);

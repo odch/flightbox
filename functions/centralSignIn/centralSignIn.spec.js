@@ -781,6 +781,76 @@ describe('functions', () => {
       expect(auth.createUser).toHaveBeenCalledWith({ email: 'new@example.com', emailVerified: true });
       expect(auth.createCustomToken).toHaveBeenCalledWith('new', { email: 'new@example.com' });
     });
+
+    // The guest and kiosk users can carry an address their sessions set,
+    // which nobody proved there: the login's verified address moves it off
+    // the shared user and signs its owner in with an own user, never as the
+    // shared session, and ends no sessions. Refusing the address instead
+    // would lock its owner out for good.
+    describe('an address on a shared user', () => {
+      let warn;
+
+      beforeEach(() => {
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+      });
+
+      const authWith = (uid, emailVerified) => ({
+        getUserByEmail: jest.fn(async () => ({ uid, email: 'pilot@example.com', emailVerified })),
+        createUser: jest.fn(async ({ email }) => ({ uid: 'new', email, emailVerified: true })),
+        updateUser: jest.fn(async (id, props) => ({ uid: id, ...props })),
+        revokeRefreshTokens: jest.fn(async () => undefined),
+        createCustomToken: jest.fn(async () => 'custom'),
+      });
+
+      it.each([
+        ['guest', true],
+        ['guest', false],
+        ['kiosk', true],
+        ['kiosk', false],
+      ])('moves it off the shared %s user and signs its owner in (verified: %s)', async (uid, emailVerified) => {
+        const auth = authWith(uid, emailVerified);
+        const users = createFirebaseUsers({ auth: () => auth });
+
+        await expect(users.signInFor('pilot@example.com')).resolves.toEqual({ uid: 'new', token: 'custom' });
+        expect(auth.updateUser).toHaveBeenCalledTimes(1);
+        expect(auth.updateUser).toHaveBeenCalledWith(uid, {
+          email: expect.stringMatching(/@shared-session\.invalid$/),
+          emailVerified: false,
+        });
+        expect(auth.createUser).toHaveBeenCalledWith({ email: 'pilot@example.com', emailVerified: true });
+        expect(auth.revokeRefreshTokens).not.toHaveBeenCalled();
+        expect(auth.createCustomToken).toHaveBeenCalledTimes(1);
+        expect(auth.createCustomToken).toHaveBeenCalledWith('new', { email: 'pilot@example.com' });
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('pilot@example.com');
+      });
+
+      // Fails closed: the routes answer their usual 401
+      it.each(['guest', 'kiosk'])('refuses the address when it cannot be moved off the shared %s user', async uid => {
+        const auth = authWith(uid, true);
+        auth.updateUser.mockRejectedValue(Object.assign(new Error('internal'), { code: 'auth/internal-error' }));
+        const users = createFirebaseUsers({ auth: () => auth });
+
+        const failure = users.signInFor('pilot@example.com');
+        await expect(failure).rejects.toBeInstanceOf(CentralSignInRejected);
+        await expect(failure).rejects.toThrow('shared session');
+        expect(auth.createUser).not.toHaveBeenCalled();
+        expect(auth.revokeRefreshTokens).not.toHaveBeenCalled();
+        expect(auth.createCustomToken).not.toHaveBeenCalled();
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('pilot@example.com');
+      });
+    });
+
+    it('passes other failures of the lookup on', async () => {
+      const failure = Object.assign(new Error('quota'), { code: 'auth/quota-exceeded' });
+      const auth = { getUserByEmail: jest.fn(async () => { throw failure; }), createCustomToken: jest.fn() };
+
+      await expect(createFirebaseUsers({ auth: () => auth }).signInFor('pilot@example.com')).rejects.toBe(failure);
+      expect(auth.createCustomToken).not.toHaveBeenCalled();
+    });
   });
 
   describe('centralSignIn/http/centralSignInRoutes', () => {
