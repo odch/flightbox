@@ -3,11 +3,11 @@
 const { getDatabase } = require('firebase-admin/database');
 const { isRecordKey } = require('../domain/recordKey');
 
-// The profiles at /profiles/<uid> (Admin SDK). The web app reads and
-// changes its own profile through the API (functions/account), so that the
-// database rules can lock the node for clients; the domain is then the
-// only gate for what they write. Other writers: the central sign-in
-// (centralSignIn/adapters/rtdbProfiles.js).
+// The profiles at /profiles/<uid> (Admin SDK). The database rules lock the
+// node for clients, which read and change their own profile through the
+// API (functions/account), so the domain is the only gate for what they
+// write. Other writers: the central sign-in (centralSignIn/adapters/
+// rtdbProfiles.js).
 const PATH = '/profiles';
 
 const profilePath = uid => `${PATH}/${uid}`;

@@ -6,7 +6,7 @@ jest.mock('../../util/appApi', () => ({
   ...jest.requireActual('../../util/appApi'),
   appApiRequest: jest.fn(),
 }));
-// The profile goes through the API only, never the database
+// The profile goes through the API only; the database is locked for it
 jest.mock('firebase/database', () => ({get: jest.fn(), set: jest.fn(), update: jest.fn()}));
 jest.mock('../../util/firebase', () => ({__esModule: true, default: jest.fn(() => 'database-ref')}));
 

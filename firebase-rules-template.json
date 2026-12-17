@@ -310,10 +310,7 @@
       },
       "readAccess": {
         ".read": false,
-        ".write": false,
-        "$email": {
-          ".read": "{readAccessEntryRead}"
-        }
+        ".write": false
       },
       "$other": {
         ".validate": false
@@ -327,19 +324,8 @@
       ]
     },
     "logins": {
-      ".write": false,
-      "$login_id": {
-        ".read": "auth !== null && $login_id === auth.uid",
-        "admin": {
-          ".validate": "newData.isBoolean()"
-        },
-        "links": {
-          ".validate": "newData.isBoolean()"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ".read": false,
+      ".write": false
     },
     "status": {
       ".read": false,
@@ -438,10 +424,8 @@
       ".write": false
     },
     "webauthnCredentials": {
-      ".write": false,
-      "$uid": {
-        ".read": "auth !== null && ($uid === auth.uid || root.child('logins/' + auth.uid + '/admin').val() === true)"
-      }
+      ".read": false,
+      ".write": false
     },
     "webauthnChallenges": {
       ".read": false,
@@ -453,69 +437,8 @@
       ".write": false
     },
     "profiles": {
-      "$profile_id": {
-        ".read": "auth !== null && $profile_id === auth.uid",
-        ".write": "auth !== null && $profile_id === auth.uid",
-        "memberNr": {
-          ".validate": "newData.isString() && newData.val().length <= 50"
-        },
-        "email": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().matches(/^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,4}$/)"
-        },
-        "firstname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "lastname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "phone": {
-          ".validate": "newData.isString() && newData.val().length <= 30 && newData.val().length > 0"
-        },
-        "immatriculation": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "aircraftType": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "aircraftCategory": {
-          ".validate": "{aircraftCategory}"
-        },
-        "mtow": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "privacyPolicyAcceptedAt": {
-          ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/)"
-        },
-        "aircrafts": {
-          "$index": {
-            ".validate": "newData.hasChildren(['immatriculation'])",
-            "immatriculation": {
-              ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-            },
-            "aircraftType": {
-              ".validate": "newData.isString()"
-            },
-            "aircraftCategory": {
-              ".validate": "{aircraftCategory}"
-            },
-            "mtow": {
-              ".validate": "newData.isNumber() && newData.val() > 0"
-            },
-            "$other": {
-              ".validate": false
-            }
-          }
-        },
-        "language": {
-          ".validate": "newData.isString() && newData.val().matches(/^(de|en)$/)"
-        },
-        "centralProfileSyncedAt": {
-          ".validate": "newData.isString() && newData.val() === data.val()"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ".read": false,
+      ".write": false
     }
   }
 }

@@ -86,7 +86,6 @@ const readProcessors = {
   movementListRead: processMovementListRead,
   movementItemRead: processMovementItemRead,
   cardPaymentRead: processCardPaymentRead,
-  readAccessEntryRead: processReadAccessEntryRead,
 };
 
 const writeProcessors = {
@@ -147,16 +146,6 @@ const HAS_READ_ACCESS = "(" + IS_VERIFIED_PERSONAL_LOGIN +
 // (admin || readAccess) and the movement API
 // (functions/movements/domain/readAccess.js).
 const CAN_SEE_ALL_MOVEMENTS = IS_ADMIN + " || " + HAS_READ_ACCESS;
-
-// The app reads the entry of its own verified address to know whether its
-// login has read access; the list itself stays closed. Only where logins are
-// personal: elsewhere everyone sees all movements anyway.
-function processReadAccessEntryRead(config) {
-  if (config.loginForm !== 'email') {
-    return "false";
-  }
-  return "auth !== null && " + IS_VERIFIED_PERSONAL_LOGIN + " && $email === " + EMAIL_KEY_OF_TOKEN;
-}
 
 function processMovementListRead(config) {
   if (config.loginForm !== 'email') {

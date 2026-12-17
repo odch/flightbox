@@ -5,9 +5,8 @@ const { isRecordKey } = require('../domain/recordKey');
 
 // The login records at /logins/<uid> (Admin SDK): the flags of a session
 // (admin, links, hintsDismissable, movementDetectionVisible), set by hand
-// in the console (projects/Configuration.md). GET /users/me/session serves
-// the flags to the web app, so that the database rules can lock the node
-// for clients.
+// in the console (projects/Configuration.md). The database rules lock the
+// node for clients; the app reads its flags through GET /users/me/session.
 const PATH = '/logins';
 
 function createRtdbLoginStore({ db = getDatabase } = {}) {

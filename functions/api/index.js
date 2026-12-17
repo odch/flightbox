@@ -150,10 +150,9 @@ registerAerodromeStatusRoutes(api)
 // projects/<name>.json, see functions/projectConfig.js). External programs
 // call them with API keys that admins manage; admins can call them too.
 const projectConfig = loadProjectConfig()
-// The session flags, the own profile and the own passkeys of the web app,
-// so that their database nodes can be locked for clients
-// (functions/account). Always on; they need loginForm of the config for
-// the read-access flag.
+// The session flags, the own profile and the own passkeys of the web app;
+// their database nodes are locked for clients (functions/account). Always
+// on; they need loginForm of the config for the read-access flag.
 registerAccountRoutes(api, projectConfig)
 const apiKeyScopes = availableScopes(projectConfig)
 if (apiKeyScopes.length > 0) {

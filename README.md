@@ -568,10 +568,11 @@ token of the web app, also of admins, guest and kiosk), `429 resource-exhausted`
 
 #### Session, profile and passkeys ####
 
-What the app knows of its own login, its profile and its passkeys (`functions/account`). Firebase ID tokens only
-(an access token of the central login answers `401`); the answers are never cached (`Cache-Control: no-store`).
-Guest and kiosk get the session flags, but no profile and no passkeys: `403 permission-denied` with the reason
-`shared-session`, and nothing is read for them.
+What the app knows of its own login, its profile and its passkeys. The database rules lock `/logins`, `/profiles`,
+`/webauthnCredentials` and `/settings/readAccess` for clients: the app reads and changes them here
+(`functions/account`). Firebase ID tokens only (an access token of the central login answers `401`); the answers
+are never cached (`Cache-Control: no-store`). Guest and kiosk get the session flags, but no profile and no
+passkeys: `403 permission-denied` with the reason `shared-session`, and nothing is read for them.
 
 `GET /api/users/me/session` (user, also guest and kiosk): the flags of the session, always all five, as booleans:
 
@@ -693,7 +694,8 @@ The database rules (`CAN_SEE_ALL_MOVEMENTS` in `tasks/processFirebaseRules.js`),
 (`GET /api/app/movements`) check the list live against the address of the login. It counts only for a verified
 address (`email_verified`; a sign-in with an e-mail code verifies it, so an older account counts after its next
 such sign-in), never for the shared guest and kiosk sessions. The app learns it from `GET /api/users/me/session`
-(`readAccess`), at sign-in or reload. The former flag `/logins/<uid>/allMovements` no longer counts.
+(`readAccess`), at sign-in or reload; clients cannot read the list or an entry. The former flag
+`/logins/<uid>/allMovements` no longer counts.
 
 On the movements of others the app offers no change, as the rules (`MOVEMENT_OWNERSHIP`) refuse them
 (`mayChangeMovement` in `src/util/movements.ts`): no edit, delete or customs action, no recording of the associated

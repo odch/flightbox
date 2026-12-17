@@ -507,10 +507,11 @@ the ID token (which carries the verified address in that case), an access token 
 (5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name
 in the pilot app, it writes them, the phone and the pilot's aircraft (the app's favourites, up to 20) to
 `profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the single-aircraft
-fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the function can set or change it, see
-`firebase-rules-template.json`). A pilot without a profile in the app keeps theirs. Reading or writing the profile
-never fails the sign-in: the function logs a warning (`Central profile not taken over`, without token or profile)
-and signs the pilot in. LSZE and LSZM have it on test only (`https://app.dev.flightbox.aero/flightbox/profile`).
+fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it; `/profiles` is locked
+for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app keeps theirs.
+Reading or writing the profile never fails the sign-in: the function logs a warning (`Central profile not taken over`,
+without token or profile) and signs the pilot in. LSZE and LSZM have it on test only
+(`https://app.dev.flightbox.aero/flightbox/profile`).
 
 After that the pilot app keeps the profile the same: when the pilot changes name, phone or aircraft in the app, it
 sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README) to each instance whose

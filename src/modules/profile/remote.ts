@@ -1,6 +1,6 @@
-// The own profile through the app API (functions/account), never /profiles
-// in the database. Every answer holds the profile after the request
-// ({profile}), the aircraft as a list sorted by registration.
+// The own profile through the app API (functions/account): the database
+// rules lock /profiles for clients. Every answer holds the profile after
+// the request ({profile}), the aircraft as a list sorted by registration.
 import { appApiRequest } from '../../util/appApi';
 import type { Aircraft } from './migration';
 
