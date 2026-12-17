@@ -4,9 +4,8 @@ const { getDatabase } = require('firebase-admin/database');
 const { isRecordKey } = require('../domain/recordKey');
 
 // The passkeys at /webauthnCredentials/<uid> (Admin SDK), written by the
-// webauthn functions (functions/auth). GET /users/me/passkeys lists the own
-// ones for the web app, so that the database rules can lock the node for
-// clients.
+// webauthn functions (functions/auth). The database rules lock the node for
+// clients; the app lists its own through GET /users/me/passkeys.
 const PATH = '/webauthnCredentials';
 
 function createRtdbPasskeyStore({ db = getDatabase } = {}) {

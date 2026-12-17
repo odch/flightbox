@@ -1,6 +1,6 @@
-// The session flags and the own passkeys through the app API instead of
-// their database nodes (/logins, /settings/readAccess,
-// /webauthnCredentials). Server side see functions/account.
+// The session flags and the own passkeys through the app API, whose database
+// nodes (/logins, /settings/readAccess, /webauthnCredentials) are locked for
+// the app. Server side see functions/account.
 import {appApiRequest} from '../../util/appApi';
 import {Passkey} from './actions';
 

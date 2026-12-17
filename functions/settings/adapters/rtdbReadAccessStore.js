@@ -5,8 +5,8 @@ const { normalizeEmail } = require('../../auth/signInEmail');
 const { emailKey } = require('../domain/emailKey');
 
 // Written only here (Admin SDK). The database rules lock the node for
-// clients, but for the own entry of a login with a verified address, which
-// the app reads to know whether its login has read access.
+// clients; the app learns its own read access from GET /users/me/session
+// (functions/account).
 const READ_ACCESS_PATH = '/settings/readAccess';
 
 const entryPath = email => `${READ_ACCESS_PATH}/${emailKey(email)}`;

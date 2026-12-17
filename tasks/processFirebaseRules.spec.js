@@ -117,6 +117,22 @@ describe('tasks', () => {
       expect(Object.keys(actual.rules).filter(key => key.startsWith('$'))).toEqual([]);
     });
 
+    // The logins, profiles, passkeys and the read access list go through
+    // the API (functions/account): no client reads or writes them, admins
+    // included.
+    it.each(CASES)('%s / %s: locks the account nodes for clients', (project, env) => {
+      const actual = load().buildRules(projects.load(project), { env, project });
+      expect(actual.rules.logins).toEqual({ '.read': false, '.write': false });
+      expect(actual.rules.profiles).toEqual({ '.read': false, '.write': false });
+      expect(actual.rules.webauthnCredentials).toEqual({ '.read': false, '.write': false });
+      expect(actual.rules.settings.readAccess).toEqual({ '.read': false, '.write': false });
+      const text = JSON.stringify(actual);
+      expect(text).not.toContain('readAccessEntryRead');
+      expect(text).not.toContain('$login_id');
+      expect(text).not.toContain('$profile_id');
+      expect(text).not.toContain('$email');
+    });
+
     it('reads the env from ENV and the project from npm_config_project by default', () => {
       const rules = load();
       const conf = lszeTestOnly();

@@ -4,7 +4,7 @@ const { CATEGORIES } = require('../../aircraftCategories');
 
 // The own profile of a login (/profiles/<uid>), as the web app reads and
 // changes it through the API (GET, PATCH /users/me/profile and the routes
-// below it). Once the database rules lock the node for clients, the checks
+// below it). The database rules lock the node for clients, so the checks
 // here are the only gate for what a user writes into it.
 //
 // Stored keys: the texts memberNr, email, firstname, lastname, phone; the

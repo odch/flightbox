@@ -204,9 +204,11 @@ async function testPersonalAccess() {
   await expect('login with read access cannot create as someone else', false, set(ref(operator, 'departures/new_operator'), validDeparture(config, 'alice@example.com')));
 
   // the list of the logins with read access
-  await expect('login reads the entry of its verified address', true, get(ref(operator, 'settings/readAccess/operator@example%2Ecom')));
-  await expect('login reads the entry of its address, written otherwise', true, get(ref(flugleiter, 'settings/readAccess/flug%2Eleiter@example%2Ecom')));
-  await expect('login reads the missing entry of its address', true, get(ref(carol, 'settings/readAccess/carol@example%2Ecom')));
+  // The node is locked; the app learns read access from
+  // GET /users/me/session (functions/account)
+  await expect('login cannot read the entry of its verified address (API only)', false, get(ref(operator, 'settings/readAccess/operator@example%2Ecom')));
+  await expect('login cannot read the entry of its address written otherwise (API only)', false, get(ref(flugleiter, 'settings/readAccess/flug%2Eleiter@example%2Ecom')));
+  await expect('login cannot read the missing entry of its address (API only)', false, get(ref(carol, 'settings/readAccess/carol@example%2Ecom')));
   await expect('login cannot read the entry of another address', false, get(ref(carol, 'settings/readAccess/operator@example%2Ecom')));
   await expect('login cannot read the list', false, get(ref(operator, 'settings/readAccess')));
   await expect('admin cannot read the list (only through the functions)', false, get(ref(admin, 'settings/readAccess')));

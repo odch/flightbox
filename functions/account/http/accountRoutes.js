@@ -180,11 +180,10 @@ function getPasskeys(passkeyStore) {
 
 /**
  * The session flags, the own profile and the own passkeys of the web app,
- * so that the rules can lock their database nodes (/logins,
- * /settings/readAccess, /profiles, /webauthnCredentials) for clients.
- * Firebase ID tokens only (never a token of the central login); every
- * route also under /api; no route takes a uid or an address, they are
- * always the caller's.
+ * whose database nodes (/logins, /settings/readAccess, /profiles,
+ * /webauthnCredentials) the rules lock for clients. Firebase ID tokens only
+ * (never a token of the central login); every route also under /api; no
+ * route takes a uid or an address, they are always the caller's.
  *
  * GET /users/me/session: every session, guest and kiosk included,
  *   {session: {admin, readAccess, links, hintsDismissable,
