@@ -6,8 +6,9 @@ const { emailKey } = require('../../settings/domain/emailKey');
 const { mayReadInFull } = require('./fullView');
 const { readAccess } = require('./readAccess');
 
-// The read cases of the table in testing/readCases.js; the delete cases run
-// in decideDelete.spec.js.
+// The read cases of the table shared with the emulator parity run
+// (test/rules/movementReadDeleteParity.rules.js); the delete cases run in
+// decideDelete.spec.js.
 describe('movement domain', () => {
   describe.each(VARIANT_NAMES)('read and delete cases for %s', variantName => {
     const { policy } = loadVariant(variantName);
