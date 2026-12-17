@@ -11,6 +11,7 @@ const {
   persistChallenge,
   verifyAuthenticatedUser,
 } = require('./webauthnHelpers');
+const { isSharedUid } = require('./sharedSessions');
 
 async function loadExistingCredentials(uid) {
   const snapshot = await getDatabase().ref('/webauthnCredentials').child(uid).once('value');
@@ -44,6 +45,10 @@ exports.generateWebauthnRegistrationOptions = onRequest({ region: 'europe-west1'
       }
 
       const { uid, email } = authContext;
+      // A passkey of a shared session would sign anybody in as it
+      if (isSharedUid(uid)) {
+        return res.status(403).json({ error: 'Not available to shared sessions' });
+      }
       const { rpID, rpName } = getRpConfig();
 
       const existing = await loadExistingCredentials(uid);

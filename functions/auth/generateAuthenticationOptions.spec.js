@@ -161,6 +161,53 @@ describe('functions', () => {
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
+    // The guest user can carry an address; its passkeys (registered
+    // before the fix) must not be offered, and the answer must look like
+    // the one for an address without an account.
+    it('answers an address of the guest session like an unknown one', async () => {
+      mockCredentialsRef.once.mockResolvedValue({
+        exists: () => true,
+        val: () => ({ cred2: { transports: ['internal'] } }),
+      });
+      const notFound = Object.assign(new Error('no user'), { code: 'auth/user-not-found' });
+      mockAuthAdmin.getUserByEmail.mockRejectedValueOnce(notFound).mockResolvedValueOnce({ uid: 'guest' });
+
+      const unknownRes = makeRes();
+      await capturedHandler(makeReq('POST', { email: 'guest@example.com' }), unknownRes);
+      const guestRes = makeRes();
+      await capturedHandler(makeReq('POST', { email: 'guest@example.com' }), guestRes);
+
+      expect(mockAuthAdmin.getUserByEmail).toHaveBeenNthCalledWith(2, 'guest@example.com');
+      expect(mockGenerateDecoyCredentials).toHaveBeenNthCalledWith(2, 'guest@example.com');
+      const [unknownOptions, guestOptions] = mockGenerateAuthenticationOptions.mock.calls.map(([options]) => options);
+      expect(guestOptions.allowCredentials).toEqual([{ id: 'decoy-cred', transports: ['internal'] }]);
+      expect(guestOptions).toEqual(unknownOptions);
+      const [unknownChallenge, guestChallenge] = mockPersistChallenge.mock.calls.map(([record]) => record);
+      expect(guestChallenge).toEqual(expect.objectContaining({ uid: null, email: 'guest@example.com' }));
+      expect(guestChallenge).toEqual(unknownChallenge);
+      expect(guestRes.status).toHaveBeenCalledWith(200);
+      expect(guestRes.json.mock.calls).toEqual(unknownRes.json.mock.calls);
+      // /webauthnCredentials/guest is not read
+      expect(mockCredentialsRef.once).not.toHaveBeenCalled();
+      expect(mockCredentialsRef.child).not.toHaveBeenCalledWith('guest');
+    });
+
+    it('answers an address of the kiosk session with decoys', async () => {
+      mockCredentialsRef.once.mockResolvedValue({
+        exists: () => true,
+        val: () => ({ cred3: { transports: ['usb'] } }),
+      });
+      mockAuthAdmin.getUserByEmail.mockResolvedValue({ uid: 'kiosk' });
+
+      const res = makeRes();
+      await capturedHandler(makeReq('POST', { email: 'kiosk@example.com' }), res);
+
+      const call = mockGenerateAuthenticationOptions.mock.calls[0][0];
+      expect(call.allowCredentials).toEqual([{ id: 'decoy-cred', transports: ['internal'] }]);
+      expect(mockPersistChallenge).toHaveBeenCalledWith(expect.objectContaining({ uid: null }));
+      expect(mockCredentialsRef.once).not.toHaveBeenCalled();
+    });
+
     it('returns 500 on unexpected error', async () => {
       mockGetRpConfig.mockImplementation(() => { throw new Error('boom'); });
       const res = makeRes();
