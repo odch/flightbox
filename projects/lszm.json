@@ -75,12 +75,7 @@
       "firebaseProjectId": "lszm-prod",
       "firebaseDatabaseUrl": "https://lszm-prod-eu.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyBeSPI8y2oli06U-29zBC6Ehce_sWWnkSE",
-      "passkeysEnabled": true,
-      "centralLogin": {
-        "issuer": "https://app.flightbox.aero",
-        "jwksUri": "https://app.flightbox.aero/oidc/jwks",
-        "audience": "flightbox-lszm-prod"
-      }
+      "passkeysEnabled": true
     }
   },
   "theme": "lszm",

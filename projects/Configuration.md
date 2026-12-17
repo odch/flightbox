@@ -618,9 +618,10 @@ Set on:
 
 * `test` of `lsze`, `lszm`, `lspl`, `lszo` and `lszt`, with the dev environment of the pilot app: issuer
   `https://app.dev.flightbox.aero`, keys `https://app.dev.flightbox.aero/oidc/jwks`, audiences
-  `flightbox-<project>-test` (e.g. `flightbox-lspl-test`);
-* `production` of `lsze` and `lszm`, with the pilot app's production: issuer `https://app.flightbox.aero`, keys
-  `https://app.flightbox.aero/oidc/jwks`, audiences `flightbox-lsze-prod` and `flightbox-lszm-prod`.
+  `flightbox-<project>-test` (e.g. `flightbox-lspl-test`).
+
+No production environment sets it yet. There it would be the pilot app's production: issuer
+`https://app.flightbox.aero`, keys `https://app.flightbox.aero/oidc/jwks`, audience `flightbox-<project>-prod`.
 
 The app of these instances keeps writing movements to the database directly (it reads one movement and deletes
 through the API on every instance; `movementWritesViaApi` is on `lsze` and `lspl` test only).
