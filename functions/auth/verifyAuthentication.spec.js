@@ -249,5 +249,63 @@ describe('functions', () => {
       }), res);
       expect(res.status).toHaveBeenCalledWith(400);
     });
+
+    // A passkey stored under a shared uid (registered before the fix)
+    // must never sign anyone in as the guest or kiosk session.
+    describe('shared sessions', () => {
+      const validCredential = () => snap({ publicKey: publicKeyB64url, counter: 0 });
+
+      beforeEach(() => {
+        mockAuthAdmin.getUser.mockResolvedValue({});
+        mockVerifyAuthenticationResponse.mockResolvedValue({
+          verified: true,
+          authenticationInfo: { newCounter: 0 },
+        });
+      });
+
+      const expectUnknownCredential = res => {
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({ error: 'Unknown credential' });
+        expect(res.json).toHaveBeenCalledTimes(1);
+        expect(mockVerifyAuthenticationResponse).not.toHaveBeenCalled();
+        expect(mockAuthAdmin.createCustomToken).not.toHaveBeenCalled();
+        expect(mockAuthAdmin.getUser).not.toHaveBeenCalled();
+        expect(mockDbRef.update).not.toHaveBeenCalled();
+        expect(mockAdmin.getDatabase().ref).not.toHaveBeenCalledWith('/webauthnCredentials');
+      };
+
+      it('answers a challenge of the guest session as an unknown credential', async () => {
+        mockConsumeChallenge.mockResolvedValue({ challenge: 'c', uid: 'guest', email: 'g@example.com' });
+        mockDbRef.once.mockResolvedValue(validCredential());
+
+        const res = makeRes();
+        await capturedHandler(makeReq('POST', {
+          challengeKey: 'k',
+          assertionResponse: { id: credentialId },
+        }), res);
+
+        expectUnknownCredential(res);
+        expect(mockDbRef.once).not.toHaveBeenCalled();
+      });
+
+      it('answers a passkey that the owner index gives to the kiosk as unknown', async () => {
+        mockConsumeChallenge.mockResolvedValue({ challenge: 'c', uid: null, email: null });
+        mockDbRef.once
+          .mockResolvedValueOnce(snap({ uid: 'kiosk' }))
+          .mockResolvedValue(validCredential());
+
+        const res = makeRes();
+        await capturedHandler(makeReq('POST', {
+          challengeKey: 'k',
+          assertionResponse: { id: credentialId },
+        }), res);
+
+        expectUnknownCredential(res);
+        // only the owner lookup, not the credential of the kiosk
+        expect(mockDbRef.once).toHaveBeenCalledTimes(1);
+        expect(mockAdmin.getDatabase().ref).toHaveBeenCalledWith('/webauthnCredentialOwners');
+        expect(mockDbRef.child).not.toHaveBeenCalledWith('kiosk');
+      });
+    });
   });
 });

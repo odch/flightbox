@@ -221,5 +221,32 @@ describe('functions', () => {
         expect(res.json.mock.calls[0][0].deviceName).toBe(expected);
       }
     });
+
+    // No passkey for the fixed uids of the shared sessions, refused
+    // before the body is read or a challenge is used up.
+    it.each(['guest', 'kiosk'])('refuses to store a passkey for the shared session %s', async uid => {
+      mockVerifyRecentAuth.mockResolvedValue({ uid, email: null });
+      mockConsumeChallenge.mockResolvedValue({ uid, challenge: 'c' });
+      mockVerifyRegistrationResponse.mockResolvedValue({
+        verified: true,
+        registrationInfo: {
+          credential: { id: makeCredentialIdBuffer(), publicKey: Buffer.from('pubkey-bytes'), counter: 0 },
+        },
+      });
+      const req = makeReq('POST');
+      const readBody = jest.fn(() => ({ challengeKey: 'k', attestationResponse: { response: {} } }));
+      Object.defineProperty(req, 'body', { get: readBody });
+
+      const res = makeRes();
+      await capturedHandler(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Not available to shared sessions' });
+      expect(readBody).not.toHaveBeenCalled();
+      expect(mockConsumeChallenge).not.toHaveBeenCalled();
+      expect(mockVerifyRegistrationResponse).not.toHaveBeenCalled();
+      expect(mockDbRef.set).not.toHaveBeenCalled();
+      expect(mockAdmin.getDatabase).not.toHaveBeenCalled();
+    });
   });
 });
