@@ -32,6 +32,7 @@ function loadApi(projectConfig, { pprEnabled = false } = {}) {
     loaded = {
       api: require('./index'),
       fbAdminAuth: require('./fbAuth').fbAdminAuth,
+      fbAuthExcludingShared: require('./fbAuth').fbAuthExcludingShared,
       getDatabase: require('firebase-admin/database').getDatabase,
       getAuth: require('firebase-admin/auth').getAuth,
       pprRoutes: require('../ppr/routes'),
@@ -102,6 +103,69 @@ describe('functions', () => {
 
       expect(res.send).toHaveBeenCalledWith({
         status: 'open', last_update_date: '2026-10-04T07:00:00.000Z', last_update_by: 'Hans Meier', message: 'Offen',
+      });
+    });
+
+    describe('customs prepopulated form', () => {
+      const { loadVariant } = require('../movements/domain/testing/projectPolicies');
+      const { serverConfig } = loadVariant('lsze');
+      const DEPARTURE = {
+        createdBy: 'pilot@example.com', dateTime: '2026-06-16T10:00:00.000Z', immatriculation: 'HBABC',
+        location: 'LSZH', mtow: 1000, aircraftCategory: 'Flugzeug', duration: '01:30', email: 'pilot@example.com',
+      };
+
+      beforeEach(() => {
+        jest.spyOn(console, 'info').mockImplementation(() => undefined);
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        console.info.mockRestore();
+        console.error.mockRestore();
+      });
+
+      const callRoute = async ({ api, getDatabase }, db, req) => {
+        getDatabase.mockReturnValue(db);
+        const layer = findRoute(api, '/api/customs/prepopulated-forms');
+        const res = { status: jest.fn(() => res), send: jest.fn(() => res) };
+        const stack = layer.route.stack;
+        await stack[stack.length - 1].handle(req, res, jest.fn());
+        return res;
+      };
+
+      it('serves the customs prepopulated form to users that are not guest or kiosk', () => {
+        const { api, fbAuthExcludingShared } = loadApi({ ...serverConfig, reportApiEnabled: false });
+        const layer = findRoute(api, '/api/customs/prepopulated-forms');
+
+        expect(layer.route.methods).toEqual({ post: true });
+        expect(layer.route.path).toEqual(['/customs/prepopulated-forms', '/api/customs/prepopulated-forms']);
+        expect(layer.route.stack[0].handle).toBe(fbAuthExcludingShared);
+        expect(layer.route.stack).toHaveLength(2);
+      });
+
+      it('builds the form of another pilot\'s movement for nobody (404)', async () => {
+        const loaded = loadApi({ ...serverConfig, reportApiEnabled: false });
+        const db = createMemoryDb({ departures: { k1: DEPARTURE } });
+
+        const res = await callRoute(loaded, db, {
+          body: { movementType: 'departure', movementKey: 'k1' }, fbUserId: 'other-uid', fbUserEmail: 'other@example.com',
+        });
+
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(res.send).toHaveBeenCalledWith({ error: 'Movement not found' });
+        expect(console.info).not.toHaveBeenCalled();
+      });
+
+      it('builds the form of the owner\'s movement (503 while customs is not configured)', async () => {
+        const loaded = loadApi({ ...serverConfig, reportApiEnabled: false });
+        const db = createMemoryDb({ departures: { k1: DEPARTURE } });
+
+        const res = await callRoute(loaded, db, {
+          body: { movementType: 'departure', movementKey: 'k1' }, fbUserId: 'pilot-uid', fbUserEmail: 'pilot@example.com',
+        });
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(console.info).toHaveBeenCalledTimes(1);
       });
     });
 
