@@ -179,6 +179,13 @@ with it. All routes answer CORS requests from any origin.
 | `POST` | `/api/customs/prepopulated-forms` | user, not guest or kiosk | [Customs](#customs) form for a movement |
 | `GET` | `/api/customs/availability` | user | Whether [customs](#customs) is configured |
 | `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
+| `GET` | `/api/users/me/session` | user | The [session flags](#session-profile-and-passkeys) |
+| `GET` | `/api/users/me/profile` | user, not guest or kiosk | The own [profile](#session-profile-and-passkeys) |
+| `PATCH` | `/api/users/me/profile` | user, not guest or kiosk | Changes its fields |
+| `POST` | `/api/users/me/profile/privacy-policy-acceptance` | user, not guest or kiosk | Records the acceptance once |
+| `POST` | `/api/users/me/profile/aircrafts` | user, not guest or kiosk | Adds a favourite aircraft |
+| `PUT`, `DELETE` | `/api/users/me/profile/aircrafts/<registration>` | user, not guest or kiosk | Changes or removes one |
+| `GET` | `/api/users/me/passkeys` | user, not guest or kiosk | The own passkeys (no keys) |
 | `GET` | `/api/settings/help-text` | user | The [help text](#help-text) at the top of the help page |
 | `PUT` | `/api/settings/help-text` | admin | Sets or removes the [help text](#help-text) |
 | `GET` | `/api/settings/read-access` | admin | The logins with [read access](#read-access) |
@@ -230,8 +237,9 @@ projects with `centralLogin`, the silent sign-in only where the environment's `c
   [movement writes](#movement-writes), the [help text](#help-text), the [read access](#read-access), the
   [settings](#settings-with-one-value), the [setting lists](#setting-lists), the
   [aircraft register and aerodromes](#aircraft-register-and-aerodromes), the [messages](#messages), the
-  [changes of the aerodrome status](#changes-of-the-aerodrome-status) and the [pilot app](#pilot-app) answer
-  in their JSON error format instead.
+  [changes of the aerodrome status](#changes-of-the-aerodrome-status), the
+  [session, profile and passkeys](#session-profile-and-passkeys) and the [pilot app](#pilot-app) answer in their
+  JSON error format instead.
 
 #### Aerodrome status ####
 
@@ -553,6 +561,96 @@ reasons `required`, `invalid-format` for `immatriculation`, `location`, `from` a
 with the reason `insufficient-scope` (a token without `movements:read`) or `central-login-required` (a Firebase ID
 token of the web app, also of admins, guest and kiosk), `429 resource-exhausted` (reason `rate-limited`, with
 `Retry-After` in seconds), `500 internal`.
+
+#### Session, profile and passkeys ####
+
+What the app knows of its own login, its profile and its passkeys (`functions/account`). Firebase ID tokens only
+(an access token of the central login answers `401`); the answers are never cached (`Cache-Control: no-store`).
+Guest and kiosk get the session flags, but no profile and no passkeys: `403 permission-denied` with the reason
+`shared-session`, and nothing is read for them.
+
+`GET /api/users/me/session` (user, also guest and kiosk): the flags of the session, always all five, as booleans:
+
+```
+{"session": {"admin": false, "readAccess": false, "links": true, "hintsDismissable": true,
+             "movementDetectionVisible": false}}
+```
+
+* `admin`, `links`, `hintsDismissable` and `movementDetectionVisible` come from `/logins/<uid>`, which stays set by
+  hand in the Firebase console: `admin` and `movementDetectionVisible` only if `true` there, `links` and
+  `hintsDismissable` unless `false` there. Without a record the defaults above apply.
+* `admin` is the flag of the user interface (the admin area in the menu). The rights of the API and the database
+  rules come from `/admins/<uid>`; set both for an admin.
+* `readAccess`: whether the login has [read access](#read-access): only where logins are personal (`loginForm`
+  `email`), for a verified address of a login other than guest and kiosk. The address is that of the token, never
+  one of the request.
+
+`GET /api/users/me/profile`: `200 {"profile": {...}}`, `{"profile": {}}` without one. Only these keys, each where it
+is set: `memberNr`, `email`, `firstname`, `lastname`, `phone` (as stored), `language` (`de` or `en`),
+`privacyPolicyAcceptedAt`, `centralProfileSyncedAt` and `aircrafts`, a list of
+`{immatriculation, aircraftType, mtow, aircraftCategory}` (`null` for a value not set). A profile of the former
+form, with one aircraft in top-level fields, is shown as a list of that aircraft; the next aircraft change stores it
+so.
+
+```
+{"profile": {"firstname": "Max", "lastname": "Muster", "email": "max@example.com", "language": "de",
+  "privacyPolicyAcceptedAt": "2026-12-01T10:00:00.000Z",
+  "aircrafts": [{"immatriculation": "HBKOF", "aircraftType": "DR40", "mtow": 1000, "aircraftCategory": "Flugzeug"}]}}
+```
+
+Every change answers `200` with the profile after it, as `GET` does:
+
+* `PATCH /api/users/me/profile` with some of these fields (at most 8 KiB); `null`, or a text that is blank after
+  trimming, removes one. The other keys of the profile stay.
+
+  | Field | Value |
+  |---|---|
+  | `memberNr` | text, trimmed, at most 50 characters |
+  | `email` | text, trimmed, at most 254 characters, an e-mail address |
+  | `firstname`, `lastname` | text, trimmed, at most 100 characters |
+  | `phone` | text, trimmed, at most 30 characters |
+  | `language` | `de` or `en` |
+
+* `POST /api/users/me/profile/privacy-policy-acceptance` (no body): records the time of the server as
+  `privacyPolicyAcceptedAt`, unless one is recorded already.
+* `POST /api/users/me/profile/aircrafts` with an aircraft (at most 4 KiB). A registration listed already is left as
+  it is; otherwise the aircraft is added and the list sorted by registration, at most 50 aircraft.
+
+  | Field | Value |
+  |---|---|
+  | `immatriculation` | required; text, trimmed, at most 20 characters, not dots only (`.`, `..`: a path segment of dots is dropped from URLs, so `PUT` and `DELETE` could not address it) |
+  | `aircraftType` | text, trimmed, at most 20 characters; `null` or blank for none |
+  | `mtow` | a number above 0; `null` for none |
+  | `aircraftCategory` | one of the categories of `functions/aircraftCategories.js`; `null` for none |
+
+* `PUT /api/users/me/profile/aircrafts/<registration>` with an aircraft as for `POST`: replaces the first aircraft
+  with exactly this registration (URL-encoded in the path, 1 to 20 characters, not dots only) and sorts the list. If
+  another aircraft has the new registration already, nothing changes. An `aircraftType` above 20 characters is taken
+  only when the replaced aircraft has exactly this type (trimmed), as favourites stored before the limit may; any
+  other is refused with `too-long`.
+* `DELETE /api/users/me/profile/aircrafts/<registration>`: removes the first aircraft with this registration; also
+  `200` if there is none.
+
+`GET /api/users/me/passkeys`: the own passkeys, without their keys, in the order of the database:
+
+```
+{"passkeys": [{"credentialId": "...", "deviceName": "Chrome on macOS", "createdAt": 1765000000000,
+               "lastUsedAt": null}]}
+```
+
+`deviceName`, `createdAt` and `lastUsedAt` are `null` where they are not set. Guest and kiosk cannot register a
+passkey or sign in with one.
+
+Errors are JSON as for the [movement writes](#movement-writes): `400 invalid-argument` (`details.validationErrors`
+with the reasons `unknown-field`, `not-a-string`, `too-long`, `invalid`, `not-allowed` and, for `immatriculation`,
+`required`; or `details.reason` `invalid-body`, `malformed-body` or `body-too-large`), `401 unauthenticated`,
+`403 permission-denied` (reason `shared-session`), `404 not-found` (reason `aircraft-not-found`, `PUT`),
+`409 failed-precondition` (reason `too-many-aircraft`, or `unsupported-uid` for a login whose id cannot be a
+database key) and `500 internal`.
+
+The changes are logged with the request id, the uid and the names of the changed fields, or whether something
+changed; never their values. No log of the API carries a registration, but `PUT` and `DELETE` have it in their path,
+so the request logs of the platform and the path of a logged internal error contain it.
 
 #### Invoice recipients ####
 

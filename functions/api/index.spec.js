@@ -1,3 +1,4 @@
+/** @jest-environment node */
 jest.mock('firebase-functions/v2/https', () => ({
   onRequest: (options, app) => app,
 }));
@@ -19,6 +20,7 @@ jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
 jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));
 
 const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
+const { listen } = require('./http/testing/listen');
 
 const routeLayers = app => app.router.stack.filter(layer => layer.route);
 
@@ -31,6 +33,7 @@ function loadApi(projectConfig, { pprEnabled = false } = {}) {
       api: require('./index'),
       fbAdminAuth: require('./fbAuth').fbAdminAuth,
       getDatabase: require('firebase-admin/database').getDatabase,
+      getAuth: require('firebase-admin/auth').getAuth,
       pprRoutes: require('../ppr/routes'),
       publicPprRoutes: require('../ppr/publicRoutes'),
     };
@@ -287,6 +290,190 @@ describe('functions', () => {
         ['requestId', expect.any(String), expect.any(String), expect.any(String)],
         ['requestId', expect.any(String), 'requireAdmin', expect.any(String)],
       ]);
+    });
+
+    it('serves the session, the own profile and passkeys to signed-in users', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const layers = routeLayers(api).filter(layer =>
+        [].concat(layer.route.path).some(path => ['/api/users/me/session', '/api/users/me/profile', '/api/users/me/passkeys']
+          .some(prefix => path.startsWith(prefix))));
+
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+        [['get'], ['/users/me/session', '/api/users/me/session']],
+        [['get'], ['/users/me/profile', '/api/users/me/profile']],
+        [['patch'], ['/users/me/profile', '/api/users/me/profile']],
+        [['post'], ['/users/me/profile/privacy-policy-acceptance', '/api/users/me/profile/privacy-policy-acceptance']],
+        [['post'], ['/users/me/profile/aircrafts', '/api/users/me/profile/aircrafts']],
+        [['put'], ['/users/me/profile/aircrafts/:immatriculation', '/api/users/me/profile/aircrafts/:immatriculation']],
+        [['delete'], ['/users/me/profile/aircrafts/:immatriculation', '/api/users/me/profile/aircrafts/:immatriculation']],
+        [['get'], ['/users/me/passkeys', '/api/users/me/passkeys']],
+      ]);
+      // GET, POST privacy acceptance, DELETE: requestId, appAuth, handler;
+      // PATCH, POST aircraft, PUT: requestId, appAuth, jsonBody, handler
+      const withoutBody = ['requestId', expect.any(String), expect.any(String)];
+      const withBody = ['requestId', expect.any(String), expect.any(String), expect.any(String)];
+      expect(layers.map(layer => layer.route.stack.map(entry => entry.name))).toEqual([
+        withoutBody, withoutBody, withBody, withoutBody, withBody, withBody, withoutBody, withoutBody,
+      ]);
+    });
+
+    it('serves the account routes also on projects with shared access', () => {
+      const { api } = loadApi({ reportApiEnabled: false, loginForm: 'usernamePassword', firebaseProjectId: 'lspv-test' });
+      const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+      expect(paths).toEqual(expect.arrayContaining([
+        '/api/users/me/session', '/api/users/me/profile', '/api/users/me/profile/privacy-policy-acceptance',
+        '/api/users/me/profile/aircrafts', '/api/users/me/profile/aircrafts/:immatriculation', '/api/users/me/passkeys',
+      ]));
+    });
+
+    // Guards against a later {loginTokens} in registerAccountRoutes: an
+    // access token of the central login must never reach these routes.
+    it('never lets central login tokens into the account routes', async () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const { api, getAuth, getDatabase } = loadApi({ reportApiEnabled: false, centralLogin });
+      const verifyIdToken = jest.fn().mockRejectedValue(Object.assign(new Error('x'), { code: 'auth/argument-error' }));
+      getAuth.mockReturnValue({ verifyIdToken });
+      getDatabase.mockClear();
+      const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+      const token = [
+        part({ alg: 'RS256', typ: 'at+jwt', kid: 'k1' }),
+        part({ iss: centralLogin.issuer, sub: 'acc-1', aud: centralLogin.audience, email: 'pilot@example.com' }),
+        'c2lnbmF0dXJl',
+      ].join('.');
+
+      const server = await listen(api);
+      try {
+        const requests = [
+          ['GET', '/api/users/me/session'],
+          ['GET', '/api/users/me/profile'],
+          ['PATCH', '/api/users/me/profile', { firstname: 'Pilot' }],
+          ['POST', '/api/users/me/profile/privacy-policy-acceptance'],
+          ['POST', '/api/users/me/profile/aircrafts', { immatriculation: 'HBKOF' }],
+          ['PUT', '/api/users/me/profile/aircrafts/HBKOF', { immatriculation: 'HBKOF' }],
+          ['DELETE', '/api/users/me/profile/aircrafts/HBKOF'],
+          ['GET', '/api/users/me/passkeys'],
+          ['GET', '/users/me/session'],
+          ['PATCH', '/users/me/profile', { firstname: 'Pilot' }],
+        ];
+        for (const [method, path, body] of requests) {
+          verifyIdToken.mockClear();
+          const headers = { Authorization: `Bearer ${token}` };
+          if (body) {
+            headers['Content-Type'] = 'application/json';
+          }
+          const response = await server.request(path, {
+            method,
+            headers,
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+
+          expect(response.status).toBe(401);
+          expect(response.headers.get('www-authenticate')).toBe('Bearer');
+          expect((await response.json()).error.code).toBe('unauthenticated');
+          expect(verifyIdToken).toHaveBeenCalledWith(token, true);
+        }
+        expect(getDatabase).not.toHaveBeenCalled();
+      } finally {
+        await server.close();
+      }
+    });
+
+    // The default composition of registerAccountRoutes: the project config
+    // of index.js (loginForm decides whether the read-access list counts)
+    // and the stores on the Admin SDK database, end to end.
+    describe('account routes with the project config and the Admin SDK stores', () => {
+      const PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', email_verified: true };
+      const SEED = {
+        logins: { 'pilot-uid': { links: false } },
+        settings: { readAccess: { 'pilot@example%2Ecom': true } },
+        profiles: { 'pilot-uid': { firstname: 'P', aircrafts: [{ immatriculation: 'HBKOF' }] } },
+      };
+
+      async function withAccountApi(projectConfig, run) {
+        const { api, getAuth, getDatabase } = loadApi({ reportApiEnabled: false, ...projectConfig });
+        const verifyIdToken = jest.fn(async () => ({ ...PILOT }));
+        getAuth.mockReturnValue({ verifyIdToken });
+        const db = createMemoryDb(SEED);
+        getDatabase.mockReturnValue(db);
+        const server = await listen(api);
+        const request = (method, path, body) => server.request(path, {
+          method,
+          headers: {
+            Authorization: 'Bearer id-token',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+        try {
+          await run({ request, db, verifyIdToken });
+        } finally {
+          await server.close();
+        }
+      }
+
+      it('gives a verified, listed login read access where the project has personal logins', async () => {
+        await withAccountApi({ loginForm: 'email' }, async ({ request, verifyIdToken }) => {
+          const session = await request('GET', '/api/users/me/session');
+          expect(session.status).toBe(200);
+          expect(await session.json()).toEqual({
+            session: {
+              admin: false,
+              readAccess: true,
+              links: false,
+              hintsDismissable: true,
+              movementDetectionVisible: false,
+            },
+          });
+          expect(verifyIdToken).toHaveBeenCalledWith('id-token', true);
+
+          const profile = await request('GET', '/api/users/me/profile');
+          expect(profile.status).toBe(200);
+          expect(await profile.json()).toEqual({
+            profile: {
+              firstname: 'P',
+              aircrafts: [{ immatriculation: 'HBKOF', aircraftType: null, mtow: null, aircraftCategory: null }],
+            },
+          });
+        });
+      });
+
+      it.each([
+        ['shared access', { loginForm: 'usernamePassword' }],
+        ['no login form', {}],
+      ])('gives no read access on a project with %s', async (_, projectConfig) => {
+        await withAccountApi(projectConfig, async ({ request }) => {
+          const session = await request('GET', '/api/users/me/session');
+          expect(session.status).toBe(200);
+          expect((await session.json()).session).toEqual({
+            admin: false,
+            readAccess: false,
+            links: false,
+            hintsDismissable: true,
+            movementDetectionVisible: false,
+          });
+        });
+      });
+
+      it('writes the own profile in the database through the transaction store', async () => {
+        await withAccountApi({ loginForm: 'email' }, async ({ request, db }) => {
+          const patch = await request('PATCH', '/api/users/me/profile', { lastname: ' Pilot ', firstname: null });
+          expect(patch.status).toBe(200);
+          expect((await patch.json()).profile).toEqual({
+            lastname: 'Pilot',
+            aircrafts: [{ immatriculation: 'HBKOF', aircraftType: null, mtow: null, aircraftCategory: null }],
+          });
+
+          const add = await request('POST', '/api/users/me/profile/aircrafts', { immatriculation: 'HBAAA' });
+          expect(add.status).toBe(200);
+
+          expect(db.read('/profiles')).toEqual({
+            'pilot-uid': { lastname: 'Pilot', aircrafts: [{ immatriculation: 'HBAAA' }, { immatriculation: 'HBKOF' }] },
+          });
+          expect(db.read('/logins')).toEqual(SEED.logins);
+          expect(db.read('/settings')).toEqual(SEED.settings);
+        });
+      });
     });
 
     it('lets admins read and change the aerodrome status, everybody read it', () => {
