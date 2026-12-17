@@ -104,6 +104,10 @@ In the https://github.com/odch/flightbox-stripe repository, set the following Gi
 - `FIREBASE_RTDB_NAME`
 - `FIREBASE_RTDB_URL`
 
+Deploy the cloud functions first, then the app and its rules: the app reads data through the API that the
+functions serve, and the rules lock the database nodes the previous app read. The deploy workflows do the same
+(`needs: build_and_deploy_functions`).
+
 ##### Deploy app
 
 Before executing this command, make sure the correct project was built using the Node version

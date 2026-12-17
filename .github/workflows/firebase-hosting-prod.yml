@@ -5,6 +5,8 @@ name: Deploy (prod)
       - master
 jobs:
   build_and_deploy:
+    # The functions first: the app calls the API they serve, and the rules lock nodes the previous app read
+    needs: build_and_deploy_functions
     runs-on: ubuntu-latest
     strategy:
       matrix:
