@@ -1,16 +1,18 @@
 import {all, call, fork, put, race, select, take, takeEvery} from 'redux-saga/effects'
-import {get} from 'firebase/database';
 import * as actions from './actions';
-import {Passkey} from './actions';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
 import createChannel from '../../util/createChannel';
-import firebase, {
+import {
   authenticate as fbAuth,
   requestSignInCode as fbRequestSignInCode,
   verifyOtpCode as fbVerifyOtpCode,
   unauth as fbUnauth,
-  watchAuthState
+  watchAuthState,
+  getIdToken,
+  currentUid
 } from '../../util/firebase';
+import * as remote from './remote';
+import {SessionFlags} from './remote';
 import {
   registerPasskey as fbRegisterPasskey,
   authenticateWithPasskey as fbAuthenticateWithPasskey,
@@ -34,36 +36,49 @@ import {
   turnOffCentralSignIn
 } from '../../util/centralSignIn'
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams'
-import {emailKey} from '../../util/emailKey'
 import i18n from '../../i18n'
 
-export function getLoginData(uid: string) {
-  return get(firebase('/logins/' + uid))
-    .then(snapshot => {
-      if (snapshot.exists()) {
-        return snapshot.val();
-      }
-      return null;
-    })
-    .catch(() => null);
-}
+// The flags of a login without record, and of every session whose flags
+// cannot be loaded
+export const DEFAULT_SESSION_FLAGS: SessionFlags = Object.freeze({
+  admin: false,
+  readAccess: false,
+  links: true,
+  hintsDismissable: true,
+  movementDetectionVisible: false,
+});
+
+// The flags of the kiosk when its own cannot be loaded: its login record
+// hides the menu with the sign-out (links: false), so a failed or slow
+// request must not let a passer-by sign the public terminal out. Every
+// other session keeps the defaults.
+const KIOSK_FALLBACK_FLAGS: SessionFlags = Object.freeze({...DEFAULT_SESSION_FLAGS, links: false});
+
+const fallbackFlagsOf = (uid: string): SessionFlags =>
+  uid === 'kiosk' ? KIOSK_FALLBACK_FLAGS : DEFAULT_SESSION_FLAGS;
 
 /**
- * Whether the login has read access: its verified address is on the list the
- * admins keep (/settings/readAccess), so the database rules let it read all
- * movements. Only where logins are personal; never for the shared guest and
- * kiosk sessions or an address that is not verified, whose entry the rules do
- * not let them read. A failure counts as no read access.
+ * The session flags of `uid` from the API (GET /users/me/session): the UI
+ * admin flag, links, hints and detections of its login record, and whether
+ * its login has read access to all movements. Any failure, the timeout of
+ * the request included, gives the defaults (for the kiosk without links)
+ * and is logged.
  */
-export function loadReadAccess(uid: string, email: unknown, emailVerified: unknown): Promise<boolean> {
-  const personalLogins = typeof __CONF__ !== 'undefined' && __CONF__.loginForm === 'email';
-  if (!personalLogins || uid === 'guest' || uid === 'kiosk' || emailVerified !== true
-    || typeof email !== 'string' || email === '') {
-    return Promise.resolve(false);
+export async function loadSessionFlags(uid: string): Promise<SessionFlags | null> {
+  // The flags of `uid`, or null when another sign-in or a sign-out overtook
+  // its event: the flags of one user never go into another's authData.
+  if (currentUid() !== uid) {
+    return null;
   }
-  return get(firebase('/settings/readAccess/' + emailKey(email.toLowerCase())))
-    .then(snapshot => snapshot.val() === true)
-    .catch(() => false);
+  let flags: SessionFlags;
+  try {
+    // getIdToken() takes the current user synchronously, right after the check
+    flags = await remote.loadSession(await getIdToken());
+  } catch (e) {
+    logError('Failed to load the session', e);
+    flags = fallbackFlagsOf(uid);
+  }
+  return currentUid() === uid ? flags : null;
 }
 
 export function* doUsernamePasswordAuthentication(action: any) {
@@ -216,20 +231,13 @@ export function* doRegisterPasskey() {
 export function* doLoadPasskeys() {
   try {
     const authData = yield select(authDataSelector);
-    if (!authData || !authData.uid) {
+    // The shared guest and kiosk sessions have no passkeys of their own
+    if (!authData || !authData.uid || authData.guest || authData.kiosk) {
       yield put(actions.loadPasskeysSuccess([]));
       return;
     }
-    const snapshot = yield call(get, firebase(`/webauthnCredentials/${authData.uid}`));
-    const value = snapshot.exists() ? snapshot.val() : null;
-    const passkeys: Passkey[] = value
-      ? Object.keys(value).map(credentialId => ({
-          credentialId,
-          deviceName: value[credentialId].deviceName,
-          createdAt: value[credentialId].createdAt,
-          lastUsedAt: value[credentialId].lastUsedAt || null,
-        }))
-      : [];
+    const token = yield call(getIdToken);
+    const passkeys = yield call(remote.loadPasskeys, token);
     yield put(actions.loadPasskeysSuccess(passkeys));
   } catch (e) {
     logError('Failed to load passkeys', e);
@@ -391,12 +399,14 @@ export function* doListenFirebaseAuthentication(action: any) {
   let authData: any = null;
 
   if (authenticated) {
-    const { uid, expires, token, email, emailVerified } = action.payload.authData;
+    const { uid, expires, token, email } = action.payload.authData;
 
-    const [loginData, readAccess] = yield all([
-      call(getLoginData, uid),
-      call(loadReadAccess, uid, email, emailVerified),
-    ])
+    const flags: SessionFlags | null = yield call(loadSessionFlags, uid)
+    if (flags === null) {
+      // A later sign-in or sign-out overtook this event; its own event puts
+      // the current state
+      return
+    }
     const guest = uid === 'guest'
     const kiosk = uid === 'kiosk'
     const local = guest || kiosk || window.localStorage.getItem('isLocalSignIn') === 'true'
@@ -404,15 +414,16 @@ export function* doListenFirebaseAuthentication(action: any) {
       uid,
       expiration: expires * 1000,
       token,
-      admin: loginData && loginData.admin === true,
-      readAccess,
+      // The UI admin flag: rights are checked by the server (/admins)
+      admin: flags.admin,
+      readAccess: flags.readAccess,
       guest,
       kiosk,
       local,
-      links: !loginData || loginData.links !== false,
-      hintsDismissable: !loginData || loginData.hintsDismissable !== false,
-      // Set by hand in the database console; the rules check it too.
-      movementDetectionVisible: !!loginData && loginData.movementDetectionVisible === true,
+      // Set by hand in the console (/logins/<uid>)
+      links: flags.links,
+      hintsDismissable: flags.hintsDismissable,
+      movementDetectionVisible: flags.movementDetectionVisible,
       email
     }
   }

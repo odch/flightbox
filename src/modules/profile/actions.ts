@@ -12,7 +12,7 @@ import type { Aircraft } from './migration';
 
 export type ProfileAction =
   | { type: typeof LOAD_PROFILE }
-  | { type: typeof PROFILE_LOADED; payload: { profile: Record<string, unknown> } }
+  | { type: typeof PROFILE_LOADED; payload: { profile: Record<string, unknown>; uid: string } }
   | { type: typeof SAVE_PROFILE; payload: { values: Record<string, unknown> } }
   | { type: typeof SAVE_PROFILE_SUCCESS }
   | { type: typeof SAVE_PROFILE_FAILURE }
@@ -27,11 +27,14 @@ export function loadProfile() {
   };
 }
 
-export function profileLoaded(profile: Record<string, unknown>) {
+// `uid`: the account the profile was loaded for (the session of the
+// request); the reducer takes it only while the page shows that account
+export function profileLoaded(profile: Record<string, unknown>, uid: string) {
   return {
     type: PROFILE_LOADED,
     payload: {
-      profile
+      profile,
+      uid
     }
   };
 }

@@ -8,6 +8,7 @@ import {RootState} from '../modules';
 const mapStateToProps = (state: RootState) => ({
   profile: state.profile.profile,
   saving: state.profile.saving,
+  savedCount: state.profile.savedCount,
   centralEditUrl: centralProfileEditUrl(state.profile.profile),
   passkeysEnabled: __CONF__.passkeysEnabled === true,
   passkeys: (state.auth && state.auth.passkeys) || [],

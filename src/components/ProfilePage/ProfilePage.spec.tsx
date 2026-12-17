@@ -10,7 +10,8 @@ jest.mock('react-i18next', () => ({
 jest.mock('../MaterialIcon', () => () => null);
 jest.mock('../JumpNavigation', () => () => null);
 jest.mock('../VerticalHeaderLayout', () => ({ children }: { children: React.ReactNode }) => <>{children}</>);
-jest.mock('./ProfileForm', () => () => <div data-cy="profile-form"/>);
+jest.mock('./ProfileForm', () => ({ savedCount }: { savedCount: number }) =>
+  <div data-cy="profile-form" data-saved-count={savedCount}/>);
 jest.mock('./AircraftList', () => () => <div data-cy="aircraft-list"/>);
 jest.mock('./PasskeyManager', () => () => <div data-cy="passkey-manager"/>);
 jest.mock('../../util/centralSignIn', () => ({
@@ -19,12 +20,13 @@ jest.mock('../../util/centralSignIn', () => ({
 
 const EDIT_URL = 'https://app.dev.flightbox.aero/profile';
 
-const renderPage = (profile: Record<string, unknown> | undefined, centralEditUrl: string | null) => {
+const renderPage = (profile: Record<string, unknown> | undefined, centralEditUrl: string | null, savedCount = 0) => {
   const loadProfile = jest.fn();
   const view = renderWithTheme(
     <ProfilePage
       profile={profile}
       saving={false}
+      savedCount={savedCount}
       centralEditUrl={centralEditUrl}
       loadProfile={loadProfile}
       saveProfile={jest.fn()}
@@ -69,6 +71,13 @@ describe('ProfilePage', () => {
     expect(container.querySelector('[data-cy="profile-form"]')).not.toBeNull();
     expect(container.querySelector('[data-cy="aircraft-list"]')).not.toBeNull();
     expect(container.querySelector('[data-cy="passkey-manager"]')).not.toBeNull();
+  });
+
+  // ProfileForm re-initializes with the stored profile on each successful
+  // save
+  it('passes the count of successful saves to the form', () => {
+    const { container } = renderPage({ firstname: 'Erika' }, null, 3);
+    expect(container.querySelector('[data-cy="profile-form"]')!.getAttribute('data-saved-count')).toBe('3');
   });
 
   it('waits for the profile', () => {

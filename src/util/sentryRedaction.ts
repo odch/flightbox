@@ -21,10 +21,20 @@ const LINK_TOKENS = /((?:signInToken|profileToken)=)[^\s&#"'<>]*/gi;
 // 404'). The address is sent encoded, so a colon ends it.
 const READ_ACCESS_PATH = /(\bsettings\/read-access\/)[^\s?#"'<>:]*/gi;
 
+// A registration ties a person to an aircraft (a private aircraft names its
+// owner through the public register), so the own aircraft's registration
+// in the path of the app API (PUT and DELETE
+// users/me/profile/aircrafts/<registration>, modules/profile/remote.ts) is
+// cut out the same way, also from the message of a failed call
+// (AppApiError: 'Failed to PUT users/me/...: 404'). It is sent encoded, so
+// a colon ends it.
+const OWN_AIRCRAFT_PATH = /(\busers\/me\/profile\/aircrafts\/)[^\s?#"'<>:]*/gi;
+
 export const redactUrlSecrets = (text: string) => text
   .replace(PPR_STATUS_PATH, '$1[Filtered]')
   .replace(LINK_TOKENS, '$1[Filtered]')
-  .replace(READ_ACCESS_PATH, '$1[Filtered]');
+  .replace(READ_ACCESS_PATH, '$1[Filtered]')
+  .replace(OWN_AIRCRAFT_PATH, '$1[Filtered]');
 
 // A string, or an error as its name and message ('AppApiError: Failed to
 // …'), redacted; anything else as it is

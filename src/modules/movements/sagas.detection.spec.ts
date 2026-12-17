@@ -1,10 +1,16 @@
 import {call, put, select, takeEvery} from 'redux-saga/effects';
+import {runSaga} from 'redux-saga';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import {loadValue} from '../../util/firebase';
+import {getIdToken, loadValue} from '../../util/firebase';
+import {loadRemote} from '../profile';
+import {error as logError} from '../../util/log';
 import {setPendingRecord} from '../movementDetections/actions';
 
 jest.mock('./remote');
+jest.mock('../profile/remote');
+jest.mock('../../util/firebase', () => ({getIdToken: jest.fn(), loadValue: jest.fn(), currentUid: jest.fn()}));
+jest.mock('../../util/log', () => ({error: jest.fn()}));
 jest.mock('firebase/database', () => ({
   onChildAdded: jest.fn(() => jest.fn()),
   onChildChanged: jest.fn(() => jest.fn()),
@@ -62,7 +68,7 @@ describe('modules', () => {
           const generator = sagas.getDefaultValuesFromDetection('departure', DATE, ROW_ID);
 
           expect(generator.next().value).toEqual(select(sagas.movementDetectionsSelector));
-          expect(generator.next(stateWithRow(departureRow)).value).toEqual(call(sagas.getDepartureDefaultValues));
+          expect(generator.next(stateWithRow(departureRow)).value).toEqual(call(sagas.departureBaseValues));
 
           const base = {...profileDefaults, type: 'departure', date: '2026-07-20', time: '12:15', location: 'LSZT'};
           expect(generator.next(base).value).toEqual(put(setPendingRecord({
@@ -95,7 +101,7 @@ describe('modules', () => {
           generator.next();
           expect(generator.next(stateWithRow(departureRow, '2026-07-13')).value)
             .toEqual(call(loadValue, `/movementDetections/days/${DATE}/match/rows/${ROW_ID}`));
-          expect(generator.next({val: () => arrivalRow}).value).toEqual(call(sagas.getArrivalDefaultValues));
+          expect(generator.next({val: () => arrivalRow}).value).toEqual(call(sagas.arrivalBaseValues));
 
           const base = {...profileDefaults, type: 'arrival', date: '2026-07-20', time: '12:00'};
           expect(generator.next(base).value).toEqual(put(setPendingRecord({
@@ -112,6 +118,43 @@ describe('modules', () => {
             arrivalRoute: 'N',
             landingCount: 1,
           });
+        });
+
+        // The admin's profile is dropped from these values anyway: no
+        // request for it
+        it.each([
+          ['departure', departureRow, {runway: '30', departureRoute: 'W', immatriculation: 'HBXYZ', aircraftType: 'C172'}],
+          ['arrival', arrivalRow, {runway: '12', arrivalRoute: 'N', landingCount: 1}],
+        ])('neither takes a token nor loads the profile for a %s', async (movementType, row, prefilled) => {
+          jest.clearAllMocks();
+          (getIdToken as jest.Mock).mockResolvedValue('id-token');
+          (loadRemote as jest.Mock).mockResolvedValue({...profileDefaults});
+          const state = {
+            auth: {data: {uid: 'admin-uid', admin: true, guest: false, kiosk: false, email: 'admin@example.ch'}},
+            movementDetections: stateWithRow(row),
+          };
+          const dispatched: any[] = [];
+
+          const values = await runSaga(
+            {getState: () => state, dispatch: (action: any) => dispatched.push(action)},
+            sagas.getDefaultValuesFromDetection, movementType, DATE, ROW_ID,
+          ).toPromise();
+
+          expect(getIdToken).not.toHaveBeenCalled();
+          expect(loadRemote).not.toHaveBeenCalled();
+          expect(logError).not.toHaveBeenCalled();
+          expect(values).toEqual({
+            type: movementType,
+            date: DATE,
+            time: (row.prefill as any).time,
+            ...prefilled,
+          });
+          expect(dispatched).toEqual([setPendingRecord({
+            date: DATE,
+            rowId: ROW_ID,
+            movementType: movementType as 'departure' | 'arrival',
+            detectionIds: Object.keys(row.detectionIds),
+          })]);
         });
 
         it('reads the row from the database when the slice has no data', () => {

@@ -52,6 +52,7 @@ export const renderInputField = (props) => {
       name={props.name}
       type={props.type}
       readOnly={props.readOnly}
+      maxLength={props.maxLength}
       data-cy={props.input.name}
     />
   );

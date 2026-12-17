@@ -420,6 +420,31 @@ describe('<App>', () => {
       expect(container.textContent).toContain('profile-page');
     });
 
+    it('shows a member the profile page', () => {
+      (global as any).__CONF__ = { profileEnabled: true };
+      const member = { uid: 'u1', email: 'pilot@example.com', guest: false, kiosk: false };
+      const { container, history } = renderApp(
+        { initialized: true, authenticated: true, data: member },
+        ['/profile']
+      );
+      expect(container.textContent).toBe('profile-page');
+      expect(history.location.pathname).toBe('/profile');
+    });
+
+    // Shared sessions have no profile of their own (the API answers 403)
+    it.each([
+      ['guest', { uid: 'guest', email: null, guest: true, kiosk: false }],
+      ['kiosk', { uid: 'kiosk', email: null, guest: false, kiosk: true }],
+    ])('takes the %s session from /profile to the start page', (_name, data) => {
+      (global as any).__CONF__ = { profileEnabled: true };
+      const { container, history } = renderApp(
+        { initialized: true, authenticated: true, data },
+        ['/profile']
+      );
+      expect(container.textContent).toBe('start-page');
+      expect(history.location.pathname).toBe('/');
+    });
+
     it('redirects away from /profile when flag is disabled', () => {
       (global as any).__CONF__ = { profileEnabled: false };
       const { container } = renderApp(

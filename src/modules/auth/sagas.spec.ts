@@ -1,16 +1,26 @@
-import {all, call, put, select, take} from 'redux-saga/effects';
+import {call, put, select, take} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams';
 import {expectDoneWithoutReturn} from '../../../test/sagaUtils';
-import firebase, {authenticate as fbAuth, requestSignInCode as fbRequestSignInCode, verifyOtpCode as fbVerifyOtpCode, unauth as fbUnauth, watchAuthState} from '../../util/firebase';
+import {
+  authenticate as fbAuth,
+  requestSignInCode as fbRequestSignInCode,
+  verifyOtpCode as fbVerifyOtpCode,
+  unauth as fbUnauth,
+  watchAuthState,
+  getIdToken,
+  currentUid,
+} from '../../util/firebase';
+import * as remote from './remote';
+import {error as logError} from '../../util/log';
+import {AppApiError} from '../../util/appApi';
 import {
   registerPasskey as fbRegisterPasskey,
   authenticateWithPasskey as fbAuthenticateWithPasskey,
   removePasskey as fbRemovePasskey,
 } from '../../util/webauthn';
-import {get} from 'firebase/database';
 import {
   allowCentralSignIn,
   askCentralSignIn,
@@ -28,21 +38,26 @@ import {
 
 jest.mock('../../util/firebase');
 jest.mock('../../util/webauthn');
+jest.mock('./remote');
+jest.mock('../../util/log');
 jest.mock('../../i18n', () => ({
   language: 'de',
-}));
-jest.mock('firebase/database', () => ({
-  get: jest.fn(),
-  query: jest.fn(r => r),
-  orderByChild: jest.fn(),
-  equalTo: jest.fn(),
-  limitToFirst: jest.fn(),
 }));
 jest.mock('../../../theme/lszt', () => ({ colors: { main: '#003863' } }));
 jest.mock('../../../theme/lspv', () => ({ colors: { main: '#003863' } }));
 jest.mock('../../../theme/lszo', () => ({ colors: { main: '#003863' } }));
 jest.mock('../../../theme/lsze', () => ({ colors: { main: '#003863' } }));
 jest.mock('../../../theme/lszm', () => ({ colors: { main: '#003863' } }));
+
+// The session flags of GET /users/me/session (functions/account)
+const flagsOf = (overrides: Partial<remote.SessionFlags> = {}): remote.SessionFlags => ({
+  admin: false,
+  readAccess: false,
+  links: true,
+  hintsDismissable: true,
+  movementDetectionVisible: false,
+  ...overrides,
+});
 
 describe('modules', () => {
   describe('auth', () => {
@@ -140,14 +155,11 @@ describe('modules', () => {
             email: 'admin@example.com'
           }));
 
-          expect(generator.next().value).toEqual(all([
-            call(sagas.getLoginData, 'myadminuser'),
-            call(sagas.loadReadAccess, 'myadminuser', 'admin@example.com', undefined),
-          ]));
-          expect(generator.next([{
+          expect(generator.next().value).toEqual(call(sagas.loadSessionFlags, 'myadminuser'));
+          expect(generator.next(flagsOf({
             admin: true,
             links: false
-          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          })).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: true,
             readAccess: false,
             links: false,
@@ -165,11 +177,12 @@ describe('modules', () => {
           expectDoneWithoutReturn(generator);
         });
 
+        // Its strict check (only true counts) is the server's
+        // (functions/account/domain/sessionFlags.js) and remote.loadSession's.
         it.each([
           [true, true],
-          ['true', false],
-          [undefined, false],
-        ])('should put movementDetectionVisible from the login (%p -> %p)', (value, expected) => {
+          [false, false],
+        ])('should put movementDetectionVisible from the session flags (%p -> %p)', (value, expected) => {
           const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
             uid: 'myadminuser',
             expires: 1,
@@ -177,11 +190,11 @@ describe('modules', () => {
             email: 'admin@example.com'
           }));
 
-          generator.next();
-          expect(generator.next([{
+          expect(generator.next().value).toEqual(call(sagas.loadSessionFlags, 'myadminuser'));
+          expect(generator.next(flagsOf({
             admin: true,
             movementDetectionVisible: value
-          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          })).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: true,
             readAccess: false,
             links: true,
@@ -205,14 +218,11 @@ describe('modules', () => {
             email: 'terminal@example.com'
           }));
 
-          expect(generator.next().value).toEqual(all([
-            call(sagas.getLoginData, 'terminaluser'),
-            call(sagas.loadReadAccess, 'terminaluser', 'terminal@example.com', undefined),
-          ]));
-          expect(generator.next([{
+          expect(generator.next().value).toEqual(call(sagas.loadSessionFlags, 'terminaluser'));
+          expect(generator.next(flagsOf({
             links: false,
             hintsDismissable: false
-          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          })).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: false,
             readAccess: false,
             links: false,
@@ -238,13 +248,10 @@ describe('modules', () => {
             email: 'testuser@example.com'
           }));
 
-          expect(generator.next().value).toEqual(all([
-            call(sagas.getLoginData, 'testuser'),
-            call(sagas.loadReadAccess, 'testuser', 'testuser@example.com', undefined),
-          ]));
-          expect(generator.next([{
+          expect(generator.next().value).toEqual(call(sagas.loadSessionFlags, 'testuser'));
+          expect(generator.next(flagsOf({
             admin: false
-          }, false]).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          })).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: false,
             readAccess: false,
             links: true,
@@ -271,15 +278,10 @@ describe('modules', () => {
             emailVerified: true
           }));
 
-          expect(generator.next().value).toEqual(all([
-            call(sagas.getLoginData, 'vieweruser'),
-            call(sagas.loadReadAccess, 'vieweruser', 'viewer@example.com', true),
-          ]));
-          // The former flag under /logins counts no more
-          expect(generator.next([{
-            admin: false,
-            allMovements: true
-          }, true]).value).toEqual(put(actions.firebaseAuthenticationEvent({
+          expect(generator.next().value).toEqual(call(sagas.loadSessionFlags, 'vieweruser'));
+          expect(generator.next(flagsOf({
+            readAccess: true
+          })).value).toEqual(put(actions.firebaseAuthenticationEvent({
             admin: false,
             readAccess: true,
             links: true,
@@ -296,6 +298,55 @@ describe('modules', () => {
           expect(generator.next().value).toEqual(call(rememberSignedInAccount, 'viewer@example.com'));
 
           expectDoneWithoutReturn(generator);
+        });
+
+        // Guest and kiosk keep their session flags from the server and
+        // stay shared sessions: local, never remembered as an account
+        it.each([
+          ['guest', {guest: true, kiosk: false}],
+          ['kiosk', {guest: false, kiosk: true}],
+        ])('should put the flags of the %s session from the server', (uid, shared) => {
+          const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
+            uid,
+            expires: 1,
+            token: 'sharedtoken',
+            email: 'listed@example.com',
+            emailVerified: true
+          }));
+
+          expect(generator.next().value).toEqual(call(sagas.loadSessionFlags, uid));
+          expect(generator.next(flagsOf({
+            links: false,
+            hintsDismissable: false
+          })).value).toEqual(put(actions.firebaseAuthenticationEvent({
+            admin: false,
+            readAccess: false,
+            links: false,
+            hintsDismissable: false,
+            movementDetectionVisible: false,
+            expiration: 1000,
+            token: 'sharedtoken',
+            uid,
+            email: 'listed@example.com',
+            ...shared,
+            local: true
+          })));
+
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('drops an event that a later sign-in or sign-out overtook', () => {
+          const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
+            uid: 'vieweruser',
+            expires: 1,
+            token: 'validtoken',
+            email: 'viewer@example.com',
+            emailVerified: true
+          }));
+
+          expect(generator.next().value).toEqual(call(sagas.loadSessionFlags, 'vieweruser'));
+          // no put of the event and no rememberSignedInAccount
+          expectDoneWithoutReturn(generator, null);
         });
       });
 
@@ -326,7 +377,7 @@ describe('modules', () => {
             uid: 'pilot', expires: 1, token: 'validtoken', email: 'pilot@example.com'
           }));
           generator.next();
-          expect(generator.next([null, false]).value).toEqual(expect.objectContaining({type: 'PUT'}));
+          expect(generator.next(flagsOf()).value).toEqual(expect.objectContaining({type: 'PUT'}));
           expectDoneWithoutReturn(generator);
         });
 
@@ -405,7 +456,7 @@ describe('modules', () => {
               expires: 1, token: 'validtoken', ...authData
             }));
             generator.next();
-            generator.next([null, false]);
+            generator.next(flagsOf());
             return generator;
           };
           const verified = listen({uid: 'pilot', email: 'Pilot@Example.com', emailVerified: true});
@@ -639,89 +690,127 @@ describe('modules', () => {
         });
       });
 
-      describe('getLoginData', () => {
-        it('should resolve with snapshot value if snapshot exists', async () => {
-          const mockSnapshot = {
-            exists: () => true,
-            val: () => ({ admin: true })
-          };
-          const mockRef = {};
-          (firebase as jest.Mock).mockReturnValue(mockRef);
-          (get as jest.Mock).mockResolvedValue(mockSnapshot);
-
-          const result = await sagas.getLoginData('uid123');
-          expect(result).toEqual({ admin: true });
-          expect(firebase).toHaveBeenCalledWith('/logins/uid123');
-          expect(get).toHaveBeenCalledWith(mockRef);
-        });
-
-        it('should resolve with null if snapshot does not exist', async () => {
-          const mockSnapshot = { exists: () => false };
-          const mockRef = {};
-          (firebase as jest.Mock).mockReturnValue(mockRef);
-          (get as jest.Mock).mockResolvedValue(mockSnapshot);
-
-          const result = await sagas.getLoginData('uid123');
-          expect(result).toBeNull();
-        });
-
-        it('should resolve with null if get rejects', async () => {
-          const mockRef = {};
-          (firebase as jest.Mock).mockReturnValue(mockRef);
-          (get as jest.Mock).mockRejectedValue(new Error('permission denied'));
-
-          const result = await sagas.getLoginData('uid123');
-          expect(result).toBeNull();
-        });
-      });
-
-      describe('loadReadAccess', () => {
-        const entry = (value: unknown) => ({ val: () => value });
+      // Replaces getLoginData and loadReadAccess: the cases of the read
+      // access check (lower-cased key, unverified address, guest, kiosk,
+      // shared access) are the server's now (functions/account
+      // sessionFlags.spec.js and accountRoutes.spec.js).
+      describe('loadSessionFlags', () => {
+        const FLAGS = flagsOf({admin: true, readAccess: true, links: false, movementDetectionVisible: true});
 
         beforeEach(() => {
           jest.clearAllMocks();
-          global.__CONF__ = { loginForm: 'email' };
-          (firebase as jest.Mock).mockImplementation(path => ({ path }));
+          (getIdToken as jest.Mock).mockResolvedValue('id-token');
+          (remote.loadSession as jest.Mock).mockResolvedValue(FLAGS);
         });
 
-        it('resolves true for the entry of the verified address, keyed lower-cased', async () => {
-          (get as jest.Mock).mockResolvedValue(entry(true));
-
-          expect(await sagas.loadReadAccess('u1', 'Max.Muster@LSPL.ch', true)).toBe(true);
-          expect(firebase).toHaveBeenCalledWith('/settings/readAccess/max%2Emuster@lspl%2Ech');
-          expect(get).toHaveBeenCalledWith({ path: '/settings/readAccess/max%2Emuster@lspl%2Ech' });
+        it('has the defaults of a login without record, frozen', () => {
+          expect(sagas.DEFAULT_SESSION_FLAGS).toEqual({
+            admin: false,
+            readAccess: false,
+            links: true,
+            hintsDismissable: true,
+            movementDetectionVisible: false,
+          });
+          expect(Object.isFrozen(sagas.DEFAULT_SESSION_FLAGS)).toBe(true);
         });
 
-        it('resolves false without an entry, or one that is not true', async () => {
-          (get as jest.Mock).mockResolvedValueOnce(entry(null)).mockResolvedValueOnce(entry('true'));
+        it('resolves the flags of the API while the uid stays the signed-in one', async () => {
+          (currentUid as jest.Mock).mockReturnValue('u1');
 
-          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
-          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
-        });
-
-        it('resolves false when the rules deny the read', async () => {
-          (get as jest.Mock).mockRejectedValue(new Error('permission denied'));
-
-          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
+          expect(await sagas.loadSessionFlags('u1')).toEqual(FLAGS);
+          expect(getIdToken).toHaveBeenCalledTimes(1);
+          expect(remote.loadSession).toHaveBeenCalledTimes(1);
+          expect(remote.loadSession).toHaveBeenCalledWith('id-token');
+          expect(logError).not.toHaveBeenCalled();
         });
 
         it.each([
-          ['an address that is not verified', 'u1', 'pilot@example.com', false],
-          ['an unknown verification', 'u1', 'pilot@example.com', undefined],
-          ['no address', 'u1', null, true],
-          ['an empty address', 'u1', '', true],
-          ['the guest session', 'guest', 'pilot@example.com', true],
-          ['the kiosk session', 'kiosk', 'pilot@example.com', true],
-        ])('resolves false without reading for %s', async (_, uid, email, emailVerified) => {
-          expect(await sagas.loadReadAccess(uid, email, emailVerified)).toBe(false);
-          expect(get).not.toHaveBeenCalled();
+          ['another user', 'u2'],
+          ['nobody', null],
+        ])('resolves null without a request when %s is signed in', async (_, signedIn) => {
+          (currentUid as jest.Mock).mockReturnValue(signedIn);
+
+          expect(await sagas.loadSessionFlags('u1')).toBeNull();
+          expect(getIdToken).not.toHaveBeenCalled();
+          expect(remote.loadSession).not.toHaveBeenCalled();
         });
 
-        it('resolves false without reading where logins are shared', async () => {
-          global.__CONF__ = { loginForm: 'username' };
+        it.each([
+          ['another user signs in', 'u2'],
+          ['the user signs out', null],
+        ])('resolves null when %s during the request', async (_, after) => {
+          (currentUid as jest.Mock).mockReturnValueOnce('u1').mockReturnValue(after);
 
-          expect(await sagas.loadReadAccess('u1', 'pilot@example.com', true)).toBe(false);
-          expect(get).not.toHaveBeenCalled();
+          expect(await sagas.loadSessionFlags('u1')).toBeNull();
+          expect(remote.loadSession).toHaveBeenCalledTimes(1);
+        });
+
+        it('resolves the defaults and logs when the token cannot be taken', async () => {
+          (currentUid as jest.Mock).mockReturnValue('u1');
+          const error = new Error('auth/network-request-failed');
+          (getIdToken as jest.Mock).mockRejectedValue(error);
+
+          expect(await sagas.loadSessionFlags('u1')).toEqual(sagas.DEFAULT_SESSION_FLAGS);
+          expect(remote.loadSession).not.toHaveBeenCalled();
+          expect(logError).toHaveBeenCalledWith('Failed to load the session', error);
+        });
+
+        it.each([
+          ['a network error', new Error('Failed to fetch')],
+          ['the timeout', new DOMException('This operation was aborted', 'AbortError')],
+          ['an error answer', new AppApiError('Failed to GET users/me/session: 500', 500, null)],
+          ['a malformed answer', new Error('Malformed session answer')],
+        ])('resolves the defaults and logs on %s', async (_, error) => {
+          (currentUid as jest.Mock).mockReturnValue('u1');
+          (remote.loadSession as jest.Mock).mockRejectedValue(error);
+
+          expect(await sagas.loadSessionFlags('u1')).toEqual(sagas.DEFAULT_SESSION_FLAGS);
+          expect(logError).toHaveBeenCalledWith('Failed to load the session', error);
+        });
+
+        // The kiosk's login record hides the menu with its sign-out
+        // (links: false); without it any passer-by could sign the public
+        // terminal out: fail closed there.
+        it.each([
+          ['a network error', new Error('Failed to fetch')],
+          ['the timeout', new DOMException('This operation was aborted', 'AbortError')],
+          ['an error answer', new AppApiError('Failed to GET users/me/session: 503', 503, null)],
+        ])('resolves the defaults without links for the kiosk on %s', async (_, error) => {
+          (currentUid as jest.Mock).mockReturnValue('kiosk');
+          (remote.loadSession as jest.Mock).mockRejectedValue(error);
+
+          expect(await sagas.loadSessionFlags('kiosk')).toEqual({...sagas.DEFAULT_SESSION_FLAGS, links: false});
+          expect(logError).toHaveBeenCalledWith('Failed to load the session', error);
+        });
+
+        it('resolves the defaults without links for the kiosk when the token cannot be taken', async () => {
+          (currentUid as jest.Mock).mockReturnValue('kiosk');
+          (getIdToken as jest.Mock).mockRejectedValue(new Error('auth/network-request-failed'));
+
+          expect(await sagas.loadSessionFlags('kiosk')).toEqual({...sagas.DEFAULT_SESSION_FLAGS, links: false});
+        });
+
+        it('keeps the defaults with links for the guest and other logins on a failure', async () => {
+          (remote.loadSession as jest.Mock).mockRejectedValue(new Error('Failed to fetch'));
+
+          for (const uid of ['guest', 'u1', 'kiosk-uid']) {
+            (currentUid as jest.Mock).mockReturnValue(uid);
+            expect(await sagas.loadSessionFlags(uid)).toEqual(sagas.DEFAULT_SESSION_FLAGS);
+          }
+        });
+
+        it('takes the kiosk flags of the API as they are', async () => {
+          (currentUid as jest.Mock).mockReturnValue('kiosk');
+          (remote.loadSession as jest.Mock).mockResolvedValue(flagsOf({links: true}));
+
+          expect(await sagas.loadSessionFlags('kiosk')).toEqual(flagsOf({links: true}));
+        });
+
+        it('resolves null when the request fails after the user changed', async () => {
+          (currentUid as jest.Mock).mockReturnValueOnce('u1').mockReturnValue('u2');
+          (remote.loadSession as jest.Mock).mockRejectedValue(new Error('Failed to fetch'));
+
+          expect(await sagas.loadSessionFlags('u1')).toBeNull();
         });
       });
 
@@ -933,29 +1022,22 @@ describe('modules', () => {
       });
 
       describe('doLoadPasskeys', () => {
-        it('loads credentials for current user', () => {
+        beforeEach(() => {
+          jest.clearAllMocks();
+        });
+
+        it('loads the passkeys of the current user through the API', () => {
           const generator = sagas.doLoadPasskeys();
 
           expect(generator.next().value).toEqual(select(sagas.authDataSelector));
+          expect(generator.next({uid: 'u1', guest: false, kiosk: false}).value).toEqual(call(getIdToken));
+          expect(generator.next('id-token').value).toEqual(call(remote.loadPasskeys, 'id-token'));
 
-          const authData = { uid: 'u1' };
-          const mockRef = {};
-          (firebase as jest.Mock).mockReturnValue(mockRef);
-
-          expect(generator.next(authData).value).toEqual(call(get as any, mockRef));
-          expect(firebase).toHaveBeenCalledWith('/webauthnCredentials/u1');
-
-          const snapshot = {
-            exists: () => true,
-            val: () => ({
-              'cid-1': { deviceName: 'Laptop', createdAt: 100, lastUsedAt: 200 },
-              'cid-2': { deviceName: 'Phone', createdAt: 300, lastUsedAt: null },
-            }),
-          };
-          expect(generator.next(snapshot).value).toEqual(put(actions.loadPasskeysSuccess([
-            { credentialId: 'cid-1', deviceName: 'Laptop', createdAt: 100, lastUsedAt: 200 },
-            { credentialId: 'cid-2', deviceName: 'Phone', createdAt: 300, lastUsedAt: null },
-          ])));
+          const passkeys = [
+            {credentialId: 'cid-1', deviceName: 'Laptop', createdAt: 100, lastUsedAt: 200},
+            {credentialId: 'cid-2', deviceName: 'Phone', createdAt: null, lastUsedAt: null},
+          ];
+          expect(generator.next(passkeys).value).toEqual(put(actions.loadPasskeysSuccess(passkeys)));
 
           expectDoneWithoutReturn(generator);
         });
@@ -969,19 +1051,39 @@ describe('modules', () => {
           expectDoneWithoutReturn(generator);
         });
 
-        it('emits empty list when snapshot has no children', () => {
+        it('emits empty list without a uid', () => {
           const generator = sagas.doLoadPasskeys();
 
           expect(generator.next().value).toEqual(select(sagas.authDataSelector));
+          expect(generator.next({guest: false}).value).toEqual(put(actions.loadPasskeysSuccess([])));
 
-          const authData = { uid: 'u1' };
-          const mockRef = {};
-          (firebase as jest.Mock).mockReturnValue(mockRef);
+          expectDoneWithoutReturn(generator);
+        });
 
-          expect(generator.next(authData).value).toEqual(call(get as any, mockRef));
+        it.each([
+          ['guest', {uid: 'guest', guest: true, kiosk: false}],
+          ['kiosk', {uid: 'kiosk', guest: false, kiosk: true}],
+        ])('emits empty list for the %s session without a request', (_, authData) => {
+          const generator = sagas.doLoadPasskeys();
 
-          const snapshot = { exists: () => false, val: () => null };
-          expect(generator.next(snapshot).value).toEqual(put(actions.loadPasskeysSuccess([])));
+          expect(generator.next().value).toEqual(select(sagas.authDataSelector));
+          expect(generator.next(authData).value).toEqual(put(actions.loadPasskeysSuccess([])));
+
+          expectDoneWithoutReturn(generator);
+          expect(getIdToken).not.toHaveBeenCalled();
+          expect(remote.loadPasskeys).not.toHaveBeenCalled();
+        });
+
+        it('emits empty list and logs when the request fails', () => {
+          const generator = sagas.doLoadPasskeys();
+
+          generator.next();
+          generator.next({uid: 'u1', guest: false, kiosk: false});
+          expect(generator.next('id-token').value).toEqual(call(remote.loadPasskeys, 'id-token'));
+
+          const error = new AppApiError('Failed to GET users/me/passkeys: 500', 500, null);
+          expect(generator.throw(error).value).toEqual(put(actions.loadPasskeysSuccess([])));
+          expect(logError).toHaveBeenCalledWith('Failed to load passkeys', error);
 
           expectDoneWithoutReturn(generator);
         });

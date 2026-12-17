@@ -13,7 +13,7 @@ import {loadRemote} from '../profile'
 import {toAircraftsArray} from '../profile/migration'
 import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {history} from '../../history'
-import {loadValue} from '../../util/firebase'
+import {getIdToken, loadValue} from '../../util/firebase'
 import {setPendingRecord} from '../movementDetections/actions'
 
 export const stateSelector = (state: any) => state.movements;
@@ -26,8 +26,9 @@ export const wizardFormValuesSelector = (state: any) => state.ui.wizard.values;
 
 export const authSelector = (state: any) => state.auth.data;
 
-// Admins and the logins with read access (auth/sagas.ts loadReadAccess); the
-// database rules' CAN_SEE_ALL_MOVEMENTS.
+// Admins and the logins with read access (readAccess of GET
+// /users/me/session, auth/sagas.ts loadSessionFlags); the database rules'
+// CAN_SEE_ALL_MOVEMENTS.
 export const canSeeAllMovements = (auth: any) => !!(auth && (auth.admin || auth.readAccess));
 
 export function* getProfileDefaultValues() {
@@ -41,9 +42,15 @@ export function* getProfileDefaultValues() {
     return {}
   }
 
-  const snapshot = yield call(loadRemote, auth.uid);
-
-  const p = snapshot.val() || {};
+  // Without the profile the wizard starts with the address of the login
+  let p: Record<string, any> = {};
+  try {
+    const token = yield call(getIdToken);
+    const answer = yield call(loadRemote, token);
+    p = answer || {};
+  } catch (e) {
+    error('Failed to load the profile for the defaults', e);
+  }
   const result: Record<string, any> = {};
   for (const key of ['memberNr', 'email', 'firstname', 'lastname', 'phone']) {
     if (key in p) result[key] = p[key];
@@ -70,13 +77,28 @@ export function* getProfileDefaultValues() {
   return result;
 }
 
+// The values of a new movement that do not come from the profile
+export function departureBaseValues(): Record<string, any> {
+  return {
+    type: 'departure',
+    date: dates.localDate(),
+    time: dates.localTimeRounded(15, 'up'),
+  };
+}
+
+export function arrivalBaseValues(): Record<string, any> {
+  return {
+    type: 'arrival',
+    date: dates.localDate(),
+    time: dates.localTimeRounded(15, 'down'),
+  };
+}
+
 export function* getDepartureDefaultValues() {
   const profileDefaultValues = yield call(getProfileDefaultValues)
   return {
     ...profileDefaultValues,
-    type: 'departure',
-    date: dates.localDate(),
-    time: dates.localTimeRounded(15, 'up'),
+    ...departureBaseValues(),
   };
 }
 
@@ -84,9 +106,7 @@ export function* getArrivalDefaultValues() {
   const profileDefaultValues = yield call(getProfileDefaultValues)
   return {
     ...profileDefaultValues,
-    type: 'arrival',
-    date: dates.localDate(),
-    time: dates.localTimeRounded(15, 'down'),
+    ...arrivalBaseValues(),
   };
 }
 
@@ -182,7 +202,9 @@ export function* getDefaultValuesFromDeparture(departureKey: string) {
 export const movementDetectionsSelector = (state: any) => state.movementDetections;
 
 // The admin's own profile defaults must not end up in a movement recorded
-// for somebody else.
+// for somebody else: the values start without the profile (no request for
+// it), and these fields are dropped once more should the base values
+// ever carry one.
 const PROFILE_DEFAULT_FIELDS = [
   'memberNr', 'lastname', 'firstname', 'email', 'phone',
   'immatriculation', 'aircraftType', 'mtow', 'aircraftCategory',
@@ -214,8 +236,8 @@ export function* getDefaultValuesFromDetection(movementType: string, date: strin
   }
 
   const initialValues = movementType === 'departure'
-    ? yield call(getDepartureDefaultValues)
-    : yield call(getArrivalDefaultValues);
+    ? yield call(departureBaseValues)
+    : yield call(arrivalBaseValues);
 
   PROFILE_DEFAULT_FIELDS.forEach(field => {
     delete initialValues[field];

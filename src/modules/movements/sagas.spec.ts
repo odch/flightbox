@@ -12,6 +12,8 @@ import {loadRemote} from '../profile'
 import {compareDescending, firebaseToLocal} from '../../util/movements'
 import {onChildAdded, onChildChanged, onChildRemoved} from 'firebase/database';
 import {history} from '../../history'
+import {getIdToken} from '../../util/firebase'
+import * as log from '../../util/log'
 
 jest.mock('./remote');
 jest.mock('firebase/database', () => ({
@@ -998,7 +1000,8 @@ describe('modules', () => {
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
           const auth = { uid: 'user-123' };
-          expect(generator.next(auth).value).toEqual(call(loadRemote, 'user-123'));
+          expect(generator.next(auth).value).toEqual(call(getIdToken));
+          expect(generator.next('token').value).toEqual(call(loadRemote, 'token'));
 
           const profileData = {
             memberNr: '42',
@@ -1012,9 +1015,7 @@ describe('modules', () => {
             mtow: 1111,
             language: 'en',
           };
-          const snapshot = { val: () => profileData };
-
-          const next = generator.next(snapshot);
+          const next = generator.next(profileData);
           expect(next.value).toEqual({
             memberNr: '42',
             email: 'john@example.com',
@@ -1035,11 +1036,10 @@ describe('modules', () => {
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
           const auth = { uid: 'user-123' };
-          expect(generator.next(auth).value).toEqual(call(loadRemote, 'user-123'));
+          expect(generator.next(auth).value).toEqual(call(getIdToken));
+          expect(generator.next('token').value).toEqual(call(loadRemote, 'token'));
 
-          const snapshot = { val: () => ({ firstname: 'John', language: 'en' }) };
-
-          const next = generator.next(snapshot);
+          const next = generator.next({ firstname: 'John', language: 'en' });
           expect(next.value).toEqual({ firstname: 'John' });
           expect(next.done).toEqual(true);
         });
@@ -1050,11 +1050,10 @@ describe('modules', () => {
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
           const auth = { uid: 'user-123', email: 'auth@example.com' };
-          expect(generator.next(auth).value).toEqual(call(loadRemote, 'user-123'));
+          expect(generator.next(auth).value).toEqual(call(getIdToken));
+          expect(generator.next('token').value).toEqual(call(loadRemote, 'token'));
 
-          const snapshot = { val: () => ({ firstname: 'John' }) };
-
-          const next = generator.next(snapshot);
+          const next = generator.next({ firstname: 'John' });
           expect(next.value).toEqual({ firstname: 'John', email: 'auth@example.com' });
           expect(next.done).toEqual(true);
         });
@@ -1065,13 +1064,70 @@ describe('modules', () => {
           expect(generator.next().value).toEqual(select(sagas.authSelector));
 
           const auth = { uid: 'user-123', email: 'auth@example.com' };
-          expect(generator.next(auth).value).toEqual(call(loadRemote, 'user-123'));
+          expect(generator.next(auth).value).toEqual(call(getIdToken));
+          expect(generator.next('token').value).toEqual(call(loadRemote, 'token'));
 
-          const snapshot = { val: () => ({ email: 'profile@example.com' }) };
-
-          const next = generator.next(snapshot);
+          const next = generator.next({ email: 'profile@example.com' });
           expect(next.value).toEqual({ email: 'profile@example.com' });
           expect(next.done).toEqual(true);
+        });
+
+        it('should use the auth email when the profile answer is empty', () => {
+          const generator = sagas.getProfileDefaultValues();
+
+          expect(generator.next().value).toEqual(select(sagas.authSelector));
+
+          const auth = { uid: 'user-123', email: 'auth@example.com' };
+          expect(generator.next(auth).value).toEqual(call(getIdToken));
+          expect(generator.next('token').value).toEqual(call(loadRemote, 'token'));
+
+          const next = generator.next(null);
+          expect(next.value).toEqual({ email: 'auth@example.com' });
+          expect(next.done).toEqual(true);
+        });
+
+        describe('when the profile cannot be loaded', () => {
+          let logError: jest.SpyInstance;
+
+          beforeEach(() => {
+            logError = jest.spyOn(log, 'error').mockImplementation(() => undefined);
+          });
+
+          afterEach(() => {
+            logError.mockRestore();
+          });
+
+          it('should log the failure and fall back to the auth email', () => {
+            const generator = sagas.getProfileDefaultValues();
+
+            expect(generator.next().value).toEqual(select(sagas.authSelector));
+
+            const auth = { uid: 'user-123', email: 'auth@example.com' };
+            expect(generator.next(auth).value).toEqual(call(getIdToken));
+            expect(generator.next('token').value).toEqual(call(loadRemote, 'token'));
+
+            const failure = new Error('Failed to GET users/me/profile: 500');
+            const next = generator.throw(failure);
+            expect(next.value).toEqual({ email: 'auth@example.com' });
+            expect(next.done).toEqual(true);
+            expect(logError).toHaveBeenCalledTimes(1);
+            expect(logError).toHaveBeenCalledWith('Failed to load the profile for the defaults', failure);
+          });
+
+          it('should log a failed token and request no profile', () => {
+            const generator = sagas.getProfileDefaultValues();
+
+            expect(generator.next().value).toEqual(select(sagas.authSelector));
+
+            const auth = { uid: 'user-123' };
+            expect(generator.next(auth).value).toEqual(call(getIdToken));
+
+            const failure = new Error('No user signed in');
+            const next = generator.throw(failure);
+            expect(next.value).toEqual({});
+            expect(next.done).toEqual(true);
+            expect(logError).toHaveBeenCalledWith('Failed to load the profile for the defaults', failure);
+          });
         });
       });
 

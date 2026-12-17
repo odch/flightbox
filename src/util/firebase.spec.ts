@@ -46,6 +46,7 @@ import firebaseDefault, {
   loadValue,
   getIdToken,
   isSignedIn,
+  currentUid,
 } from './firebase';
 
 describe('util/firebase', () => {
@@ -317,6 +318,21 @@ describe('util/firebase', () => {
     it('returns false when nobody is signed in', () => {
       mockAuth.currentUser = null;
       expect(isSignedIn()).toBe(false);
+    });
+  });
+
+  describe('currentUid', () => {
+    it('returns the uid of the signed-in user', () => {
+      mockAuth.currentUser = { uid: 'alice-uid', getIdToken: jest.fn() };
+
+      expect(currentUid()).toBe('alice-uid');
+      expect(getAuth).toHaveBeenCalled();
+    });
+
+    it('returns null when nobody is signed in', () => {
+      mockAuth.currentUser = null;
+
+      expect(currentUid()).toBeNull();
     });
   });
 });
