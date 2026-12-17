@@ -30,6 +30,13 @@ Then open [http://0.0.0.0:8080/webpack-dev-server/](http://0.0.0.0:8080/webpack-
 $ npm test
 ```
 
+The database rules tests run on the Realtime Database emulator (they need
+Java and the Firebase CLI); the PR workflow runs them on every pull request:
+
+```
+$ npm run test:rules
+```
+
 ### How to Deploy
 
 #### Install the required node modules
