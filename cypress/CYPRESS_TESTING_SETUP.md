@@ -288,6 +288,30 @@ delete every unlocked movement. The unit tests on `lsze`
 (`functions/movements/http/movementRoutes.spec.js`) and the rules parity test
 (`test/rules/movementReadDeleteParity.rules.js`) cover it.
 
+## Reports
+
+`cypress/integration/reports/admin_reports_spec.js` generates the reports of
+the admin export tab, whose data comes from the admin routes of the API
+(`GET /api/reports/...`, README «Admin reports»): the airstat CSV and the
+twelve months of the yearly summary come ready from the server, the other
+files are built in the browser. The routes exist in every
+deploy; no extra config is needed. The spec seeds its movements of last
+month directly in `/departures` and `/arrivals` (as the association spec
+does) and removes them again as admin after its last test, so they do not
+pile up in the shared project; once clients can no longer write those nodes,
+the seeding and the removal have to move to the test-only seeding of the
+movements.
+
+It checks the requests (Bearer token, query, no personal data without the
+internal columns), the answers (for the airstat CSV `no-store` and
+`text/csv`) and the downloaded files in
+`cypress/downloads`. That folder is ignored by git and emptied by Cypress
+before a run, not between tests, so a file name is asserted only by the
+first test that writes it. The invoices form is hidden on this project
+(`paymentMethods` has no `invoice`), so the invoices data is checked through
+the API only. Non-admins (the static pilot, the e-mail pilot and, where its
+token is set, the guest session) get `403`, requests without a token `401`.
+
 ## Cloud Functions deployment
 
 The association E2E tests (Scenarios 3–6) require the **fixed** trigger functions
