@@ -21,16 +21,20 @@ const REASONS = Object.freeze({
   MUST_BE_NEGATIVE: 'must-be-negative',
   // checkAppRules: {field, reason}
   NOT_FOR_AIRCRAFT_CATEGORY: 'not-for-aircraft-category',
-  // checkWriteAccess: {code, reason}
+  // checkWriteAccess and decideDelete: {code, reason}
   UNAUTHENTICATED: 'unauthenticated',
   NOT_OWNER: 'not-owner',
   MOVEMENT_LOCKED: 'movement-locked',
   NOT_FOUND: 'not-found',
+  // decideDelete: the shared guest and kiosk sessions never delete.
+  SHARED_SESSION: 'shared-session',
 });
 
 const CODES = Object.freeze({
   PERMISSION_DENIED: 'permission-denied',
   FAILED_PRECONDITION: 'failed-precondition',
+  // decideDelete: none stored, or none the caller may see.
+  NOT_FOUND: 'not-found',
 });
 
 module.exports = { REASONS, CODES };

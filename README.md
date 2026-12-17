@@ -212,6 +212,8 @@ with it. All routes answer CORS requests from any origin.
 | `POST` | `/api/aerodrome/status/history` | admin | Sets the [aerodrome status](#changes-of-the-aerodrome-status) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
+| `GET` | `/api/app/movements/<type>/<key>` | user; central login (`movements:read`) | One movement, see [One movement and its delete](#one-movement-and-its-delete) |
+| `DELETE` | `/api/app/movements/<type>/<key>` | user, not guest or kiosk | Deletes a movement, see [One movement and its delete](#one-movement-and-its-delete) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
 | `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
@@ -223,7 +225,8 @@ with it. All routes answer CORS requests from any origin.
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi`, the counterpart check only on
+`reportApiEnabled`, the movement writes only on projects with `movementWritesViaApi` (one movement and its delete on
+every project), the counterpart check only on
 projects with `centralLogin`, the silent sign-in only where the environment's `centralLogin` has a `webClientId`
 (see `projects/Configuration.md`).
 
@@ -238,12 +241,14 @@ projects with `centralLogin`, the silent sign-in only where the environment's `c
   unrevoked token the answer is `401 Unauthorized`. Routes for admins answer `403 Forbidden: Admins only` to
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
-  [movement writes](#movement-writes), the [help text](#help-text), the [read access](#read-access), the
+  [movement writes](#movement-writes), [one movement and its delete](#one-movement-and-its-delete), the
+  [help text](#help-text), the [read access](#read-access), the
   [settings](#settings-with-one-value), the [setting lists](#setting-lists), the
   [aircraft register and aerodromes](#aircraft-register-and-aerodromes), the [messages](#messages), the
   [changes of the aerodrome status](#changes-of-the-aerodrome-status), the
   [session, profile and passkeys](#session-profile-and-passkeys) and the [pilot app](#pilot-app) answer in their
-  JSON error format instead.
+  JSON error format instead. Deleting a movement takes only Firebase ID tokens: an access token of the central
+  login gets `401 unauthenticated` there.
 
 #### Aerodrome status ####
 
@@ -397,8 +402,9 @@ push is not retried automatically; the next change of the list pushes the whole 
 
 #### Movement writes ####
 
-Only on projects with `movementWritesViaApi`. `<type>` is `departures` or `arrivals`; the body is a JSON object
-with the movement's fields, as the app stores them in the database.
+Only on projects with `movementWritesViaApi` (reading one movement and deleting are on every project, see
+[One movement and its delete](#one-movement-and-its-delete)). `<type>` is `departures` or `arrivals`; the body is
+a JSON object with the movement's fields, as the app stores them in the database.
 
 * `POST /api/app/movements/<type>` (user): creates the movement, `201 {"key": "<key>"}`.
 * `PATCH /api/app/movements/<type>/<key>` (user): updates it like a Realtime Database `update()`: each field of the
@@ -417,6 +423,41 @@ ignored. The function writes as the caller, so the database rules apply to the w
 * `404 not-found`: unknown `<type>` or key;
 * `409 failed-precondition`: the movement is in a locked period;
 * `500 internal`: anything else, also when the database rules reject a write the checks accepted.
+
+#### One movement and its delete ####
+
+On every project (`functions/movements/http/movementRoutes.js`, `registerMovementItemRoutes`), for the app: reading
+one movement (the edit form, the prefill of a departure from an arrival and the other way round, the associated
+movement under a list entry) and deleting movements. `<type>` is `departures` or `arrivals`, `<key>` a
+movement key (`-`, `0-9`, `A-Z`, `a-z`, `_`, at most 128 characters). Both answer `Cache-Control: no-store`; no body
+is read. Errors are JSON as for the [movement writes](#movement-writes), with an `X-Request-Id` header.
+
+`GET /api/app/movements/<type>/<key>` (user): `200 {"movement": {...}}`, the movement in full, for whoever the
+database rules let read it: the owner (`createdBy` equal to the token's e-mail address, exact case), admins
+(`/admins/<uid>`) and the logins with [read access](#read-access) (verified address, not guest or kiosk); where
+access is shared (`loginForm` other than `email`) every user, guest and kiosk included. `movement` has `type`,
+`key` and the stored fields the database rules allow (as stored; absent and `null` fields left out), plus
+`anonymized` once the movement is anonymised; never `negativeTimestamp`, `createdBy_orderKey` or any other stored
+field. `404 not-found` (reason `not-found`) when there is none the caller may read: the same answer for another
+pilot's movement, for none and for a key that is no movement key. With an access token of the central login
+(scope `movements:read`) the route gives the view of the [pilot app](#pilot-app) instead.
+
+`DELETE /api/app/movements/<type>/<key>` (user, Firebase ID token only): removes the movement, `204` without a
+body. The decision is made on the stored movement in a transaction (`functions/movements/domain/decideDelete.js`):
+the owner, admins and, where access is shared, every user may delete a movement, unless it is in the locked period
+(`/settings/lockDate`, also for admins; by its stored `negativeTimestamp` as the database rules, and by its
+`dateTime`) or anonymised. Paid arrivals can be deleted as before. Errors:
+
+* `401 unauthenticated`: no valid ID token, also an access token of the central login;
+* `403 permission-denied` with the reason `shared-session` (guest and kiosk, on every project) or `not-owner` (a
+  login with read access and another's movement);
+* `404 not-found` with the reason `unknown-movement-type` (unknown `<type>`) or `not-found` (none, a key that is
+  no movement key, or one the caller may not read: the same answer);
+* `409 failed-precondition` with the reason `movement-locked` (locked period or anonymised);
+* `500 internal`: anything else, also without the functions config (`loginForm`).
+
+Each delete and each refused delete is logged with the request id, the caller's uid, type, key and, when refused,
+the reason; never with the e-mail address or the movement's values.
 
 #### Pilot app ####
 
@@ -529,10 +570,11 @@ own, read by owner like a pilot's list, so an admin's own list is complete too; 
 from it.
 
 `GET /api/app/movements/<type>/<key>` (`departures` or `arrivals`, scope `movements:read`): one of these movements
-by its key, `{movement}`, as the list would give it to the caller (`functions/movements/application/getMovement.js`),
-read as the caller; `404 not-found` when there is none the caller may read, the same answer for another pilot's
-movement as for none. The pilot app opens a flight's page by the key of its movement and learns from it when the
-flight was.
+by its key, `{movement}`. With an access token of the central login the movement is given as the list would give
+it (`functions/movements/application/getMovement.js`), read as the caller; `404 not-found` when there is none the
+caller may read, the same answer for another pilot's movement as for none. The web app's Firebase ID tokens get it
+in full where the database rules let them read it, see [One movement and its delete](#one-movement-and-its-delete).
+The pilot app opens a flight's page by the key of its movement and learns from it when the flight was.
 
 `GET /api/app/movements/counterpart?type=<departure|arrival>&immatriculation=<registration>&location=<ICAO>&from=<ISO>&to=<ISO>`
 (only where the project sets `centralLogin`; an access token of the central login with the scope `movements:read`):

@@ -677,6 +677,11 @@ module.exports = {
   ADMIN_SEED,
   CUSTOMS_BASE_URL,
   DATE_TIME,
+  // The lock of lockCases, also for the read and delete cases (readCases.js)
+  LOCK_DATE,
+  LOCK_DATE_ISO,
+  AT_THRESHOLD,
+  BEFORE_LOCK,
   buildCases,
   departureInput,
   arrivalInput,

@@ -4,16 +4,19 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
-const { appAuth, requireScope, requireCentralLogin } = require('../../api/http/appAuth');
+const { appAuth, requireScope, requireCentralLogin, LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
 const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
-const { buildMovementPolicy } = require('../domain');
+const { buildMovementPolicy, REASONS, CODES } = require('../domain');
+const { hasOwn } = require('../domain/normalize');
 const { TYPES: COUNTERPART_TYPES, registrationOf, icaoCodeOf } = require('../domain/counterpart');
 const { saveMovement, OUTCOMES } = require('../application/saveMovement');
 const { listMovements } = require('../application/listMovements');
 const { getMovement } = require('../application/getMovement');
+const { getFullMovement } = require('../application/getFullMovement');
+const { deleteMovement } = require('../application/deleteMovement');
 const { getArrivalPayment, payArrival } = require('../application/payArrival');
 const { checkCounterpart } = require('../application/checkCounterpart');
 const { createRtdbMovementRepository } = require('../adapters/rtdbMovementRepository');
@@ -25,11 +28,13 @@ const { RulesRejectedError } = require('../adapters/databaseRest');
 // And, for API clients (the Open Digital MCP hub, the pilot app), the
 // movements of a period and one movement by its key, and for the pilot app
 // whether a counterpart of a pilot's movement elsewhere is recorded here.
+// And, on every project, the web app's read of one movement and its delete
+// (registerMovementItemRoutes).
 
 const CREATE_PATHS = ['/app/movements/:type', '/api/app/movements/:type'];
 const UPDATE_PATHS = ['/app/movements/:type/:key', '/api/app/movements/:type/:key'];
 const LIST_PATHS = ['/app/movements', '/api/app/movements'];
-// GET of one movement: the paths of its update.
+// GET and DELETE of one movement: the paths of its update.
 const MOVEMENT_PATHS = UPDATE_PATHS;
 const PAYMENT_PATHS = ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment'];
 const COUNTERPART_PATHS = ['/app/movements/counterpart', '/api/app/movements/counterpart'];
@@ -220,19 +225,89 @@ function listHandler({ repository, policy }) {
   });
 }
 
+// The uids appAuth gives the callers of the central login (the MCP hub, the
+// pilot app).
+const isCentralLoginActor = actor => typeof actor.uid === 'string' && actor.uid.startsWith(LOGIN_UID_PREFIX);
+
+const notFound = () => new ApiError('not-found', MESSAGES[OUTCOMES.NOT_FOUND], { reason: OUTCOMES.NOT_FOUND });
+
 // GET /app/movements/<type>/<key>: {movement}, or 404 when the caller may
-// read none by that key.
+// read none by that key. Tokens of the central login get it as the list
+// would give it (application/getMovement.js), Firebase ID tokens in full
+// where the database rules let them read it (application/getFullMovement.js).
 function getHandler({ repository, policy }) {
   return asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
     const type = movementTypeOf(req);
     const key = movementKeyOf(req);
-    const result = await getMovement({ repository, policy: policy(), actor: req.actor, type, key });
-    res.set('Cache-Control', 'no-store');
+    const useCase = isCentralLoginActor(req.actor) ? getMovement : getFullMovement;
+    const result = await useCase({ repository, policy: policy(), actor: req.actor, type, key });
     if (result === null) {
-      throw new ApiError('not-found', MESSAGES[OUTCOMES.NOT_FOUND], { reason: OUTCOMES.NOT_FOUND });
+      throw notFound();
     }
     res.status(200).json(result);
   });
+}
+
+const DELETE_MESSAGES = Object.freeze({
+  [REASONS.NOT_OWNER]: 'Not allowed to delete this movement',
+  [REASONS.SHARED_SESSION]: 'Not available to shared sessions',
+  [REASONS.MOVEMENT_LOCKED]: 'Movement is locked',
+});
+
+// The answer to a refused delete (domain/decideDelete.js). Any decision the
+// domain does not give is an internal error (500, logged).
+function deleteRejection({ code, reason }) {
+  if (code === CODES.NOT_FOUND) {
+    return notFound();
+  }
+  if ((code === CODES.PERMISSION_DENIED || code === CODES.FAILED_PRECONDITION) && hasOwn(DELETE_MESSAGES, reason)) {
+    return new ApiError(code, DELETE_MESSAGES[reason], { reason });
+  }
+  return new Error(`Unexpected delete decision ${code}/${reason}`);
+}
+
+// DELETE /app/movements/<type>/<key>: 204, or the refusal. Logs each
+// outcome with ids only (never the e-mail or movement values).
+function deleteHandler({ repository, policy }) {
+  return asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const type = movementTypeOf(req);
+    const key = movementKeyOf(req);
+    const decision = await deleteMovement({ repository, policy: policy(), actor: req.actor, type, key });
+    const context = { requestId: req.requestId, uid: req.actor.uid, type, key };
+    if (decision.ok) {
+      logger.info('Movement deleted', context);
+      res.status(204).end();
+      return;
+    }
+    logger.info('Movement delete refused', { ...context, reason: decision.reason });
+    throw deleteRejection(decision);
+  });
+}
+
+/**
+ * Registers what the web app needs on every project: GET
+ * /app/movements/:type/:key (one movement; Firebase ID tokens get it in
+ * full where the database rules let them read it today, tokens of the
+ * central login get the view of getMovement.js) and DELETE
+ * /app/movements/:type/:key (Firebase ID tokens only), also under /api.
+ * GET answers 200 {movement} or 404 not-found; DELETE answers 204, 403
+ * not-owner or shared-session, 404 not-found, 409 movement-locked. Both
+ * send Cache-Control: no-store; errors in the envelope of
+ * functions/api/http/errors.js.
+ */
+function registerMovementItemRoutes(app, config, {
+  auth = getAuth,
+  db = getDatabase,
+  repository = createRtdbMovementRepository({ db, auth }),
+  loginTokens = createLoginTokenVerifier(config.centralLogin),
+  policy = lazyPolicy(config),
+} = {}) {
+  app.get(MOVEMENT_PATHS, requestId, appAuth({ auth, db, loginTokens }), requireScope('movements:read'),
+    getHandler({ repository, policy }));
+  // Firebase ID tokens only: no API client of the central login deletes.
+  app.delete(MOVEMENT_PATHS, requestId, appAuth({ auth, db }), deleteHandler({ repository, policy }));
 }
 
 // GET ?type=departure|arrival&immatriculation=<registration>&location=<ICAO>
@@ -365,10 +440,13 @@ function paymentHandlers({ repository, policy }) {
  * functions/api/http/errors.js. And GET /app/movements?from=&to=[&type=]
  * [&mine=true] (also under /api): the movements of a period the caller may
  * see (with mine=true only the caller's own),
- * {from, to, movements, truncated} (application/listMovements.js). And GET
- * /app/movements/:type/:key (also under /api): one of them by its key,
- * {movement}, 404 when the caller may read none by that key
- * (application/getMovement.js). Tokens of the central login need the scope
+ * {from, to, movements, truncated} (application/listMovements.js). And the
+ * item routes of registerMovementItemRoutes: GET /app/movements/:type/:key
+ * (also under /api), one movement by its key, {movement}, 404 when the
+ * caller may read none by that key (application/getMovement.js for tokens
+ * of the central login, application/getFullMovement.js for Firebase ID
+ * tokens), and DELETE of it (Firebase ID tokens only,
+ * application/deleteMovement.js). Tokens of the central login need the scope
  * movements:write to write and movements:read to read. And GET/POST /app/movements/arrivals/:key/payment:
  * how the caller may pay the landing fee of an arrival, and paying it
  * (application/payArrival.js), with movements:write. And, only where the
@@ -388,6 +466,7 @@ function registerMovementRoutes(app, config, {
   loginTokens = createLoginTokenVerifier(config.centralLogin),
   counterpartLimiter = createRtdbCounterpartLimiter({ db }),
 } = {}) {
+  // One policy for all routes of the app, the item routes included.
   const policy = lazyPolicy(config);
   const authenticate = appAuth({ auth, db, loginTokens });
   const body = jsonBody({ limit: BODY_LIMIT_BYTES });
@@ -395,7 +474,7 @@ function registerMovementRoutes(app, config, {
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
   app.get(LIST_PATHS, requestId, authenticate, requireScope('movements:read'), listHandler({ repository, policy }));
-  app.get(MOVEMENT_PATHS, requestId, authenticate, requireScope('movements:read'), getHandler({ repository, policy }));
+  registerMovementItemRoutes(app, config, { auth, db, repository, loginTokens, policy });
   if (loginTokens) {
     app.get(COUNTERPART_PATHS, requestId, authenticate, requireCentralLogin, requireScope('movements:read'),
       counterpartHandler({ repository, limiter: counterpartLimiter }));
@@ -406,5 +485,12 @@ function registerMovementRoutes(app, config, {
 }
 
 module.exports = {
-  registerMovementRoutes, CREATE_PATHS, UPDATE_PATHS, LIST_PATHS, MOVEMENT_PATHS, PAYMENT_PATHS, COUNTERPART_PATHS,
+  registerMovementRoutes,
+  registerMovementItemRoutes,
+  CREATE_PATHS,
+  UPDATE_PATHS,
+  LIST_PATHS,
+  MOVEMENT_PATHS,
+  PAYMENT_PATHS,
+  COUNTERPART_PATHS,
 };

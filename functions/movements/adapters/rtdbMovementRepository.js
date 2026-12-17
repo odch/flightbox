@@ -18,7 +18,10 @@ const { appUserUid } = require('../../api/appUser');
 // and the movement lists returned to the caller
 // (listMovements), go through the REST API as the caller
 // (auth_variable_override), so the database rules apply to them exactly as
-// they apply to the web client's requests.
+// they apply to the web client's requests. The web app's read of one
+// movement (findMovement) and deletes (deleteMovementIf) use the Admin SDK
+// as well; the domain decides what the caller gets (domain/fullView.js,
+// domain/decideDelete.js).
 
 const PATHS = Object.freeze({ departure: 'departures', arrival: 'arrivals' });
 
@@ -67,6 +70,14 @@ const READ_CONCURRENCY = 10;
 // query; listed movements beyond it are read one by one.
 const ASSOCIATION_RANGE_LIMIT = 1000;
 const MOVEMENT_KEY = /^[-0-9A-Za-z_]{1,128}$/;
+
+// The routes validate the key already; checked again here, as no path is
+// built from a value that was not (defence in depth).
+function assertMovementKey(key) {
+  if (typeof key !== 'string' || !MOVEMENT_KEY.test(key)) {
+    throw new TypeError('Invalid movement key');
+  }
+}
 
 // Runs `task` for each item, at most `concurrency` at once.
 async function forEachBounded(items, concurrency, task) {
@@ -333,9 +344,38 @@ function createRtdbMovementRepository({
       return entries.filter(([, movement]) => movement && typeof movement === 'object');
     },
 
-    // The stored movement, or null. `key` must already be a valid key.
+    // The stored movement, or null. Throws a TypeError for an invalid key.
     async findMovement(type, key) {
+      assertMovementKey(key);
       return readValue(db(), `${pathOf(type)}/${key}`);
+    },
+
+    // Removes the movement in a transaction iff decide(stored) allows it, with
+    // the Admin SDK (the domain is the gate). Resolves with the decision on the
+    // last value the transaction saw. The SDK may call the update first with
+    // null (nothing cached): returning null then commits a no-op that the server
+    // checks, and the update runs again with the stored value if there is one.
+    // applyLocally false: by default the SDK puts each attempt's result into
+    // its cache at once, so until the server answers every other read of the
+    // movement in this instance (GET, PATCH, payment, customs form) would get
+    // the null-first guess or a removal not committed, also for a refused
+    // delete, which anyone who knows the key could repeat.
+    async deleteMovementIf(type, key, decide) {
+      assertMovementKey(key);
+      const path = `${pathOf(type)}/${key}`;
+      let decision = null;
+      const { committed } = await db().ref(path).transaction(current => {
+        decision = decide(current);
+        if (current === null) {
+          return null;
+        }
+        // null removes the movement, undefined aborts the transaction.
+        return decision.ok ? null : undefined;
+      }, undefined, false);
+      if (decision.ok && !committed) {
+        throw new Error('Movement delete was not committed');
+      }
+      return decision;
     },
 
     // What the domain needs from /settings for a movement write.

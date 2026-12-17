@@ -4,12 +4,13 @@ const { isOwnMovement } = require('../domain/readView');
 const { readAccess } = require('../domain/readAccess');
 const { viewsOf } = require('./listMovements');
 
-// Use case: one movement by its key for a caller (GET
-// /app/movements/<type>/<key>), as GET /app/movements would list it
-// (listMovements.js): pilots get their own, admins and the logins with read
-// access any, those of others without personal data, each with its
-// associatedMovement. The pilot app opens a flight's page by the key of its
-// movement and learns from it when the flight was.
+// Use case: one movement by its key for a caller with a token of the
+// central login (GET /app/movements/<type>/<key>), as GET /app/movements
+// would list it (listMovements.js): pilots get their own, admins and the
+// logins with read access any, those of others without personal data, each
+// with its associatedMovement. The pilot app opens a flight's page by the
+// key of its movement and learns from it when the flight was. The web
+// app's read (Firebase ID tokens) is getFullMovement.js.
 //
 // Repository port (adapters/rtdbMovementRepository.js), besides
 // listMovements':

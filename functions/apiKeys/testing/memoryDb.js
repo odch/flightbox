@@ -5,6 +5,9 @@
 // without a cache, a transaction first runs the update with null and runs
 // it again with the stored value if that differs. Transactions run without
 // interruption, so the SDK's abort on a concurrent write is not modelled.
+// transaction(update, onComplete, applyLocally) takes the SDK's other two
+// arguments and ignores them: the result is the promise, and there is no
+// local cache to apply an attempt to.
 
 const copy = value => (value === undefined || value === null ? null : JSON.parse(JSON.stringify(value)));
 
@@ -75,7 +78,8 @@ function createMemoryDb(data = {}) {
       },
       set: async value => write(path, value),
       remove: async () => write(path, null),
-      transaction: async update => {
+      // eslint-disable-next-line no-unused-vars
+      transaction: async (update, onComplete, applyLocally) => {
         let expected = null;
         for (;;) {
           const result = update(copy(expected));

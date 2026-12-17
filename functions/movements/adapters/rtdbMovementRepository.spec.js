@@ -66,6 +66,164 @@ describe('functions', () => {
 
         await expect(repository.findMovement('departures', 'k1')).rejects.toThrow(TypeError);
       });
+
+      it.each([
+        ['with a slash', 'a/b'],
+        ['with a dot', 'a.b'],
+        ['walking up the tree', '-x/../y'],
+        ['empty', ''],
+        ['of 129 characters', 'k'.repeat(129)],
+        ['with a hash', 'a#b'],
+        ['not a string', 42],
+        ['null', null],
+      ])('re-validates the key: never reads a key %s', async (label, key) => {
+        const db = fakeDb({});
+        const repository = createRtdbMovementRepository({ db: () => db, rest: {} });
+
+        await expect(repository.findMovement('departure', key)).rejects.toThrow(TypeError);
+        expect(db.ref).not.toHaveBeenCalled();
+      });
+
+      it('reads a key of 128 characters', async () => {
+        const db = fakeDb({});
+        const repository = createRtdbMovementRepository({ db: () => db, rest: {} });
+        const key = `-${'A'.repeat(126)}_`;
+
+        expect(await repository.findMovement('arrival', key)).toBeNull();
+        expect(db.ref).toHaveBeenCalledWith(`arrivals/${key}`);
+      });
+    });
+
+    describe('deleteMovementIf', () => {
+      const OK = { ok: true };
+      const LOCKED = { ok: false, code: 'failed-precondition', reason: 'movement-locked' };
+      const NOT_FOUND = { ok: false, code: 'not-found', reason: 'not-found' };
+
+      // Like the Admin SDK: calls the update with null first (nothing
+      // cached), then with each stored value it sees; commits unless the
+      // last update returned undefined. `committed` overrides the outcome.
+      function transactionDb({ values = [], committed, failure } = {}) {
+        const results = [];
+        const transaction = jest.fn(async update => {
+          if (failure) {
+            throw failure;
+          }
+          [null, ...values].forEach((value, index) => {
+            if (index === 0 || value !== null) {
+              results.push(update(value));
+            }
+          });
+          const last = results[results.length - 1];
+          return {
+            committed: committed !== undefined ? committed : last !== undefined,
+            snapshot: { val: () => (last === undefined ? values[values.length - 1] ?? null : last) },
+          };
+        });
+        return { db: { ref: jest.fn(() => ({ transaction })) }, transaction, results };
+      }
+
+      const repositoryOn = db => createRtdbMovementRepository({ db: () => db, rest: {} });
+
+      it('removes the movement when the decision allows it', async () => {
+        const stored = { createdBy: 'pilot@example.com' };
+        const { db, results } = transactionDb({ values: [stored] });
+        const decide = jest.fn(value => (value === null ? NOT_FOUND : OK));
+
+        expect(await repositoryOn(db).deleteMovementIf('departure', 'k1', decide)).toEqual(OK);
+        expect(db.ref).toHaveBeenCalledTimes(1);
+        expect(db.ref).toHaveBeenCalledWith('departures/k1');
+        expect(decide.mock.calls).toEqual([[null], [stored]]);
+        expect(results[results.length - 1]).toBeNull();
+      });
+
+      it('uses the arrivals path for arrivals', async () => {
+        const { db } = transactionDb({ values: [{ a: 1 }] });
+
+        await repositoryOn(db).deleteMovementIf('arrival', 'a1', value => (value === null ? NOT_FOUND : OK));
+        expect(db.ref).toHaveBeenCalledWith('arrivals/a1');
+      });
+
+      it('aborts and resolves the refusal when the decision refuses', async () => {
+        const stored = { createdBy: 'pilot@example.com' };
+        const { db, results } = transactionDb({ values: [stored] });
+        const decide = jest.fn(value => (value === null ? NOT_FOUND : LOCKED));
+
+        expect(await repositoryOn(db).deleteMovementIf('departure', 'k1', decide)).toEqual(LOCKED);
+        expect(results[results.length - 1]).toBeUndefined();
+      });
+
+      it('commits the no-op and resolves the decision on nothing when nothing is stored', async () => {
+        const { db, results } = transactionDb();
+        const decide = jest.fn(() => NOT_FOUND);
+
+        expect(await repositoryOn(db).deleteMovementIf('departure', 'k1', decide)).toEqual(NOT_FOUND);
+        expect(decide.mock.calls).toEqual([[null]]);
+        expect(results).toEqual([null]);
+      });
+
+      it('rejects when an allowed delete was not committed', async () => {
+        const { db } = transactionDb({ values: [{ a: 1 }], committed: false });
+
+        await expect(repositoryOn(db).deleteMovementIf('departure', 'k1', value => (value === null ? NOT_FOUND : OK)))
+          .rejects.toThrow('Movement delete was not committed');
+      });
+
+      it('decides on the last value the transaction saw (the value changed between attempts)', async () => {
+        const allowed = { createdBy: 'pilot@example.com', dateTime: '2026-06-16T10:00:00.000Z' };
+        const locked = { createdBy: 'pilot@example.com', dateTime: '2026-05-20T10:00:00.000Z' };
+        const { db, results } = transactionDb({ values: [allowed, locked] });
+        const decide = jest.fn(value => {
+          if (value === null) {
+            return NOT_FOUND;
+          }
+          return value === allowed ? OK : LOCKED;
+        });
+
+        expect(await repositoryOn(db).deleteMovementIf('departure', 'k1', decide)).toEqual(LOCKED);
+        expect(decide.mock.calls).toEqual([[null], [allowed], [locked]]);
+        expect(results).toEqual([null, null, undefined]);
+      });
+
+      // With the SDK default (applyLocally true) the null-first guess, a
+      // removal, would be shown to every other read of the movement in this
+      // instance until the server answers, also when the delete is refused:
+      // the owner's GET, PATCH, payment and customs form would get 404
+      // meanwhile, and anyone who knows the key could keep it that way.
+      it.each([
+        ['a refused', LOCKED],
+        ['an allowed', OK],
+      ])('runs %s delete without applying it to the local cache first', async (label, decision) => {
+        const { db, transaction } = transactionDb({ values: [{ a: 1 }] });
+
+        await repositoryOn(db).deleteMovementIf('departure', 'k1', value => (value === null ? NOT_FOUND : decision));
+        expect(transaction).toHaveBeenCalledTimes(1);
+        expect(transaction).toHaveBeenCalledWith(expect.any(Function), undefined, false);
+      });
+
+      it('passes a failing transaction on', async () => {
+        const { db } = transactionDb({ failure: new Error('transaction failed') });
+
+        await expect(repositoryOn(db).deleteMovementIf('departure', 'k1', () => OK)).rejects.toThrow('transaction failed');
+      });
+
+      it.each([
+        ['a/b'], ['a.b'], [''], ['k'.repeat(129)], [7], [undefined],
+      ])('never touches the database for the key %p', async key => {
+        const { db, transaction } = transactionDb({ values: [{ a: 1 }] });
+        const decide = jest.fn(() => OK);
+
+        await expect(repositoryOn(db).deleteMovementIf('departure', key, decide)).rejects.toThrow(TypeError);
+        expect(db.ref).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+        expect(decide).not.toHaveBeenCalled();
+      });
+
+      it('rejects unknown movement types without a transaction', async () => {
+        const { db, transaction } = transactionDb({ values: [{ a: 1 }] });
+
+        await expect(repositoryOn(db).deleteMovementIf('departures', 'k1', () => OK)).rejects.toThrow(TypeError);
+        expect(transaction).not.toHaveBeenCalled();
+      });
     });
 
     describe('writes', () => {

@@ -139,12 +139,17 @@ if (projectConfig.reportApiEnabled === true) {
 // Access tokens of the central login (centralLogin), for the movement and
 // pilot app routes; null without it. One verifier, so they share the keys.
 const loginTokens = createLoginTokenVerifier(projectConfig.centralLogin)
-// The movement API: the web app's movement writes (movementWritesViaApi),
+// For the web app on every project: reading one movement and deleting
+// movements (functions/movements: registerMovementItemRoutes). The rest of
+// the movement API: the web app's movement writes (movementWritesViaApi)
 // and API clients with tokens of the central login (centralLogin, e.g. the
 // Open Digital MCP hub). centralLogin alone leaves the app writing to the
 // database as before.
+const movements = require('../movements')
 if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
-  require('../movements').registerMovementRoutes(api, projectConfig, {loginTokens})
+  movements.registerMovementRoutes(api, projectConfig, {loginTokens})
+} else {
+  movements.registerMovementItemRoutes(api, projectConfig, {loginTokens})
 }
 // The pilot app's routes (functions/pilotApp), on every instance with a
 // generated config: the instance's configuration and the caller's profile.
