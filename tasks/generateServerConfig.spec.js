@@ -295,7 +295,8 @@ describe('tasks/generateServerConfig', () => {
   // and lszt in test only.
   const CENTRAL_LOGIN = {
     test: ['lsze', 'lszm', 'lspl', 'lszo', 'lszt'],
-    production: ['lsze', 'lszm'],
+    // Not on any production instance yet
+    production: [],
   };
 
   it('accepts central login tokens where the pilot app is connected', () => {
@@ -442,8 +443,8 @@ describe('tasks/generateServerConfig', () => {
     it.each([
       ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
       ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
-      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: { audience: 'flightbox-lsze-prod', profileSync: false, signIn: false, profileToken: false }, privacyPolicyUrl: null, aerodromeStatus: false }],
-      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: { audience: 'flightbox-lszm-prod', profileSync: false, signIn: false, profileToken: false }, privacyPolicyUrl: null, aerodromeStatus: false }]
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze-prod.web.app', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm-prod.web.app', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }]
     ])('is the expected one for %s / %s', (project, env, expected) => {
       expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
     });
