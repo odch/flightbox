@@ -180,7 +180,7 @@ with it. All routes answer CORS requests from any origin.
 | `DELETE` | `/api/v1/api-keys/<id>` | admin | Revoke an [API key](#api-keys) |
 | `GET` | `/api/customs/invoices` | admin | [Customs](#customs) invoices of a month |
 | `GET` | `/api/customs/checkouts` | admin | [Customs](#customs) checkouts of a month |
-| `POST` | `/api/customs/prepopulated-forms` | user, not guest or kiosk | [Customs](#customs) form for a movement |
+| `POST` | `/api/customs/prepopulated-forms` | owner of the movement or admin (anyone where access is shared), not guest or kiosk | [Customs](#customs) form for a movement |
 | `GET` | `/api/customs/availability` | user | Whether [customs](#customs) is configured |
 | `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
 | `GET` | `/api/users/me/session` | user | The [session flags](#session-profile-and-passkeys) |
@@ -372,9 +372,12 @@ Errors are JSON with an `error` message.
 * `GET /api/customs/checkouts?year=2026&month=9` (admin): the checkouts of that month, like the invoices.
 * `POST /api/customs/prepopulated-forms` (user, not guest or kiosk) with
   `{"movementType": "departure" | "arrival", "movementKey": "<key>"}`: builds the customs form from the stored
-  movement and posts it to the customs app; returns the customs app's answer. `400` for an invalid body, `404`
-  for an unknown movement, `503` when no customs app is set up, `500` when it fails or its settings are
-  incomplete.
+  movement and posts it to the customs app; returns the customs app's answer. Only the movement's owner
+  (`createdBy` equal to the token's e-mail address, as the database rules) or an admin (`/admins/<uid>`) may;
+  where access is shared (`loginForm` other than `email`) every user may, as for the movement itself. `400` for
+  an invalid body, `404` for an unknown movement, a key that is no movement key, and another pilot's movement (the
+  same answer, so a key tells nothing), `503` when no customs app is set up, `500` when it fails, its settings are
+  incomplete or the functions config lacks `loginForm`.
 * `GET /api/customs/availability` (user): `{"available": true}` when the customs settings are complete (access
   token, base URL and aerodrome), else `false`.
 

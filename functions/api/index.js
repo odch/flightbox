@@ -4,9 +4,9 @@ const express = require('express')
 const cors = require('cors')({origin: true, credentials: true})
 const fetchAerodromeStatus = require('./fetchAerodromeStatus')
 const fetchUserInvoiceRecipients = require('./fetchUserInvoiceRecipients')
-const {fetchInvoices, fetchCheckouts, postPrepopulatedForm, isCustomsDeclarationAppAvailable} = require('./customs/fetchFromCustoms')
-const {buildCustomsPayload} = require('./customs/buildCustomsPayload')
-const {fbAuth, fbAdminAuth, fbAuthExcludingShared} = require('./fbAuth')
+const {fetchInvoices, fetchCheckouts, isCustomsDeclarationAppAvailable} = require('./customs/fetchFromCustoms')
+const {registerPrepopulatedFormRoute} = require('./customs/prepopulatedFormRoute')
+const {fbAuth, fbAdminAuth} = require('./fbAuth')
 const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
 const {isPprEnabled} = require('../ppr/enabled')
@@ -22,6 +22,10 @@ const api = express()
 // PPR is enabled per aerodrome (`ppr` in projects/<name>.json, see
 // functions/ppr/enabled.js); elsewhere its routes do not exist.
 const pprEnabled = isPprEnabled()
+
+// API features are enabled per tenant (e.g. reportApiEnabled in
+// projects/<name>.json, see functions/projectConfig.js).
+const projectConfig = loadProjectConfig()
 
 // The PPR routes without login allow only the app's origins, so they come
 // before the permissive CORS below, which would answer their preflights. They
@@ -77,38 +81,9 @@ api.get(['/customs/checkouts', '/api/customs/checkouts'], fbAdminAuth, async (re
   }
 })
 
-api.post(['/customs/prepopulated-forms', '/api/customs/prepopulated-forms'], fbAuthExcludingShared, async (req, res) => {
-  try {
-    const { movementType, movementKey } = req.body || {}
-
-    // The only accepted input is a reference to an existing movement. The
-    // outbound payload is built server-side from stored data (see
-    // buildCustomsPayload), so the caller cannot inject arbitrary content into
-    // the trusted customs integration.
-    if ((movementType !== 'departure' && movementType !== 'arrival') || typeof movementKey !== 'string' || !movementKey) {
-      return res.status(400).send({ error: 'movementType (departure|arrival) and movementKey are required' })
-    }
-
-    const db = getDatabase()
-
-    const payload = await buildCustomsPayload(db, movementType, movementKey)
-    if (!payload) {
-      return res.status(404).send({ error: 'Movement not found' })
-    }
-
-    console.info(`Customs prepopulated form requested by ${req.fbUserId} for ${movementType}/${movementKey}`)
-
-    const result = await postPrepopulatedForm(db, payload)
-    if (!result) {
-      return res.status(503).send({ error: 'Customs declaration app not configured' })
-    }
-
-    res.status(200).send(result)
-  } catch (e) {
-    console.error('Failed to post prepopulated form to customs', e)
-    res.status(500).send({ error: 'Failed to post prepopulated form to customs' })
-  }
-})
+// The customs form of a stored movement, for its owner or an admin
+// (functions/api/customs/prepopulatedFormRoute.js).
+registerPrepopulatedFormRoute(api, projectConfig)
 
 api.get(['/customs/availability', '/api/customs/availability'], fbAuth, async (req, res) => {
   try {
@@ -146,14 +121,13 @@ registerReferenceDataRoutes(api)
 registerMessageRoutes(api)
 registerAerodromeStatusRoutes(api)
 
-// API features are enabled per tenant (e.g. reportApiEnabled in
-// projects/<name>.json, see functions/projectConfig.js). External programs
-// call them with API keys that admins manage; admins can call them too.
-const projectConfig = loadProjectConfig()
 // The session flags, the own profile and the own passkeys of the web app;
 // their database nodes are locked for clients (functions/account). Always
 // on; they need loginForm of the config for the read-access flag.
 registerAccountRoutes(api, projectConfig)
+
+// External programs call the API features with API keys that admins
+// manage; admins can call them too.
 const apiKeyScopes = availableScopes(projectConfig)
 if (apiKeyScopes.length > 0) {
   require('./apiKeys').registerApiKeyRoutes(api, {availableScopes: apiKeyScopes, auth: fbAdminAuth})

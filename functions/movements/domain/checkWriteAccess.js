@@ -1,7 +1,7 @@
 'use strict';
 
 const { REASONS, CODES } = require('./reasons');
-const { ownValue } = require('./normalize');
+const { ownValue, isPlainObject } = require('./normalize');
 
 // Mirrors the `.write` rule of `departures/$id` and `arrivals/$id`:
 //   auth !== null && ({movementLock}){movementOwnership}
@@ -109,4 +109,18 @@ function checkWriteAccess({ actor, existing = null, next = null, policy, setting
   return ALLOWED;
 }
 
-module.exports = { checkWriteAccess, ONE_DAY_MS };
+/**
+ * Pure. Whether `actor` ({uid, email, isAdmin}) may act on the stored
+ * `movement` as its owner: anyone where access is shared, otherwise an admin
+ * or the owner (createdBy === email, exact case, as the write rule).
+ */
+function isOwnerOrAdmin({ actor, movement, policy }) {
+  if (!isPlainObject(movement)) {
+    return false;
+  }
+  return !policy.personalAccess
+    || actor.isAdmin === true
+    || isOwnedBy(movement, exists(actor.email) ? actor.email : null);
+}
+
+module.exports = { checkWriteAccess, isOwnerOrAdmin, ONE_DAY_MS };

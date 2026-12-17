@@ -1,7 +1,7 @@
 'use strict';
 
 // In-memory stand-in for the Admin SDK database in the API key specs:
-// ref(path) with once('value'), set, remove and transaction. Like the SDK
+// ref(path) with child(key), once('value'), set, remove and transaction. Like the SDK
 // without a cache, a transaction first runs the update with null and runs
 // it again with the stored value if that differs. Transactions run without
 // interruption, so the SDK's abort on a concurrent write is not modelled.
@@ -66,6 +66,7 @@ function createMemoryDb(data = {}) {
 
   function ref(path) {
     return {
+      child: key => ref(`${path}/${key}`),
       once: async event => {
         if (event !== 'value') {
           throw new Error(`memoryDb: unsupported event ${event}`);

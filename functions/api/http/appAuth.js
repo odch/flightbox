@@ -225,6 +225,7 @@ function appAuth({ auth = getAuth, db = getDatabase, loginTokens = null } = {}) 
 }
 
 module.exports = {
+  isAdmin,
   appAuth,
   requireScope,
   requireCentralLogin,

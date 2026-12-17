@@ -1,6 +1,6 @@
 'use strict';
 
-const { checkWriteAccess, ONE_DAY_MS } = require('./checkWriteAccess');
+const { checkWriteAccess, isOwnerOrAdmin, ONE_DAY_MS } = require('./checkWriteAccess');
 const { REASONS, CODES } = require('./reasons');
 
 const PERSONAL = { personalAccess: true, lockOnDateTime: false };
@@ -177,6 +177,60 @@ describe('movement domain', () => {
     it('returns frozen results', () => {
       expect(Object.isFrozen(checkWriteAccess({ actor: PILOT, existing: null, next: owned(), policy: PERSONAL }))).toBe(true);
       expect(Object.isFrozen(checkWriteAccess({ actor: null, policy: PERSONAL }))).toBe(true);
+    });
+  });
+
+  // Who may use a stored movement as its owner (the customs prepopulated
+  // form, functions/api/customs/prepopulatedFormRoute.js).
+  describe('isOwnerOrAdmin', () => {
+    const ADMIN_WITH_EMAIL = { uid: 'admin-uid', email: 'admin@example.com', isAdmin: true };
+    const OTHER = { uid: 'other-uid', email: 'other@example.com', isAdmin: false };
+    const NO_EMAIL = { uid: 'phone-uid', email: null, isAdmin: false };
+
+    describe('personal access', () => {
+      it.each([
+        ['owner, exact e-mail', PILOT, owned(), true],
+        ['owner, e-mail in other letter case', { ...PILOT, email: 'Pilot@example.com' }, owned(), false],
+        ['another pilot', OTHER, owned(), false],
+        ['admin, another pilot\'s movement', ADMIN_WITH_EMAIL, owned(), true],
+        ['admin without e-mail, ownerless movement', ADMIN, movement(), true],
+        ['pilot, ownerless movement', PILOT, movement(), false],
+        ['guest, ownerless movement', GUEST, movement(), false],
+        ['guest, own-looking movement with createdBy null', GUEST, movement({ createdBy: null }), false],
+        ['user without e-mail, ownerless movement', NO_EMAIL, movement(), false],
+        ['user without e-mail property, ownerless movement', { uid: 'x-uid', isAdmin: false }, movement(), false],
+        ['isAdmin not exactly true', { ...OTHER, isAdmin: 'true' }, owned(), false],
+      ])('%s', (label, actor, stored, expected) => {
+        expect(isOwnerOrAdmin({ actor, movement: stored, policy: PERSONAL })).toBe(expected);
+      });
+
+      it('reads createdBy as an own property only', () => {
+        const inherited = Object.assign(Object.create({ createdBy: PILOT.email }), movement());
+        expect(isOwnerOrAdmin({ actor: PILOT, movement: inherited, policy: PERSONAL })).toBe(false);
+      });
+    });
+
+    describe('shared access', () => {
+      it.each([
+        ['owner', PILOT, owned()],
+        ['another pilot', OTHER, owned()],
+        ['guest', GUEST, owned()],
+        ['user without e-mail', NO_EMAIL, movement()],
+        ['admin', ADMIN, movement()],
+      ])('lets %s use any movement', (label, actor, stored) => {
+        expect(isOwnerOrAdmin({ actor, movement: stored, policy: SHARED })).toBe(true);
+      });
+    });
+
+    it.each([
+      ['null', null],
+      ['undefined', undefined],
+      ['an array', [owned()]],
+      ['a string', 'movement'],
+    ])('refuses %s as movement, also to an admin and on shared access', (label, stored) => {
+      expect(isOwnerOrAdmin({ actor: PILOT, movement: stored, policy: PERSONAL })).toBe(false);
+      expect(isOwnerOrAdmin({ actor: ADMIN, movement: stored, policy: PERSONAL })).toBe(false);
+      expect(isOwnerOrAdmin({ actor: PILOT, movement: stored, policy: SHARED })).toBe(false);
     });
   });
 });
