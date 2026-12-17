@@ -77,8 +77,9 @@ export interface MovementChanger {
  * 'email'): admins every movement, pilots those created with their e-mail
  * (createdBy), the guest and kiosk sessions those without a creator (to edit
  * only; they have no movement list to delete from). So the logins with read
- * access see all movements but change only their own. Elsewhere everyone
- * may. The lock date is checked apart (isLocked).
+ * access (readAccess of GET /users/me/session) see all movements but change
+ * only their own. Elsewhere everyone may. The lock date is checked apart
+ * (isLocked).
  */
 export function mayChangeMovement(
   auth: MovementChanger | null | undefined,

@@ -35,7 +35,7 @@ export const CENTRAL_SIGN_IN_FAILURE = 'CENTRAL_SIGN_IN_FAILURE' as const;
 export interface Passkey {
   credentialId: string;
   deviceName: string;
-  createdAt: number;
+  createdAt: number | null;
   lastUsedAt?: number | null;
 }
 

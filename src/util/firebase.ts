@@ -122,6 +122,13 @@ export function isSignedIn() {
   return !!getAuth().currentUser;
 }
 
+// The uid of the signed-in user, null when nobody is
+export function currentUid(): string | null {
+  initialize();
+  const user = getAuth().currentUser;
+  return user ? user.uid : null;
+}
+
 export default firebase;
 
 if ((window as any).Cypress) {

@@ -4,8 +4,9 @@
 // /settings/readAccess. Keys must not contain . # $ [ ] /, which the local
 // part of an address may: each becomes its percent code, % first, so two
 // addresses never share a key. The database rules build the same key from
-// auth.token.email (tasks/processFirebaseRules.js), the app from the
-// address of its login (src/util/emailKey.ts).
+// auth.token.email (EMAIL_KEY_OF_TOKEN in tasks/processFirebaseRules.js);
+// hasReadAccess (settings/adapters/rtdbReadAccessStore.js) builds it from
+// the normalized address, for the movement API and GET /users/me/session.
 const EMAIL_KEY_REPLACEMENTS = Object.freeze([
   Object.freeze(['%', '%25']),
   Object.freeze(['.', '%2E']),

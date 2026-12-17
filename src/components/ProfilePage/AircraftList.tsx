@@ -135,11 +135,13 @@ function aircraftFormFields(t: any, form: any) {
             })
           }
         </Field>
+        {/* the server's limit (and that of a movement's aircraft type) */}
         <Field
           name="aircraftType"
           type="text"
           component={renderInputField}
           label={t('profile.type')}
+          maxLength={20}
         />
       </FieldSet>
       <FieldSet gutter={false}>
@@ -202,7 +204,7 @@ const AircraftList: React.FC<AircraftListProps> = ({ aircrafts, addAircraft, upd
     <Section>
       <SectionTitle>{t('profile.aircraft')}</SectionTitle>
 
-      <AddForm>
+      <AddForm data-cy="profile-aircraft-add">
         <Form onSubmit={handleAdd}>
           {({ handleSubmit, form }) => (
             <form onSubmit={handleSubmit}>
@@ -211,6 +213,7 @@ const AircraftList: React.FC<AircraftListProps> = ({ aircrafts, addAircraft, upd
                 label={t('profile.addAircraft')}
                 icon="add"
                 type="submit"
+                dataCy="profile-aircraft-add-button"
                 primary
               />
             </form>
@@ -223,7 +226,7 @@ const AircraftList: React.FC<AircraftListProps> = ({ aircrafts, addAircraft, upd
           <EmptyMessage>{t('profile.noAircraft')}</EmptyMessage>
         )}
         {aircrafts.map((aircraft, index) => (
-          <Item key={`${aircraft.immatriculation}-${index}`}>
+          <Item key={`${aircraft.immatriculation}-${index}`} data-cy={`profile-aircraft-${aircraft.immatriculation}`}>
             <ItemHeader onClick={() => setEditingIndex(editingIndex === index ? null : index)}>
               <ItemInfo>
                 <Registration>{aircraft.immatriculation}</Registration>
@@ -235,19 +238,21 @@ const AircraftList: React.FC<AircraftListProps> = ({ aircrafts, addAircraft, upd
                 <EditIcon
                   onClick={e => { e.stopPropagation(); setEditingIndex(editingIndex === index ? null : index); }}
                   title={t('common.edit')}
+                  data-cy="profile-aircraft-edit"
                 >
                   <MaterialIcon icon={editingIndex === index ? 'expand_less' : 'edit'}/>
                 </EditIcon>
                 <IconButton
                   onClick={e => { e.stopPropagation(); removeAircraft(index); }}
                   title={t('profile.removeAircraft')}
+                  data-cy="profile-aircraft-remove"
                 >
                   <MaterialIcon icon="delete"/>
                 </IconButton>
               </ItemActions>
             </ItemHeader>
             {editingIndex === index && (
-              <ItemBody>
+              <ItemBody data-cy="profile-aircraft-edit-form">
                 <Form onSubmit={handleUpdate(index)} initialValues={aircraft}>
                   {({ handleSubmit, dirty, form }) => (
                     <form onSubmit={handleSubmit}>
@@ -258,6 +263,7 @@ const AircraftList: React.FC<AircraftListProps> = ({ aircrafts, addAircraft, upd
                           icon="save"
                           type="submit"
                           disabled={!dirty}
+                          dataCy="profile-aircraft-save"
                           primary
                         />
                       </ButtonRow>

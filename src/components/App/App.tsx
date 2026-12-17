@@ -52,6 +52,16 @@ const pprRequestPage = (access: PprAccess) => {
   }
 };
 
+// Guest and kiosk share one session and have no profile of their own (the
+// API refuses them); their menu has no link to it either
+const profilePage = (auth: any) => {
+  const data = auth && auth.data;
+  if (data && (data.guest === true || data.kiosk === true)) {
+    return <Navigate to="/" replace/>;
+  }
+  return <ProfilePage/>;
+};
+
 // «Meine PPR-Anfragen»: the requests of the login's email address
 const pprListPage = (access: PprAccess) => {
   if (access === 'member') {
@@ -122,7 +132,7 @@ const App = (props: any) => {
       <Route path="/message" element={<MessagePage/>}/>
       <Route path="/help" element={<HelpPage/>}/>
       <Route path="/aerodrome-status" element={<AerodromeStatusPage/>}/>
-      {(typeof __CONF__ === 'undefined' || __CONF__.profileEnabled !== false) && <Route path="/profile" element={<ProfilePage/>}/>}
+      {(typeof __CONF__ === 'undefined' || __CONF__.profileEnabled !== false) && <Route path="/profile" element={profilePage(props.auth)}/>}
       {pprEnabled() && <Route path="/ppr/new" element={pprRequestPage(pprAccess)}/>}
       {pprEnabled() && <Route path="/ppr" element={pprListPage(pprAccess)}/>}
       {pprEnabled() && <Route path="/ppr/all" element={pprAllRequestsPage(props.auth)}/>}

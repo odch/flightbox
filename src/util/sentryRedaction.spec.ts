@@ -38,6 +38,26 @@ describe('util', () => {
         expect(redactUrlSecrets('from /#ProfileToken=eyJi.eyJ0.c2lo to /#/')).toBe('from /#ProfileToken=[Filtered] to /#/');
       });
 
+      // A registration ties a person to an aircraft (a private one names its
+      // owner through the public register); the app API has it in the path
+      // of PUT and DELETE (modules/profile/remote.ts).
+      it('cuts the registration out of the API calls of the own aircraft', () => {
+        expect(redactUrlSecrets('https://europe-west1-x.cloudfunctions.net/api/users/me/profile/aircrafts/HBKOF'))
+          .toBe('https://europe-west1-x.cloudfunctions.net/api/users/me/profile/aircrafts/[Filtered]');
+        expect(redactUrlSecrets('/api/users/me/profile/aircrafts/HB%2FKOF?x=1'))
+          .toBe('/api/users/me/profile/aircrafts/[Filtered]?x=1');
+      });
+
+      // AppApiError (util/appApi.ts) names the path without a leading slash
+      it('cuts the registration out of the message of a failed API call', () => {
+        expect(redactUrlSecrets('AppApiError: Failed to PUT users/me/profile/aircrafts/HBKOF: 404'))
+          .toBe('AppApiError: Failed to PUT users/me/profile/aircrafts/[Filtered]: 404');
+        expect(redactUrlSecrets('Failed to DELETE users/me/profile/aircrafts/D-EABC: 500'))
+          .toBe('Failed to DELETE users/me/profile/aircrafts/[Filtered]: 500');
+        expect(redactUrlSecrets('Failed to PUT USERS/ME/PROFILE/AIRCRAFTS/HBKOF: 404'))
+          .toBe('Failed to PUT USERS/ME/PROFILE/AIRCRAFTS/[Filtered]: 404');
+      });
+
       // The admin's changes of the read access list name the address
       // (modules/settings/readAccess/remote.ts)
       it('cuts the address out of the API calls of the read access list', () => {
@@ -51,6 +71,9 @@ describe('util', () => {
         'https://lspl-test.web.app/#/ppr/new',
         '/#/admin?tab=ppr&request=-Nabc',
         '/#/ppr',
+        'https://europe-west1-x.cloudfunctions.net/api/users/me/profile',
+        'https://europe-west1-x.cloudfunctions.net/api/users/me/profile/aircrafts',
+        'Failed to POST users/me/profile/aircrafts: 409',
         'https://europe-west1-x.cloudfunctions.net/api/settings/read-access',
       ])(
         'leaves %s alone',
@@ -147,6 +170,8 @@ describe('util', () => {
       });
 
       it.each([
+        ['an aircraft', 'PUT', 'https://x.cloudfunctions.net/api/users/me/profile/aircrafts/HBKOF',
+          'https://x.cloudfunctions.net/api/users/me/profile/aircrafts/[Filtered]'],
         ['a login with read access', 'DELETE', 'https://x.cloudfunctions.net/api/settings/read-access/pilot%40example.com',
           'https://x.cloudfunctions.net/api/settings/read-access/[Filtered]'],
       ])('redacts the URL of an API call of %s', (_, method, url, redacted) => {

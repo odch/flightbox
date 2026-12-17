@@ -582,7 +582,9 @@ Guest and kiosk get the session flags, but no profile and no passkeys: `403 perm
 
 * `admin`, `links`, `hintsDismissable` and `movementDetectionVisible` come from `/logins/<uid>`, which stays set by
   hand in the Firebase console: `admin` and `movementDetectionVisible` only if `true` there, `links` and
-  `hintsDismissable` unless `false` there. Without a record the defaults above apply.
+  `hintsDismissable` unless `false` there. Without a record the defaults above apply. When the app cannot load the
+  flags (an error, or no answer within 15 seconds), it uses these defaults too, but the kiosk without `links`: a
+  failed request must not show the kiosk's menu with its sign-out.
 * `admin` is the flag of the user interface (the admin area in the menu). The rights of the API and the database
   rules come from `/admins/<uid>`; set both for an admin.
 * `readAccess`: whether the login has [read access](#read-access): only where logins are personal (`loginForm`
@@ -690,9 +692,8 @@ here.
 The database rules (`CAN_SEE_ALL_MOVEMENTS` in `tasks/processFirebaseRules.js`), the app and the movement API
 (`GET /api/app/movements`) check the list live against the address of the login. It counts only for a verified
 address (`email_verified`; a sign-in with an e-mail code verifies it, so an older account counts after its next
-such sign-in), never for the shared guest and kiosk sessions. A login may read only the entry of its own address,
-which tells the app whether to show all movements; it takes a change at its next sign-in or reload. The former flag
-`/logins/<uid>/allMovements` no longer counts.
+such sign-in), never for the shared guest and kiosk sessions. The app learns it from `GET /api/users/me/session`
+(`readAccess`), at sign-in or reload. The former flag `/logins/<uid>/allMovements` no longer counts.
 
 On the movements of others the app offers no change, as the rules (`MOVEMENT_OWNERSHIP`) refuse them
 (`mayChangeMovement` in `src/util/movements.ts`): no edit, delete or customs action, no recording of the associated

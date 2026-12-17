@@ -1,0 +1,58 @@
+// The session flags and the own passkeys through the app API instead of
+// their database nodes (/logins, /settings/readAccess,
+// /webauthnCredentials). Server side see functions/account.
+import {appApiRequest} from '../../util/appApi';
+import {Passkey} from './actions';
+
+export interface SessionFlags {
+  admin: boolean;
+  readAccess: boolean;
+  links: boolean;
+  hintsDismissable: boolean;
+  movementDetectionVisible: boolean;
+}
+
+// The first render waits for the flags: a cold start of the function and
+// the revocation check of the token may take a few seconds, but not this
+// long
+export const SESSION_TIMEOUT_MS = 15000;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const timeOf = (value: unknown): number | null => (typeof value === 'number' ? value : null);
+
+// The flags of the signed-in user, each true only when the server says
+// true. Rejects on a malformed answer, a refusal or the timeout (AbortError).
+export async function loadSession(token: string): Promise<SessionFlags> {
+  const {session} = await appApiRequest('GET', 'users/me/session', token, undefined, {
+    timeoutMs: SESSION_TIMEOUT_MS,
+  });
+  if (!isObject(session)) {
+    throw new Error('Malformed session answer');
+  }
+  return {
+    admin: session.admin === true,
+    readAccess: session.readAccess === true,
+    links: session.links === true,
+    hintsDismissable: session.hintsDismissable === true,
+    movementDetectionVisible: session.movementDetectionVisible === true,
+  };
+}
+
+// The passkeys of the signed-in user (never a key); entries without their
+// credential id are left out. Rejects on a malformed answer or a refusal.
+export async function loadPasskeys(token: string): Promise<Passkey[]> {
+  const {passkeys} = await appApiRequest('GET', 'users/me/passkeys', token);
+  if (!Array.isArray(passkeys)) {
+    throw new Error('Malformed passkeys answer');
+  }
+  return passkeys
+    .filter(passkey => isObject(passkey) && typeof passkey.credentialId === 'string' && passkey.credentialId !== '')
+    .map(passkey => ({
+      credentialId: passkey.credentialId,
+      deviceName: typeof passkey.deviceName === 'string' ? passkey.deviceName : '',
+      createdAt: timeOf(passkey.createdAt),
+      lastUsedAt: timeOf(passkey.lastUsedAt),
+    }));
+}

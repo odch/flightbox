@@ -25,6 +25,8 @@ const FormLayout = styled.div`
 interface ProfilePageProps {
   profile: Record<string, unknown> | undefined;
   saving: boolean;
+  /** The successful saves (state.profile.savedCount), for ProfileForm */
+  savedCount: number;
   /**
    * A profile taken over from the pilot app: its profile page there, which
    * opens instead of this one.
@@ -50,6 +52,7 @@ interface ProfilePageProps {
 const ProfilePage: React.FC<ProfilePageProps> = ({
   profile,
   saving,
+  savedCount,
   centralEditUrl = null,
   loadProfile,
   saveProfile,
@@ -88,7 +91,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
       <Content>
         <JumpNavigation/>
         <FormLayout>
-          <ProfileForm profile={profile} saveProfile={saveProfile} saving={saving}/>
+          <ProfileForm profile={profile} saveProfile={saveProfile} saving={saving} savedCount={savedCount}/>
           <AircraftList
             aircrafts={(profile.aircrafts as Aircraft[]) || []}
             addAircraft={addAircraft}
