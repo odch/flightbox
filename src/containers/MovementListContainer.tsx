@@ -73,6 +73,8 @@ const mapStateToProps = (state: RootState) => ({
   lockDate: state.settings.lockDate,
   aircraftSettings: state.settings.aircrafts,
   deleteConfirmation: (state.ui.movements as any).deleteConfirmation,
+  deleteFailure: (state.ui.movements as any).deleteFailure,
+  deletingKey: (state.ui.movements as any).deleting,
   selected: (state.ui.movements as any).selected,
   autoLoadDisabled:
     (state.movements.filter as any).date.start &&

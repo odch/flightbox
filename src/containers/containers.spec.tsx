@@ -239,6 +239,14 @@ jest.mock('../components/wizards/DepartureWizard', () => {
   };
 });
 
+jest.mock('../components/wizards/ArrivalWizard/ArrivalPaymentPage', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'arrival-payment-page'})),
+  };
+});
+
 jest.mock('../components/wizards/ArrivalWizard', () => {
   const React = require('react');
   return {
@@ -887,6 +895,38 @@ describe('movement changes of logins with read access', () => {
       const lockDate = new Date('2026-06-30').getTime();
       expect(lockedFor(READER, { ...own, date: '2026-06-01', time: '10:00' }, lockDate)).toBe(true);
     });
+
+    it('passes leaveWizard, which leaves the wizard', () => {
+      const Container = require('./' + containerName).default;
+      const Component = require(componentPath).default;
+      const store = makeStore({
+        auth: { data: READER },
+        ui: { wizard: { initialized: false, values: {} } },
+        settings: { lockDate: { loading: true, date: null } },
+      });
+      render(wrap(store, <Container />));
+
+      store.actions.length = 0;
+      lastPropsOf(Component).leaveWizard();
+
+      expect(store.actions).toEqual([{ type: 'LEAVE_WIZARD' }]);
+    });
+  });
+
+  it('ArrivalPaymentPageContainer passes leaveWizard, which leaves the wizard', () => {
+    const Container = require('./ArrivalPaymentPageContainer').default;
+    const Component = require('../components/wizards/ArrivalWizard/ArrivalPaymentPage').default;
+    const store = makeStore({
+      auth: { data: READER },
+      ui: { wizard: { initialized: false, values: {} } },
+      settings: { lockDate: { loading: true, date: null } },
+    });
+    render(wrap(store, <Container />));
+
+    store.actions.length = 0;
+    lastPropsOf(Component).leaveWizard();
+
+    expect(store.actions).toEqual([{ type: 'LEAVE_WIZARD' }]);
   });
 });
 

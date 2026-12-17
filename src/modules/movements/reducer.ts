@@ -1,6 +1,8 @@
 import ImmutableItemsArray from '../../util/ImmutableItemsArray';
 import * as actions from './actions';
 import { WIZARD_FINISH } from '../ui/wizard/actions';
+import { DELETE_MOVEMENT_SUCCEEDED } from '../ui/movements/actions';
+import { FIREBASE_AUTHENTICATION_EVENT } from '../auth/actions';
 
 interface MovementsFilter {
   date: {
@@ -23,11 +25,26 @@ interface MovementsState {
   lastSaved: Record<string, any> | null;
   filter: MovementsFilter;
   previousFilter: MovementsFilter | null;
+  // Keys whose delete the API confirmed, until the page reloads or the user
+  // signs out.
+  deletedKeys: Record<string, true>;
 }
 
+const withoutDeleted = (data: any, deletedKeys: Record<string, true>) => {
+  let result = data;
+  for (const key in deletedKeys) {
+    result = result.remove(key);
+  }
+  return result;
+};
+
+// Every list write passes here. The listeners (and a load read before the
+// delete) can still report a movement the API has deleted; it must not come
+// back. Push keys are unique, so a deleted key hardly ever returns (another
+// tab rewriting the same key is the rare, accepted exception).
 export function setMovements(state: MovementsState, action: any) {
   return Object.assign({}, state, {
-    data: action.payload.movements,
+    data: withoutDeleted(action.payload.movements, state.deletedKeys),
     loading: false
   });
 }
@@ -52,13 +69,21 @@ export const setFilter = (state: MovementsState, action: any) => ({
   filter: action.payload.filter
 });
 
-export const addMovementByKey = (state: MovementsState, action: any) => ({
-  ...state,
-  byKey: {
-    ...state.byKey,
-    [action.payload.movement.key]: action.payload.movement
+// A read by key that was under way during a confirmed delete must not bring
+// the movement back below its paired movement.
+export const addMovementByKey = (state: MovementsState, action: any) => {
+  const {key} = action.payload.movement;
+  if (state.deletedKeys[key]) {
+    return state;
   }
-});
+  return {
+    ...state,
+    byKey: {
+      ...state.byKey,
+      [key]: action.payload.movement
+    }
+  };
+};
 
 export const movementByKeyUnavailable = (state: MovementsState, action: any) => ({
   ...state,
@@ -134,6 +159,21 @@ export const clearLastSaved = (state: MovementsState) => ({
   lastSaved: null
 });
 
+// The API confirmed the delete (or answered not-found): drop the row at once
+// and remember the key, so later list writes cannot show it again. In
+// `byKey`, null means not found (as in movementByKeyUnavailable).
+export const deleteConfirmed = (state: MovementsState, action: any) => ({
+  ...state,
+  data: state.data.remove(action.payload.key),
+  byKey: { ...state.byKey, [action.payload.key]: null },
+  deletedKeys: { ...state.deletedKeys, [action.payload.key]: true as const }
+});
+
+// A 404 not-found only says that this user may not see the movement, so a
+// sign-out forgets the deleted keys; a sign-in or token refresh keeps them.
+export const authenticationChanged = (state: MovementsState, action: any) =>
+  action.payload.authData ? state : { ...state, deletedKeys: {} };
+
 const ACTION_HANDLERS: Record<string, (state: MovementsState, action: any) => MovementsState> = {
   [actions.SET_MOVEMENTS]: setMovements,
   [actions.SET_MOVEMENTS_LOADING]: setLoading,
@@ -147,6 +187,8 @@ const ACTION_HANDLERS: Record<string, (state: MovementsState, action: any) => Mo
   [actions.CLEAR_ASSOCIATED_MOVEMENTS]: clearAssociatedMovements,
   [actions.SAVE_MOVEMENT_SUCCESS]: saveMovementSuccess,
   [WIZARD_FINISH]: clearLastSaved,
+  [DELETE_MOVEMENT_SUCCEEDED]: deleteConfirmed,
+  [FIREBASE_AUTHENTICATION_EVENT]: authenticationChanged,
 };
 
 const INITIAL_STATE: MovementsState = {
@@ -167,7 +209,8 @@ const INITIAL_STATE: MovementsState = {
     immatriculation: '',
     onlyWithoutAssociatedMovement: false
   },
-  previousFilter: null
+  previousFilter: null,
+  deletedKeys: {}
 };
 
 const reducer = (initialState: MovementsState, actionHandlers: Record<string, (state: MovementsState, action: any) => MovementsState>) => {

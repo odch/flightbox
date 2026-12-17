@@ -19,6 +19,7 @@ export const SAVE_MOVEMENT_SUCCESS = 'SAVE_MOVEMENT_SUCCESS' as const;
 export const SAVE_MOVEMENT_FAILED = 'SAVE_MOVEMENT_FAILED' as const;
 export const SAVE_MOVEMENT_PAYMENT_METHOD = 'SAVE_MOVEMENT_PAYMENT_METHOD' as const;
 export const EDIT_MOVEMENT = 'EDIT_MOVEMENT' as const;
+export const LEAVE_WIZARD = 'LEAVE_WIZARD' as const;
 export const START_INITIALIZE_WIZARD = 'START_INITIALIZE_WIZARD' as const;
 export const WIZARD_INITIALIZED = 'WIZARD_INITIALIZED' as const;
 export const SET_MOVEMENTS_FILTER = 'SET_MOVEMENTS_FILTER' as const;
@@ -47,6 +48,7 @@ export type MovementsAction =
   | { type: typeof SAVE_MOVEMENT_FAILED; payload: { error: unknown } }
   | { type: typeof SAVE_MOVEMENT_PAYMENT_METHOD; payload: { movementType: string; key: string; paymentMethod: string } }
   | { type: typeof EDIT_MOVEMENT; payload: { movementType: string; key: string } }
+  | { type: typeof LEAVE_WIZARD }
   | { type: typeof START_INITIALIZE_WIZARD }
   | { type: typeof WIZARD_INITIALIZED; payload: { values: Record<string, unknown> } }
   | { type: typeof SET_MOVEMENTS_FILTER; payload: { filter: unknown } }
@@ -251,6 +253,14 @@ export function editMovement(movementType: string, key: string) {
       movementType,
       key,
     },
+  };
+}
+
+// The wizard page is gone (unmounted): a load for it that is still running
+// must not initialize the next wizard or send the user home.
+export function leaveWizard() {
+  return {
+    type: LEAVE_WIZARD,
   };
 }
 

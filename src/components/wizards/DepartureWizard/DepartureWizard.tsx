@@ -80,6 +80,7 @@ DepartureWizard.propTypes = {
   initNewMovementFromMovement: PropTypes.func.isRequired,
   initNewMovementFromDetection: PropTypes.func,
   editMovement: PropTypes.func.isRequired,
+  leaveWizard: PropTypes.func,
   updateValues: PropTypes.func.isRequired,
   nextPage: PropTypes.func.isRequired,
   previousPage: PropTypes.func.isRequired,

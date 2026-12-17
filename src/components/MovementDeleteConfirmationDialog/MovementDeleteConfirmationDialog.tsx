@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 import Button from '../Button';
 import ModalDialog from '../ModalDialog';
+import ErrorMessage from '../CommitFailureDialog/ErrorMessage';
 import dates from '../../util/dates';
 
 const Question = styled.div`
@@ -36,7 +37,7 @@ const DeleteButton = styled(DialogButton)`
 
 const MovementDeleteConfirmationDialog = props => {
   const { t } = useTranslation();
-  const {item, hide, confirm} = props;
+  const {item, hide, confirm, failure, deleting} = props;
 
   const date = dates.formatDate(item.date);
   const time = dates.formatTime(item.date, item.time);
@@ -50,11 +51,14 @@ const MovementDeleteConfirmationDialog = props => {
         <DataItem>{t('movement.deleteConfirm.date')} {date}</DataItem>
         <DataItem>{t('movement.deleteConfirm.time')} {time}</DataItem>
       </Data>
+      {failure && (
+        <ErrorMessage data-cy="delete-error" data-failure={failure}>{t(`movement.deleteConfirm.${failure}`)}</ErrorMessage>
+      )}
       <div>
         <DeleteButton label={t('movement.deleteConfirm.deleteButton')} icon="delete" onClick={() => {
           confirm(item.type, item.key, hide);
-        }} danger dataCy="delete-confirm"/>
-        <DialogButton label={t('movement.deleteConfirm.cancelButton')} onClick={hide} neutral/>
+        }} danger dataCy="delete-confirm" disabled={deleting === true} loading={deleting === true}/>
+        <DialogButton label={t('movement.deleteConfirm.cancelButton')} onClick={hide} neutral dataCy="delete-cancel"/>
       </div>
     </div>
   );
@@ -65,6 +69,10 @@ MovementDeleteConfirmationDialog.propTypes = {
   item: PropTypes.object.isRequired,
   confirm: PropTypes.func.isRequired,
   hide: PropTypes.func.isRequired,
+  // Why the last delete failed (the dialog stays open): 'locked' or 'failed'
+  failure: PropTypes.oneOf(['locked', 'failed']),
+  // The delete of this movement is running: spinner, no second click
+  deleting: PropTypes.bool,
 };
 
 export default MovementDeleteConfirmationDialog;

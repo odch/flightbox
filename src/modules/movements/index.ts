@@ -12,6 +12,7 @@ export {
   initNewMovementFromMovement,
   initNewMovementFromDetection,
   editMovement,
+  leaveWizard,
   saveMovement,
   saveMovementPaymentMethod,
   setMovementsFilter,

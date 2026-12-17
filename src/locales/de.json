@@ -176,7 +176,9 @@
       "date": "Datum:",
       "time": "Uhrzeit:",
       "deleteButton": "Bewegung löschen",
-      "cancelButton": "Abbrechen"
+      "cancelButton": "Abbrechen",
+      "locked": "Die Bewegung ist gesperrt und kann nicht mehr gelöscht werden.",
+      "failed": "Die Bewegung konnte nicht gelöscht werden. Bitte versuchen Sie es erneut."
     },
     "type": {
       "departure": "Abflug",
