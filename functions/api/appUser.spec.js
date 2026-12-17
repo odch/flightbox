@@ -31,6 +31,16 @@ describe('functions', () => {
       expect(await appUserUid(fakeAuth(users), 'pilot@example.com')).toBeNull();
     });
 
+    // The guest and kiosk users can carry an address their sessions set;
+    // its owner at the central login must not reach the shared session's
+    // data (/profiles/guest, its movements).
+    it.each(['guest', 'kiosk'])('finds none for the address of the shared %s user', async uid => {
+      const auth = fakeAuth({ 'pilot@example.com': { uid } });
+
+      expect(await appUserUid(auth, 'pilot@example.com')).toBeNull();
+      expect(auth.getUserByEmail).toHaveBeenCalledWith('pilot@example.com');
+    });
+
     it('does not look up callers without an e-mail', async () => {
       const auth = fakeAuth({});
 

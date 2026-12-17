@@ -173,6 +173,9 @@ describe('functions', () => {
         ['no app user', {}],
         ['an unverified app user', { 'admin@example.com': { uid: 'admin-uid', emailVerified: false } }],
         ['a disabled app user', { 'admin@example.com': { uid: 'admin-uid', disabled: true } }],
+        // the shared sessions' users can carry an address their sessions set
+        ['the address of the guest user', { 'admin@example.com': { uid: 'guest' } }],
+        ['the address of the kiosk user', { 'admin@example.com': { uid: 'kiosk' } }],
       ])('finds no app user for a login caller with %s', async (_, users) => {
         const repository = reader({ 'admins/admin-uid': true }, users);
 

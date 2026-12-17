@@ -467,8 +467,10 @@ status (`aerodromeStatus`, below). Nothing secret and nothing personal.
 
 `GET /api/app/profile`: the caller's own Flightbox profile at this instance (`/profiles/<uid>`), so the pilot app can
 take it over. For an access token of the central login (scope `profile:read`) the profile of the app's user with the
-token's verified e-mail address (a user whose address is not verified, or disabled, counts as none); for a Firebase
-ID token that of the signed-in user. `Cache-Control: no-store`. Answers `200`:
+token's verified e-mail address (a user whose address is not verified, or disabled, counts as none, and so do the
+shared guest and kiosk users, whose sessions can set an address on them; the owner's next e-mail code or central
+sign-in moves such an address to an own user); for a Firebase ID token that of the signed-in user.
+`Cache-Control: no-store`. Answers `200`:
 
 ```
 {

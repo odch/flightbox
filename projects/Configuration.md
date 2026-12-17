@@ -441,11 +441,27 @@ them back to `<appUrl>/central-sign-in` at once, with a code if they are signed 
 function (`POST /api/auth/central`, `functions/centralSignIn`) with the PKCE verifier the page kept: it checks the
 ID token (ES256, `iss`, `aud` = `webClientId`, `nonce`), reads the verified address from the login's userinfo and
 answers a Firebase custom token for the user with that address, created if needed, exactly as the e-mail code
-sign-in does. Not for kiosk, guest and on-site links (`kt`, `t`, `guestOnly`), not offline, only on the origin of
-`appUrl`, and not after the pilot signed out of this web app (until their next sign-in here). Needs `loginForm`
-`email`. The login must register the client with this redirect URI (`FLIGHTBOX_WEB_CLIENTS` in
-`odch/flightbox-app`, services/login), e.g. `flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`;
-LSZE, LSZM, LSPL, LSZO and LSZT have it on test only.
+sign-in does (an address on the shared guest or kiosk user: below). Not for kiosk, guest and on-site links (`kt`,
+`t`, `guestOnly`), not offline, only on the origin of `appUrl`, and not after the pilot signed out of this web app
+(until their next sign-in here). Needs `loginForm` `email`. The login must register the client with this redirect
+URI (`FLIGHTBOX_WEB_CLIENTS` in `odch/flightbox-app`, services/login), e.g.
+`flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`; LSZE, LSZM, LSPL, LSZO and LSZT have it on test
+only.
+
+An address that is set on the shared guest or kiosk user (their sessions can set one with the public API key) never
+signs in as that session: here or with an e-mail code it is moved off the shared user, which gets a random
+placeholder address in the domain `shared-session.invalid`, and its owner gets an own user
+(`functions/auth/verifiedUser.js`). The release does not delete the shared user or revoke its tokens itself;
+Firebase may end its sessions as for any change of address. If the address cannot be moved, the sign-in is refused
+(`401` here, like a wrong code with an e-mail code).
+
+While the guest or kiosk user carries an address (the one its sessions set, or the placeholder after a release), the
+database rules and the movement API take that address as the owner of the movements these sessions record: every
+guest (or kiosk) session can list, read, change and delete them, with the names, phones and e-mail addresses in
+them. Movements recorded under a parked address belong to its owner after the release. So after the warning
+`Moved an address off a shared session` (it names the uid, `guest` or `kiosk`), delete that user in Authentication
+in the Firebase console: the next guest or kiosk sign-in creates it again without an address, and the shared
+sessions signed in at that time sign in again once.
 
 A link with `?signIn=central` (the pilot app's «Flightbox … öffnen») asks for the sign-in: the request goes
 without `prompt=none`, also after the pilot signed out here and in a tab that tried already. A pilot signed in to

@@ -61,6 +61,16 @@ describe('functions', () => {
       expect(await store.appUserUidOf(LOGIN_PILOT)).toBeNull();
     });
 
+    // /profiles/guest is shared by everybody who used the guest access
+    it.each(['guest', 'kiosk'])('finds none for a caller of the central login with the address of the %s user', async uid => {
+      const store = createRtdbProfileStore({
+        db: () => fakeDb({}),
+        auth: () => fakeAuth({ 'pilot@example.com': { uid } }),
+      });
+
+      expect(await store.appUserUidOf(LOGIN_PILOT)).toBeNull();
+    });
+
     it('reads /profiles/<uid> as it is stored', async () => {
       const profile = { firstname: 'Anna', memberNr: '4711' };
       const db = fakeDb({ 'profiles/pilot-uid': profile });

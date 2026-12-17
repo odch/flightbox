@@ -6,7 +6,7 @@ const { getDatabase } = require('firebase-admin/database');
 const crypto = require('crypto');
 const cors = require('cors')({origin: true});
 const { normalizeEmail } = require('./signInEmail');
-const { getOrCreateVerifiedUser } = require('./verifiedUser');
+const { getOrCreateVerifiedUser, SharedSessionUser } = require('./verifiedUser');
 
 const MAX_ATTEMPTS = 5;
 const CODE_PATTERN = /^\d{6}$/;
@@ -104,7 +104,18 @@ exports.verifySignInCode = onRequest({ region: 'europe-west1' }, (req, res) => {
         return res.status(400).json({ error: 'Invalid or expired code' });
       }
 
-      const user = await getOrCreateVerifiedUser(getAuth(), normalizedEmail);
+      let user;
+      try {
+        user = await getOrCreateVerifiedUser(getAuth(), normalizedEmail);
+      } catch (error) {
+        if (error instanceof SharedSessionUser) {
+          // The address stayed on a shared user (verifiedUser.js): answered
+          // like a wrong code; logged by the session, never the address.
+          console.warn('Sign-in code refused: the address belongs to a shared session', { uid: error.uid });
+          return res.status(400).json({ error: 'Invalid or expired code' });
+        }
+        throw error;
+      }
       const customToken = await getAuth().createCustomToken(user.uid, { email: normalizedEmail });
       res.status(200).json({ token: customToken });
     } catch (error) {
