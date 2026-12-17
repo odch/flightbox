@@ -44,3 +44,31 @@ jobs:
           node-version: 24
       - run: cd functions && npm ci
       - run: cd functions && npm test
+  # The database rules tests (npm run test:rules) on the Realtime Database
+  # emulator. The parity tests pin the rules against the movement domain
+  # the API decides with (the single read and delete of the web app, and
+  # the locks of /departures and /arrivals later), so a change to the
+  # domain, the rules template, the rules build or a project config must
+  # not break them unnoticed. On every PR: the rules are built from all of
+  # these, a path filter would miss one sooner or later.
+  test_rules:
+    if: '${{ github.event.pull_request.head.repo.full_name == github.repository }}'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      # The database emulator runs on Java
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: 21
+      # No Cypress binary: this job runs no browser tests
+      - run: npm ci
+        env:
+          CYPRESS_INSTALL_BINARY: 0
+      # The rules tests load the functions' domain, adapters and packages
+      - run: cd functions && npm ci
+      - run: npm install -g firebase-tools@14.27.0
+      - run: npm run test:rules
