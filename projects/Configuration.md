@@ -367,7 +367,7 @@ database directly. Disabled by default; without it the app writes to the databas
 
 Both the app and the functions read it: the app from its configuration, the functions, like `reportApiEnabled`,
 from `functions/project-config.generated.json`. Set it in an environment to try it on test first
-(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` and `lspl` test.
+(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` test and on `lspl`.
 
 In the app (`src/modules/movements/remoteApi.ts`), the writes go to
 `https://europe-west1-<firebaseProjectId>.cloudfunctions.net/api/app/movements/...` with the user's ID token,
@@ -624,7 +624,7 @@ No production environment sets it yet. There it would be the pilot app's product
 `https://app.flightbox.aero`, keys `https://app.flightbox.aero/oidc/jwks`, audience `flightbox-<project>-prod`.
 
 The app of these instances keeps writing movements to the database directly (it reads one movement and deletes
-through the API on every instance; `movementWritesViaApi` is on `lsze` and `lspl` test only).
+through the API on every instance; `movementWritesViaApi` is on `lsze` test and on `lspl`).
 
 The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
 arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see
