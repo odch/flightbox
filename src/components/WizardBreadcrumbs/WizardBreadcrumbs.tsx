@@ -87,7 +87,7 @@ const Text = styled.div<{ $active?: boolean }>`
 `;
 
 const WizardBreadcrumbs = ({ title, items, activeItem }: any) => (
-  <Wrapper>
+  <Wrapper data-cy="wizard-breadcrumbs">
     {title && <Title>{title}</Title>}
     <List>
       {items.map((item, index) => {
