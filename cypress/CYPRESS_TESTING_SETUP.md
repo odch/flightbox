@@ -43,6 +43,19 @@ and `test-config.generated.js`, and runs
 `functions/.env.cypress-testing` contains `TESTING_ENABLED=true` first, or the
 deployed function will return 403.
 
+## Guest session
+
+`cypress/integration/movements/delete_movement_api_spec.js` signs in as the
+guest (a `POST` to the `auth` function with
+`{mode: 'guest_token', token}`, then `win.firebase.authenticate(token, true)`,
+as the app does it) to show that a guest cannot delete a movement (`403`
+with the reason `shared-session`). The token is read as admin through the
+settings API (`win.firebase.loadSetting('guest-access-token')`), so the test
+needs `/settings/guestAccessToken` set on `cypress-testing` (an admin sets it
+on the admin page); without it the test is skipped. Specs never change or
+rotate the token: a rotation revokes the guest sessions on this shared
+project.
+
 ## Deploy by CI
 
 The PR workflow (`.github/workflows/test-pull-request.yml`) builds the app of the
@@ -121,7 +134,24 @@ path, body)`, e.g. the messages (`/messages` is locked;
 removes it again with `DELETE messages/<key>`) and the aerodrome status
 (`/status` is locked; `cypress/integration/settings/aerodrome_status_spec.js`
 sets `open` with the text `Cypress`, then changes the text on the admin page,
-so the current status of this project is `open` with a text `Cypress <time>`).
+so the current status of this project is `open` with a text `Cypress <time>`),
+and the movements: `cypress/integration/movements/delete_movement_api_spec.js`
+deletes a movement through the UI (the `DELETE` answer is delayed, so the
+spec sees the confirm button disabled while it runs and exactly one request)
+and checks the outcome with `GET`/`DELETE app/movements/departures/<key>`;
+`edit_movement_spec.js` verifies its edit with
+`GET app/movements/departures/<key>`, opens a movement by its URL
+(`#/departure/<key>`) and prefills a departure from an arrival
+(`#/departure/new/<arrivalKey>`), both read by the app through
+`GET app/movements/<type>/<key>` because the specs visit these addresses
+directly (a movement already in the loaded list is taken from there without
+a request). The delete and edit specs clean up through
+the API (`DELETE app/movements/<type>/<key>`, a `404` when the test deleted
+the movement already).
+
+Each test starts on a blank page (Cypress test isolation, `testIsolation` is
+on by default), so the new and changed specs sign in again in `beforeEach`
+(as `aerodrome_status_spec.js`) and never rely on another test's page.
 
 `/logins`, `/profiles`, `/webauthnCredentials` and `/settings/readAccess` are
 locked as well: the session flags, the profile and the passkeys go through
@@ -248,6 +278,15 @@ The API run needs the movement routes in the deployed functions:
 `npm run deploy:cypress` generates the functions config from
 `cypress-testing-api`, so the `cypress-testing` functions have the flag. The
 default run is not affected: its app keeps writing to the database directly.
+
+Reading one movement and deleting it go through the API in both runs: their
+routes (`GET` and `DELETE app/movements/<type>/<key>`) exist on every deploy,
+so their specs live in `movements/`, not `movements_api/`. That a user cannot
+delete another pilot's movement (`404`) cannot be shown here: this project has
+shared access (`loginForm` is not `email`), where every signed-in user may
+delete every unlocked movement. The unit tests on `lsze`
+(`functions/movements/http/movementRoutes.spec.js`) and the rules parity test
+(`test/rules/movementReadDeleteParity.rules.js`) cover it.
 
 ## Cloud Functions deployment
 

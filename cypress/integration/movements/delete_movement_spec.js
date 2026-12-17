@@ -34,9 +34,11 @@ describe('movements', () => {
 
     after(() => {
       if (departureKey) {
-        cy.window().then(win => {
-          win.firebase.getRef(`/departures/${departureKey}`).remove();
-        });
+        // Through the API: 404 when the test deleted it
+        cy.window().then(win =>
+          win.firebase.apiRequest('DELETE', `app/movements/departures/${departureKey}`)
+            .catch(() => undefined)
+        );
       }
       cy.logout();
     });
