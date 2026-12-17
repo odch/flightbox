@@ -37,21 +37,15 @@ class MovementReport {
     this.creationDate = moment();
   }
 
-  generate(callback) {
+  async generate() {
     const types = [
       { key: 'D', path: '/departures' },
       { key: 'A', path: '/arrivals' },
     ];
-    const promises = types.map(this.readMovements, this);
-    const aircrafts = fetchAircrafts();
-    const aerodromes = fetchAerodromes();
-    Promise.all((promises as any[]).concat([aircrafts, aerodromes]))
-      .then((results) => {
-        const snapshots = [results[0], results[1]];
-        const aircrafts = results[2];
-        const aerodromes = results[3];
-        this.build(snapshots, aircrafts, aerodromes, callback);
-      });
+    const [snapshots, aircrafts, aerodromes] = await Promise.all([
+      Promise.all(types.map(this.readMovements, this)), fetchAircrafts(), fetchAerodromes(),
+    ]);
+    return this.build(snapshots, aircrafts, aerodromes);
   }
 
   readMovements(type) {
@@ -63,17 +57,14 @@ class MovementReport {
     )).then(snapshot => ({type, snapshot}));
   }
 
-  build(snapshots, aircrafts, aerodromes, callback) {
-    this.buildContent(snapshots, aircrafts, aerodromes).then(content => {
-      if (this.options.download === false) {
-        callback(content)
-      } else {
-        const downloadContent = 'data:text/csv;charset=utf-8,' + content;
-        const filename = this.getFileName();
-        const download = new Download(filename, 'text/csv;charset=utf-8;', downloadContent);
-        callback(download);
-      }
-    });
+  async build(snapshots, aircrafts, aerodromes) {
+    const content = await this.buildContent(snapshots, aircrafts, aerodromes);
+    if (this.options.download === false) {
+      return content;
+    }
+    const downloadContent = 'data:text/csv;charset=utf-8,' + content;
+    const filename = this.getFileName();
+    return new Download(filename, 'text/csv;charset=utf-8;', downloadContent);
   }
 
   getFileName() {

@@ -20,27 +20,24 @@ class YearlySummaryReport {
     this.delimiter = this.options.delimiter || ',';
   }
 
-  generate(callback) {
-    this.readMovementData().then(data => this.build(data, callback));
+  async generate() {
+    const data = await this.readMovementData();
+    return this.build(data);
   }
 
   readMovementData() {
     const months: any[] = [];
     for (let month = 1; month <= 12; month++) {
-      months.push(new Promise(resolve => {
-        new MovementReport(this.year, month, {
-          download: false,
-        }).generate(data => resolve(data));
-      }));
+      months.push(new MovementReport(this.year, month, {download: false}).generate());
     }
     return Promise.all(months);
   }
 
-  build(movementData, callback) {
+  build(movementData) {
     const content = 'data:text/csv;charset=utf-8,' + this.buildContent(movementData);
     const filename = 'summary_' + this.year + '.csv';
     const download = new Download(filename, 'text/csv;charset=utf-8;', content);
-    callback(download);
+    return download;
   }
 
   buildContent(months) {

@@ -46,6 +46,25 @@ describe('util', () => {
       return `LSZT,${typmo},HB-KOF,${typtr},${nummo},${oride},${pax},20230601,1000,${rwy}`;
     }
 
+    // A report that never settles fails fast instead of waiting for the jest
+    // timeout
+    function settledWithin<T>(promise: Promise<T>, ms = 1000): Promise<T> {
+      let timer;
+      const timeout = new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('The report promise did not settle')), ms);
+      });
+      return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+    }
+
+    // A rejected promise that code which drops it cannot turn into an
+    // unhandled rejection, which would end the whole test run; awaiting it
+    // still rejects
+    function rejectionOf(failure: unknown): Promise<never> {
+      const rejected = Promise.reject(failure);
+      rejected.catch(() => undefined);
+      return rejected;
+    }
+
     function buildCsv(lines) {
       const header = 'ARP,TYPMO,ACREG,TYPTR,NUMMO,ORIDE,PAX,DATMO,TIMMO,PIMO,TYPPI,DIRDE,CID,CDT,CDM';
       return [header, ...lines].join('\n');
@@ -319,16 +338,13 @@ describe('util', () => {
     });
 
     describe('build', () => {
-      it('calls callback with a Download object', () => {
+      it('returns a Download object', () => {
         const report = new YearlySummaryReport(2023, {});
         const emptyCsv = buildCsv([]);
         const monthsData = Array(12).fill(emptyCsv);
 
-        const callback = jest.fn();
-        report.build(monthsData, callback);
+        const download = report.build(monthsData);
 
-        expect(callback).toHaveBeenCalledTimes(1);
-        const download = callback.mock.calls[0][0];
         expect(download.filename).toBe('summary_2023.csv');
         expect(download.content).toContain('data:text/csv');
       });
@@ -336,50 +352,66 @@ describe('util', () => {
 
     describe('readMovementData', () => {
       it('creates 12 MovementReport instances (one per month) with download=false', async () => {
-        mockGenerate.mockImplementation((callback) => callback(buildCsv([])));
+        mockGenerate.mockResolvedValue(buildCsv([]));
 
         const report = new YearlySummaryReport(2023, {});
-        const data = await report.readMovementData();
+        const data = await settledWithin(report.readMovementData());
 
         expect(MovementReport).toHaveBeenCalledTimes(12);
         expect(data).toHaveLength(12);
 
-        // Verify each month is created with download:false option
-        for (let i = 0; i < 12; i++) {
-          const callArgs = MovementReport.mock.calls[i];
-          expect(callArgs[0]).toBe(2023); // year
-          expect(callArgs[1]).toBe(i + 1); // month 1..12
-          expect(callArgs[2]).toEqual({download: false});
-        }
+        // Each month without personal data, in calendar order
+        expect(MovementReport.mock.calls).toEqual(
+          Array.from({length: 12}, (_, i) => [2023, i + 1, {download: false}]));
+        expect(mockGenerate).toHaveBeenCalledTimes(12);
+        mockGenerate.mock.calls.forEach(call => expect(call).toEqual([]));
       });
 
-      it('resolves with CSV data from each month', async () => {
-        const monthCsv = buildCsv([buildCsvLine({typmo: 'A', typtr: 42, nummo: 1})]);
-        mockGenerate.mockImplementation((callback) => callback(monthCsv));
+      it('resolves with the CSV of each month in calendar order', async () => {
+        MovementReport.mockImplementation((year, month) => ({
+          generate: jest.fn().mockResolvedValue(`csv of ${year}-${month}`),
+        }));
 
         const report = new YearlySummaryReport(2023, {});
-        const data = await report.readMovementData();
+        const data = await settledWithin(report.readMovementData());
 
-        expect(data).toHaveLength(12);
-        data.forEach(csv => expect(csv).toContain('ARP'));
+        expect(data).toEqual(Array.from({length: 12}, (_, i) => `csv of 2023-${i + 1}`));
+      });
+
+      it('rejects when one month rejects', async () => {
+        const failure = new Error('Failed to GET reports/airstat?year=2023&month=7&internal=false&delimiter=comma: 403');
+        MovementReport.mockImplementation((year, month) => ({
+          generate: month === 7
+            ? jest.fn(() => rejectionOf(failure))
+            : jest.fn().mockResolvedValue(buildCsv([])),
+        }));
+
+        const report = new YearlySummaryReport(2023, {});
+
+        await expect(settledWithin(report.readMovementData())).rejects.toBe(failure);
       });
     });
 
     describe('generate', () => {
-      it('calls callback with a Download object after reading movement data', () => {
-        const emptyCsv = buildCsv([]);
-        mockGenerate.mockImplementation((callback) => callback(emptyCsv));
+      it('resolves with a Download object after reading movement data', async () => {
+        mockGenerate.mockResolvedValue(buildCsv([buildCsvLine({typmo: 'A', typtr: 42, nummo: 1})]));
 
         const report = new YearlySummaryReport(2023, {});
-        const callback = jest.fn();
+        const download: any = await settledWithin(report.generate());
 
-        return new Promise<void>(resolve => {
-          report.generate((download) => {
-            expect(download.filename).toBe('summary_2023.csv');
-            expect(download.content).toContain('data:text/csv');
-            resolve();
-          });
-        });
+        expect(download.filename).toBe('summary_2023.csv');
+        expect(download.content).toContain('data:text/csv');
+        expect(download.content.split('\n')).toHaveLength(13);
+      });
+
+      it('rejects when one month rejects', async () => {
+        const failure = new Error('month failed');
+        mockGenerate.mockResolvedValue(buildCsv([]));
+        mockGenerate.mockImplementationOnce(() => rejectionOf(failure));
+
+        const report = new YearlySummaryReport(2023, {});
+
+        await expect(settledWithin(report.generate())).rejects.toBe(failure);
       });
     });
 

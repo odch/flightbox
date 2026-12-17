@@ -18,6 +18,7 @@ const InternalReportCheckbox = props => {
       <label>
         <Input
           type="checkbox"
+          data-cy="report-internal"
           checked={props.internal}
           onChange={e => props.setInternal(e.target.checked)}
         />

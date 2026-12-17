@@ -803,26 +803,21 @@ describe('util', () => {
     });
 
     describe('build', () => {
-      it('calls pdfMake.createPdf and callback with the pdf object', () => {
+      it('calls pdfMake.createPdf and returns the pdf object', () => {
         const fakePdf = {getBase64: jest.fn()};
         pdfMake.createPdf.mockReturnValue(fakePdf);
 
         const report = makeReport(2023, 6);
-        const arrivalsSnapshot = {forEach: () => {}};
-        const callback = jest.fn();
+        const arrivals = [];
 
-        report.build(arrivalsSnapshot, [], [], callback);
-
-        expect(pdfMake.createPdf).toHaveBeenCalled();
-        expect(callback).toHaveBeenCalledWith(fakePdf);
+        expect(report.build(arrivals, [], [])).toBe(fakePdf);
+        expect(pdfMake.createPdf).toHaveBeenCalledTimes(1);
       });
 
       it('creates PDF with landscape page orientation', () => {
         const report = makeReport(2023, 6);
-        const arrivalsSnapshot = {forEach: () => {}};
-        const callback = jest.fn();
 
-        report.build(arrivalsSnapshot, [], [], callback);
+        report.build([], [], []);
 
         const docDefinition = pdfMake.createPdf.mock.calls[0][0];
         expect(docDefinition.pageOrientation).toBe('landscape');
@@ -876,6 +871,62 @@ describe('util', () => {
         const report = makeReport(2023, 6);
         await expect(report.fetchCustomsData('invoices')).rejects.toThrow('Failed to fetch customs invoices');
       });
+
+      // The arrivals and the customs data are read at once: with a refusal of
+      // both as the same error, the form tells the admin-only refusal
+      // whichever rejects first
+      it('rejects a refusal as an API error with the status and no reason', async () => {
+        const {AppApiError} = require('./appApi');
+        require('./firebase').getIdToken = jest.fn().mockResolvedValue('test-token');
+        global.fetch = jest.fn().mockResolvedValue({ok: false, status: 403, text: async () => 'Forbidden'});
+        global.__FIREBASE_PROJECT_ID__ = 'test-project';
+        const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+
+        try {
+          const rejection = await makeReport(2023, 6).fetchCustomsData('invoices').catch(e => e);
+
+          expect(rejection).toBeInstanceOf(AppApiError);
+          expect(rejection.message).toBe('Failed to fetch customs invoices: 403');
+          expect(rejection.status).toBe(403);
+          expect(rejection.reason).toBeNull();
+          expect(log).not.toHaveBeenCalled();
+        } finally {
+          log.mockRestore();
+        }
+      });
+
+      it('rejects a failure of the checkouts with its status', async () => {
+        const {AppApiError} = require('./appApi');
+        require('./firebase').getIdToken = jest.fn().mockResolvedValue('test-token');
+        global.fetch = jest.fn().mockResolvedValue({ok: false, status: 500});
+        global.__FIREBASE_PROJECT_ID__ = 'test-project';
+        const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+
+        try {
+          const rejection = await makeReport(2023, 6).fetchCustomsData('checkouts').catch(e => e);
+
+          expect(rejection).toBeInstanceOf(AppApiError);
+          expect(rejection.message).toBe('Failed to fetch customs checkouts: 500');
+          expect(rejection.status).toBe(500);
+          expect(rejection.reason).toBeNull();
+          expect(log).not.toHaveBeenCalled();
+        } finally {
+          log.mockRestore();
+        }
+      });
+
+      it('asks the customs route of the month with the ID token', async () => {
+        require('./firebase').getIdToken = jest.fn().mockResolvedValue('test-token');
+        global.fetch = jest.fn().mockResolvedValue({ok: true, json: async () => []});
+        global.__FIREBASE_PROJECT_ID__ = 'test-project';
+
+        await makeReport(2023, 6).fetchCustomsData('checkouts');
+
+        expect((global.fetch as jest.Mock).mock.calls).toEqual([[
+          'https://europe-west1-test-project.cloudfunctions.net/api/customs/checkouts?year=2023&month=6',
+          {headers: {Authorization: 'Bearer test-token'}},
+        ]]);
+      });
     });
 
     describe('readCustomsDeclarationsInvoices', () => {
@@ -897,11 +948,15 @@ describe('util', () => {
     });
 
     describe('generate', () => {
-      it('calls callback with a pdf after fetching all data', () => {
-        const arrivalsSnapshot = {forEach: () => {}};
-        const {get} = require('firebase/database');
-        get.mockResolvedValue(arrivalsSnapshot);
+      let get;
 
+      beforeEach(() => {
+        ({get} = require('firebase/database'));
+      });
+
+      it('resolves with the pdf after fetching all data', async () => {
+        const arrivalsSnapshot = {forEach: () => {}};
+        get.mockResolvedValue(arrivalsSnapshot);
         const fakePdf = {getBase64: jest.fn()};
         pdfMake.createPdf.mockReturnValue(fakePdf);
 
@@ -910,12 +965,35 @@ describe('util', () => {
         report.readCustomsDeclarationsInvoices = jest.fn().mockResolvedValue([]);
         report.readCustomsDeclarationsCheckouts = jest.fn().mockResolvedValue([]);
 
-        return new Promise<void>(resolve => {
-          report.generate((pdf) => {
-            expect(pdf).toBe(fakePdf);
-            resolve();
-          });
-        });
+        await expect(report.generate()).resolves.toBe(fakePdf);
+      });
+
+      it('rejects when the arrivals cannot be read', async () => {
+        const failure = new Error('permission denied');
+        get.mockRejectedValue(failure);
+
+        const report = makeReport(2023, 6);
+        report.readCustomsDeclarationsInvoices = jest.fn().mockResolvedValue([]);
+        report.readCustomsDeclarationsCheckouts = jest.fn().mockResolvedValue([]);
+
+        await expect(report.generate()).rejects.toBe(failure);
+        expect(pdfMake.createPdf).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['invoices', 'readCustomsDeclarationsInvoices'],
+        ['checkouts', 'readCustomsDeclarationsCheckouts'],
+      ])('rejects when the customs %s cannot be read', async (_, method) => {
+        get.mockResolvedValue({forEach: () => {}});
+        const failure = new Error('customs down');
+
+        const report = makeReport(2023, 6);
+        report.readCustomsDeclarationsInvoices = jest.fn().mockResolvedValue([]);
+        report.readCustomsDeclarationsCheckouts = jest.fn().mockResolvedValue([]);
+        report[method] = jest.fn().mockRejectedValue(failure);
+
+        await expect(report.generate()).rejects.toBe(failure);
+        expect(pdfMake.createPdf).not.toHaveBeenCalled();
       });
     });
   });

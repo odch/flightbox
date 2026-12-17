@@ -706,7 +706,12 @@
     "year": "Jahr",
     "month": "Monat",
     "delimiter": "Trennzeichen",
-    "format": "Format"
+    "format": "Format",
+    "failure": {
+      "forbidden": "Nur Administratoren können Berichte erstellen.",
+      "invalidDate": "Für diesen Zeitraum kann kein Bericht erstellt werden.",
+      "failed": "Der Bericht konnte nicht erstellt werden. Bitte versuchen Sie es erneut."
+    }
   },
   "yearlySummary": {
     "intro": "Die Jahreszusammenfassung enthält für jeden Monat des Jahres eine Zeile mit den folgenden Informationen:",

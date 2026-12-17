@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import {connect} from 'react-redux';
 import {initReport, setReportDate, generateReport, setReportParameter} from '../modules/reports';
+import type {ReportFailure} from '../modules/reports/actions';
 import ReportForm from '../components/ReportForm';
 import {RootState} from '../modules';
 
@@ -14,6 +15,7 @@ interface Props {
   date?: ReportDate;
   delimiter?: string;
   generationInProgress?: boolean;
+  failure?: ReportFailure | null;
   initReport: () => void;
   setDate: (date: ReportDate) => void;
   setDelimiter: (delimiter: string) => void;
@@ -29,6 +31,8 @@ const LandingsReportFormContainer = (props: Props) => {
   return (
     <ReportForm
       disabled={!props.initialized || props.generationInProgress}
+      failure={props.failure}
+      dataCy="landings-report"
       date={props.date}
       delimiter={props.delimiter}
       setDate={props.setDate}
@@ -52,6 +56,7 @@ const mapStateToProps = (state: RootState) => {
     date: report.date,
     delimiter: report.parameters.delimiter,
     generationInProgress: report.generationInProgress === true,
+    failure: report.generationFailure || null,
   };
 };
 

@@ -1,5 +1,6 @@
 import firebase, {getIdToken} from './firebase';
 import {get, query, orderByChild, startAt, endAt} from 'firebase/database';
+import {AppApiError} from './appApi';
 import {firebaseToLocal} from './movements';
 import {getFromItemKey} from './reference-number';
 import dates from '../util/dates';
@@ -94,8 +95,10 @@ class InvoicesReportData {
     })
 
     if (!response.ok) {
-      console.log(`Failed to fetch customs ${endpoint}`, response)
-      throw new Error(`Failed to fetch customs ${endpoint}`)
+      // With the status, so a refusal of the customs data is told like a
+      // refusal of the arrivals; the customs routes answer plain text, so
+      // there is no reason. The response is not logged.
+      throw new AppApiError(`Failed to fetch customs ${endpoint}: ${response.status}`, response.status, null)
     }
 
     return await response.json()

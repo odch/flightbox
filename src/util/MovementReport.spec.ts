@@ -575,7 +575,7 @@ describe('util', () => {
     });
 
     describe('build', () => {
-      it('calls callback with download object by default', () => {
+      it('resolves with a download object by default', async () => {
         const report = new MovementReport(2023, 6);
 
         const snapshots = [
@@ -583,16 +583,12 @@ describe('util', () => {
           {type: {key: 'A'}, snapshot: makeSnapshot([])},
         ];
 
-        return new Promise<void>(resolve => {
-          report.build(snapshots, mockAircrafts, mockAerodromes, (arg) => {
-            expect(arg.filename).toContain('.csv');
-            expect(arg.content).toContain('data:text/csv');
-            resolve();
-          });
-        });
+        const arg = await report.build(snapshots, mockAircrafts, mockAerodromes);
+        expect(arg.filename).toContain('.csv');
+        expect(arg.content).toContain('data:text/csv');
       });
 
-      it('calls callback with raw string content when download=false', () => {
+      it('resolves with the raw string content when download=false', async () => {
         const report = new MovementReport(2023, 6, {download: false});
 
         const snapshots = [
@@ -600,13 +596,9 @@ describe('util', () => {
           {type: {key: 'A'}, snapshot: makeSnapshot([])},
         ];
 
-        return new Promise<void>(resolve => {
-          report.build(snapshots, mockAircrafts, mockAerodromes, (arg) => {
-            // Raw content is a string, not a Download object
-            expect(typeof arg).toBe('string');
-            resolve();
-          });
-        });
+        const arg = await report.build(snapshots, mockAircrafts, mockAerodromes);
+        // Raw content is a string, not a Download object
+        expect(typeof arg).toBe('string');
       });
     });
 
@@ -684,18 +676,39 @@ describe('util', () => {
     });
 
     describe('generate', () => {
-      it('calls callback with a Download after fetching all data', () => {
-        const mockSnapshot = {forEach: () => {}};
-        get.mockResolvedValue(mockSnapshot);
-
+      it('resolves with a Download after fetching all data', async () => {
+        get.mockResolvedValue(makeSnapshot([]));
         const report = new MovementReport(2023, 6);
 
-        return new Promise<void>(resolve => {
-          report.generate((download) => {
-            expect(download.filename).toContain('.csv');
-            resolve();
-          });
-        });
+        const download = await report.generate();
+
+        expect(download.filename).toBe('ARP_LSZT_062023.csv');
+        expect(download.content).toContain('data:text/csv');
+        expect(fetchAircrafts).toHaveBeenCalledTimes(1);
+        expect(fetchAerodromes).toHaveBeenCalledTimes(1);
+      });
+
+      it('rejects when the movements cannot be read', async () => {
+        const failure = new Error('permission denied');
+        get.mockRejectedValue(failure);
+
+        await expect(new MovementReport(2023, 6).generate()).rejects.toBe(failure);
+      });
+
+      it('rejects when the aircraft lists cannot be read', async () => {
+        get.mockResolvedValue(makeSnapshot([]));
+        const failure = new Error('aircrafts down');
+        fetchAircrafts.mockRejectedValue(failure);
+
+        await expect(new MovementReport(2023, 6).generate()).rejects.toBe(failure);
+      });
+
+      it('rejects, instead of hanging, on an unknown flight type', async () => {
+        get.mockResolvedValue(makeSnapshot([
+          makeRecord({date: '2023-06-02', time: '10:00', flightType: 'unknown-type'}, '-Nd1'),
+        ]));
+
+        await expect(new MovementReport(2023, 6).generate()).rejects.toThrow();
       });
     });
   });
