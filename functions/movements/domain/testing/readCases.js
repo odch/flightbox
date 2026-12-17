@@ -7,11 +7,13 @@
 //            (fullView.js mayReadInFull with readAccess.js), true or false;
 //  - delete: the decision of decideDelete.js, {ok: true} or
 //            {ok: false, code, reason}.
-// The database rules decide the same today (a read: the item read rule,
-// and something is stored; a delete: the write rule), except for the
-// deletes marked `tightening: true`, which the API refuses while the rules
-// accept them: guest and kiosk on shared access, anonymized movements and
-// a dateTime in the locked period with a more recent negativeTimestamp.
+// The same table feeds test/rules/movementReadDeleteParity.rules.js, which
+// asserts that the built database rules decide the same today (a read: the
+// item read rule, and something is stored; a delete: the write rule),
+// except for the deletes marked `tightening: true`, which the API refuses
+// while the rules accept them: guest and kiosk on shared access,
+// anonymized movements and a dateTime in the locked period with a more
+// recent negativeTimestamp.
 //
 // Case: {name, type, op ('read'|'delete'), actor, existing, settings,
 //        expected, tightening?}

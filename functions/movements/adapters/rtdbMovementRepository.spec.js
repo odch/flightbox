@@ -102,6 +102,8 @@ describe('functions', () => {
       // Like the Admin SDK: calls the update with null first (nothing
       // cached), then with each stored value it sees; commits unless the
       // last update returned undefined. `committed` overrides the outcome.
+      // test/rules/movementDelete.rules.js checks this, and that no attempt
+      // reaches the local cache, on firebase-admin against the emulator.
       function transactionDb({ values = [], committed, failure } = {}) {
         const results = [];
         const transaction = jest.fn(async update => {
