@@ -376,8 +376,8 @@ describe('tasks/generateServerConfig', () => {
     });
   });
 
-  it('enables movementWritesViaApi on lsze and lspl test and the Cypress API run only', () => {
-    const enabled = ['lsze/test', 'lspl/test', 'cypress-testing-api/test'];
+  it('enables movementWritesViaApi on lsze test, lspl and the Cypress API run only', () => {
+    const enabled = ['lsze/test', 'lspl/test', 'lspl/production', 'cypress-testing-api/test'];
     CASES.forEach(([project, env]) => {
       const expected = enabled.includes(`${project}/${env}`);
       expect(buildServerConfigFor(project, env).movementWritesViaApi).toBe(expected);

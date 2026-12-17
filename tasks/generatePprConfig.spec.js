@@ -89,7 +89,7 @@ describe('tasks/generatePprConfig', () => {
     expect(evaluate(formatPprConfig(config))).toEqual(config);
   });
 
-  it('builds the file of lspl, where PPR is on in test only', () => {
+  it('builds the files of lspl, where PPR is on in both environments', () => {
     // The asphalt runway 05/23 and the grass runway 05R/23L
     expect(formatPprConfig(buildPprConfigFor('lspl', 'test', 'lspl-test'))).toBe(
       'module.exports = {"enabled":true,"firebaseProjectId":"lspl-test",'
@@ -98,10 +98,11 @@ describe('tasks/generatePprConfig', () => {
       + '"noRunwayIfHelicopter":true};\n'
     );
     expect(buildPprConfigFor('lspl', 'production', 'lspl-prod')).toEqual({
-      enabled: false,
+      enabled: true,
       firebaseProjectId: 'lspl-prod',
       aerodromeName: 'Langenthal',
       themeColor: '#027ABB',
+      appUrl: 'https://lspl-prod.web.app',
       runwayChoices: [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }],
       noRunwayIfHelicopter: true
     });
