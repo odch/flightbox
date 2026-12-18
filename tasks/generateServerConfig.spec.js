@@ -227,6 +227,7 @@ describe('tasks/generateServerConfig', () => {
       movementWritesViaApi: client.movementWritesViaApi === true,
       lockOnDateTime: client.lockOnDateTime === true,
       loginForm: client.loginForm,
+      maskContactInformation: client.maskContactInformation === true,
       // In the configured order: the index-keyed object by its keys as numbers
       enabledFlightTypes: Object.values(client.enabledFlightTypes),
       aircraftCategories: aircraftCategoriesData.map(({ name }) => name),
@@ -381,6 +382,23 @@ describe('tasks/generateServerConfig', () => {
     CASES.forEach(([project, env]) => {
       const expected = enabled.includes(`${project}/${env}`);
       expect(buildServerConfigFor(project, env).movementWritesViaApi).toBe(expected);
+    });
+  });
+
+  // The movement list masks the contact data of other pilots where the
+  // client did (shared access: lspv and the Cypress runs).
+  it('masks contact information on lspv and the Cypress runs only', () => {
+    const masked = ['lspv', 'cypress-testing', 'cypress-testing-api'];
+    CASES.forEach(([project, env]) => {
+      expect([project, env, buildServerConfigFor(project, env).maskContactInformation])
+        .toEqual([project, env, masked.includes(project)]);
+    });
+  });
+
+  it('places maskContactInformation right after loginForm', () => {
+    CASES.forEach(([project, env]) => {
+      const keys = Object.keys(buildServerConfigFor(project, env));
+      expect(keys.indexOf('maskContactInformation')).toBe(keys.indexOf('loginForm') + 1);
     });
   });
 
@@ -921,6 +939,25 @@ describe('tasks/generateServerConfig', () => {
 
     it('rejects a non-boolean memberManagement', () => {
       expectError(makeConf({ memberManagement: 'true' }), 'test', 'memberManagement');
+    });
+
+    it('rejects a non-boolean maskContactInformation, also when set per environment', () => {
+      expectError(makeConf({ maskContactInformation: 'true' }), 'test', 'maskContactInformation');
+      expectError(makeConf({ maskContactInformation: null }), 'test', 'maskContactInformation');
+      const conf = makeConf({}, {
+        test: { firebaseProjectId: 'flightbox-test', maskContactInformation: 1 },
+        production: { firebaseProjectId: 'flightbox-prod' }
+      });
+      expectError(conf, 'test', 'maskContactInformation');
+      expect(buildServerConfig('lsxy', conf, 'production').maskContactInformation).toBe(false);
+    });
+
+    it('takes maskContactInformation from the project, false when it is absent', () => {
+      expect(buildServerConfig('lszt', makeConf(), 'test').maskContactInformation).toBe(false);
+      expect(buildServerConfig('lszt', makeConf({ maskContactInformation: true }), 'test').maskContactInformation)
+        .toBe(true);
+      expect(buildServerConfig('lszt', makeConf({ maskContactInformation: false }), 'test').maskContactInformation)
+        .toBe(false);
     });
 
     it('rejects a non-boolean reportApiEnabled, also when set per environment', () => {

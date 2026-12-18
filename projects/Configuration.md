@@ -261,7 +261,7 @@ Description of the production environment.
 
 A property set in an environment replaces the top-level property of the same name in the app's configuration
 and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
-`movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
+`maskContactInformation`, `movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
 `departureCommitRequirements`; for PPR `ppr`, `themeColor`, `appUrl` and the aerodrome's
 `name`, `runways` and `noRunwayIfHelicopter`), e.g.
 `"reportApiEnabled": true` in `test` only. `movementDetectionEnabled` and `movementDetection` are only ever set in
@@ -343,7 +343,7 @@ The functions get this flag and the aerodrome data they need from `functions/pro
 the deploy writes with `node tasks/generateServerConfig.js <project> <test|production> <file> [<Firebase project>]`
 (with the Firebase project given, a config for another project fails instead of being ignored at runtime).
 The generated config holds only whitelisted fields: the feature flags, `memberManagement`, `loginForm`,
-`lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, the payment methods, `homebasePayment`,
+`maskContactInformation`, `lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, the payment methods, `homebasePayment`,
 `themeColor`, `appUrl`, the texts of `departureCommitRequirements`, `centralLogin` (if set), `movementDetection`
 (with its flag) and, of the `aerodrome`, the `ICAO`, `name`, time zone and reference point, the runways (name and
 type) and the names and labels of the departure and arrival routes. The functions use it whenever it was generated
