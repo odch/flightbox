@@ -15,9 +15,12 @@ const { landingFeePayable } = require('../domain/paymentOptions');
 //   listMovements(type, {fromMs, toMs, owner, limit},
 //                 caller {uid, email, emailVerified})
 //                             -> [[key, movement]], newest first
-//   loadMovementAssociations([{type, key}], caller)
+//   loadMovementAssociations([{type, key}])
 //                             -> Map refId -> stored /movementAssociations
-//                                entry (absent: none stored or unread)
+//                                entry (absent: none stored or unread),
+//                                read by the server (so that the node
+//                                can be locked for clients); the domain
+//                                decides which keys go out
 //   findMovementOwners([{type, key}], caller)
 //                             -> Map refId -> createdBy, of those the
 //                                caller may read (others left out)
@@ -98,7 +101,7 @@ async function viewsOf({ repository, policy, reader, actor, caller, listed }) {
     return [];
   }
   const [associations, based] = await Promise.all([
-    repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key })), caller),
+    repository.loadMovementAssociations(listed.map(({ type, key }) => ({ type, key }))),
     repository.loadBasedAircraft(),
   ]);
   const [owners, times] = await Promise.all([

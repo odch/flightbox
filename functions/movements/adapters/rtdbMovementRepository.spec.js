@@ -5,6 +5,7 @@ jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const { createRtdbMovementRepository, authOverrideFor } = require('./rtdbMovementRepository');
+const { recordingDb, children, chainOf } = require('./testing/recordingDb');
 
 function fakeDb(data) {
   return {
@@ -475,71 +476,113 @@ describe('functions', () => {
     describe('associated movements', () => {
       const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
 
-      it('queries the key range of the associations per type, as the caller', async () => {
-        const rest = {
-          read: jest.fn(async (path) => (path === 'movementAssociations/departures'
-            ? { d1: { type: 'arrival', key: 'a1' }, dX: { type: 'none' }, d3: { type: 'none' } }
-            : { a1: { type: 'departure', key: 'd1' } })),
-        };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+      // The server reads /movementAssociations itself, so that the node can
+      // be locked for clients.
+      it('queries the key range of the associations per type with the Admin SDK', async () => {
+        const fake = recordingDb((path) => (path === 'movementAssociations/departures'
+          ? children([['d1', { type: 'arrival', key: 'a1' }], ['d3', { type: 'none' }], ['dX', { type: 'none' }]])
+          : children([['a1', { type: 'departure', key: 'd1' }]])));
+        const rest = { read: jest.fn() };
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest });
 
         const associations = await repository.loadMovementAssociations(
-          [{ type: 'departure', key: 'd3' }, { type: 'departure', key: 'd1' }, { type: 'arrival', key: 'a1' }], CALLER);
+          [{ type: 'departure', key: 'd3' }, { type: 'departure', key: 'd1' }, { type: 'arrival', key: 'a1' }]);
 
         expect(associations).toEqual(new Map([
           ['departure/d1', { type: 'arrival', key: 'a1' }],
           ['departure/d3', { type: 'none' }],
           ['arrival/a1', { type: 'departure', key: 'd1' }],
         ]));
-        expect(rest.read).toHaveBeenCalledTimes(2);
-        expect(rest.read).toHaveBeenCalledWith('movementAssociations/departures',
-          { orderBy: '$key', startAt: 'd1', endAt: 'd3', limitToFirst: 1000 }, PILOT_AUTH);
-        expect(rest.read).toHaveBeenCalledWith('movementAssociations/arrivals',
-          { orderBy: '$key', startAt: 'a1', endAt: 'a1', limitToFirst: 1000 }, PILOT_AUTH);
+        expect(fake.queries.map(entry => [entry.path, chainOf(entry), entry.event]).sort()).toEqual([
+          ['movementAssociations/arrivals', { orderByKey: [], startAt: ['a1'], endAt: ['a1'], limitToFirst: [1000] }, 'value'],
+          ['movementAssociations/departures', { orderByKey: [], startAt: ['d1'], endAt: ['d3'], limitToFirst: [1000] }, 'value'],
+        ]);
+        expect(rest.read).not.toHaveBeenCalled();
+      });
+
+      it('takes the refs alone, no caller', () => {
+        const repository = createRtdbMovementRepository({ db: () => recordingDb().db, rest: {} });
+
+        expect(repository.loadMovementAssociations.length).toBe(1);
       });
 
       it('reads what the range did not return one by one, leaving out what is not stored or fails', async () => {
-        const rest = {
-          read: jest.fn(async (path) => {
-            if (path === 'movementAssociations/departures') {
-              return { d1: { type: 'none' } };
-            }
-            if (path === 'movementAssociations/departures/d2') {
-              return { type: 'arrival', key: 'a9' };
-            }
-            if (path === 'movementAssociations/departures/d3') {
-              return null;
-            }
-            throw new Error('network');
-          }),
-        };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+        const fake = recordingDb((path) => {
+          if (path === 'movementAssociations/departures') {
+            return children([['d1', { type: 'none' }]]);
+          }
+          if (path === 'movementAssociations/departures/d2') {
+            return { type: 'arrival', key: 'a9' };
+          }
+          if (path === 'movementAssociations/departures/d3') {
+            return null;
+          }
+          throw new Error('network');
+        });
+        const rest = { read: jest.fn() };
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest });
         const refs = ['d1', 'd2', 'd3', 'd4'].map(key => ({ type: 'departure', key }));
 
-        const associations = await repository.loadMovementAssociations([...refs, { type: 'departure', key: '../x' }], CALLER);
+        const associations = await repository.loadMovementAssociations([...refs, { type: 'departure', key: '../x' }]);
 
         expect(associations).toEqual(new Map([
           ['departure/d1', { type: 'none' }],
           ['departure/d2', { type: 'arrival', key: 'a9' }],
         ]));
-        expect(rest.read).toHaveBeenCalledTimes(4);
+        expect(fake.queries).toHaveLength(4);
+        expect(fake.queries.filter(entry => entry.chain.length === 0).map(entry => entry.path).sort()).toEqual([
+          'movementAssociations/departures/d2',
+          'movementAssociations/departures/d3',
+          'movementAssociations/departures/d4',
+        ]);
+        expect(fake.refs.some(path => path.includes('..'))).toBe(false);
+        expect(rest.read).not.toHaveBeenCalled();
+      });
+
+      it('reads the misses at most 10 at once', async () => {
+        let running = 0;
+        let most = 0;
+        const fake = recordingDb(async (path) => {
+          if (path === 'movementAssociations/arrivals') {
+            return children([]);
+          }
+          running += 1;
+          most = Math.max(most, running);
+          await new Promise(resolve => setImmediate(resolve));
+          running -= 1;
+          return { type: 'none' };
+        });
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: {} });
+        const refs = Array.from({ length: 25 }, (_, i) => ({ type: 'arrival', key: `k${String(i).padStart(2, '0')}` }));
+
+        const associations = await repository.loadMovementAssociations(refs);
+
+        expect(associations.size).toBe(25);
+        expect(most).toBeLessThanOrEqual(10);
       });
 
       it('falls back to single reads when the range query fails', async () => {
-        const rest = {
-          read: jest.fn(async (path) => {
-            if (path === 'movementAssociations/arrivals') {
-              throw new Error('timeout');
-            }
-            return { type: 'none' };
-          }),
-        };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+        const fake = recordingDb((path) => {
+          if (path === 'movementAssociations/arrivals') {
+            throw new Error('timeout');
+          }
+          return { type: 'none' };
+        });
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: {} });
 
-        const associations = await repository.loadMovementAssociations([{ type: 'arrival', key: 'a1' }], CALLER);
+        const associations = await repository.loadMovementAssociations([{ type: 'arrival', key: 'a1' }]);
 
         expect(associations).toEqual(new Map([['arrival/a1', { type: 'none' }]]));
-        expect(rest.read).toHaveBeenLastCalledWith('movementAssociations/arrivals/a1', null, PILOT_AUTH);
+        const last = fake.queries[fake.queries.length - 1];
+        expect([last.path, last.chain, last.event]).toEqual(['movementAssociations/arrivals/a1', [], 'value']);
+      });
+
+      it('reads nothing for no refs', async () => {
+        const fake = recordingDb(() => children([]));
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: {} });
+
+        expect(await repository.loadMovementAssociations([])).toEqual(new Map());
+        expect(fake.queries).toEqual([]);
       });
 
       it('reads only the createdBy of each associated movement, as the caller', async () => {

@@ -48,6 +48,18 @@ describe('functions', () => {
         'arrival', 'a1', { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
     });
 
+    it('loads the association of the movement once, read by the server without the caller', async () => {
+      const repository = repositoryWith({
+        stored: { ...at(DATE_TIME), createdBy: 'pilot@example.com' },
+        associations: { 'arrival/a1': { type: 'none' } },
+      });
+
+      await get(repository);
+
+      expect(repository.loadMovementAssociations).toHaveBeenCalledTimes(1);
+      expect(repository.loadMovementAssociations.mock.calls[0]).toEqual([[{ type: 'arrival', key: 'a1' }]]);
+    });
+
     it('gives a pilot none for another pilot\'s movement or for none at all', async () => {
       const other = repositoryWith({ stored: { ...at(DATE_TIME), createdBy: 'other@example.com' } });
       expect(await get(other)).toBeNull();

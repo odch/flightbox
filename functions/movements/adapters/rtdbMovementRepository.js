@@ -15,13 +15,15 @@ const { appUserUid } = require('../../api/appUser');
 // Reads for the server's own checks use the Admin SDK; they never reach the
 // caller (of the counterpart check's read only a yes or no does, of
 // findMovementTimes only whether a movement lies before or after another). Writes,
-// and the movement lists returned to the caller
+// and the movement lists returned to the caller of the central login
 // (listMovements), go through the REST API as the caller
 // (auth_variable_override), so the database rules apply to them exactly as
 // they apply to the web client's requests. The web app's read of one
-// movement (findMovement) and deletes (deleteMovementIf) use the Admin SDK
-// as well; the domain decides what the caller gets (domain/fullView.js,
-// domain/decideDelete.js).
+// movement (findMovement), deletes (deleteMovementIf) and the associations
+// of listed movements (loadMovementAssociations, so that
+// /movementAssociations can be locked for clients) use the Admin SDK as
+// well; the domain decides what the caller gets (domain/fullView.js,
+// domain/decideDelete.js, domain/associatedMovementView.js).
 
 const PATHS = Object.freeze({ departure: 'departures', arrival: 'arrivals' });
 
@@ -99,6 +101,31 @@ async function readOrUndefined(rest, path, query, override) {
     return undefined;
   }
 }
+// The value at `path` read with the Admin SDK, or undefined when the read
+// fails.
+async function readValueOrUndefined(database, path) {
+  try {
+    return await readValue(database, path);
+  } catch (error) {
+    return undefined;
+  }
+}
+
+// The stored associations of the sorted `keys` in one key range query
+// (Admin SDK), as an object by key; {} when the query fails (the keys are
+// then read one by one).
+async function readAssociationRange(database, path, keys) {
+  try {
+    const snapshot = await database.ref(path).orderByKey()
+      .startAt(keys[0]).endAt(keys[keys.length - 1]).limitToFirst(ASSOCIATION_RANGE_LIMIT)
+      .once('value');
+    const value = snapshot.val();
+    return value !== null && typeof value === 'object' ? value : {};
+  } catch (error) {
+    return {};
+  }
+}
+
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
 
 // RTDB returns a query result as an object; entries ordered by negative
@@ -237,28 +264,27 @@ function createRtdbMovementRepository({
 
     /**
      * What functions/associatedMovements stored for each of the movements
-     * `refs` ([{type, key}]) in /movementAssociations, read as `caller`.
-     * Per type one query of the key range of the refs (at most
+     * `refs` ([{type, key}]) in /movementAssociations, read with the Admin
+     * SDK, so that the node can be locked for clients (the domain decides
+     * what of it reaches the caller, domain/associatedMovementView.js). Per
+     * type one query of the key range of the refs (at most
      * ASSOCIATION_RANGE_LIMIT entries); refs it did not return are read one
      * by one, at most READ_CONCURRENCY at once (as a rule only movements
      * the trigger has not handled yet). Resolves with a Map of refId ->
      * stored value; a ref with none stored, or whose read fails, is left
      * out.
      */
-    async loadMovementAssociations(refs, caller) {
+    async loadMovementAssociations(refs) {
       const associations = new Map();
-      const override = authOverrideFor(caller);
-      const wanted = refs.filter(ref => MOVEMENT_KEY.test(ref.key));
+      const wanted = refs.filter(ref => typeof ref.key === 'string' && MOVEMENT_KEY.test(ref.key));
       await Promise.all(Object.keys(PATHS).map(async (type) => {
         const keys = wanted.filter(ref => ref.type === type).map(ref => ref.key).sort();
         if (keys.length === 0) {
           return;
         }
+        const database = db();
         const path = `movementAssociations/${pathOf(type)}`;
-        const range = await readOrUndefined(rest, path, {
-          orderBy: '$key', startAt: keys[0], endAt: keys[keys.length - 1], limitToFirst: ASSOCIATION_RANGE_LIMIT,
-        }, override);
-        const found = range && typeof range === 'object' ? range : {};
+        const found = await readAssociationRange(database, path, keys);
         const missing = [];
         keys.forEach(key => {
           if (Object.prototype.hasOwnProperty.call(found, key) && found[key] !== null) {
@@ -268,7 +294,7 @@ function createRtdbMovementRepository({
           }
         });
         await forEachBounded(missing, READ_CONCURRENCY, async (key) => {
-          const stored = await readOrUndefined(rest, `${path}/${key}`, null, override);
+          const stored = await readValueOrUndefined(database, `${path}/${key}`);
           if (stored !== undefined && stored !== null) {
             associations.set(refId({ type, key }), stored);
           }
