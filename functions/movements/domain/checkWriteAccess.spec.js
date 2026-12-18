@@ -1,6 +1,8 @@
 'use strict';
 
-const { checkWriteAccess, isOwnerOrAdmin, ONE_DAY_MS } = require('./checkWriteAccess');
+const {
+  checkWriteAccess, isOwnerOrAdmin, mayActAsWriter, ONE_DAY_MS,
+} = require('./checkWriteAccess');
 const { REASONS, CODES } = require('./reasons');
 
 const PERSONAL = { personalAccess: true, lockOnDateTime: false };
@@ -257,6 +259,82 @@ describe('movement domain', () => {
       expect(isOwnerOrAdmin({ actor: PILOT, movement: stored, policy: PERSONAL })).toBe(false);
       expect(isOwnerOrAdmin({ actor: ADMIN, movement: stored, policy: PERSONAL })).toBe(false);
       expect(isOwnerOrAdmin({ actor: PILOT, movement: stored, policy: SHARED })).toBe(false);
+    });
+  });
+
+  // Who may act on a stored movement as the movement write rule lets them
+  // write it (paying its landing fee): the ownership of checkWriteAccess
+  // with the movement unchanged.
+  describe('mayActAsWriter', () => {
+    const KIOSK = { uid: 'kiosk', email: null, isAdmin: false };
+    const OTHER = { uid: 'other-uid', email: 'other@example.com', emailVerified: true, isAdmin: false };
+    const ACTORS = {
+      admin: ADMIN, pilot: PILOT, other: OTHER, unverified: UNVERIFIED_PILOT, unflagged: UNFLAGGED_PILOT,
+      guest: GUEST, guestWithEmail: GUEST_WITH_EMAIL, kiosk: KIOSK,
+    };
+    const MOVEMENTS = {
+      own: owned(),
+      foreign: owned('other@example.com'),
+      ownerless: movement(),
+      otherCase: owned('Pilot@Example.com'),
+    };
+    const table = Object.entries(ACTORS).flatMap(([actorName, actor]) =>
+      Object.entries(MOVEMENTS).flatMap(([movementName, stored]) =>
+        [['personal', PERSONAL], ['shared', SHARED]].map(([policyName, policy]) =>
+          [`${actorName}, ${movementName}, ${policyName}`, actor, stored, policy])));
+
+    it.each(table)('%s: as the write rule with the movement unchanged', (label, actor, stored, policy) => {
+      const access = checkWriteAccess({ actor, existing: stored, next: stored, policy });
+      expect(mayActAsWriter({ actor, movement: stored, policy })).toBe(access.ok);
+    });
+
+    it.each([
+      ['admin, another pilot\'s movement', ADMIN, owned('other@example.com'), true],
+      ['owner, exact e-mail', PILOT, owned(), true],
+      ['owner, e-mail in other letter case', PILOT, owned('Pilot@Example.com'), false],
+      ['another pilot', { uid: 'other-uid', email: 'other@example.com', emailVerified: true, isAdmin: false }, owned(), false],
+      ['owner\'s address unverified', UNVERIFIED_PILOT, owned(), false],
+      ['pilot, ownerless movement', PILOT, movement(), false],
+      ['guest, ownerless movement', GUEST, movement(), true],
+      ['kiosk, ownerless movement', { uid: 'kiosk', email: null, isAdmin: false }, movement(), true],
+      ['guest, owned movement', GUEST, owned(), false],
+      ['guest with the owner\'s address, owned movement', GUEST_WITH_EMAIL, owned(), false],
+      ['guest with the owner\'s address, ownerless movement', GUEST_WITH_EMAIL, movement(), true],
+    ])('personal access: %s', (label, actor, stored, expected) => {
+      expect(mayActAsWriter({ actor, movement: stored, policy: PERSONAL })).toBe(expected);
+    });
+
+    it('lets everyone act on any movement where access is shared', () => {
+      [PILOT, GUEST, UNVERIFIED_PILOT, { uid: 'kiosk', email: null, isAdmin: false }].forEach(actor => {
+        expect(mayActAsWriter({ actor, movement: owned('other@example.com'), policy: SHARED })).toBe(true);
+      });
+    });
+
+    it('differs from isOwnerOrAdmin only for guest and kiosk on ownerless movements', () => {
+      [GUEST, { uid: 'kiosk', email: null, isAdmin: false }].forEach(actor => {
+        expect(mayActAsWriter({ actor, movement: movement(), policy: PERSONAL })).toBe(true);
+        expect(isOwnerOrAdmin({ actor, movement: movement(), policy: PERSONAL })).toBe(false);
+        expect(mayActAsWriter({ actor, movement: owned(), policy: PERSONAL })).toBe(false);
+        expect(isOwnerOrAdmin({ actor, movement: owned(), policy: PERSONAL })).toBe(false);
+      });
+      expect(mayActAsWriter({ actor: PILOT, movement: owned(), policy: PERSONAL })).toBe(true);
+      expect(isOwnerOrAdmin({ actor: PILOT, movement: owned(), policy: PERSONAL })).toBe(true);
+    });
+
+    it('reads createdBy as an own property only', () => {
+      const inherited = Object.assign(Object.create({ createdBy: PILOT.email }), movement());
+      expect(mayActAsWriter({ actor: PILOT, movement: inherited, policy: PERSONAL })).toBe(false);
+    });
+
+    it.each([
+      ['null', null],
+      ['undefined', undefined],
+      ['an array', [owned()]],
+      ['a string', 'movement'],
+    ])('refuses %s as movement, also to an admin and on shared access', (label, stored) => {
+      expect(mayActAsWriter({ actor: PILOT, movement: stored, policy: PERSONAL })).toBe(false);
+      expect(mayActAsWriter({ actor: ADMIN, movement: stored, policy: PERSONAL })).toBe(false);
+      expect(mayActAsWriter({ actor: GUEST, movement: stored, policy: SHARED })).toBe(false);
     });
   });
 });

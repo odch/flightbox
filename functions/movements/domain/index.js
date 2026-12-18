@@ -12,7 +12,7 @@
 
 const { buildMovementPolicy } = require('./policy');
 const { validateMovement, MOVEMENT_TYPES, PAYMENT_METHODS } = require('./validateMovement');
-const { checkWriteAccess, isOwnerOrAdmin } = require('./checkWriteAccess');
+const { checkWriteAccess, isOwnerOrAdmin, mayActAsWriter } = require('./checkWriteAccess');
 const { checkAppRules } = require('./checkAppRules');
 const { readAccess } = require('./readAccess');
 const { toReadView } = require('./readView');
@@ -39,6 +39,7 @@ module.exports = {
   validateMovement,
   checkWriteAccess,
   isOwnerOrAdmin,
+  mayActAsWriter,
   checkAppRules,
   readAccess,
   toReadView,

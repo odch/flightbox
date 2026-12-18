@@ -4,6 +4,7 @@
 jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
+const { FeeNotComputableError } = require('../../fees');
 const { createRtdbMovementRepository, authOverrideFor } = require('./rtdbMovementRepository');
 const { recordingDb, children, chainOf } = require('./testing/recordingDb');
 
@@ -226,6 +227,132 @@ describe('functions', () => {
 
         await expect(repositoryOn(db).deleteMovementIf('departures', 'k1', () => OK)).rejects.toThrow(TypeError);
         expect(transaction).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('recordPaymentMethodIf', () => {
+      const KEY = '-Nabc123_XYZ-def4567';
+      const NOT_FOUND = { ok: false, code: 'not-found', reason: 'not-found' };
+      const PAID = { ok: false, code: 'failed-precondition', reason: 'already-paid' };
+      const allow = paymentMethod => ({ ok: true, paymentMethod, method: paymentMethod.method, payment: { due: true } });
+
+      // As in deleteMovementIf: null first, then each stored value; commits
+      // unless the last update returned undefined.
+      function transactionDb({ values = [], committed, failure } = {}) {
+        const results = [];
+        const transaction = jest.fn(async update => {
+          if (failure) {
+            throw failure;
+          }
+          [null, ...values].forEach((value, index) => {
+            if (index === 0 || value !== null) {
+              results.push(update(value));
+            }
+          });
+          const last = results[results.length - 1];
+          return {
+            committed: committed !== undefined ? committed : last !== undefined,
+            snapshot: { val: () => (last === undefined ? values[values.length - 1] ?? null : last) },
+          };
+        });
+        return { db: { ref: jest.fn(() => ({ transaction })) }, transaction, results };
+      }
+
+      const repositoryOn = db => createRtdbMovementRepository({ db: () => db, rest: {} });
+
+      it('writes the payment method into the stored arrival and answers the decision with the arrival', async () => {
+        const stored = { createdBy: 'pilot@example.com', feeTotalGross: 30, remarks: 'x' };
+        const { db, results } = transactionDb({ values: [stored] });
+        const decision = allow({ method: 'checkout', status: 'pending' });
+        const decide = jest.fn(value => (value === null ? NOT_FOUND : decision));
+
+        expect(await repositoryOn(db).recordPaymentMethodIf(KEY, decide)).toEqual({
+          ...decision,
+          arrival: { ...stored, paymentMethod: { method: 'checkout', status: 'pending' } },
+        });
+        expect(db.ref).toHaveBeenCalledTimes(1);
+        expect(db.ref).toHaveBeenCalledWith(`arrivals/${KEY}`);
+        expect(decide.mock.calls).toEqual([[null], [stored]]);
+        expect(results[results.length - 1]).toEqual({ ...stored, paymentMethod: { method: 'checkout', status: 'pending' } });
+      });
+
+      it('replaces a stored payment method and leaves every other field as stored', async () => {
+        const stored = { createdBy: 'pilot@example.com', feeTotalGross: 30, paymentMethod: { method: 'card', status: 'pending' } };
+        const { db, results } = transactionDb({ values: [stored] });
+
+        await repositoryOn(db).recordPaymentMethodIf(KEY, value => (value === null ? NOT_FOUND : allow({ method: 'cash' })));
+        expect(results[results.length - 1]).toEqual({ createdBy: 'pilot@example.com', feeTotalGross: 30, paymentMethod: { method: 'cash' } });
+      });
+
+      it('aborts and resolves the refusal when the decision refuses', async () => {
+        const { db, results } = transactionDb({ values: [{ a: 1 }] });
+
+        expect(await repositoryOn(db).recordPaymentMethodIf(KEY, value => (value === null ? NOT_FOUND : PAID))).toEqual(PAID);
+        expect(results[results.length - 1]).toBeUndefined();
+      });
+
+      it('commits the no-op and resolves the decision on nothing when nothing is stored', async () => {
+        const { db, results } = transactionDb();
+        const decide = jest.fn(() => NOT_FOUND);
+
+        expect(await repositoryOn(db).recordPaymentMethodIf(KEY, decide)).toEqual(NOT_FOUND);
+        expect(decide.mock.calls).toEqual([[null]]);
+        expect(results).toEqual([null]);
+      });
+
+      it('rejects when an allowed record was not committed', async () => {
+        const { db } = transactionDb({ values: [{ a: 1 }], committed: false });
+
+        await expect(repositoryOn(db).recordPaymentMethodIf(KEY, value => (value === null ? NOT_FOUND : allow({ method: 'cash' }))))
+          .rejects.toThrow('Payment method was not committed');
+      });
+
+      it('decides on the last value the transaction saw (the value changed between attempts)', async () => {
+        const open = { createdBy: 'pilot@example.com' };
+        const paid = { createdBy: 'pilot@example.com', paymentMethod: { method: 'checkout', status: 'completed' } };
+        const { db, results } = transactionDb({ values: [open, paid] });
+        const decide = jest.fn(value => {
+          if (value === null) {
+            return NOT_FOUND;
+          }
+          return value === open ? allow({ method: 'cash' }) : PAID;
+        });
+
+        expect(await repositoryOn(db).recordPaymentMethodIf(KEY, decide)).toEqual(PAID);
+        expect(decide.mock.calls).toEqual([[null], [open], [paid]]);
+        expect(results[results.length - 1]).toBeUndefined();
+      });
+
+      it('runs without applying attempts to the local cache first', async () => {
+        const { db, transaction } = transactionDb({ values: [{ a: 1 }] });
+
+        await repositoryOn(db).recordPaymentMethodIf(KEY, value => (value === null ? NOT_FOUND : allow({ method: 'cash' })));
+        expect(transaction).toHaveBeenCalledTimes(1);
+        expect(transaction).toHaveBeenCalledWith(expect.any(Function), undefined, false);
+      });
+
+      it('passes a failing transaction on', async () => {
+        const { db } = transactionDb({ failure: new Error('transaction failed') });
+
+        await expect(repositoryOn(db).recordPaymentMethodIf(KEY, () => allow({ method: 'cash' }))).rejects.toThrow('transaction failed');
+      });
+
+      it.each([
+        ['a/b'], ['a.b'], [''], ['k'.repeat(129)], [7], [undefined],
+      ])('never touches the database for the key %p', async key => {
+        const { db, transaction } = transactionDb({ values: [{ a: 1 }] });
+        const decide = jest.fn(() => allow({ method: 'cash' }));
+
+        await expect(repositoryOn(db).recordPaymentMethodIf(key, decide)).rejects.toThrow(TypeError);
+        expect(db.ref).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+        expect(decide).not.toHaveBeenCalled();
+      });
+
+      it('no longer writes card payments or waits for them (the card payment store does)', () => {
+        const repository = createRtdbMovementRepository({ db: () => ({}), rest: {} });
+        expect(repository.createCardPayment).toBeUndefined();
+        expect(repository.waitForCheckout).toBeUndefined();
       });
     });
 
@@ -749,33 +876,75 @@ describe('functions', () => {
         });
 
         expect(await repository.loadPaymentFacts(PILOT, { immatriculation: 'HBPIV' }))
-          .toEqual({ invoiceRecipientNames: ['Fluggruppe A'], isHomeBase: true });
+          .toEqual({ invoiceRecipientNames: ['Fluggruppe A'], isHomeBase: true, serverComputesFees: false });
         expect(await repository.loadPaymentFacts({ uid: 'guest', email: null }, { immatriculation: 'HBXYZ' }))
-          .toEqual({ invoiceRecipientNames: [], isHomeBase: false });
+          .toEqual({ invoiceRecipientNames: [], isHomeBase: false, serverComputesFees: false });
       });
 
-      it('pushes the card payment as the actor', async () => {
-        const rest = { write: jest.fn(async () => ({ name: '-Npay1' })) };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+      it('tells whether the server computes the fees (a landing fee strategy is set)', async () => {
+        const facts = async strategy => {
+          const repository = createRtdbMovementRepository({
+            db: () => fakeDb({ '/settings/landingFeesStrategy': strategy }), rest: {},
+          });
+          return (await repository.loadPaymentFacts(PILOT, { immatriculation: 'HBXYZ' })).serverComputesFees;
+        };
 
-        expect(await repository.createCardPayment({ amount: 3000 }, PILOT)).toBe('-Npay1');
-        expect(rest.write).toHaveBeenCalledWith('POST', 'card-payments', { amount: 3000 }, PILOT_AUTH);
+        expect(await facts('lsze')).toBe(true);
+        expect(await facts('default')).toBe(true);
+        expect(await facts(null)).toBe(false);
+        expect(await facts('')).toBe(false);
+        expect(await facts(true)).toBe(false);
       });
 
-      it('waits for the checkout URL or a failure of the payment service', async () => {
-        const answers = [{ status: 'pending' }, { status: 'pending', data: 'https://pay.example.com/c/1' }];
-        const db = { ref: jest.fn(() => ({ once: async () => ({ val: () => answers.shift() ?? null }) })) };
-        const sleep = jest.fn(async () => undefined);
-        const repository = createRtdbMovementRepository({ db: () => db, rest: {}, sleep });
+      it.each([
+        ['guest', { uid: 'guest', isGuest: true }],
+        ['kiosk', { uid: 'kiosk', isKiosk: true }],
+        ['guest by its uid alone', { uid: 'guest' }],
+      ])('lists no invoice recipient for the shared %s session, even with a proven address', async (label, session) => {
+        const repository = createRtdbMovementRepository({
+          db: () => fakeDb({ '/settings/invoiceRecipients': [{ name: 'Fluggruppe A', emails: ['pilot@example.com'] }] }),
+          rest: {},
+        });
 
-        expect(await repository.waitForCheckout('-Npay1')).toEqual({ url: 'https://pay.example.com/c/1' });
-        expect(db.ref).toHaveBeenCalledWith('card-payments/-Npay1');
-        expect(sleep).toHaveBeenCalledTimes(1);
+        expect(await repository.loadPaymentFacts(
+          { ...session, email: 'pilot@example.com', emailVerified: true }, { immatriculation: 'HBPIV' }))
+          .toEqual({ invoiceRecipientNames: [], isHomeBase: false, serverComputesFees: false });
+      });
 
-        const failing = createRtdbMovementRepository({ db: () => fakeDb({ 'card-payments/p2': { status: 'failure' } }), rest: {}, sleep });
-        expect(await failing.waitForCheckout('p2')).toEqual({ failed: true });
-        const silent = createRtdbMovementRepository({ db: () => fakeDb({}), rest: {}, sleep });
-        expect(await silent.waitForCheckout('p3', { timeoutMs: 1000, intervalMs: 500 })).toEqual({ pending: true });
+      it('computes the fee the server owns for an arrival, whatever fee it carries', async () => {
+        const repository = createRtdbMovementRepository({
+          db: () => fakeDb({
+            '/settings/landingFeesStrategy': 'lsze',
+            '/aircrafts/HBPIV': { mtow: 1157, category: 'Flugzeug' },
+          }),
+          rest: {},
+        });
+
+        expect(await repository.expectedFeeTotalGross({
+          immatriculation: 'HBPIV', mtow: 500, flightType: 'private', aircraftCategory: 'Flugzeug', landingCount: 1,
+          feeTotalGross: 0.5,
+        })).toBe(30);
+      });
+
+      it('computes no fee where no strategy is set, and fails where it cannot compute one', async () => {
+        const arrival = { immatriculation: 'HBPIV', mtow: 1157, flightType: 'private', aircraftCategory: 'Flugzeug', landingCount: 1 };
+        const without = createRtdbMovementRepository({ db: () => fakeDb({}), rest: {} });
+        expect(await without.expectedFeeTotalGross(arrival)).toBeUndefined();
+
+        const unknown = createRtdbMovementRepository({ db: () => fakeDb({ '/settings/landingFeesStrategy': 'nowhere' }), rest: {} });
+        await expect(unknown.expectedFeeTotalGross(arrival)).rejects.toBeInstanceOf(FeeNotComputableError);
+      });
+
+      it('lists no invoice recipient for an address the actor has not proven', async () => {
+        const repository = createRtdbMovementRepository({
+          db: () => fakeDb({ '/settings/invoiceRecipients': [{ name: 'Fluggruppe A', emails: ['pilot@example.com'] }] }),
+          rest: {},
+        });
+
+        for (const emailVerified of [false, undefined]) {
+          expect(await repository.loadPaymentFacts({ ...PILOT, emailVerified }, { immatriculation: 'HBPIV' }))
+            .toEqual({ invoiceRecipientNames: [], isHomeBase: false, serverComputesFees: false });
+        }
       });
     });
   });

@@ -3,9 +3,8 @@
 // The fee the server computes for an arrival, where it owns the fees: a
 // landing fee strategy is set in /settings/landingFeesStrategy (per
 // environment, in the console). The fee function (computeArrivalFees.js)
-// writes it back after every write of an arrival. It is a module of its
-// own so that the checks of a payment can compare the stored fee, which
-// clients can still write, with the same computation.
+// writes it back after every write of an arrival; the payment API compares
+// the stored fee with it, because clients can still write the stored fee.
 //
 // MTOW and category come from the aircraft registry when the registration
 // is known there, otherwise from the pilot's values (flagged 'manual'); the

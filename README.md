@@ -224,6 +224,10 @@ with it. All routes answer CORS requests from any origin.
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/movements/<type>/<key>` | user; central login (`movements:read`) | One movement, see [One movement and its delete](#one-movement-and-its-delete) |
 | `DELETE` | `/api/app/movements/<type>/<key>` | user, not guest or kiosk | Deletes a movement, see [One movement and its delete](#one-movement-and-its-delete) |
+| `GET` | `/api/app/movements/arrivals/<key>/payment` | user; central login (`movements:write`) | How the caller may pay the landing fee, see [Paying the landing fee](#paying-the-landing-fee) |
+| `POST` | `/api/app/movements/arrivals/<key>/payment` | user; central login (`movements:write`) | Chooses the payment method, starts a terminal or online payment |
+| `GET` | `/api/app/movements/arrivals/<key>/payment/<paymentId>` | user (Firebase ID token only) | Status of the caller's card payment |
+| `POST` | `/api/app/movements/arrivals/<key>/payment/<paymentId>/cancel` | user (Firebase ID token only) | Cancels the caller's pending card payment |
 | `GET` | `/api/app/movements/list` | user, not guest or kiosk | The app's [movement list](#movement-list-of-the-app) |
 | `GET` | `/api/app/movements/version` | user, not guest or kiosk | Its change marker, see [movement list](#movement-list-of-the-app) |
 | `GET` | `/api/app/movements/frequent-aerodromes` | user, not guest or kiosk | The caller's most frequent aerodromes, see [movement list](#movement-list-of-the-app) |
@@ -238,8 +242,9 @@ with it. All routes answer CORS requests from any origin.
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled`, the admin report data on every project, the movement writes only on projects with `movementWritesViaApi` (one movement and its delete and the
-movement list on every project), the counterpart check only on
+`reportApiEnabled`, the admin report data on every project, the movement writes only on projects with
+`movementWritesViaApi` (one movement and its delete, the movement list and paying the landing fee on every
+project), the counterpart check only on
 projects with `centralLogin`, the silent sign-in only where the environment's `centralLogin` has a `webClientId`
 (see `projects/Configuration.md`).
 
@@ -593,6 +598,56 @@ read access, whose list is not their own.
 `/movementAssociations` and `/movementChanges` are locked for clients: the server reads them with the Admin SDK.
 Each list request is logged with the request id, uid, mode, count, `next` and `truncated`; never with the e-mail
 address or any movement value.
+
+#### Paying the landing fee ####
+
+On every project, for the app's arrival wizard (Firebase ID tokens) and the pilot app (central login, scope
+`movements:write`). Every answer has `Cache-Control: no-store`; errors use the envelope of
+[Movement writes](#movement-writes).
+
+* `GET /api/app/movements/arrivals/<key>/payment`: `200 {due, amount, currency, options, state}`. `amount` is
+  the arrival's `feeTotalGross` in CHF (or `null`), `options` the methods the caller may choose
+  (`[{method}]`, an invoice once per recipient as `{method: 'invoice', invoiceRecipientName}`; `[]` when nothing
+  is due), `state` `open` (no method chosen, or a terminal payment not completed), `pending` (online payment
+  started), `paid` or `arranged` (another method chosen).
+* `POST /api/app/movements/arrivals/<key>/payment` with `{method, invoiceRecipientName?}`: records the method
+  and answers `200 {method}`, with `invoiceRecipientName` for an invoice, `paymentId` for the terminal
+  (`card`, kiosk sessions only), `checkoutUrl` (and, for Firebase ID tokens, `paymentId`) for an online
+  payment. `checkoutUrl` is `null` when the payment service is slow or its URL is not plain https.
+* `GET /api/app/movements/arrivals/<key>/payment/<paymentId>` (Firebase ID tokens only): `200 {status,
+  method}`, `status` `pending`, `success`, `failure` or `cancelled`, `method` `card` or `checkout`, and
+  `checkoutUrl` while an online payment is pending. Never the amount, e-mail or owner.
+* `POST /api/app/movements/arrivals/<key>/payment/<paymentId>/cancel` (Firebase ID tokens only): turns a
+  pending payment into `cancelled` and answers its status as above; a payment completed or failed meanwhile
+  stays as it is. The reader action at Stripe is not cancelled: a terminal payment the pilot still completes
+  marks the arrival paid.
+
+Who may pay: a central-login pilot its own arrivals (`createdBy` its address) or any as an app admin; other
+callers what they may write (owner, admin, guest and kiosk for arrivals without owner, everyone where access
+is shared). Where access is personal the address must be verified. Invoice recipients are offered only for
+a verified address, never to the shared guest and kiosk sessions. A Firebase caller that may not pay gets `404 not-found`, a central-login token
+`403 not-owner`. Status and cancel answer `404 not-found` alike for every entry the caller did not start
+(admins see all of the arrival), so nothing about others' payments leaks.
+
+The server records the method with the Admin SDK in a transaction on the arrival, decided by
+`functions/movements/domain/arrivalPayment.js` on the stored state (payer, method offered, fee due, movement
+lock). Card and online payments are recorded as `{method, status: 'pending'}`; the server then writes the
+`/card-payments` entry itself, complete in one push from the stored arrival (amount
+`round(feeTotalGross * 100)` cents, at least 1; `owner` the caller's uid), and the payment service completes
+it. Clients can still write the fee the arrival carries (`feeTotalGross`). Where `/settings/landingFeesStrategy`
+is set (see `landingFeesStrategy` in `projects/Configuration.md`) the server computes the fee itself
+(`functions/fees/serverFees.js`, the computation of the fee function): a payment asked for right after the
+arrival was written waits up to 3 s until the stored fee is that one, a card or online payment is refused while
+they differ (`409 fee-pending`), and a payment completes the arrival only when its amount is the fee computed
+at that moment. A fee the server cannot compute (strategy not ported, `default` without fee tables, or a tariff
+without a fee for the arrival) is logged with the request id and key; the payment is still shown with the stored fee
+and cash and invoices can be recorded, but card and online payments are left out of the options and a choice of
+them is refused (`409 fee-not-computable`). A failing database read answers 500 as before. Where no strategy is set the fee is the one the app
+computed and stored, and nothing on the server checks it: such a project trusts its clients for the amount.
+
+Other refusals: `400 invalid-argument` (`validation-failed`, `method-not-offered`), `409
+failed-precondition` (`already-paid`, `no-payment-due`, `fee-pending`, `fee-not-computable`, `movement-locked`,
+`checkout-failed`). Logs carry only the request id, uid, key, payment id, method, status and reason.
 
 #### Pilot app ####
 

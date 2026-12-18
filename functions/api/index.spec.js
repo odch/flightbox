@@ -48,6 +48,22 @@ const LIST_ROUTES = [
   [['get'], ['/app/movements/frequent-aerodromes', '/api/app/movements/frequent-aerodromes']],
 ];
 
+// Paying the landing fee of an arrival: the options and the choice, and
+// for the web app the status and the cancel of a card payment.
+const PAYMENT_PATHS = ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment'];
+const PAYMENT_STATUS_PATHS = [
+  '/app/movements/arrivals/:key/payment/:paymentId', '/api/app/movements/arrivals/:key/payment/:paymentId',
+];
+const PAYMENT_CANCEL_PATHS = [
+  '/app/movements/arrivals/:key/payment/:paymentId/cancel', '/api/app/movements/arrivals/:key/payment/:paymentId/cancel',
+];
+const PAYMENT_ROUTES = [
+  [['get'], PAYMENT_PATHS],
+  [['post'], PAYMENT_PATHS],
+  [['get'], PAYMENT_STATUS_PATHS],
+  [['post'], PAYMENT_CANCEL_PATHS],
+];
+
 const findRoute = (api, path) => routeLayers(api).find(layer => layer.route.path.includes(path));
 
 const pprLayer = ({ api, pprRoutes }) => api.router.stack.find(layer => layer.handle === pprRoutes);
@@ -323,7 +339,7 @@ describe('functions', () => {
       expect(fbAdminAuth).toHaveBeenCalledWith(req, {}, next);
     });
 
-    it('serves one movement, its delete, the list, its version and the frequent aerodromes unless the tenant enables movementWritesViaApi or centralLogin', () => {
+    it('serves one movement, its delete, the list, its version, the frequent aerodromes and the landing fee payment unless the tenant enables movementWritesViaApi or centralLogin', () => {
       [
         { reportApiEnabled: false, movementWritesViaApi: false },
         { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
@@ -336,12 +352,16 @@ describe('functions', () => {
           [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
           [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
           ...LIST_ROUTES,
+          ...PAYMENT_ROUTES,
         ]);
         // GET: requestId, appAuth, requireScope, handler; DELETE, the list,
         // the version and the frequent aerodromes: requestId, appAuth,
-        // handler.
-        expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([4, 3, 3, 3, 3]);
+        // handler. Payment: requestId, noStore, appAuth, requireScope,
+        // (JSON body,) handler; status and cancel: requestId, noStore,
+        // appAuth, handler.
+        expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([4, 3, 3, 3, 3, 5, 6, 4, 4]);
         movementLayers.forEach(layer => expect(layer.route.stack[0].name).toBe('requestId'));
+        movementLayers.slice(-4).forEach(layer => expect(layer.route.stack[1].name).toBe('noStore'));
       });
     });
 
@@ -368,15 +388,16 @@ describe('functions', () => {
         [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
         [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
         ...LIST_ROUTES,
-        [['get'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
-        [['post'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
+        ...PAYMENT_ROUTES,
       ]);
       // Writes: requestId, appAuth, requireScope, JSON body, handler; the
       // period list and one movement: requestId, appAuth, requireScope,
       // handler; its delete, the list, its version and the frequent
       // aerodromes: requestId, appAuth, handler.
-      // Payment: requestId, appAuth, requireScope, (JSON body,) handler.
-      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 3, 3, 3, 3, 4, 5]);
+      // Payment: requestId, noStore, appAuth, requireScope, (JSON body,)
+      // handler; status and cancel: requestId, noStore, appAuth, handler.
+      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 3, 3, 3, 3, 5, 6, 4, 4]);
+      movementLayers.slice(-4).forEach(layer => expect(layer.route.stack[1].name).toBe('noStore'));
     });
 
     it('serves the movement API to central login clients when the tenant sets centralLogin', () => {
@@ -387,7 +408,15 @@ describe('functions', () => {
       expect(paths).toEqual(expect.arrayContaining([
         '/api/app/movements/:type', '/api/app/movements/:type/:key', '/api/app/movements',
         '/api/app/movements/arrivals/:key/payment',
+        '/api/app/movements/arrivals/:key/payment/:paymentId',
+        '/api/app/movements/arrivals/:key/payment/:paymentId/cancel',
       ]));
+      // Exactly one route per payment path and method, as for the delete.
+      PAYMENT_ROUTES.forEach(([[method], paths]) => {
+        const layers = routeLayers(api).filter(layer => layer.route.methods[method] === true
+          && JSON.stringify(layer.route.path) === JSON.stringify(paths));
+        expect(layers).toHaveLength(1);
+      });
       const deletes = routeLayers(api).filter(layer => layer.route.methods.delete === true
         && [].concat(layer.route.path).includes('/api/app/movements/:type/:key'));
       expect(deletes).toHaveLength(1);
