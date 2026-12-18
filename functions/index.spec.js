@@ -16,6 +16,14 @@ const DETECTION_EXPORTS = [
   'scheduledCleanupMovementDetections',
 ];
 
+// Bump the change marker the movement list polls; exported for every
+// tenant.
+const CHANGE_MARKER_EXPORTS = [
+  'movementChangesOnDepartureWrite',
+  'movementChangesOnArrivalWrite',
+  'movementChangesOnAssociationWrite',
+];
+
 const LOCAL_MODULES = [...new Set(
   [...fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8').matchAll(/require\('(\.\/[^']+)'\)/g)]
     .map(match => match[1])
@@ -65,6 +73,21 @@ describe('functions', () => {
     it('exports no movement detection function when the flag is off', () => {
       const exported = Object.keys(loadIndex({ movementDetectionEnabled: false }));
       DETECTION_EXPORTS.forEach(name => expect(exported).not.toContain(name));
+    });
+
+    it('requires the change marker triggers of the movement list', () => {
+      expect(LOCAL_MODULES).toContain('./movements/triggers/movementChanges');
+    });
+
+    it.each([
+      ['without a generated config', undefined],
+      ['with the detection flag off', { movementDetectionEnabled: false }],
+      ['with the detection flag on', { movementDetectionEnabled: true }],
+    ])('exports the change marker triggers %s', (name, features) => {
+      const exported = loadIndex(features);
+      CHANGE_MARKER_EXPORTS.forEach(exportName => {
+        expect(exported[exportName]).toBe(`./movements/triggers/movementChanges#${exportName}`);
+      });
     });
 
     it('exports exactly the triggers and the cleanup when the flag is on', () => {

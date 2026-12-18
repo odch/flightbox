@@ -31,6 +31,8 @@ const api = require('./api');
 const { isPprEnabled } = require('./ppr/enabled');
 const webhook = require('./webhook');
 const associatedMovementsTriggers = require('./associatedMovements/setAssociatedMovementsTriggers');
+// The change marker the web app's movement list polls.
+const movementChangeTriggers = require('./movements/triggers/movementChanges');
 const invoiceRecipientsTrigger = require('./invoiceRecipients/invoiceRecipientsTrigger');
 const selfDeclarationEmailsTrigger = require('./customs/selfDeclarationEmailsTrigger');
 const homebasedAircraftTrigger = require('./homebasedAircraft/homebasedAircraftTrigger');
@@ -56,6 +58,9 @@ exports.setAssociatedMovementOnCreatedDeparture = associatedMovementsTriggers.se
 exports.setAssociatedMovementOnCreatedArrival = associatedMovementsTriggers.setAssociatedMovementOnCreatedArrival;
 exports.setAssociatedMovementOnUpdatedDeparture = associatedMovementsTriggers.setAssociatedMovementOnUpdatedDeparture;
 exports.setAssociatedMovementOnUpdatedArrival = associatedMovementsTriggers.setAssociatedMovementOnUpdatedArrival;
+exports.movementChangesOnDepartureWrite = movementChangeTriggers.movementChangesOnDepartureWrite;
+exports.movementChangesOnArrivalWrite = movementChangeTriggers.movementChangesOnArrivalWrite;
+exports.movementChangesOnAssociationWrite = movementChangeTriggers.movementChangesOnAssociationWrite;
 
 exports.scheduledAerodromesUpdate = scheduledAerodromesUpdate;
 exports.scheduledAircraftListUpdate = scheduledAircraftListUpdate;
