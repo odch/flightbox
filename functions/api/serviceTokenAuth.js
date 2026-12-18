@@ -9,9 +9,9 @@ const { bearerToken, credentialsInUrl } = require('./apiKeyAuth');
 // Service tokens are random secrets of Flightbox's own jobs (e.g. the
 // movement detection job), not API keys of the "API-Zugriff" tab: admins
 // neither see nor manage them. The database holds only the token's SHA-256
-// at `path` ({sha256: <64 hex>}), which the job writes itself; the database
-// rules deny clients any access to it. Changing the job's secret rotates the
-// token without a deploy.
+// at `path` ({sha256: <64 hex>}), set by hand by the maintainer (see
+// projects/Configuration.md); the database rules deny clients any access to
+// it. Changing the hash rotates the token without a deploy.
 const MIN_TOKEN_LENGTH = 32;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
