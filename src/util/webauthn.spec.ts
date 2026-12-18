@@ -16,6 +16,7 @@ import {
   authenticateWithPasskey,
   removePasskey,
   isPasskeySupported,
+  isEmailNotVerifiedError,
 } from './webauthn';
 
 describe('util/webauthn', () => {
@@ -169,6 +170,30 @@ describe('util/webauthn', () => {
       (startAuthentication as jest.Mock).mockResolvedValue({ id: 'c' });
 
       await expect(authenticateWithPasskey()).rejects.toThrow('Authentication verification failed');
+    });
+  });
+
+  describe('isEmailNotVerifiedError', () => {
+    it('recognises the refusal of an account whose address was never verified', async () => {
+      global.fetch = jest.fn()
+        .mockResolvedValueOnce(okResponse({ options: {}, challengeKey: 'k' }))
+        .mockResolvedValueOnce(errorResponse(403, { error: 'Email address not verified', code: 'email-not-verified' }));
+      (startAuthentication as jest.Mock).mockResolvedValue({ id: 'c' });
+
+      const error = await authenticateWithPasskey().catch(e => e);
+      expect(isEmailNotVerifiedError(error)).toBe(true);
+    });
+
+    it('does not take other failures for it', async () => {
+      global.fetch = jest.fn()
+        .mockResolvedValueOnce(okResponse({ options: {}, challengeKey: 'k' }))
+        .mockResolvedValueOnce(errorResponse(400, { error: 'Authentication verification failed' }));
+      (startAuthentication as jest.Mock).mockResolvedValue({ id: 'c' });
+
+      const error = await authenticateWithPasskey().catch(e => e);
+      expect(isEmailNotVerifiedError(error)).toBe(false);
+      expect(isEmailNotVerifiedError(new Error('email-not-verified'))).toBe(false);
+      expect(isEmailNotVerifiedError(undefined)).toBe(false);
     });
   });
 

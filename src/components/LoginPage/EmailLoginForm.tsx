@@ -83,6 +83,7 @@ const EmailLoginForm = props => {
     loginWithPasskey,
     passkeyLoginSubmitting,
     passkeyLoginFailure,
+    passkeyLoginEmailNotVerified,
   } = props;
 
   if (emailSent) {
@@ -150,6 +151,7 @@ const EmailLoginForm = props => {
             email={email}
             submitting={!!passkeyLoginSubmitting}
             failure={!!passkeyLoginFailure}
+            emailNotVerified={!!passkeyLoginEmailNotVerified}
             loginWithPasskey={loginWithPasskey}
           />
         </>
@@ -188,6 +190,7 @@ const EmailLoginForm = props => {
   loginWithPasskey: PropTypes.func,
   passkeyLoginSubmitting: PropTypes.bool,
   passkeyLoginFailure: PropTypes.bool,
+  passkeyLoginEmailNotVerified: PropTypes.bool,
 };
 
 export default EmailLoginForm;

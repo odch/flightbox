@@ -10,6 +10,25 @@ export interface PasskeySummary {
   createdAt: number;
 }
 
+class PasskeyRequestError extends Error {
+  code?: string;
+
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'PasskeyRequestError';
+    this.code = code;
+  }
+}
+
+/**
+ * Whether a passkey sign-in was refused because the account's address was
+ * never verified (verifyWebauthnAuthentication): a sign-in with an e-mail
+ * code verifies it, after which the passkey works again.
+ */
+export function isEmailNotVerifiedError(error: unknown): boolean {
+  return error instanceof PasskeyRequestError && error.code === 'email-not-verified';
+}
+
 function endpoint(name: string): string {
   return `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/${name}`;
 }
@@ -30,15 +49,19 @@ async function post(
   });
   if (!response.ok) {
     let message = `Request to ${name} failed`;
+    let code: string | undefined;
     try {
       const errorData = await response.json();
       if (errorData && errorData.error) {
         message = errorData.error;
       }
+      if (errorData && typeof errorData.code === 'string') {
+        code = errorData.code;
+      }
     } catch {
       // ignore JSON parse errors
     }
-    throw new Error(message);
+    throw new PasskeyRequestError(message, code);
   }
   return response.json();
 }

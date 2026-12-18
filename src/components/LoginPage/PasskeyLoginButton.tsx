@@ -19,6 +19,8 @@ interface PasskeyLoginButtonProps {
   email?: string;
   submitting: boolean;
   failure: boolean;
+  // The account's address was never verified: sign in with an e-mail code
+  emailNotVerified?: boolean;
   loginWithPasskey: (email?: string) => void;
 }
 
@@ -26,6 +28,7 @@ const PasskeyLoginButton: React.FC<PasskeyLoginButtonProps> = ({
   email,
   submitting,
   failure,
+  emailNotVerified,
   loginWithPasskey,
 }) => {
   const { t } = useTranslation();
@@ -52,8 +55,8 @@ const PasskeyLoginButton: React.FC<PasskeyLoginButtonProps> = ({
         dataCy="passkey-login-button"
       />
       {failure && (
-        <FailureWrapper>
-          {t('login.passkeyFailure')}
+        <FailureWrapper data-cy="passkey-login-failure">
+          {t(emailNotVerified ? 'login.passkeyEmailNotVerified' : 'login.passkeyFailure')}
         </FailureWrapper>
       )}
     </div>

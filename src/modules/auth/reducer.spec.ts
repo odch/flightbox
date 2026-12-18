@@ -299,6 +299,29 @@ describe('modules', () => {
         });
       });
 
+      describe('LOGIN_WITH_PASSKEY_FAILURE of an account whose address was never verified', () => {
+        it('marks the failure so the login page sends the pilot to the e-mail code', () => {
+          expect(
+            reducer({
+              ...INITIAL_STATE,
+              passkeyLogin: { submitting: true, failure: false },
+            }, actions.loginWithPasskeyFailure(true))
+          ).toEqual({
+            ...INITIAL_STATE,
+            passkeyLogin: { submitting: false, failure: true, emailNotVerified: true },
+          });
+        });
+
+        it('is cleared by the next passkey sign-in', () => {
+          expect(
+            reducer({
+              ...INITIAL_STATE,
+              passkeyLogin: { submitting: false, failure: true, emailNotVerified: true },
+            }, actions.loginWithPasskey('a@b.c')).passkeyLogin
+          ).toEqual({ submitting: true, failure: false });
+        });
+      });
+
       describe('LOAD_PASSKEYS_SUCCESS', () => {
         it('replaces passkeys list', () => {
           const passkeys = [

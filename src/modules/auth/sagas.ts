@@ -1,4 +1,4 @@
-import {all, call, fork, put, race, select, take, takeEvery} from 'redux-saga/effects'
+import {all, call, cancel, fork, join, put, race, select, take, takeEvery, takeLeading} from 'redux-saga/effects'
 import * as actions from './actions';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
 import createChannel from '../../util/createChannel';
@@ -17,6 +17,7 @@ import {
   registerPasskey as fbRegisterPasskey,
   authenticateWithPasskey as fbAuthenticateWithPasskey,
   removePasskey as fbRemovePasskey,
+  isEmailNotVerifiedError,
 } from '../../util/webauthn';
 import {error as logError} from '../../util/log';
 import {getKioskAuthQueryToken} from '../../util/getAuthQueryToken'
@@ -33,8 +34,11 @@ import {
   takeCentralSignInCallback,
   linkTokenEmail,
   takeCentralSignInToken,
-  turnOffCentralSignIn
+  turnOffCentralSignIn,
+  centralLoginOnly
 } from '../../util/centralSignIn'
+import {needsEmailConfirmation} from '../../util/emailConfirmation'
+import {updateEmail} from '../ui/loginPage/actions'
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams'
 import i18n from '../../i18n'
 
@@ -212,7 +216,7 @@ export function* doLoginWithPasskey(action: any) {
     yield put(actions.requestFirebaseAuthentication(token, actions.loginWithPasskeyFailure()));
   } catch (e) {
     logError('Passkey login failed', e);
-    yield put(actions.loginWithPasskeyFailure());
+    yield put(actions.loginWithPasskeyFailure(isEmailNotVerifiedError(e)));
   }
 }
 
@@ -255,6 +259,60 @@ export function* doRemovePasskey(action: any) {
     const message = e && (e as Error).message ? (e as Error).message : undefined;
     yield put(actions.removePasskeyFailure(credentialId, message));
   }
+}
+
+const signedOut = (action: any) =>
+  action.type === actions.FIREBASE_AUTHENTICATION_EVENT && !action.payload.authData;
+
+export function* waitForSignOut() {
+  yield take(signedOut);
+}
+
+/**
+ * The notice of a session whose address is not verified where logins are
+ * personal (util/emailConfirmation): signs the pilot out and sends a code
+ * to the session's own address, so that the login page asks for it; the
+ * code sign-in verifies the address. Where the central login is the only
+ * one, its sign-in verifies it instead. Only the pilot's own personal
+ * session, on their request; never a shared one.
+ */
+export function* doConfirmEmailWithCode() {
+  const authData = yield select(authDataSelector);
+  if (!needsEmailConfirmation(authData)) {
+    return;
+  }
+  const email = authData.email;
+  const central = yield call(centralLoginOnly);
+  // Started before the sign-out: its event resets the login page
+  const signOut = yield fork(waitForSignOut);
+  try {
+    if (!central) {
+      // No silent sign-in through the central login while the login page
+      // waits for the code; the code sign-in allows it again.
+      yield call(turnOffCentralSignIn);
+    }
+    yield call(fbUnauth);
+  } catch (e) {
+    logError('Sign-out to confirm the address failed', e);
+    yield cancel(signOut);
+    return;
+  }
+  yield join(signOut);
+  if (central) {
+    return;
+  }
+  yield put(updateEmail(email));
+  yield call(sendAuthenticationEmail, actions.sendAuthenticationEmail(email, authData.local === true));
+}
+
+/**
+ * One confirmation at a time: the notice stays clickable until the
+ * sign-out event arrives, and a second click in that time would request a
+ * second code, which the cooldown of the sign-in codes refuses; that
+ * failure would hide the form for the code the pilot already has.
+ */
+export function* watchConfirmEmailWithCode() {
+  yield takeLeading(actions.CONFIRM_EMAIL_WITH_CODE, doConfirmEmailWithCode);
 }
 
 export function* doLogout() {
@@ -399,7 +457,7 @@ export function* doListenFirebaseAuthentication(action: any) {
   let authData: any = null;
 
   if (authenticated) {
-    const { uid, expires, token, email } = action.payload.authData;
+    const { uid, expires, token, email, emailVerified } = action.payload.authData;
 
     const flags: SessionFlags | null = yield call(loadSessionFlags, uid)
     if (flags === null) {
@@ -424,7 +482,10 @@ export function* doListenFirebaseAuthentication(action: any) {
       links: flags.links,
       hintsDismissable: flags.hintsDismissable,
       movementDetectionVisible: flags.movementDetectionVisible,
-      email
+      email,
+      // Where logins are personal only a verified address owns movements
+      // (util/emailConfirmation)
+      emailVerified: emailVerified === true
     }
   }
 
@@ -488,6 +549,7 @@ export default function* sagas() {
     takeEvery(actions.LOAD_PASSKEYS, doLoadPasskeys),
     takeEvery(actions.REMOVE_PASSKEY, doRemovePasskey),
     takeEvery(actions.REQUEST_CENTRAL_SIGN_IN, doRequestCentralSignIn),
+    fork(watchConfirmEmailWithCode),
     fork(monitorFirebaseAuthentication, createFbAuthenticationChannel()),
   ])
 }

@@ -62,6 +62,7 @@
     "otpChangeEmail": "Wrong email address? Change it here",
     "signInWithPasskey": "Sign in with passkey",
     "passkeyFailure": "Passkey sign-in failed",
+    "passkeyEmailNotVerified": "Your email address is not confirmed yet. Sign in once with a code sent by email above; after that your passkey works again.",
     "useEmailCodeInstead": "Use email code instead",
     "centralConfirmTitle": "Sign in with the Flightbox app",
     "centralConfirmText": "You will be signed in as <bold>{{email}}</bold>.",
@@ -70,6 +71,10 @@
     "centralText": "With your Flightbox account you sign in at every aerodrome with Flightbox, with a passkey or a code by email.",
     "centralHint": "No account yet? It is created when you first sign in.",
     "centralGuestHint": "As a guest, you only record your arrival and departure. You will not see the recorded movements afterwards."
+  },
+  "emailConfirmation": {
+    "text": "Your email address is not confirmed yet. Until you confirm it with a code sent by email, you cannot see or record your movements. You will be signed out and receive the code by email.",
+    "button": "Confirm with a code"
   },
   "hints": {
     "departureBeforeStart_text": "departure before takeoff",
