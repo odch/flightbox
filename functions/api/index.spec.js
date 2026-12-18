@@ -41,6 +41,13 @@ function loadApi(projectConfig, { pprEnabled = false } = {}) {
   return loaded;
 }
 
+// The movement list of the app, its version and the frequent aerodromes.
+const LIST_ROUTES = [
+  [['get'], ['/app/movements/list', '/api/app/movements/list']],
+  [['get'], ['/app/movements/version', '/api/app/movements/version']],
+  [['get'], ['/app/movements/frequent-aerodromes', '/api/app/movements/frequent-aerodromes']],
+];
+
 const findRoute = (api, path) => routeLayers(api).find(layer => layer.route.path.includes(path));
 
 const pprLayer = ({ api, pprRoutes }) => api.router.stack.find(layer => layer.handle === pprRoutes);
@@ -316,7 +323,7 @@ describe('functions', () => {
       expect(fbAdminAuth).toHaveBeenCalledWith(req, {}, next);
     });
 
-    it('serves only one movement and its delete unless the tenant enables movementWritesViaApi or centralLogin', () => {
+    it('serves one movement, its delete, the list, its version and the frequent aerodromes unless the tenant enables movementWritesViaApi or centralLogin', () => {
       [
         { reportApiEnabled: false, movementWritesViaApi: false },
         { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
@@ -328,13 +335,24 @@ describe('functions', () => {
         expect(movementLayers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
           [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
           [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
+          ...LIST_ROUTES,
         ]);
-        // GET: requestId, appAuth, requireScope, handler; DELETE: requestId,
-        // appAuth, handler.
-        expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([4, 3]);
-        expect(movementLayers[0].route.stack[0].name).toBe('requestId');
-        expect(movementLayers[1].route.stack[0].name).toBe('requestId');
+        // GET: requestId, appAuth, requireScope, handler; DELETE, the list,
+        // the version and the frequent aerodromes: requestId, appAuth,
+        // handler.
+        expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([4, 3, 3, 3, 3]);
+        movementLayers.forEach(layer => expect(layer.route.stack[0].name).toBe('requestId'));
       });
+    });
+
+    it('serves the list, its version and the frequent aerodromes without movementWritesViaApi and centralLogin', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const listLayers = routeLayers(api).filter(layer =>
+        LIST_ROUTES.some(([, paths]) => JSON.stringify(paths) === JSON.stringify(layer.route.path)));
+
+      expect(listLayers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual(LIST_ROUTES);
+      expect(listLayers.map(layer => layer.route.stack.length)).toEqual([3, 3, 3]);
+      listLayers.forEach(layer => expect(layer.route.stack[0].name).toBe('requestId'));
     });
 
     it('serves movement writes to users when the tenant enables movementWritesViaApi', () => {
@@ -349,14 +367,16 @@ describe('functions', () => {
         [['get'], ['/app/movements', '/api/app/movements']],
         [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
         [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
+        ...LIST_ROUTES,
         [['get'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
         [['post'], ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment']],
       ]);
       // Writes: requestId, appAuth, requireScope, JSON body, handler; the
-      // list and one movement: requestId, appAuth, requireScope, handler;
-      // its delete: requestId, appAuth, handler.
+      // period list and one movement: requestId, appAuth, requireScope,
+      // handler; its delete, the list, its version and the frequent
+      // aerodromes: requestId, appAuth, handler.
       // Payment: requestId, appAuth, requireScope, (JSON body,) handler.
-      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 3, 4, 5]);
+      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 3, 3, 3, 3, 4, 5]);
     });
 
     it('serves the movement API to central login clients when the tenant sets centralLogin', () => {
@@ -372,6 +392,8 @@ describe('functions', () => {
         && [].concat(layer.route.path).includes('/api/app/movements/:type/:key'));
       expect(deletes).toHaveLength(1);
       expect(deletes[0].route.path).toEqual(['/app/movements/:type/:key', '/api/app/movements/:type/:key']);
+      // The list routes once, also next to the central-login routes.
+      LIST_ROUTES.forEach(([, [path]]) => expect(paths.filter(p => p === path)).toHaveLength(1));
     });
 
     it('serves the counterpart check to the pilot app only where the tenant sets centralLogin', () => {

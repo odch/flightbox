@@ -348,6 +348,9 @@ The generated config holds only whitelisted fields: the feature flags, `memberMa
 (with its flag) and, of the `aerodrome`, the `ICAO`, `name`, time zone and reference point, the runways (name and
 type) and the names and labels of the departure and arrival routes. The functions use it whenever it was generated
 for their Firebase project, also without a feature flag: every instance answers `GET /api/app/config` from it.
+Where `maskContactInformation` is true, the movement list of the app (`GET /api/app/movements/list`, README
+«Movement list of the app») masks the e-mail address and phone of others' movements for everybody but admins, as
+the app's list shows them.
 
 Example: `true`
 

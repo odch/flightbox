@@ -224,6 +224,9 @@ with it. All routes answer CORS requests from any origin.
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
 | `GET` | `/api/app/movements/<type>/<key>` | user; central login (`movements:read`) | One movement, see [One movement and its delete](#one-movement-and-its-delete) |
 | `DELETE` | `/api/app/movements/<type>/<key>` | user, not guest or kiosk | Deletes a movement, see [One movement and its delete](#one-movement-and-its-delete) |
+| `GET` | `/api/app/movements/list` | user, not guest or kiosk | The app's [movement list](#movement-list-of-the-app) |
+| `GET` | `/api/app/movements/version` | user, not guest or kiosk | Its change marker, see [movement list](#movement-list-of-the-app) |
+| `GET` | `/api/app/movements/frequent-aerodromes` | user, not guest or kiosk | The caller's most frequent aerodromes, see [movement list](#movement-list-of-the-app) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
 | `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
@@ -235,8 +238,8 @@ with it. All routes answer CORS requests from any origin.
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled`, the admin report data on every project, the movement writes only on projects with `movementWritesViaApi` (one movement and its delete on
-every project), the counterpart check only on
+`reportApiEnabled`, the admin report data on every project, the movement writes only on projects with `movementWritesViaApi` (one movement and its delete and the
+movement list on every project), the counterpart check only on
 projects with `centralLogin`, the silent sign-in only where the environment's `centralLogin` has a `webClientId`
 (see `projects/Configuration.md`).
 
@@ -252,12 +255,12 @@ projects with `centralLogin`, the silent sign-in only where the environment's `c
   other users, and the customs form answers `403 Forbidden: not available to shared sessions` to guest and kiosk
   logins. These answers are not JSON: the body is just that text (sent as `text/html`). The
   [movement writes](#movement-writes), [one movement and its delete](#one-movement-and-its-delete), the
-  [help text](#help-text), the [read access](#read-access), the
+  [movement list](#movement-list-of-the-app), the [help text](#help-text), the [read access](#read-access), the
   [settings](#settings-with-one-value), the [setting lists](#setting-lists), the
   [aircraft register and aerodromes](#aircraft-register-and-aerodromes), the [messages](#messages), the
   [changes of the aerodrome status](#changes-of-the-aerodrome-status), the
   [session, profile and passkeys](#session-profile-and-passkeys), the [admin reports](#admin-reports) and the
-  [pilot app](#pilot-app) answer in their JSON error format instead. Deleting a movement and the admin reports take
+  [pilot app](#pilot-app) answer in their JSON error format instead. Deleting a movement, the admin reports and the movement list take
   only Firebase ID tokens: an access token of the central login gets `401 unauthenticated` there.
 
 #### Aerodrome status ####
@@ -522,6 +525,68 @@ the owner, admins and, where access is shared, every user may delete a movement,
 
 Each delete and each refused delete is logged with the request id, the caller's uid, type, key and, when refused,
 the reason; never with the e-mail address or the movement's values.
+
+#### Movement list of the app ####
+
+On every project (`functions/movements/http/movementListRoutes.js`, registered with the routes of one movement),
+for the app's movement list; Firebase ID tokens only (an access token of the central login gets
+`401 unauthenticated`; its own `GET /api/app/movements` is unchanged). All three answer `Cache-Control: no-store`,
+refuse guest and kiosk with `403 permission-denied` (reason `shared-session`) and read no body. Errors are JSON as
+for the [movement writes](#movement-writes).
+
+`GET /api/app/movements/list` gives the movements newest first, in one of two modes (times in ms since the epoch,
+at most `8999999999999`):
+
+* pages: `limit` (1 to 100) and optionally `before` (exclusive): the newest `limit` departures and arrivals together
+  older than `before`, plus every other one at the same time as the oldest of them. `next` is the cursor of the
+  next older page (`null`: none). A page can hold fewer rows, or none, while `next` is set (stored rows that are
+  not listed stood in the way).
+* a span: `from` and optionally `to` (both inclusive; without `to` up to the newest): at most 1000 movements (plus
+  the rest of those at the same time as the last). When more exist, `truncated` is `true` and `next` is the cut:
+  the answer holds every movement from `next` to `to`.
+
+Any other parameter, a repeated one, `limit` or `before` together with `from`, `to` without `from` or before `from`
+is refused with `400 invalid-argument` (reason `validation-failed`, `details.validationErrors` as
+`{field, reason}`; unknown names are not echoed). The answer (gzip when accepted):
+`{"version": 42, "movements": [...], "next": 1734426000000, "truncated": false}`. `version` is the change marker
+read before the movements. Each row has `type`, `key`, its fields and `associatedMovement`: `null` while nothing is
+stored yet, `{"type": "none"}`, or the partner's `type` with its `key` where the caller may read the partner (admins,
+[read access](#read-access), everybody where access is shared, the partner's owner), else without the key (the app
+shows «recorded by another person»).
+
+Which movements and which fields (`functions/movements/domain/listScope.js`, `listView.js`), as the app's list
+showed them:
+
+* where `loginForm` is `email`: the logins with [read access](#read-access) see all; admins (`/admins/<uid>`) all
+  with the admin flag of the app's UI (`/logins/<uid>/admin`) or without an e-mail address, otherwise their own;
+  pilots only their own (`createdBy` equal to the token's verified e-mail address, exact case); a login without a
+  verified e-mail address none (an address that is not verified, e.g. on an account registered with a password, may
+  be another pilot's; a sign-in with an e-mail code verifies it). Where access is shared, a login with an e-mail
+  address sees all with the UI's admin flag (`/logins/<uid>/admin`), otherwise its own; one without (static logins)
+  all.
+* admins (`/admins/<uid>`) get every row in full (as `GET /api/app/movements/<type>/<key>`), and where access is
+  shared so do the logins with the UI's admin flag (`/logins/<uid>/admin`); everybody else gets its own movements in
+  full and those of others only with what the list shows: no `createdBy`, `privacyPolicyAcceptedAt`, fee details or
+  payment method (only `{"status": "pending"}` or `{}`), `memberNr` only with `memberManagement`, the customs form
+  only where access is shared, and the e-mail address and phone masked where the project sets
+  `maskContactInformation`.
+
+Stored rows the app never writes (a `negativeTimestamp` that is no whole number of ms in range, no `dateTime`, an
+invalid key; in a pilot's own list one of another owner or with a mismatching `createdBy_orderKey`) are not listed;
+their keys are logged (at most 10 per request).
+
+`GET /api/app/movements/version`: `200 {"version": 42}` (`0` when none). The change marker lies at
+`/movementChanges/version`; the triggers `movementChangesOnDepartureWrite`, `movementChangesOnArrivalWrite` and
+`movementChangesOnAssociationWrite` raise it by one on every write of a departure, an arrival or an association
+(`functions/movements/triggers/movementChanges.js`).
+
+`GET /api/app/movements/frequent-aerodromes`: `200 {"aerodromes": ["LSZR", "LSZB"]}`, at most 5 ICAO codes, most
+frequent first, without the home aerodrome, counted over the caller's own newest 50 departures and 50 arrivals (the
+owner comes from the token only; `[]` without an e-mail address, and where `loginForm` is `email` without a
+verified one).
+
+Each list request is logged with the request id, uid, mode, count, `next` and `truncated`; never with the e-mail
+address or any movement value.
 
 #### Pilot app ####
 
@@ -800,7 +865,7 @@ codes (`functions/settings/domain/emailKey.js`). The database rules lock the nod
 here.
 
 The database rules (`CAN_SEE_ALL_MOVEMENTS` in `tasks/processFirebaseRules.js`), the app and the movement API
-(`GET /api/app/movements`) check the list live against the address of the login. It counts only for a verified
+(`GET /api/app/movements`, and the movement list `GET /api/app/movements/list`) check the list live against the address of the login. It counts only for a verified
 address (`email_verified`; a sign-in with an e-mail code verifies it, so an older account counts after its next
 such sign-in), never for the shared guest and kiosk sessions. The app learns it from `GET /api/users/me/session`
 (`readAccess`), at sign-in or reload; clients cannot read the list or an entry. The former flag

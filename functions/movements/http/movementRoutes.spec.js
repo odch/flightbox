@@ -1984,7 +1984,7 @@ describe('functions', () => {
         .filter(layer => layer.route)
         .map(layer => [Object.keys(layer.route.methods).sort(), layer.route.path, layer.route.stack.length]);
 
-      it('registers exactly GET and DELETE of one movement, with and without /api', () => {
+      it('registers GET and DELETE of one movement, then the list, version and frequent aerodromes', () => {
         const app = express();
         registerMovementItemRoutes(app, serverConfig, { auth: fakeAuth, db: fakeDb, repository: fakeRepository() });
 
@@ -1992,6 +1992,9 @@ describe('functions', () => {
         expect(routesOf(app)).toEqual([
           [['get'], MOVEMENT_PATHS, 4],
           [['delete'], MOVEMENT_PATHS, 3],
+          [['get'], ['/app/movements/list', '/api/app/movements/list'], 3],
+          [['get'], ['/app/movements/version', '/api/app/movements/version'], 3],
+          [['get'], ['/app/movements/frequent-aerodromes', '/api/app/movements/frequent-aerodromes'], 3],
         ]);
       });
 
@@ -2003,7 +2006,9 @@ describe('functions', () => {
         const getOne = routes.findIndex(([methods, paths]) => methods[0] === 'get' && JSON.stringify(paths) === JSON.stringify(MOVEMENT_PATHS));
         expect(getOne).toBeGreaterThan(0);
         expect(routes[getOne + 1]).toEqual([['delete'], MOVEMENT_PATHS]);
+        expect(routes[getOne + 2]).toEqual([['get'], ['/app/movements/list', '/api/app/movements/list']]);
         expect(routes.filter(([methods]) => methods.includes('delete'))).toHaveLength(1);
+        expect(routes.filter(([, paths]) => paths[0] === '/app/movements/list')).toHaveLength(1);
       });
 
       it('is exported by the movements module', () => {
