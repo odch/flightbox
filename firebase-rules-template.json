@@ -85,7 +85,7 @@
           ".validate": "newData.isString() && newData.val().length <= 254"
         },
         "createdBy_orderKey": {
-          ".validate": "newData.isString() && newData.val().length <= 320"
+          ".validate": "newData.isString() && newData.val().length <= 320 && newData.parent().child('createdBy').isString() && newData.val().beginsWith(newData.parent().child('createdBy').val() + '_')"
         },
         "customsFormId": {
           ".validate": "newData.isString() && newData.val().length <= 200"
@@ -216,7 +216,7 @@
           ".validate": "newData.isString() && newData.val().length <= 254"
         },
         "createdBy_orderKey": {
-          ".validate": "newData.isString() && newData.val().length <= 320"
+          ".validate": "newData.isString() && newData.val().length <= 320 && newData.parent().child('createdBy').isString() && newData.val().beginsWith(newData.parent().child('createdBy').val() + '_')"
         },
         "paymentMethod": {
           ".validate": "newData.hasChildren(['method'])",

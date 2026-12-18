@@ -160,6 +160,32 @@ async function testPersonalAccess() {
   await expect('pilot cannot delete another pilot movement', false, remove(ref(bob, 'departures/alice_delete')));
   await expect('pilot deletes own', true, remove(ref(alice, 'departures/alice_delete')));
 
+  // The order key of the owner-scoped list belongs to the creator: a key
+  // under another pilot's prefix would count in that pilot's list pages
+  // (and could crowd out their own rows) although it is never shown there.
+  const keyOf = (email) => `${email}_${9999999999999 - 1700000000000}`;
+  const withOrderKey = (movement, orderKey) => ({ ...movement, createdBy_orderKey: orderKey });
+  await expect('pilot creates own departure with own order key', true,
+    set(ref(alice, 'departures/new_alice_keyed'), withOrderKey(validDeparture(config, 'alice@example.com'), keyOf('alice@example.com'))));
+  await expect('pilot creates own arrival with own order key', true,
+    set(ref(alice, 'arrivals/new_alice_keyed'), withOrderKey(validArrival(config, 'alice@example.com'), keyOf('alice@example.com'))));
+  await expect('pilot cannot create a departure under another pilot order key', false,
+    set(ref(alice, 'departures/new_alice_forged'), withOrderKey(validDeparture(config, 'alice@example.com'), keyOf('bob@example.com'))));
+  await expect('pilot cannot create an arrival under another pilot order key', false,
+    set(ref(alice, 'arrivals/new_alice_forged'), withOrderKey(validArrival(config, 'alice@example.com'), keyOf('bob@example.com'))));
+  await expect('pilot cannot create an order key that only starts with the own address', false,
+    set(ref(alice, 'departures/new_alice_unprefixed'), withOrderKey(validDeparture(config, 'alice@example.com'), 'alice@example.com')));
+  await expect('pilot cannot move the order key of an own movement to another prefix', false,
+    update(ref(alice, 'departures/alice_edit'), { createdBy_orderKey: keyOf('bob@example.com') }));
+  await expect('pilot sets the order key of an own movement to its own prefix', true,
+    update(ref(alice, 'departures/alice_edit'), { createdBy_orderKey: keyOf('alice@example.com') }));
+  await expect('guest cannot create an ownerless movement with an order key', false,
+    set(ref(guest, 'departures/new_guest_keyed'), withOrderKey(validDeparture(config), keyOf('alice@example.com'))));
+  await expect('admin creates for someone with that someone order key', true,
+    set(ref(admin, 'departures/new_admin_keyed'), withOrderKey(validDeparture(config, 'someone@example.com'), keyOf('someone@example.com'))));
+  await expect('admin cannot create an order key that does not match the creator', false,
+    set(ref(admin, 'departures/new_admin_forged'), withOrderKey(validDeparture(config, 'someone@example.com'), keyOf('bob@example.com'))));
+
   // An address that is not proven owns nothing: neither another account
   // with alice's address unverified nor the shared guest session after its
   // account was given her address may write in her name.
@@ -274,6 +300,10 @@ async function testSharedAccess() {
   const unverifiedBob = env.authenticatedContext('bob2-uid', { email: 'bob@example.com', email_verified: false }).database();
   await expect('an unverified address writes as anyone where access is shared', true,
     set(ref(unverifiedBob, 'departures/new_unverified'), validDeparture(config, 'alice@example.com')));
+  await expect('an order key that does not match the creator is refused where access is shared too', false,
+    set(ref(bob, 'departures/new_shared_forged'), { ...validDeparture(config, 'bob@example.com'), createdBy_orderKey: 'alice@example.com_8299999999999' }));
+  await expect('a matching order key is accepted where access is shared', true,
+    set(ref(bob, 'departures/new_shared_keyed'), { ...validDeparture(config, 'bob@example.com'), createdBy_orderKey: 'bob@example.com_8299999999999' }));
   await expect('any authed user reads all movements (unbounded query)', true, get(unboundedQuery(bob, 'departures')));
   await expect('any authed user reads any movement by key', true, get(ref(bob, 'departures/shared_read')));
   await expect('unauthenticated cannot read movements', false, get(unboundedQuery(anon, 'departures')));
