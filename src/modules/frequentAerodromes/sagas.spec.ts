@@ -1,39 +1,51 @@
 import {call, put, select} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import * as remote from '../movements/remote';
+import * as remote from './remote';
+import * as movementsRemote from '../movements/remote';
 import {authSelector} from '../movements/sagas';
-import FakeFirebaseSnapshot from '../../../test/FakeFirebaseSnapshot';
 
+jest.mock('./remote');
 jest.mock('../movements/remote');
-jest.mock('firebase/database', () => ({
-  onChildAdded: jest.fn(() => jest.fn()),
-  onChildChanged: jest.fn(() => jest.fn()),
-  onChildRemoved: jest.fn(() => jest.fn()),
-}));
 
 const admin = {email: 'admin@example.com', admin: true, guest: false, kiosk: false};
-
-const snapshotOf = (movements: any[]) => ({
-  snapshot: new FakeFirebaseSnapshot(null, movements.map((m, i) => new FakeFirebaseSnapshot(String(i), m))),
-});
 
 describe('modules', () => {
   describe('frequentAerodromes', () => {
     describe('sagas', () => {
       describe('loadFrequentAerodromes', () => {
+        let consoleError: jest.SpyInstance;
+
         beforeEach(() => {
           (global as any).__CONF__ = {aerodrome: {ICAO: 'LSZO'}, profileEnabled: true};
+          consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
         });
 
         afterEach(() => {
           delete (global as any).__CONF__;
+          consoleError.mockRestore();
         });
 
         it('does nothing for a regular (non-admin) user', () => {
           const generator = sagas.loadFrequentAerodromes();
           expect(generator.next().value).toEqual(select(authSelector));
           expect(generator.next({email: 'pilot@example.com', admin: false}).done).toEqual(true);
+        });
+
+        it.each([
+          ['without an e-mail', {admin: true}],
+          ['for the guest', {...admin, guest: true}],
+          ['for the kiosk', {...admin, kiosk: true}],
+        ])('does nothing %s', (label, auth) => {
+          const generator = sagas.loadFrequentAerodromes();
+          expect(generator.next().value).toEqual(select(authSelector));
+          expect(generator.next(auth).done).toEqual(true);
+        });
+
+        it('does nothing where the profile is off', () => {
+          (global as any).__CONF__ = {aerodrome: {ICAO: 'LSZO'}, profileEnabled: false};
+          const generator = sagas.loadFrequentAerodromes();
+          expect(generator.next().done).toEqual(true);
         });
 
         it('does nothing when already loaded', () => {
@@ -43,29 +55,27 @@ describe('modules', () => {
           expect(generator.next({loaded: true}).done).toEqual(true);
         });
 
-        it('fetches the admin\'s own movements and dispatches the aggregated list', () => {
+        // The server counts the caller's own newest movements (owner from
+        // the token only) and leaves the home aerodrome out.
+        it('asks the API for the caller\'s frequent aerodromes and dispatches them', () => {
           const generator = sagas.loadFrequentAerodromes();
 
           expect(generator.next().value).toEqual(select(authSelector));
           expect(generator.next(admin).value).toEqual(select(sagas.stateSelector));
-
-          expect(generator.next({loaded: false}).value)
-            .toEqual(call(remote.loadLimited, '/departures', null, 50, null, admin.email));
-
-          const departures = snapshotOf([
-            {location: 'LSGG', createdBy: admin.email},
-            {location: 'LSGG', createdBy: admin.email},
-          ]);
-          expect(generator.next(departures).value)
-            .toEqual(call(remote.loadLimited, '/arrivals', null, 50, null, admin.email));
-
-          const arrivals = snapshotOf([
-            {location: 'LSZR', createdBy: admin.email},
-          ]);
-          expect(generator.next(arrivals).value)
+          expect(generator.next({loaded: false}).value).toEqual(call(remote.loadFrequentAerodromes));
+          expect(generator.next(['LSGG', 'LSZR']).value)
             .toEqual(put(actions.frequentAerodromesLoaded(['LSGG', 'LSZR'])));
-
           expect(generator.next().done).toEqual(true);
+          expect(movementsRemote.loadLimited).not.toHaveBeenCalled();
+        });
+
+        it('swallows a failed request (the forms work without the list)', () => {
+          const generator = sagas.loadFrequentAerodromes();
+
+          generator.next();
+          generator.next(admin);
+          expect(generator.next({loaded: false}).value).toEqual(call(remote.loadFrequentAerodromes));
+          expect(generator.throw(new Error('Failed to fetch')).done).toEqual(true);
         });
       });
     });

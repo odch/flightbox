@@ -23,10 +23,9 @@ import {get, child, query, orderByChild, startAt, limitToFirst, endAt, onValue, 
 import {appApiRequest, AppApiError} from '../../util/appApi';
 import {
   loadLimited, loadMovementByKey, deleteMovementByKey, isMovementNotFound, saveMovement, movementWritesViaApi,
-  addMovementAssociationListener, removeMovementAssociationListener
+  loadMovementList, loadMovementsVersion
 } from './remote';
 import * as remote from './remote';
-import {toOrderKey} from './pagination';
 
 describe('modules', () => {
   describe('movements/remote', () => {
@@ -55,33 +54,29 @@ describe('modules', () => {
 
     describe('loadLimited', () => {
       it('resolves with snapshot and ref', async () => {
-        const result = await loadLimited('/departures', null, 10, undefined, undefined);
+        const result = await loadLimited('/departures', null, 10, undefined);
         expect(result).toHaveProperty('snapshot', mockSnapshot);
         expect(result).toHaveProperty('ref');
         expect(limitToFirst).toHaveBeenCalledWith(10);
       });
 
       it('uses endAt when no limit provided', async () => {
-        await loadLimited('/departures', null, null, 'endVal', undefined);
+        await loadLimited('/departures', null, null, 'endVal');
         expect(endAt).toHaveBeenCalled();
       });
 
-      it('uses createdBy ordering when provided', async () => {
-        await loadLimited('/departures', null, 5, null, 'user123');
-        expect(orderByChild).toHaveBeenCalledWith('createdBy_orderKey');
+      it('orders by negativeTimestamp from the start, for the movement detections', async () => {
+        await loadLimited('/departures', -100, null, -50);
+        expect(orderByChild).toHaveBeenCalledWith('negativeTimestamp');
+        expect(orderByChild).not.toHaveBeenCalledWith('createdBy_orderKey');
+        expect(startAt).toHaveBeenCalledWith(-100);
+        expect(endAt).toHaveBeenCalledWith(-50);
       });
 
-      it('bounds createdBy queries to the user prefix (start, end and limit)', async () => {
-        await loadLimited('/departures', null, 5, null, 'user123');
-        expect(startAt).toHaveBeenCalledWith('user123_');
-        expect(endAt).toHaveBeenCalledWith('user123_');
-        expect(limitToFirst).toHaveBeenCalledWith(5);
-      });
-
-      it('aligns numeric createdBy start/end bounds to the order key', async () => {
-        await loadLimited('/departures', -100, null, -50, 'user123');
-        expect(startAt).toHaveBeenCalledWith(toOrderKey('user123', -100));
-        expect(endAt).toHaveBeenCalledWith(toOrderKey('user123', -50));
+      // The owner-bounded query of the old list and frequent aerodromes is
+      // gone: both go through the app API.
+      it('takes no owner to bound the query by', () => {
+        expect(loadLimited.length).toBe(4);
       });
     });
 
@@ -459,40 +454,227 @@ describe('modules', () => {
       });
     });
 
-    describe('addMovementAssociationListener', () => {
-      it('listens on correct firebase path for departure', () => {
-        const cb = jest.fn();
-        addMovementAssociationListener('departure', 'dep-key', cb);
-        expect(child).toHaveBeenCalledWith(expect.anything(), 'departures');
-        expect(onValue).toHaveBeenCalledWith(expect.anything(), cb);
-      });
-
-      it('listens on correct firebase path for arrival', () => {
-        const cb = jest.fn();
-        addMovementAssociationListener('arrival', 'arr-key', cb);
-        expect(child).toHaveBeenCalledWith(expect.anything(), 'arrivals');
+    // The listeners on the associations are gone because the list API
+    // delivers the associations with the movements.
+    describe('the association listeners', () => {
+      it('are gone: nothing listens on the associations any more', () => {
+        expect((remote as any).addMovementAssociationListener).toBeUndefined();
+        expect((remote as any).removeMovementAssociationListener).toBeUndefined();
+        expect((remote as any).removeAllAssociationListeners).toBeUndefined();
       });
     });
 
-    describe('removeMovementAssociationListener', () => {
-      it('calls unsubscribe function for departure', () => {
-        const mockUnsubscribe = jest.fn();
-        (onValue as jest.Mock).mockReturnValue(mockUnsubscribe);
+    describe('loadMovementList', () => {
+      const request = appApiRequest as jest.Mock;
 
-        addMovementAssociationListener('departure', 'dep-key-r1', jest.fn());
-        removeMovementAssociationListener('departure', 'dep-key-r1');
+      const DEPARTURE = {
+        type: 'departure',
+        key: 'd1',
+        dateTime: '2016-10-09T14:00:00.000Z',
+        immatriculation: 'HBKOF',
+        email: 't**t@e*****e.com',
+        homeBase: true,
+        landingFeePayable: false,
+        associatedMovement: {type: 'arrival', key: 'a1'},
+      };
+      const ARRIVAL = {
+        type: 'arrival',
+        key: 'a1',
+        dateTime: '2016-10-09T13:00:00.000Z',
+        immatriculation: 'HBKOF',
+        createdBy: 'pilot@example.com',
+        associatedMovement: null,
+      };
+      const ANSWER = {version: 42, movements: [DEPARTURE, ARRIVAL], next: 1476017999999, truncated: false};
 
-        expect(mockUnsubscribe).toHaveBeenCalled();
+      beforeEach(() => {
+        (getIdToken as jest.Mock).mockResolvedValue('token');
+        request.mockResolvedValue(ANSWER);
       });
 
-      it('calls unsubscribe function for arrival', () => {
-        const mockUnsubscribe = jest.fn();
-        (onValue as jest.Mock).mockReturnValue(mockUnsubscribe);
+      it.each([
+        ['a first page', {limit: 20}, 'app/movements/list?limit=20'],
+        ['an older page', {limit: 20, before: 1476017999999}, 'app/movements/list?limit=20&before=1476017999999'],
+        ['a span', {from: 1475964000000, to: 1476050399999}, 'app/movements/list?from=1475964000000&to=1476050399999'],
+        ['a span up to the newest', {from: 0}, 'app/movements/list?from=0'],
+      ])('requests %s with the ID token', async (label, query, path) => {
+        await loadMovementList(query as any);
 
-        addMovementAssociationListener('arrival', 'arr-key-r1', jest.fn());
-        removeMovementAssociationListener('arrival', 'arr-key-r1');
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(request).toHaveBeenCalledWith('GET', path, 'token', undefined, {timeoutMs: 30000});
+        expect(get).not.toHaveBeenCalled();
+        expect(onValue).not.toHaveBeenCalled();
+      });
 
-        expect(mockUnsubscribe).toHaveBeenCalled();
+      it('maps the rows to the local form and the associations to the state\'s maps', async () => {
+        const answer = await loadMovementList({limit: 20});
+
+        expect(answer).toEqual({
+          version: 42,
+          next: 1476017999999,
+          truncated: false,
+          movements: [{
+            key: 'd1',
+            type: 'departure',
+            date: '2016-10-09',
+            time: '16:00',
+            immatriculation: 'HBKOF',
+            email: 't**t@e*****e.com',
+          }, {
+            key: 'a1',
+            type: 'arrival',
+            date: '2016-10-09',
+            time: '15:00',
+            immatriculation: 'HBKOF',
+            createdBy: 'pilot@example.com',
+          }],
+          associatedMovements: {
+            departures: {d1: {type: 'arrival', key: 'a1'}},
+            // null: nothing stored yet, the row shows its spinner
+            arrivals: {a1: null},
+          },
+        });
+      });
+
+      it('keeps associations without a key and those of none', async () => {
+        request.mockResolvedValue({
+          version: 0,
+          next: null,
+          truncated: true,
+          movements: [
+            {...DEPARTURE, associatedMovement: {type: 'arrival'}},
+            {...ARRIVAL, associatedMovement: {type: 'none'}},
+          ],
+        });
+
+        const answer = await loadMovementList({from: 0});
+
+        expect(answer.associatedMovements).toEqual({
+          departures: {d1: {type: 'arrival'}},
+          arrivals: {a1: {type: 'none'}},
+        });
+        expect(answer.version).toEqual(0);
+        expect(answer.next).toBeNull();
+        expect(answer.truncated).toEqual(true);
+      });
+
+      it('answers an empty list', async () => {
+        request.mockResolvedValue({version: 3, movements: [], next: null, truncated: false});
+
+        expect(await loadMovementList({limit: 20})).toEqual({
+          version: 3,
+          movements: [],
+          associatedMovements: {departures: {}, arrivals: {}},
+          next: null,
+          truncated: false,
+        });
+      });
+
+      it('passes the API\'s refusal on as it is (polling stops on 401 and 403)', async () => {
+        const failure = new AppApiError('Failed', 403, 'shared-session');
+        request.mockRejectedValue(failure);
+
+        await expect(loadMovementList({limit: 20})).rejects.toBe(failure);
+      });
+
+      it('rejects when no ID token can be had, without a request', async () => {
+        (getIdToken as jest.Mock).mockRejectedValue(new Error('Not signed in'));
+
+        await expect(loadMovementList({limit: 20})).rejects.toThrow('Not signed in');
+        expect(request).not.toHaveBeenCalled();
+      });
+
+      const row = (changes: Record<string, unknown>) => ({...ANSWER, movements: [{...DEPARTURE, ...changes}]});
+      const withoutField = (field: string) => {
+        const movement: Record<string, unknown> = {...DEPARTURE};
+        delete movement[field];
+        return {...ANSWER, movements: [movement]};
+      };
+
+      it.each([
+        ['no object', null],
+        ['no version', {...ANSWER, version: undefined}],
+        ['a negative version', {...ANSWER, version: -1}],
+        ['a fractional version', {...ANSWER, version: 1.5}],
+        ['a version as text', {...ANSWER, version: '42'}],
+        ['an unsafe version', {...ANSWER, version: 2 ** 53}],
+        ['no movements', {...ANSWER, movements: undefined}],
+        ['movements that are no array', {...ANSWER, movements: {d1: DEPARTURE}}],
+        ['a negative next', {...ANSWER, next: -1}],
+        ['a next as text', {...ANSWER, next: '1476017999999'}],
+        ['a fractional next', {...ANSWER, next: 1.5}],
+        ['no next', {...ANSWER, next: undefined}],
+        ['no truncated', {...ANSWER, truncated: undefined}],
+        ['a truncated as text', {...ANSWER, truncated: 'false'}],
+        ['a row that is null', {...ANSWER, movements: [null]}],
+        ['a row of an unknown type', row({type: 'landing'})],
+        ['a row without a type', withoutField('type')],
+        ['a row with an invalid key', row({key: '../admins'})],
+        ['a row with a key of 129 characters', row({key: 'k'.repeat(129)})],
+        ['a row without a key', withoutField('key')],
+        ['a row without dateTime', withoutField('dateTime')],
+        ['a row with a numeric dateTime', row({dateTime: 1476021600000})],
+        ['a row without associatedMovement', withoutField('associatedMovement')],
+        ['an association of an unknown type', row({associatedMovement: {type: 'landing'}})],
+        ['an association with an invalid key', row({associatedMovement: {type: 'arrival', key: '../x'}})],
+        ['an association with a numeric key', row({associatedMovement: {type: 'arrival', key: 5}})],
+        ['an association that is a string', row({associatedMovement: 'a1'})],
+      ])('rejects a malformed answer: %s', async (label, answer) => {
+        request.mockResolvedValue(answer);
+
+        const result = loadMovementList({limit: 20});
+
+        await expect(result).rejects.toThrow('Malformed movement list answer');
+      });
+
+      it('names no value of the answer in the error', async () => {
+        request.mockResolvedValue(row({key: 'secret@example.com'}));
+
+        const failure = await loadMovementList({limit: 20}).catch(e => e);
+
+        expect(failure.message).toEqual('Malformed movement list answer');
+      });
+    });
+
+    describe('loadMovementsVersion', () => {
+      const request = appApiRequest as jest.Mock;
+
+      beforeEach(() => {
+        (getIdToken as jest.Mock).mockResolvedValue('token');
+      });
+
+      it('gets the change marker with the ID token', async () => {
+        request.mockResolvedValue({version: 42});
+
+        await expect(loadMovementsVersion()).resolves.toEqual(42);
+        expect(request).toHaveBeenCalledTimes(1);
+        // A hung request must not stall the polling loop: it is aborted.
+        expect(request).toHaveBeenCalledWith('GET', 'app/movements/version', 'token', undefined, {timeoutMs: 10000});
+      });
+
+      it('takes a version of 0', async () => {
+        request.mockResolvedValue({version: 0});
+
+        await expect(loadMovementsVersion()).resolves.toEqual(0);
+      });
+
+      it.each([
+        ['no version', {}],
+        ['a negative version', {version: -1}],
+        ['a fractional version', {version: 1.5}],
+        ['a version as text', {version: '42'}],
+        ['a null version', {version: null}],
+      ])('rejects a malformed answer: %s', async (label, answer) => {
+        request.mockResolvedValue(answer);
+
+        await expect(loadMovementsVersion()).rejects.toThrow(Error);
+      });
+
+      it('passes the API\'s refusal on as it is', async () => {
+        const failure = new AppApiError('Failed', 401, null);
+        request.mockRejectedValue(failure);
+
+        await expect(loadMovementsVersion()).rejects.toBe(failure);
       });
     });
   });

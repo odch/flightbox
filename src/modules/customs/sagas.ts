@@ -2,6 +2,7 @@ import {all, call, put, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
 import {getIdToken} from '../../util/firebase'
 import * as remote from '../movements/remote'
+import {refreshMovements} from '../movements/actions'
 
 // The customs payload is built server-side from the stored movement (see
 // functions/api/customs/buildCustomsPayload). The client only sends a reference
@@ -87,6 +88,9 @@ export function* startCustoms(action: any) {
     if (result && result.id && result.completionUrl) {
       try {
         yield call(saveCustomsFormData, movementData, result.id, result.completionUrl)
+        // The list shows the stored form at once (its footer action), not
+        // only after the next poll.
+        yield put(refreshMovements())
       } catch (error) {
         console.error('Failed to save customs form data:', error)
       }

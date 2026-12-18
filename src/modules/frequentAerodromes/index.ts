@@ -10,8 +10,10 @@ import { frequentAerodromesFrom, MAX_FREQUENT } from '../../util/frequentAerodro
  * Base list:
  * - Regular users: derived client-side from the already-loaded movements
  *   (`state.movements`), which are bounded to their own `createdBy` — no request.
- * - Admins / logins with read access: taken from the dedicated per-email fetch
- *   (`state.frequentAerodromes`), because their loaded movement list is club-wide.
+ * - Admins / logins with read access: taken from the dedicated request to the
+ *   API, which counts their own newest movements (`state.frequentAerodromes`,
+ *   GET app/movements/frequent-aerodromes), because their loaded movement list
+ *   is club-wide.
  *
  * Aerodromes used earlier in this session (recorded on movement save) are merged
  * in first, so a destination just flown to shows up immediately in the next form

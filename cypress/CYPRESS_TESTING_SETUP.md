@@ -143,9 +143,11 @@ and checks the outcome with `GET`/`DELETE app/movements/departures/<key>`;
 `GET app/movements/departures/<key>`, opens a movement by its URL
 (`#/departure/<key>`) and prefills a departure from an arrival
 (`#/departure/new/<arrivalKey>`), both read by the app through
-`GET app/movements/<type>/<key>` because the specs visit these addresses
-directly (a movement already in the loaded list is taken from there without
-a request). The delete and edit specs clean up through
+`GET app/movements/<type>/<key>` (the edit form and the prefill always read
+the movement there, never from the rows of the list). The movement list,
+its change marker and the associations come through the API as well
+(`GET app/movements/list`, `GET app/movements/version`). The delete and edit
+specs clean up through
 the API (`DELETE app/movements/<type>/<key>`, a `404` when the test deleted
 the movement already).
 

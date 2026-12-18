@@ -89,6 +89,9 @@ const makeProps = (overrides: any = {}) => ({
   lockDate: { loading: false, date: null },
   aircraftSettings: { club: {}, homeBase: {} },
   isAdmin: false,
+  truncated: false,
+  startPolling: jest.fn(),
+  stopPolling: jest.fn(),
   ...overrides,
 });
 
@@ -126,6 +129,55 @@ describe('<MovementList>', () => {
       const loadItems = jest.fn();
       render(wrap(<MovementList {...makeProps({ loadItems })} />));
       expect(loadItems).toHaveBeenCalledWith(true);
+    });
+
+    // The list asks the server for changes while it is shown (no live
+    // database listeners any more).
+    it('starts polling on mount and stops it on unmount', () => {
+      const startPolling = jest.fn();
+      const stopPolling = jest.fn();
+      const { unmount } = render(
+        wrap(<MovementList {...makeProps({ startPolling, stopPolling })} />)
+      );
+      expect(startPolling).toHaveBeenCalledTimes(1);
+      expect(stopPolling).not.toHaveBeenCalled();
+
+      unmount();
+
+      expect(startPolling).toHaveBeenCalledTimes(1);
+      expect(stopPolling).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not poll again on a re-render', () => {
+      const startPolling = jest.fn();
+      const stopPolling = jest.fn();
+      const { rerender } = render(
+        wrap(<MovementList {...makeProps({ startPolling, stopPolling })} />)
+      );
+      rerender(
+        wrap(<MovementList {...makeProps({ startPolling, stopPolling, loading: true })} />)
+      );
+      expect(startPolling).toHaveBeenCalledTimes(1);
+      expect(stopPolling).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('truncated span', () => {
+    it('shows the note before the groups when the filtered span was cut', () => {
+      const { getByText, getAllByTestId } = render(
+        wrap(<MovementList {...makeProps({ truncated: true })} />)
+      );
+      const note = getByText('movement.listTruncated');
+      const firstGroup = getAllByTestId('movement-group')[0];
+      // eslint-disable-next-line no-bitwise
+      expect(note.compareDocumentPosition(firstGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('shows no note otherwise', () => {
+      const { queryByText } = render(
+        wrap(<MovementList {...makeProps({ truncated: false })} />)
+      );
+      expect(queryByText('movement.listTruncated')).toBeNull();
     });
   });
 

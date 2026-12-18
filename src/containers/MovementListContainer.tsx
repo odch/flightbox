@@ -1,5 +1,5 @@
 import {connect} from 'react-redux';
-import {deleteMovement, loadMovements} from '../modules/movements';
+import {deleteMovement, loadMovements, startMovementPolling, stopMovementPolling} from '../modules/movements';
 import {
   createMovementFromMovement,
   hideDeleteConfirmationDialog,
@@ -24,6 +24,9 @@ const getMovementsFromState = (state: RootState) =>
         ][movement.key],
     })),
   );
+
+const isDateFilterSet = (state: RootState) =>
+  !!(state.movements.filter as any).date.start && !!(state.movements.filter as any).date.end;
 
 const getMovements = (state: RootState) => {
   const data = getMovementsFromState(state);
@@ -80,6 +83,8 @@ const mapStateToProps = (state: RootState) => ({
     (state.movements.filter as any).date.start &&
     (state.movements.filter as any).date.end,
   isAdmin: (state.auth as any).data.admin,
+  // Only the date filter's span can be cut (the server's cap per answer).
+  truncated: (state.movements as any).truncated === true && isDateFilterSet(state),
 });
 
 const mapActionCreators = {
@@ -93,6 +98,8 @@ const mapActionCreators = {
   deleteItem: deleteMovement,
   onEdit: showMovementWizard,
   onSelect: selectMovement,
+  startPolling: startMovementPolling,
+  stopPolling: stopMovementPolling,
 };
 
 export default connect(mapStateToProps, mapActionCreators)(MovementList);

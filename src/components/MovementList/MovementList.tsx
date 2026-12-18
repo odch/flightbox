@@ -5,6 +5,7 @@ import Predicates from './Predicates';
 import MovementGroup from './MovementGroup';
 import LoadingInfo from './LoadingInfo';
 import LoadingFailureInfo from './LoadingFailureInfo';
+import TruncatedInfo from './TruncatedInfo';
 import NoMovementsInfo from './NoMovmementsInfo';
 import MovementDeleteConfirmationDialog from '../MovementDeleteConfirmationDialog';
 import {AutoLoad} from '../../util/AutoLoad';
@@ -39,6 +40,11 @@ const MovementList = (props: any) => {
     props.checkCustomsAvailability();
     props.onSelect(null);
     props.loadItems(true);
+    // Changes are noticed by polling while the list is shown.
+    props.startPolling();
+    return () => {
+      props.stopPolling();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -61,6 +67,7 @@ const MovementList = (props: any) => {
   return (
     <div>
       {props.isAdmin === true && <MovementFilter/>}
+      {props.truncated && <TruncatedInfo/>}
       <MovementGroup
         label={t('movement.groups.tomorrow')}
         items={props.items}
@@ -166,7 +173,11 @@ const MovementList = (props: any) => {
     club: PropTypes.objectOf(PropTypes.bool),
     homeBase: PropTypes.objectOf(PropTypes.bool)
   }).isRequired,
-  isAdmin: PropTypes.bool
+  isAdmin: PropTypes.bool,
+  // The admin date filter's period was cut by the server
+  truncated: PropTypes.bool,
+  startPolling: PropTypes.func.isRequired,
+  stopPolling: PropTypes.func.isRequired
 };
 
 export default AutoLoad(MovementList);

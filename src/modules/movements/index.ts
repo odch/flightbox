@@ -16,7 +16,12 @@ export {
   saveMovement,
   saveMovementPaymentMethod,
   setMovementsFilter,
-  loadMovement
+  loadMovement,
+  setAssociatedMovements,
+  setMovementListWindow,
+  startMovementPolling,
+  stopMovementPolling,
+  refreshMovements
 } from './actions';
 
 export { sagas };

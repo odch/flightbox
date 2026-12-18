@@ -2,6 +2,7 @@ import {call, put} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import {getIdToken} from '../../util/firebase';
+import {refreshMovements} from '../movements/actions';
 
 jest.mock('../../util/firebase');
 
@@ -100,6 +101,9 @@ describe('modules', () => {
             call(sagas.saveCustomsFormData, movementData, result.id, result.completionUrl)
           );
 
+          // The list shows the stored form at once (its footer action),
+          // not only after the next poll.
+          expect(generator.next().value).toEqual(put(refreshMovements()));
           expect(generator.next().value).toEqual(put(actions.setStartCustomsSuccess()));
           expect(generator.next().done).toEqual(true);
         });
@@ -157,6 +161,7 @@ describe('modules', () => {
 
           // The inner try/catch catches the error, logs it, then continues to
           // openCompletionUrl (sync) and yields put(setStartCustomsSuccess()).
+          // Nothing was stored, so there is nothing to refresh.
           const saveError = new Error('save failed');
           expect(generator.throw(saveError).value).toEqual(put(actions.setStartCustomsSuccess()));
           expect(generator.next().done).toEqual(true);
