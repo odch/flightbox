@@ -285,6 +285,8 @@ describe('functions', () => {
 
         const res = await callRoute(loaded, db, {
           body: { movementType: 'departure', movementKey: 'k1' }, fbUserId: 'pilot-uid', fbUserEmail: 'pilot@example.com',
+          // As fbAuth sets it for a sign-in with an e-mail code
+          fbUserEmailVerified: true,
         });
 
         expect(res.status).toHaveBeenCalledWith(503);

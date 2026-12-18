@@ -46,20 +46,29 @@ const EMAILS = {
   'admin-uid': 'admin@example.com',
   'stale-admin-uid': 'stale@example.com',
 };
+// Another account carrying the pilot's address without having proven it
+const UNVERIFIED_EMAILS = { 'copy-uid': 'pilot@example.com' };
 const ADMINS = { 'admin-uid': true, 'admin2-uid': true, 'stale-admin-uid': false };
+// Logins with an e-mail signed in with an e-mail code: the address is
+// verified, as the rules require of an owner where logins are personal.
 const ACTORS = {
-  pilot: { uid: 'pilot-uid', email: EMAILS['pilot-uid'], isAdmin: false },
+  pilot: { uid: 'pilot-uid', email: EMAILS['pilot-uid'], emailVerified: true, isAdmin: false },
+  // Another account with the pilot's address unverified
+  unverifiedPilot: { uid: 'copy-uid', email: EMAILS['pilot-uid'], emailVerified: false, isAdmin: false },
   guest: { uid: 'guest', email: null, isAdmin: false },
   kiosk: { uid: 'kiosk', email: null, isAdmin: false },
-  admin: { uid: 'admin-uid', email: EMAILS['admin-uid'], isAdmin: true },
+  admin: { uid: 'admin-uid', email: EMAILS['admin-uid'], emailVerified: true, isAdmin: true },
   adminWithoutEmail: { uid: 'admin2-uid', email: null, isAdmin: true },
-  staleAdmin: { uid: 'stale-admin-uid', email: EMAILS['stale-admin-uid'], isAdmin: false },
+  staleAdmin: { uid: 'stale-admin-uid', email: EMAILS['stale-admin-uid'], emailVerified: true, isAdmin: false },
 };
 
 const fakeAuth = () => ({
   verifyIdToken: async token => {
     const uid = token.replace(/^token-/, '');
-    return EMAILS[uid] ? { uid, email: EMAILS[uid] } : { uid };
+    if (UNVERIFIED_EMAILS[uid]) {
+      return { uid, email: UNVERIFIED_EMAILS[uid], email_verified: false };
+    }
+    return EMAILS[uid] ? { uid, email: EMAILS[uid], email_verified: true } : { uid };
   },
 });
 
@@ -185,6 +194,15 @@ async function main() {
     assert.strictEqual((await read('departures/other1')).remarks, undefined);
   });
 
+  await check('an unverified address cannot update the pilot\'s departure (403, unchanged)', async () => {
+    await expectStatus(await send('PATCH', '/api/app/movements/departures/pilot1', 'copy-uid', { remarks: 'x' }), 403);
+    assert.strictEqual((await read('departures/pilot1')).remarks, 'new');
+  });
+
+  await check('an unverified address cannot create in the pilot\'s name (403)', async () => {
+    await expectStatus(await send('POST', '/api/app/movements/departures', 'copy-uid', departureInput(policy)), 403);
+  });
+
   await check('guest creates an ownerless arrival', async () => {
     const { key } = await expectStatus(await send('POST', '/api/app/movements/arrivals', 'guest', arrivalInput(policy)), 201);
     const movement = await read(`arrivals/${key}`);
@@ -225,6 +243,10 @@ async function main() {
     rejectedByRules(repository.updateMovement('departure', 'other1', { remarks: 'x' }, ACTORS.pilot)));
   await check('pilot: taking over an ownerless movement rejected', () =>
     rejectedByRules(repository.updateMovement('departure', 'ownerless1', { createdBy: EMAILS['pilot-uid'] }, ACTORS.pilot)));
+  await check('unverified address: create in the pilot name rejected (email_verified)', () =>
+    rejectedByRules(repository.createMovement('departure', departure(EMAILS['pilot-uid']), ACTORS.unverifiedPilot)));
+  await check('unverified address: update of the pilot movement rejected (email_verified)', () =>
+    rejectedByRules(repository.updateMovement('departure', 'pilot1', { remarks: 'x' }, ACTORS.unverifiedPilot)));
   await check('guest: create of an owned movement rejected', () =>
     rejectedByRules(repository.createMovement('departure', departure(EMAILS['pilot-uid']), ACTORS.guest)));
   await check('kiosk: update of an owned movement rejected', () =>

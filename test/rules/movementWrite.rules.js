@@ -118,6 +118,7 @@ async function testPersonalAccess() {
     await set(ref(db, 'logins/flagged-uid/allMovements'), true);
     await set(ref(db, 'departures/alice_edit'), validDeparture(config, 'alice@example.com'));
     await set(ref(db, 'departures/alice_delete'), validDeparture(config, 'alice@example.com'));
+    await set(ref(db, 'departures/alice_kept'), validDeparture(config, 'alice@example.com'));
     await set(ref(db, 'departures/ownerless_edit'), validDeparture(config));
     await set(ref(db, 'departures/owned_for_guest'), validDeparture(config, 'alice@example.com'));
     await set(ref(db, 'departures/alice_read'), validDeparture(config, 'alice@example.com'));
@@ -128,8 +129,14 @@ async function testPersonalAccess() {
     await set(ref(db, 'settings/invoiceRecipients/r1'), { name: 'Acme' });
   });
 
-  const alice = env.authenticatedContext('alice-uid', { email: 'alice@example.com' }).database();
-  const bob = env.authenticatedContext('bob-uid', { email: 'bob@example.com' }).database();
+  // Pilots signed in with an e-mail code: their address is verified.
+  const alice = env.authenticatedContext('alice-uid', { email: 'alice@example.com', email_verified: true }).database();
+  const bob = env.authenticatedContext('bob-uid', { email: 'bob@example.com', email_verified: true }).database();
+  // Another account carrying alice's address unverified (e.g. registered
+  // with a password through the public API key).
+  const aliceUnverified = env.authenticatedContext('alice-copy-uid', {
+    email: 'alice@example.com', email_verified: false,
+  }).database();
   const guest = env.authenticatedContext('guest').database();
   const kiosk = env.authenticatedContext('kiosk').database();
   const admin = env.authenticatedContext('admin-uid').database();
@@ -153,6 +160,24 @@ async function testPersonalAccess() {
   await expect('pilot cannot delete another pilot movement', false, remove(ref(bob, 'departures/alice_delete')));
   await expect('pilot deletes own', true, remove(ref(alice, 'departures/alice_delete')));
 
+  // An address that is not proven owns nothing: neither another account
+  // with alice's address unverified nor the shared guest session after its
+  // account was given her address may write in her name.
+  const guestWithEmail = env.authenticatedContext('guest', { email: 'alice@example.com', email_verified: false }).database();
+  const kioskWithEmail = env.authenticatedContext('kiosk', { email: 'alice@example.com', email_verified: false }).database();
+  const aliceUnflagged = env.authenticatedContext('alice-copy2-uid', { email: 'alice@example.com' }).database();
+  for (const [label, db] of [['an unverified token with the pilot address', aliceUnverified],
+    ['a token with the pilot address and no verified flag', aliceUnflagged],
+    ['guest with the pilot address', guestWithEmail], ['kiosk with the pilot address', kioskWithEmail]]) {
+    await expect(`${label} cannot create in the pilot name`, false,
+      set(ref(db, 'departures/new_impostor'), validDeparture(config, 'alice@example.com')));
+    await expect(`${label} cannot edit the pilot movement`, false,
+      update(ref(db, 'departures/alice_kept'), { remarks: 'hacked' }));
+    await expect(`${label} cannot delete the pilot movement`, false, remove(ref(db, 'departures/alice_kept')));
+  }
+  await expect('guest with an address still creates ownerless', true,
+    set(ref(guestWithEmail, 'departures/new_guest_with_email'), validDeparture(config)));
+
   // guest / kiosk
   await expect('guest creates ownerless', true, set(ref(guest, 'departures/new_guest'), validDeparture(config)));
   await expect('guest cannot create with a createdBy', false, set(ref(guest, 'departures/new_guest_spoof'), validDeparture(config, 'alice@example.com')));
@@ -171,6 +196,10 @@ async function testPersonalAccess() {
   await expect('pilot cannot query another pilot prefix', false, get(ownQuery(alice, 'departures', 'bob@example.com')));
   await expect('pilot reads own movement by key', true, get(ref(alice, 'departures/alice_read')));
   await expect('pilot cannot read another movement by key', false, get(ref(alice, 'departures/bob_read')));
+  await expect('an unverified token with the pilot address cannot query the pilot prefix', false,
+    get(ownQuery(aliceUnverified, 'departures', 'alice@example.com')));
+  await expect('an unverified token with the pilot address cannot read the pilot movement by key', false,
+    get(ref(aliceUnverified, 'departures/alice_read')));
   await expect('guest cannot read movements', false, get(ownQuery(guest, 'departures', 'alice@example.com')));
   await expect('guest cannot read an ownerless movement by key', false, get(ref(guest, 'departures/ownerless_edit')));
   await expect('guest cannot read an owned movement by key', false, get(ref(guest, 'departures/alice_read')));
@@ -242,6 +271,9 @@ async function testSharedAccess() {
   await expect('any authed user edits another movement', true, update(ref(bob, 'departures/someone'), { remarks: 'shared' }));
   await expect('any authed user deletes another movement', true, remove(ref(bob, 'departures/someone')));
   await expect('unauthenticated cannot write', false, set(ref(anon, 'departures/new_anon'), validDeparture(config, 'x@example.com')));
+  const unverifiedBob = env.authenticatedContext('bob2-uid', { email: 'bob@example.com', email_verified: false }).database();
+  await expect('an unverified address writes as anyone where access is shared', true,
+    set(ref(unverifiedBob, 'departures/new_unverified'), validDeparture(config, 'alice@example.com')));
   await expect('any authed user reads all movements (unbounded query)', true, get(unboundedQuery(bob, 'departures')));
   await expect('any authed user reads any movement by key', true, get(ref(bob, 'departures/shared_read')));
   await expect('unauthenticated cannot read movements', false, get(unboundedQuery(anon, 'departures')));

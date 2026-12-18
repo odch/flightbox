@@ -441,7 +441,7 @@ Errors are JSON with an `error` message.
 * `POST /api/customs/prepopulated-forms` (user, not guest or kiosk) with
   `{"movementType": "departure" | "arrival", "movementKey": "<key>"}`: builds the customs form from the stored
   movement and posts it to the customs app; returns the customs app's answer. Only the movement's owner
-  (`createdBy` equal to the token's e-mail address, as the database rules) or an admin (`/admins/<uid>`) may;
+  (`createdBy` equal to the token's verified e-mail address, as the database rules) or an admin (`/admins/<uid>`) may;
   where access is shared (`loginForm` other than `email`) every user may, as for the movement itself. `400` for
   an invalid body, `404` for an unknown movement, a key that is no movement key, and another pilot's movement (the
   same answer, so a key tells nothing), `503` when no customs app is set up, `500` when it fails, its settings are
@@ -482,7 +482,8 @@ ignored. The function writes as the caller, so the database rules apply to the w
   `invalid-body` / `malformed-body`;
 * `401 unauthenticated`: no valid ID token;
 * `403 permission-denied`: the movement belongs to someone else (only on projects with `loginForm` `email`:
-  pilots write their own movements, guest and kiosk only those without owner, admins all);
+  pilots write their own movements, `createdBy` equal to the token's verified e-mail address as in the database
+  rules; guest and kiosk only those without owner, admins all);
 * `404 not-found`: unknown `<type>` or key;
 * `409 failed-precondition`: the movement is in a locked period;
 * `500 internal`: anything else, also when the database rules reject a write the checks accepted.
@@ -496,7 +497,7 @@ movement key (`-`, `0-9`, `A-Z`, `a-z`, `_`, at most 128 characters). Both answe
 is read. Errors are JSON as for the [movement writes](#movement-writes), with an `X-Request-Id` header.
 
 `GET /api/app/movements/<type>/<key>` (user): `200 {"movement": {...}}`, the movement in full, for whoever the
-database rules let read it: the owner (`createdBy` equal to the token's e-mail address, exact case), admins
+database rules let read it: the owner (`createdBy` equal to the token's verified e-mail address, exact case), admins
 (`/admins/<uid>`) and the logins with [read access](#read-access) (verified address, not guest or kiosk); where
 access is shared (`loginForm` other than `email`) every user, guest and kiosk included. `movement` has `type`,
 `key` and the stored fields the database rules allow (as stored; absent and `null` fields left out), plus

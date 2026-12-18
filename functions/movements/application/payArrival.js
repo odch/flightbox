@@ -32,8 +32,11 @@ async function loadPayment({ repository, policy, actor, key, sleep }) {
   if (arrival === null) {
     return { rejection: reject(REASONS.NOT_FOUND, REASONS.NOT_FOUND) };
   }
-  // Like the app: the pilot's own arrivals; admins any.
-  if (actor.isAdmin !== true && !isOwnMovement(arrival, actor.email)) {
+  // Like the app: the pilot's own arrivals; admins any. Where logins are
+  // personal only a verified address owns (as checkWriteAccess): an
+  // unproven one may be another pilot's.
+  const provenOwner = !policy.personalAccess || actor.emailVerified === true;
+  if (actor.isAdmin !== true && !(provenOwner && isOwnMovement(arrival, actor.email))) {
     return { rejection: reject(CODES.PERMISSION_DENIED, REASONS.NOT_OWNER) };
   }
   for (let attempt = 0; typeof arrival.feeTotalGross !== 'number' && attempt < FEE_WAIT.attempts; attempt++) {

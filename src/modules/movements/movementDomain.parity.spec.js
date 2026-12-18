@@ -22,8 +22,10 @@ jest.mock('firebase/database', () => ({
 
 const {policy} = loadVariant('lsze');
 
-const PILOT = {uid: 'pilot-uid', email: 'pilot@example.com', isAdmin: false};
-const ADMIN = {uid: 'admin-uid', email: 'admin@example.com', isAdmin: true};
+// Pilots sign in with an e-mail code, which verifies the address (an owner
+// needs a verified one where logins are personal).
+const PILOT = {uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false};
+const ADMIN = {uid: 'admin-uid', email: 'admin@example.com', emailVerified: true, isAdmin: true};
 const KIOSK = {uid: 'kiosk', email: null, isAdmin: false};
 
 // state.auth.data as the client holds it for these actors.

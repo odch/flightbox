@@ -121,14 +121,35 @@ describe('functions', () => {
       });
     });
 
-    it('gives a listed address that is not verified only its own movements', async () => {
+    // Where logins are personal an unverified address owns nothing (it may
+    // be another pilot's), and the database rules refuse its own query.
+    it('gives a listed address that is not verified nothing, without reading', async () => {
       const repository = repositoryWith({ listed: true });
 
-      await list(repository, { actor: { ...PILOT, emailVerified: false }, types: ['arrival'] });
+      expect(await list(repository, { actor: { ...PILOT, emailVerified: false }, types: ['arrival'] }))
+        .toEqual({ movements: [], truncated: false });
+      expect(repository.listMovements).not.toHaveBeenCalled();
+    });
+
+    it('gives an unverified address nothing where logins are personal, also with mine', async () => {
+      const repository = repositoryWith();
+
+      expect(await list(repository, { actor: { ...PILOT, emailVerified: false }, mine: true }))
+        .toEqual({ movements: [], truncated: false });
+      expect(await list(repository, { actor: { ...PILOT, emailVerified: undefined } }))
+        .toEqual({ movements: [], truncated: false });
+      expect(repository.listMovements).not.toHaveBeenCalled();
+    });
+
+    it('reads the own movements of an unverified address where access is shared', async () => {
+      const repository = repositoryWith();
+      const { policy: shared } = loadVariant('lspv');
+
+      await list(repository, { policy: shared, actor: { ...PILOT, emailVerified: false }, types: ['arrival'], mine: true });
 
       expect(repository.listMovements).toHaveBeenCalledWith(
         'arrival', expect.objectContaining({ owner: 'pilot@example.com' }),
-        { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: false });
+        expect.objectContaining({ email: 'pilot@example.com', emailVerified: false }));
     });
 
     it('drops what the query should not have returned (defence in depth)', async () => {

@@ -18,19 +18,31 @@ const DATE_TIME = '2026-06-16T10:00:00.000Z';
 const OTHER_LOCATION = 'LSZH';
 const CUSTOMS_BASE_URL = 'https://customs.example.com/';
 
+// Actors with an e-mail signed in with an e-mail code: the address is
+// verified (emailVerified, the token's email_verified).
 const ACTORS = Object.freeze({
-  pilot: { uid: 'pilot-uid', email: 'pilot@example.com', isAdmin: false },
-  otherPilot: { uid: 'other-uid', email: 'other@example.com', isAdmin: false },
+  pilot: { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false },
+  otherPilot: { uid: 'other-uid', email: 'other@example.com', emailVerified: true, isAdmin: false },
   guest: { uid: 'guest', email: null, isAdmin: false },
   kiosk: { uid: 'kiosk', email: null, isAdmin: false },
-  admin: { uid: 'admin-uid', email: 'admin@example.com', isAdmin: true },
+  admin: { uid: 'admin-uid', email: 'admin@example.com', emailVerified: true, isAdmin: true },
   adminWithoutEmail: { uid: 'admin2-uid', email: null, isAdmin: true },
   // Recorded as /admins/<uid> = false: not an admin.
-  staleAdmin: { uid: 'stale-admin-uid', email: 'stale@example.com', isAdmin: false },
+  staleAdmin: { uid: 'stale-admin-uid', email: 'stale@example.com', emailVerified: true, isAdmin: false },
   userWithoutEmail: { uid: 'phone-uid', email: null, isAdmin: false },
   // createdBy may hold at most 254 characters.
-  longEmail: { uid: 'long-uid', email: 'a'.repeat(242) + '@example.com', isAdmin: false },
-  tooLongEmail: { uid: 'too-long-uid', email: 'a'.repeat(243) + '@example.com', isAdmin: false },
+  longEmail: { uid: 'long-uid', email: 'a'.repeat(242) + '@example.com', emailVerified: true, isAdmin: false },
+  tooLongEmail: { uid: 'too-long-uid', email: 'a'.repeat(243) + '@example.com', emailVerified: true, isAdmin: false },
+});
+
+// Accounts that carry the pilot's address without having proven it: one
+// registered with a password through the public API key, and the shared
+// guest session after its account was given the address. Where logins are
+// personal they own nothing. Kept apart from ACTORS, whose every entry the
+// read cases (readCases.js) take as a reader.
+const IMPOSTORS = Object.freeze({
+  unverifiedPilot: { uid: 'unverified-pilot-uid', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
+  guestWithEmail: { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
 });
 
 // /admins/<uid> as the database holds it for these actors.
@@ -571,6 +583,17 @@ function accessCases(type, policy) {
     { op: 'delete', actor: ACTORS.admin, existing: owned(ACTORS.pilot.email) }, accepted());
   add('disabled admin deletes another pilot movement',
     { op: 'delete', actor: ACTORS.staleAdmin, existing: owned(ACTORS.pilot.email) }, personal(notOwner()));
+
+  // An address that is not proven owns nothing where logins are personal:
+  // it cannot create in the pilot's name, nor change or delete the pilot's
+  // movements. Where access is shared it writes as anyone.
+  Object.entries(IMPOSTORS).forEach(([name, actor]) => {
+    add(`${name} creates in the pilot name`, { actor, input }, personal(notOwner()));
+    add(`${name} updates the pilot movement`,
+      { op: 'update', actor, existing: owned(ACTORS.pilot.email), input: edit }, personal(notOwner()));
+    add(`${name} deletes the pilot movement`,
+      { op: 'delete', actor, existing: owned(ACTORS.pilot.email) }, personal(notOwner()));
+  });
   return cases;
 }
 
@@ -674,6 +697,7 @@ function buildCases(policy) {
 
 module.exports = {
   ACTORS,
+  IMPOSTORS,
   ADMIN_SEED,
   CUSTOMS_BASE_URL,
   DATE_TIME,

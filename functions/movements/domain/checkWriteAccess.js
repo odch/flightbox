@@ -8,8 +8,9 @@ const { ownValue, isPlainObject } = require('./normalize');
 // as built by tasks/processFirebaseRules.js (processMovementLock,
 // processMovementOwnership).
 //
-// actor:    {uid, email, isAdmin} of the authenticated caller, or null.
-//           isAdmin is `/admins/<uid> === true`, resolved by the caller.
+// actor:    {uid, email, emailVerified, isAdmin} of the authenticated
+//           caller, or null. isAdmin is `/admins/<uid> === true`, resolved
+//           by the caller; emailVerified is the token's email_verified.
 // existing: the stored movement, or null for a create.
 // next:     the movement as it will be stored (prepareWrite), or null for a
 //           delete.
@@ -32,11 +33,19 @@ const hasOwner = movement => exists(ownValue(movement, 'createdBy'));
 // `auth.token.email` is null for tokens without an e-mail (guest, kiosk).
 const isOwnedBy = (movement, email) => hasOwner(movement) && ownValue(movement, 'createdBy') === email;
 
+// The address that owns movements where logins are personal: only a proven
+// one (`auth.token.email_verified === true` in the rules). Any account can
+// carry an address it never proved, e.g. one registered with a password
+// through the public API key, or the shared guest account after its session
+// set one; such an address owns nothing.
+const ownerEmailOf = actor =>
+  (actor.emailVerified === true && exists(actor.email) ? actor.email : null);
+
 function isOwnershipAllowed({ actor, existing, next }) {
   if (actor.isAdmin === true) {
     return true;
   }
-  const email = exists(actor.email) ? actor.email : null;
+  const email = ownerEmailOf(actor);
   const isGuestOrKiosk = GUEST_UIDS.includes(actor.uid);
   if (!existing) {
     // Pilots create movements they own; guest/kiosk only ownerless ones.
@@ -110,9 +119,10 @@ function checkWriteAccess({ actor, existing = null, next = null, policy, setting
 }
 
 /**
- * Pure. Whether `actor` ({uid, email, isAdmin}) may act on the stored
- * `movement` as its owner: anyone where access is shared, otherwise an admin
- * or the owner (createdBy === email, exact case, as the write rule).
+ * Pure. Whether `actor` ({uid, email, emailVerified, isAdmin}) may act on
+ * the stored `movement` as its owner: anyone where access is shared,
+ * otherwise an admin or the owner (createdBy === the verified e-mail, exact
+ * case, as the write rule).
  */
 function isOwnerOrAdmin({ actor, movement, policy }) {
   if (!isPlainObject(movement)) {
@@ -120,7 +130,7 @@ function isOwnerOrAdmin({ actor, movement, policy }) {
   }
   return !policy.personalAccess
     || actor.isAdmin === true
-    || isOwnedBy(movement, exists(actor.email) ? actor.email : null);
+    || isOwnedBy(movement, ownerEmailOf(actor));
 }
 
 module.exports = { checkWriteAccess, isOwnerOrAdmin, ONE_DAY_MS };
