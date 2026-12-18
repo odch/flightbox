@@ -242,7 +242,11 @@
       }
     },
     "movementAssociations": {
-      ".read": "auth !== null",
+      ".read": false,
+      ".write": false
+    },
+    "movementChanges": {
+      ".read": false,
       ".write": false
     },
     "aircrafts": {

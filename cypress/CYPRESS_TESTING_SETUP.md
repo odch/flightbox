@@ -230,9 +230,14 @@ Each test:
 - Writes to `/departures` and/or `/arrivals`
 - Cleans up in `afterEach`: removes movements from `/departures` and `/arrivals`
 
-`/movementAssociations` has `.write: false` in the security rules, so only the Cloud
-Functions (admin SDK) can write there. Movement deletions trigger `onDelete` which cleans
-up the corresponding association records automatically.
+`/movementAssociations` is locked for clients (`.read` and `.write` false), so only the
+Cloud Functions (admin SDK) read and write there. Movement deletions trigger `onDelete`
+which cleans up the corresponding association records automatically. `waitForAssociation`
+(`cypress/support/commands.js`) therefore reads the association through the list API in
+span mode (`GET app/movements/list?from=<now - 2 days>&to=<now + 2 days>`), not the newest
+page: future-dated rows left on the shared database by earlier runs could push the test
+rows out of the newest 100, while the specs that use the command write their movements
+on the current day.
 
 **Important:** The existing `create_departure_spec.js` asserts exactly 1 departure exists.
 The association spec uses `afterEach` cleanup to avoid leaving data that interferes.

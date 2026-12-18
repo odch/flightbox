@@ -1,18 +1,21 @@
 /**
  * Emulator test: the movement list of the app API (GET /app/movements/list,
- * /version and /frequent-aerodromes, functions/movements), against the
- * built database rules of lsze and lspv.
+ * /version and /frequent-aerodromes, functions/movements) and the nodes it
+ * locks, against the built database rules of lsze and lspv.
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
  * Checks:
+ *  - /movementAssociations and /movementChanges are locked for every client
+ *    (admins, pilots, logins with read access, guest, kiosk and
+ *    unauthenticated callers): no read, no write, no remove;
  *  - the routes end to end on the emulator, with the real adapters (the
  *    Admin SDK) and only ID token verification faked: paging over ties
  *    across both types, paging past stored rows the list does not show
  *    (float times, rows of another creator in the pilot's order-key range,
  *    a mismatching order key), the scope and view per caller, masking,
- *    span mode with a cut, the associated movements read by the server,
- *    the change marker, the frequent
+ *    span mode with a cut, the associated movements read by the server
+ *    although the node is locked, the change marker, the frequent
  *    aerodromes and the refusal of the guest session.
  */
 'use strict';
@@ -26,7 +29,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const { setLogLevel } = require('firebase/app');
 const {
-  ref, set, get, query, orderByChild, startAt, endAt, limitToFirst,
+  ref, set, get, remove, query, orderByChild, startAt, endAt, limitToFirst,
 } = require('firebase/database');
 
 const fromFunctions = name => require(require.resolve(name, { paths: [path.join(__dirname, '../../functions')] }));
@@ -43,6 +46,7 @@ const { registerMovementListRoutes } = require('../../functions/movements');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
 const { createRtdbMovementList } = require('../../functions/movements/adapters/rtdbMovementList');
 const { createRtdbMovementChangeMarker } = require('../../functions/movements/adapters/rtdbMovementChangeMarker');
+const { RulesRejectedError, createDatabaseRestClient } = require('../../functions/movements/adapters/databaseRest');
 const { listen } = require('../../functions/api/http/testing/listen');
 
 // Denied reads and writes are expected; keep the SDK from logging each one.
@@ -83,6 +87,56 @@ async function check(label, test) {
     failures++;
     console.error(`  ✗ ${label} — ${e.message}`);
   }
+}
+
+async function expectRefused(label, promise) {
+  await check(label, () => assertFails(promise));
+}
+
+// --- The locked nodes ------------------------------------------------------
+
+const LOCKED = [
+  ['movementAssociations', { departures: { d1: { type: 'arrival', key: 'a1' } } }],
+  ['movementAssociations/departures', { d1: { type: 'arrival', key: 'a1' } }],
+  ['movementAssociations/departures/d1', { type: 'arrival', key: 'a1' }],
+  ['movementChanges', { version: 3 }],
+  ['movementChanges/version', 3],
+];
+
+async function testLocks(project) {
+  console.log(`the associations and the change marker are locked (${project})`);
+  const env = await initializeTestEnvironment({
+    projectId: `demo-list-locks-${project}`,
+    database: { rules: emulatorRulesFor(loadVariant(project).rulesConfig) },
+  });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.database();
+    await set(ref(db, 'admins/admin-uid'), true);
+    await set(ref(db, 'settings/readAccess'), { 'operator@example%2Ecom': true });
+    await set(ref(db, 'movementAssociations/departures/d1'), { type: 'arrival', key: 'a1' });
+    await set(ref(db, 'movementChanges/version'), 3);
+  });
+
+  const contexts = {
+    admin: env.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).database(),
+    pilot: env.authenticatedContext('alice-uid', { email: 'alice@example.com', email_verified: true }).database(),
+    'read-access login': env.authenticatedContext('operator-uid', {
+      email: 'operator@example.com', email_verified: true,
+    }).database(),
+    guest: env.authenticatedContext('guest').database(),
+    kiosk: env.authenticatedContext('kiosk').database(),
+    unauthenticated: env.unauthenticatedContext().database(),
+  };
+
+  for (const [nodePath, value] of LOCKED) {
+    for (const [name, db] of Object.entries(contexts)) {
+      await expectRefused(`${name} cannot read ${nodePath}`, get(ref(db, nodePath)));
+      await expectRefused(`${name} cannot write ${nodePath}`, set(ref(db, nodePath), value));
+      await expectRefused(`${name} cannot remove ${nodePath}`, remove(ref(db, nodePath)));
+    }
+  }
+
+  await env.cleanup();
 }
 
 // --- An unverified address owns nothing where logins are personal ----------
@@ -144,6 +198,10 @@ async function loadRules(namespace, rulesConfig) {
   assert.strictEqual(response.status, 200, `loading the rules failed: ${await response.text()}`);
 }
 
+async function rejectedByRules(promise) {
+  const error = await promise.then(() => null, e => e);
+  assert.ok(error instanceof RulesRejectedError, `expected a rules rejection, got ${error ? error.stack : 'success'}`);
+}
 
 // A database on the emulator with the built rules of `variantName`, read
 // and written with the Admin SDK.
@@ -176,7 +234,7 @@ async function seed(db, { departures = {}, arrivals = {}, associations = null })
 }
 
 // The routes on express, the list reading with the Admin SDK only.
-async function serve({ db }, serverConfig, limits = LIST_LIMITS) {
+async function serve({ db, app }, serverConfig, limits = LIST_LIMITS) {
   const noRest = { read: async () => { throw new Error('the list reads nothing through REST'); } };
   const changeMarker = createRtdbMovementChangeMarker({ db: () => db });
   const api = express();
@@ -189,7 +247,7 @@ async function serve({ db }, serverConfig, limits = LIST_LIMITS) {
     limits,
   });
   const server = await listen(api);
-  return { server, changeMarker };
+  return { server, changeMarker, rest: createDatabaseRestClient({ app: () => app }) };
 }
 
 async function request(server, route, uid) {
@@ -299,7 +357,7 @@ async function testPersonalAccess() {
   const { db, policy, serverConfig } = database;
   const stored = storedRows(policy);
   await seed(db, { ...stored, associations: ASSOCIATIONS });
-  const { server, changeMarker } = await serve(database, serverConfig);
+  const { server, changeMarker, rest } = await serve(database, serverConfig);
   const masked = await serve(database, { ...serverConfig, maskContactInformation: true });
   const narrow = await serve(database, serverConfig, { ...LIST_LIMITS, MAX_WINDOW: 3 });
 
@@ -383,6 +441,11 @@ async function testPersonalAccess() {
     assert.deepStrictEqual(ids(rest.movements), ALL_IDS.slice(5));
     assert.strictEqual(rest.next, null);
     assert.strictEqual(rest.truncated, false);
+  });
+
+  await check('the rules refuse the associations to a pilot', async () => {
+    await rejectedByRules(rest.read('movementAssociations/departures', null,
+      { uid: 'pilot-uid', token: { email: PILOT, email_verified: true } }));
   });
 
   await check('a pilot gets the key of an own associated movement, the type only of another pilot\'s', async () => {
@@ -566,6 +629,8 @@ async function testSharedAccess() {
 
 async function main() {
   assert.ok(EMULATOR_HOST, 'FIREBASE_DATABASE_EMULATOR_HOST is not set; run via npm run test:rules');
+  await testLocks('lsze');
+  await testLocks('lspv');
   await testUnverifiedOwner('lsze');
   await testUnverifiedOwner('lspv');
   await testPersonalAccess();

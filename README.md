@@ -590,6 +590,7 @@ owner comes from the token only; `[]` without an e-mail address, and where `logi
 verified one). The app asks for it for admins and logins with
 read access, whose list is not their own.
 
+`/movementAssociations` and `/movementChanges` are locked for clients: the server reads them with the Admin SDK.
 Each list request is logged with the request id, uid, mode, count, `next` and `truncated`; never with the e-mail
 address or any movement value.
 

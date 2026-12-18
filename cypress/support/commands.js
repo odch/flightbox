@@ -59,26 +59,47 @@ Cypress.Commands.add('resetMovementsTestData', () => {
   );
 });
 
+// The span the association of a test movement is looked up in: the specs
+// that use waitForAssociation write their movements on the current day.
+const ASSOCIATION_SPAN_MS = 2 * 24 * 60 * 60 * 1000;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The association of one movement as the list API delivers it to the
+// signed-in user, or null while it is not set (or the row is not listed).
+// /movementAssociations is locked for clients, so it is read through the
+// list in span mode (now +/- 2 days): a page of the newest rows could miss
+// the test rows behind future-dated leftovers of earlier runs on the shared
+// database.
+const readAssociation = (win, movementType, movementKey) => {
+  const now = Date.now();
+  const path = `app/movements/list?from=${now - ASSOCIATION_SPAN_MS}&to=${now + ASSOCIATION_SPAN_MS}`;
+  return win.firebase.apiRequest('GET', path).then(answer => {
+    const row = (answer.movements || [])
+      .find(movement => movement.type === movementType && movement.key === movementKey);
+    return row && row.associatedMovement ? row.associatedMovement : null;
+  });
+};
+
 // Waits until the association of a movement is set: to `expectedType`
 // ("none" included), to any partner when it is left out, or to anything the
 // movement's trigger has written ("none" included) with 'any'.
 Cypress.Commands.add('waitForAssociation', (movementType, movementKey, expectedType) => {
-  const path = `/movementAssociations/${movementType}s/${movementKey}`;
-  const attempt = (retries) => {
-    return cy.window().then(win =>
-      win.firebase.getRef(path).once('value').then(snap => {
-        const val = snap.val();
-        if (val && val.type !== undefined) {
-          const settled = expectedType === 'any'
-            || (expectedType ? val.type === expectedType : val.type !== 'none');
-          if (settled) return val;
-        }
-        if (retries <= 0) throw new Error(`No association settled at ${path}`);
-        return cy.wait(500).then(() => attempt(retries - 1));
-      })
-    );
-  };
-  // Poll up to 15s: the triggers run in the shared cypress-testing project,
-  // and the first one of a run can take several seconds to start
-  return attempt(30);
+  const attempt = (win, retries) =>
+    readAssociation(win, movementType, movementKey).then(val => {
+      if (val && val.type !== undefined) {
+        const settled = expectedType === 'any'
+          || (expectedType ? val.type === expectedType : val.type !== 'none');
+        if (settled) return val;
+      }
+      if (retries <= 0) {
+        throw new Error(`No association settled for the ${movementType} ${movementKey}`);
+      }
+      return sleep(500).then(() => attempt(win, retries - 1));
+    });
+  // Poll 30 times, 500 ms apart: the triggers run in the shared
+  // cypress-testing project, and the first one of a run can take several
+  // seconds to start. Each attempt is a list request as well (the first one
+  // may meet a cold start), so the whole wait gets 60 s.
+  return cy.window().then({ timeout: 60000 }, win => attempt(win, 30));
 });

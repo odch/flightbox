@@ -20,10 +20,10 @@ const { appUserUid } = require('../../api/appUser');
 // (auth_variable_override), so the database rules apply to them exactly as
 // they apply to the web client's requests. The web app's read of one
 // movement (findMovement), deletes (deleteMovementIf) and the associations
-// of listed movements (loadMovementAssociations, so that
-// /movementAssociations can be locked for clients) use the Admin SDK as
-// well; the domain decides what the caller gets (domain/fullView.js,
-// domain/decideDelete.js, domain/associatedMovementView.js).
+// of listed movements (loadMovementAssociations; /movementAssociations is
+// locked for clients) use the Admin SDK as well; the domain decides what
+// the caller gets (domain/fullView.js, domain/decideDelete.js,
+// domain/associatedMovementView.js).
 
 const PATHS = Object.freeze({ departure: 'departures', arrival: 'arrivals' });
 
@@ -280,14 +280,13 @@ function createRtdbMovementRepository({
     /**
      * What functions/associatedMovements stored for each of the movements
      * `refs` ([{type, key}]) in /movementAssociations, read with the Admin
-     * SDK, so that the node can be locked for clients (the domain decides
-     * what of it reaches the caller, domain/associatedMovementView.js). Per
-     * type one query of the key range of the refs (at most
-     * ASSOCIATION_RANGE_LIMIT entries); refs it did not return are read one
-     * by one, at most READ_CONCURRENCY at once (as a rule only movements
-     * the trigger has not handled yet). Resolves with a Map of refId ->
-     * stored value; a ref with none stored, or whose read fails, is left
-     * out.
+     * SDK (the node is locked for clients; the domain decides what of it
+     * reaches the caller, domain/associatedMovementView.js). Per type one
+     * query of the key range of the refs (at most ASSOCIATION_RANGE_LIMIT
+     * entries); refs it did not return are read one by one, at most
+     * READ_CONCURRENCY at once (as a rule only movements the trigger has
+     * not handled yet). Resolves with a Map of refId -> stored value; a ref
+     * with none stored, or whose read fails, is left out.
      */
     async loadMovementAssociations(refs) {
       const associations = new Map();
