@@ -4,7 +4,7 @@ const { onValueWritten } = require('firebase-functions/v2/database');
 const { logger } = require('firebase-functions/v2');
 const { defineString } = require('firebase-functions/params');
 const { getDatabase } = require('firebase-admin/database');
-const { computeFees, getAircraftOrigin } = require('./index');
+const { computeServerFees, readFeeStrategy, normalizeRegistration } = require('./serverFees');
 const { loadProjectConfig } = require('../projectConfig');
 
 const RTDB_INSTANCE = defineString('RTDB_INSTANCE');
@@ -20,12 +20,6 @@ const FEE_FIELDS = [
   'goAroundFeeSingle', 'goAroundFeeCode', 'goAroundFeeTotal',
   'feeTotalNet', 'feeVat', 'feeRoundingDifference', 'feeTotalGross',
 ];
-
-// Aircraft registry keys are stored without a dash and upper-cased (see
-// updateAircraftList), so normalize before the registry lookup — a cosmetic
-// variant must not dodge the registry override.
-const normalizeRegistration = (immatriculation) =>
-  String(immatriculation || '').replace(/[-\s]/g, '').toUpperCase();
 
 /**
  * A pilot may only bill an invoice recipient they are authorized for — one
@@ -65,7 +59,8 @@ async function authorizeInvoiceRecipient(after, arrival, db) {
  * project is not on server-owned fees). Only strategies ported into
  * functions/fees are honoured, `default` with the fee tables of the project
  * config (`feeTables`); an unrecognised strategy, or `default` without a
- * landing fee table, fails closed (logs, writes nothing).
+ * landing fee table, fails closed (logs, writes nothing). The computation
+ * itself is serverFees.js, shared with the payment of the fee.
  */
 async function recomputeArrivalFees(event, { loadConfig = loadProjectConfig } = {}) {
   const after = event.data.after;
@@ -79,58 +74,24 @@ async function recomputeArrivalFees(event, { loadConfig = loadProjectConfig } = 
 
   const db = getDatabase();
 
-  const strategy = (await db.ref('/settings/landingFeesStrategy').once('value')).val();
-  if (!strategy) {
-    return; // project not on server-owned fees
+  // Authorize the declared invoice recipient where the server owns the
+  // fees (independent of the fee recompute, so the fee change-guard below
+  // can never skip it).
+  if (await readFeeStrategy(db) !== null) {
+    await authorizeInvoiceRecipient(after, arrival, db);
   }
 
-  // Authorize the declared invoice recipient (independent of the fee recompute,
-  // so the fee change-guard below can never skip it).
-  await authorizeInvoiceRecipient(after, arrival, db);
-
-  // MTOW / category: authoritative from the registry when the registration is
-  // known; otherwise the pilot-submitted values, flagged for admin review. The
-  // record's own mtow/aircraftCategory are left untouched (never silently
-  // rewrite a pilot's declaration); only the computed fee + source flag are set.
-  const reg = normalizeRegistration(arrival.immatriculation);
-  let mtow = arrival.mtow;
-  let aircraftCategory = arrival.aircraftCategory;
-  let aircraftDataSource = 'manual';
-  if (reg) {
-    const registryEntry = (await db.ref('/aircrafts').child(reg).once('value')).val();
-    if (registryEntry) {
-      if (typeof registryEntry.mtow === 'number') {
-        mtow = registryEntry.mtow;
-      }
-      if (registryEntry.category) {
-        aircraftCategory = registryEntry.category;
-      }
-      aircraftDataSource = 'registry';
-    }
-  }
-
-  const [club, homeBase] = await Promise.all([
-    db.ref('/settings/aircrafts/club').once('value').then(s => s.val() || {}),
-    db.ref('/settings/aircrafts/homeBase').once('value').then(s => s.val() || {}),
-  ]);
-  const aircraftOrigin = getAircraftOrigin(arrival.immatriculation, { club, homeBase });
-
-  let fees;
+  let computed;
   try {
-    fees = computeFees({
-      strategy,
-      feeTables: loadConfig().feeTables,
-      mtow,
-      flightType: arrival.flightType,
-      aircraftOrigin,
-      aircraftCategory,
-      landingCount: arrival.landingCount || 0,
-      goAroundCount: arrival.goAroundCount || 0,
-    });
+    computed = await computeServerFees(arrival, db, { loadConfig });
   } catch (e) {
     logger.error(`Fee computation failed for arrival ${after.ref.key}:`, e);
     return; // fail closed — never write a guessed fee
   }
+  if (computed === null) {
+    return; // project not on server-owned fees
+  }
+  const { aircraftDataSource, fees } = computed;
 
   const update = { aircraftDataSource };
   FEE_FIELDS.forEach(field => {

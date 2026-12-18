@@ -28,6 +28,33 @@ const strategies = {
 // project config (src/util/landingFeeStrategies/default.ts).
 const DEFAULT_STRATEGY = 'default';
 
+const FEE_NOT_COMPUTABLE = 'fee-not-computable';
+
+/**
+ * The fee of this arrival cannot be computed here: the strategy is not
+ * available server-side (unknown, or `default` without a landing fee
+ * table), or its tariff does not cover the arrival's inputs. It does not
+ * go away by trying again, unlike a failing read of the database.
+ */
+class FeeNotComputableError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'FeeNotComputableError';
+    this.code = FEE_NOT_COMPUTABLE;
+  }
+}
+
+const isFeeNotComputable = error => error instanceof FeeNotComputableError;
+
+// The strategies throw plain errors where their tariff has no fee.
+const priced = (compute) => {
+  try {
+    return compute();
+  } catch (error) {
+    throw new FeeNotComputableError(error.message, { cause: error });
+  }
+};
+
 const roundToFiveCents = (val) => Math.round(val * 20) / 20;
 const roundToOneCent = (val) => Math.round(val * 100) / 100;
 
@@ -68,7 +95,8 @@ const getAircraftOrigin = (immatriculation, aircraftSettings) => {
  * empty object when the fee-determining inputs are incomplete. `feeTables`:
  * the project's fee tables, for the strategy `default`.
  *
- * @throws if the named strategy is not available server-side.
+ * @throws FeeNotComputableError if the named strategy is not available
+ * server-side or its tariff has no fee for these inputs.
  */
 const computeFees = ({
   strategy,
@@ -82,7 +110,7 @@ const computeFees = ({
 }) => {
   const strat = getStrategy(strategy, feeTables);
   if (!strat) {
-    throw new Error(`Unknown landing-fee strategy '${strategy}'`);
+    throw new FeeNotComputableError(`Unknown landing-fee strategy '${strategy}'`);
   }
 
   // Match the client: no fee unless every fee-determining input is present.
@@ -94,7 +122,7 @@ const computeFees = ({
   let landingFeeTotal = 0;
   let goAroundFeeTotal = 0;
 
-  const landing = strat.getLandingFee(mtow, flightType, aircraftOrigin, aircraftCategory);
+  const landing = priced(() => strat.getLandingFee(mtow, flightType, aircraftOrigin, aircraftCategory));
   if (landing) {
     result.landingFeeSingle = landing.fee;
     if (landing.billingProduct !== undefined) {
@@ -104,7 +132,7 @@ const computeFees = ({
     result.landingFeeTotal = landingFeeTotal;
   }
 
-  const goAround = strat.getGoAroundFee(mtow, flightType, aircraftOrigin, aircraftCategory);
+  const goAround = priced(() => strat.getGoAroundFee(mtow, flightType, aircraftOrigin, aircraftCategory));
   if (goAround) {
     result.goAroundFeeSingle = goAround.fee;
     if (goAround.billingProduct !== undefined) {
@@ -115,7 +143,7 @@ const computeFees = ({
   }
 
   const totalNet = landingFeeTotal + goAroundFeeTotal;
-  const taxRate = strat.getVatRate(flightType, aircraftOrigin, aircraftCategory);
+  const taxRate = priced(() => strat.getVatRate(flightType, aircraftOrigin, aircraftCategory));
   const vat = roundToOneCent(totalNet * (taxRate / 100));
   const totalGross = totalNet + vat;
   const totalGrossRounded = roundToFiveCents(totalGross);
@@ -131,6 +159,8 @@ const computeFees = ({
 
 module.exports = {
   AircraftOrigin,
+  FeeNotComputableError,
+  isFeeNotComputable,
   strategies,
   getStrategy,
   getAircraftOrigin,
