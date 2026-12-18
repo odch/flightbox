@@ -1,7 +1,7 @@
 'use strict';
 
 const { REASONS } = require('./reasons');
-const { isPlainObject, hasOwn, ownValue } = require('./normalize');
+const { isPlainObject, hasOwn, ownValue, normalizeValue } = require('./normalize');
 
 // Mirrors the `.validate` rules of `departures/$id` and `arrivals/$id` in
 // firebase-rules-template.json, as processed per project by
@@ -10,8 +10,9 @@ const { isPlainObject, hasOwn, ownValue } = require('./normalize');
 //  - each written field (and the $other whitelist) only when it is written:
 //    the database does not re-validate stored siblings an update leaves
 //    untouched, so a legacy value elsewhere in the movement does not block
-//    e.g. setting the payment method.
-// Removed fields (null) are not validated, as in the database.
+//    e.g. a change of the remarks.
+// Removed fields (null) are not validated, as in the database, except the
+// payment method of an arrival, which no client may remove.
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const DURATION = /^\d{2}:\d{2}$/;
@@ -139,9 +140,33 @@ const customsFormUrl = (value, { context }) => {
 
 const invoiceRecipientName = string(200);
 
-// Children other than method and invoiceRecipientName are allowed (the
-// client adds `status: 'pending'` for online payments).
-const paymentMethod = value => {
+// The fields of a payment method only the server sets.
+const SERVER_PAYMENT_FIELDS = Object.freeze(['method', 'status', 'invoiceRecipientName']);
+
+const storedPaymentMethodOf = context => normalizeValue(ownValue(context.existing || {}, 'paymentMethod'));
+
+// Whether a payment method written over the stored one leaves the server's
+// fields as they are (other children are not compared, as in the rules).
+function samePaymentMethod(before, after) {
+  const stored = normalizeValue(before);
+  const written = normalizeValue(after);
+  if (stored === null || written === null) {
+    return stored === written;
+  }
+  if (!isPlainObject(stored) || !isPlainObject(written)) {
+    return stored === written;
+  }
+  return SERVER_PAYMENT_FIELDS.every(field => (ownValue(stored, field) ?? null) === (ownValue(written, field) ?? null));
+}
+
+// Children other than method, status and invoiceRecipientName are allowed.
+// Those three are the server's (the payment API, which records the method,
+// and updateArrivalPaymentStatus, which completes a card payment): a client
+// may only rewrite them unchanged, e.g. an edit form sending the whole
+// arrival back. Mirrors the rules of arrivals/$id/paymentMethod. Without a
+// stored movement in the context (a create, or a caller that did not pass
+// it) nothing counts as stored, so setting one is refused.
+const paymentMethod = (value, { context }) => {
   if (!isPlainObject(value)) {
     return REASONS.NOT_AN_OBJECT;
   }
@@ -157,8 +182,21 @@ const paymentMethod = value => {
       errors.push({ field: 'paymentMethod.invoiceRecipientName', reason });
     }
   }
-  return errors.length > 0 ? errors : null;
+  if (errors.length > 0) {
+    return errors;
+  }
+  return samePaymentMethod(storedPaymentMethodOf(context), value) ? null : REASONS.NOT_ALLOWED;
 };
+
+// A write that removes the stored payment method of an arrival (null), which
+// the field checks above do not see: removed fields are not validated.
+function paymentMethodRemoval(schema, movement, written, context) {
+  const removes = hasOwn(schema.fields, 'paymentMethod')
+    && written.includes('paymentMethod')
+    && !isPresent(movement, 'paymentMethod')
+    && storedPaymentMethodOf(context) !== null;
+  return removes ? [{ field: 'paymentMethod', reason: REASONS.NOT_ALLOWED }] : [];
+}
 
 const COMMON_FIELDS = {
   aircraftType: string(20, { nonEmpty: true }),
@@ -281,7 +319,10 @@ function checkField(schema, field, args) {
  * prepareWrite), `policy` comes from buildMovementPolicy. `context`:
  *  - customsBaseUrl: settings/customsDeclarationApp/baseUrl, if configured;
  *  - writtenFields: the top-level fields this write sets or removes; omitted,
- *    every field of the movement counts as written (a create).
+ *    every field of the movement counts as written (a create);
+ *  - existing: the stored movement of an update; null or omitted for a
+ *    create (nothing stored). The payment method may only be rewritten
+ *    unchanged over the stored one.
  * Returns a list of {field, reason}, empty when the movement is valid.
  */
 function validateMovement(type, movement, policy, context = {}) {
@@ -297,7 +338,11 @@ function validateMovement(type, movement, policy, context = {}) {
     .filter(field => isPresent(movement, field))
     .sort()
     .flatMap(field => checkField(schema, field, args));
-  return [...missingRequired(schema, movement), ...fieldErrors];
+  return [
+    ...missingRequired(schema, movement),
+    ...fieldErrors,
+    ...paymentMethodRemoval(schema, movement, written, context),
+  ];
 }
 
 module.exports = { validateMovement, movementFieldNames, MOVEMENT_TYPES, PAYMENT_METHODS };

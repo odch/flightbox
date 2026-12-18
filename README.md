@@ -482,7 +482,10 @@ a JSON object with the movement's fields, as the app stores them in the database
 
 The checks are those of the database rules (fields, runways, routes, flight types, ownership, movement lock);
 `negativeTimestamp`, `createdBy` and `createdBy_orderKey` are set by the server, values sent for them are
-ignored. The function writes as the caller, so the database rules apply to the write as well. Errors are JSON,
+ignored. `paymentMethod` is the server's: a write that sets, changes or removes it is refused (`400`,
+`{field: 'paymentMethod', reason: 'not-allowed'}`), an unchanged rewrite is accepted; the method is chosen
+through [Paying the landing fee](#paying-the-landing-fee). The function writes as the caller, so the database
+rules apply to the write as well. Errors are JSON,
 `{"error": {"code", "message", "details"}}`, with an `X-Request-Id` header:
 
 * `400 invalid-argument`: `details.validationErrors` lists `{field, reason}`, or `details.reason` is
@@ -898,8 +901,9 @@ so the request logs of the platform and the path of a logged internal error cont
 Admins keep the invoice recipients (`/settings/invoiceRecipients`, see [setting lists](#setting-lists)). A
 caller whose verified e-mail address is on a recipient's list is offered an invoice to that recipient among the
 options of [Paying the landing fee](#paying-the-landing-fee); an address the caller never proved is offered
-none, and neither is any address of the shared guest and kiosk sessions. There is no route of its own that
-lists a user's recipients.
+none, and neither is any address of the shared guest and kiosk sessions. The recipient the payment API
+records stays as it is: the fee function does not check it against the arrival's author (an admin may pay a
+pilot's arrival to the admin's recipient). There is no route of its own that lists a user's recipients.
 
 #### Help text ####
 

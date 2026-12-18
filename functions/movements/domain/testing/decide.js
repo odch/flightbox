@@ -18,6 +18,7 @@ function decide(policy, testCase) {
   const errors = validateMovement(type, prepared.movement, policy, {
     customsBaseUrl,
     writtenFields: prepared.writtenFields,
+    existing: op === 'create' ? null : existing,
   });
   const access = checkWriteAccess({
     actor,

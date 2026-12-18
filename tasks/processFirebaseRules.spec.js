@@ -133,6 +133,22 @@ describe('tasks', () => {
       expect(text).not.toContain('$email');
     });
 
+    // Only the server (the payment API and the card payment trigger) sets,
+    // changes or removes the payment method of an arrival; a client may
+    // rewrite it unchanged.
+    it.each(CASES)('%s / %s: keeps the payment method of arrivals for the server', (project, env) => {
+      const actual = load().buildRules(projects.load(project), { env, project });
+      const arrival = actual.rules.arrivals.$arrival_id;
+      expect(arrival['.validate']).toContain(
+        "(!data.child('paymentMethod').exists() || newData.child('paymentMethod').exists())");
+      expect(arrival.paymentMethod['.validate']).toBe("newData.hasChildren(['method'])"
+        + " && newData.child('method').val() === data.child('method').val()"
+        + " && newData.child('status').val() === data.child('status').val()"
+        + " && newData.child('invoiceRecipientName').val() === data.child('invoiceRecipientName').val()");
+      expect(arrival.paymentMethod.method).toHaveProperty(['.validate']);
+      expect(arrival.paymentMethod.invoiceRecipientName).toHaveProperty(['.validate']);
+    });
+
     it('reads the env from ENV and the project from npm_config_project by default', () => {
       const rules = load();
       const conf = lszeTestOnly();

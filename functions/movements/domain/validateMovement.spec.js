@@ -128,10 +128,107 @@ describe('movement domain', () => {
         const atLimit = arrival({ paymentMethod: { method: 'cash', ['ä'.repeat(384)]: 1 } });
         const overLimit = arrival({ paymentMethod: { method: 'cash', ['ä'.repeat(384) + 'a']: 1 } });
         const emoji = arrival({ paymentMethod: { method: 'cash', ['\u{1F6E9}'.repeat(192)]: 1 } });
-        expect(validateMovement('arrival', atLimit, policy)).toEqual([]);
-        expect(validateMovement('arrival', emoji, policy)).toEqual([]);
-        expect(validateMovement('arrival', overLimit, policy))
+        // Rewritten unchanged over the stored value: the payment method is
+        // the server's, only its keys are under test here.
+        expect(validateMovement('arrival', atLimit, policy, { existing: atLimit })).toEqual([]);
+        expect(validateMovement('arrival', emoji, policy, { existing: emoji })).toEqual([]);
+        expect(validateMovement('arrival', overLimit, policy, { existing: overLimit }))
           .toEqual([{ field: 'paymentMethod', reason: REASONS.INVALID_KEY }]);
+      });
+    });
+
+    describe('the payment method is the server\'s', () => {
+      const NOT_ALLOWED = [{ field: 'paymentMethod', reason: REASONS.NOT_ALLOWED }];
+      const storedWith = paymentMethod => arrival(paymentMethod === undefined ? {} : { paymentMethod });
+      // An update of the stored arrival: writes `input`, validated as the
+      // merged movement with the written fields, against the stored one.
+      const update = (storedPaymentMethod, input) => {
+        const existing = storedWith(storedPaymentMethod);
+        const movement = { ...existing, ...input };
+        Object.keys(input).forEach(field => {
+          if (input[field] === null) {
+            delete movement[field];
+          }
+        });
+        return validateMovement('arrival', movement, policy, { writtenFields: Object.keys(input), existing });
+      };
+
+      it('refuses a create with a payment method', () => {
+        expect(validateMovement('arrival', arrival({ paymentMethod: { method: 'cash' } }), policy, { existing: null }))
+          .toEqual(NOT_ALLOWED);
+        expect(validateMovement('arrival', arrival({ paymentMethod: { method: 'checkout', status: 'pending' } }), policy))
+          .toEqual(NOT_ALLOWED);
+      });
+
+      it('counts a missing stored movement as nothing stored', () => {
+        const movement = arrival({ paymentMethod: { method: 'cash' } });
+        expect(validateMovement('arrival', movement, policy, { writtenFields: ['paymentMethod'] })).toEqual(NOT_ALLOWED);
+        expect(validateMovement('arrival', movement, policy, { writtenFields: ['paymentMethod'], existing: undefined }))
+          .toEqual(NOT_ALLOWED);
+      });
+
+      it('accepts the stored payment method rewritten unchanged', () => {
+        expect(update({ method: 'checkout', status: 'pending' }, { paymentMethod: { method: 'checkout', status: 'pending' } }))
+          .toEqual([]);
+        expect(update({ method: 'invoice', invoiceRecipientName: 'Fluggruppe A' },
+          { paymentMethod: { method: 'invoice', invoiceRecipientName: 'Fluggruppe A' }, remarks: 'x' })).toEqual([]);
+        expect(update({ method: 'cash' }, { paymentMethod: { method: 'cash' } })).toEqual([]);
+      });
+
+      it('accepts another child next to the unchanged method, status and recipient', () => {
+        expect(update({ method: 'checkout', status: 'pending' }, { paymentMethod: { method: 'checkout', status: 'pending', note: 'x' } }))
+          .toEqual([]);
+      });
+
+      it('accepts changes of other fields next to a stored payment method', () => {
+        expect(update({ method: 'checkout', status: 'completed' }, { remarks: 'x' })).toEqual([]);
+      });
+
+      it.each([
+        ['marking it completed', { method: 'checkout', status: 'pending' }, { method: 'checkout', status: 'completed' }],
+        ['dropping the pending status', { method: 'checkout', status: 'pending' }, { method: 'checkout' }],
+        ['changing the method', { method: 'cash' }, { method: 'invoice', invoiceRecipientName: 'Fluggruppe A' }],
+        ['changing the recipient', { method: 'invoice', invoiceRecipientName: 'Fluggruppe A' }, { method: 'invoice', invoiceRecipientName: 'Firma B' }],
+        ['setting one where none is stored', undefined, { method: 'cash' }],
+        ['setting a pending one where none is stored', undefined, { method: 'checkout', status: 'pending' }],
+        ['completing a terminal payment', { method: 'card', status: 'pending' }, { method: 'card', status: 'completed' }],
+        ['replacing a stored value that is not an object', 'cash', { method: 'cash' }],
+      ])('refuses %s', (label, storedPaymentMethod, paymentMethod) => {
+        expect(update(storedPaymentMethod, { paymentMethod })).toEqual(NOT_ALLOWED);
+      });
+
+      it('refuses removing the stored payment method, after the field errors', () => {
+        expect(update({ method: 'cash' }, { paymentMethod: null })).toEqual(NOT_ALLOWED);
+        expect(update({ method: 'cash' }, { paymentMethod: null, mtow: -1 })).toEqual([
+          { field: 'mtow', reason: REASONS.MUST_BE_POSITIVE },
+          ...NOT_ALLOWED,
+        ]);
+      });
+
+      it('accepts removing a payment method where none is stored', () => {
+        expect(update(undefined, { paymentMethod: null })).toEqual([]);
+      });
+
+      it('refuses an empty object over a stored payment method', () => {
+        expect(update({ method: 'cash' }, { paymentMethod: {} }))
+          .toEqual([{ field: 'paymentMethod.method', reason: REASONS.REQUIRED }]);
+      });
+
+      it('reports a shape error alone', () => {
+        expect(update({ method: 'cash' }, { paymentMethod: { method: 'gold' } }))
+          .toEqual([{ field: 'paymentMethod.method', reason: REASONS.NOT_ALLOWED }]);
+        expect(validateMovement('arrival', arrival({ paymentMethod: 'cash' }), policy))
+          .toEqual([{ field: 'paymentMethod', reason: REASONS.NOT_AN_OBJECT }]);
+      });
+
+      it('does not read the stored payment method through the prototype', () => {
+        const existing = Object.setPrototypeOf(arrival(), { paymentMethod: { method: 'cash' } });
+        expect(validateMovement('arrival', arrival({ paymentMethod: { method: 'cash' } }), policy,
+          { writtenFields: ['paymentMethod'], existing })).toEqual(NOT_ALLOWED);
+      });
+
+      it('leaves departures alone', () => {
+        expect(validateMovement('departure', departure(), policy, { existing: departure() })).toEqual([]);
       });
     });
 

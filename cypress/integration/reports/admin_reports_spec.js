@@ -6,9 +6,10 @@
 // paymentMethods ["cash"] (the invoices form is hidden there, so its data
 // is checked through the API alone), no member management.
 // The movements are seeded directly in /departures and /arrivals (an admin
-// may still write those nodes) and removed again after the last test; once
-// clients can no longer write them, the seeding and the removal must move to
-// the test-only seeding of the movements.
+// may still write those nodes, but not their paymentMethod: the cash
+// payment is recorded through the payment API) and removed again after
+// the last test; once clients can no longer write them, the seeding and
+// the removal must move to the test-only seeding of the movements.
 const AUTH_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/auth';
 const API_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/api';
 
@@ -73,10 +74,13 @@ const arrival = {
   ...aircraft('HBREP'), ...stamp(at(12, 30)), ...REPORT_PILOT, flightType: 'private',
   arrivalRoute: 'west', runway: '36', landingCount: 1, location: 'LSZR',
 };
+// Paid in cash: seeded with its fee, the method then recorded through the
+// payment API (no client may write paymentMethod, admins included)
 const cashArrival = {
   ...aircraft('HBCSH'), ...stamp(at(13, 0)), firstname: 'Cash', lastname: 'Cashpilot',
   email: 'cash-pilot@example.com', flightType: 'private', arrivalRoute: 'west', runway: '36',
-  landingCount: 1, location: 'LSZR', paymentMethod: {method: 'cash'},
+  landingCount: 1, location: 'LSZR', landingFeeSingle: 30, landingFeeTotal: 30, feeTotalNet: 27.85,
+  feeVat: 2.15, feeRoundingDifference: 0, feeTotalGross: 30,
 };
 
 const apiRefusal = (win, method, path) =>
@@ -136,6 +140,11 @@ describe('reports', () => {
       seed('departures', 'departure', departure);
       seed('arrivals', 'arrival', arrival);
       seed('arrivals', 'cashArrival', cashArrival);
+      // The lock date is cleared before every spec (support/e2e.js), so
+      // last month's arrival may still be paid.
+      cy.window().then(win =>
+        win.firebase.apiRequest('POST', `app/movements/arrivals/${keys.cashArrival}/payment`, {method: 'cash'})
+      ).should('deep.equal', {method: 'cash'});
     });
 
     beforeEach(() => {

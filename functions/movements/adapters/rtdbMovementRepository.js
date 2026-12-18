@@ -414,11 +414,12 @@ function createRtdbMovementRepository({
     },
 
     // Records the payment method of an arrival in a transaction iff
-    // decide(stored) allows it, with the Admin SDK (the domain is the
-    // gate). Only paymentMethod changes, every other field stays as the
-    // attempt found it. Resolves with the decision on the last value the
-    // transaction saw, and when it was recorded also with the committed
-    // arrival. Null first and applyLocally false as in deleteMovementIf.
+    // decide(stored) allows it, with the Admin SDK (the domain is the gate;
+    // the rules let no client change paymentMethod). Only paymentMethod
+    // changes, every other field stays as the attempt found it. Resolves with
+    // the decision on the last value the transaction saw, and when it was
+    // recorded also with the committed arrival. Null first and applyLocally
+    // false as in deleteMovementIf.
     async recordPaymentMethodIf(key, decide) {
       assertMovementKey(key);
       let decision = null;
