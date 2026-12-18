@@ -183,10 +183,23 @@ async function main() {
     assert.strictEqual(movement.createdBy, EMAILS['pilot-uid']);
   });
 
-  await check('pilot sets only the payment method of an own arrival', async () => {
+  // The payment method is the server's: it is recorded by the payment
+  // route only, never by a movement write.
+  await check('pilot cannot set the payment method of an own arrival (400, unchanged)', async () => {
     const paymentMethod = { method: 'checkout', status: 'pending' };
-    await expectStatus(await send('PATCH', '/app/movements/arrivals/pilot1', 'pilot-uid', { paymentMethod }), 200);
-    assert.deepStrictEqual((await read('arrivals/pilot1')).paymentMethod, paymentMethod);
+    const body = await expectStatus(await send('PATCH', '/app/movements/arrivals/pilot1', 'pilot-uid', { paymentMethod }), 400);
+    assert.deepStrictEqual(body.error.details.validationErrors, [{ field: 'paymentMethod', reason: 'not-allowed' }]);
+    assert.strictEqual((await read('arrivals/pilot1')).paymentMethod, undefined);
+  });
+
+  await check('pilot rewrites the stored payment method unchanged', async () => {
+    const paymentMethod = { method: 'checkout', status: 'pending' };
+    await db.ref('arrivals/pilot1/paymentMethod').set(paymentMethod);
+    await expectStatus(await send('PATCH', '/app/movements/arrivals/pilot1', 'pilot-uid', { paymentMethod, remarks: 'edited' }), 200);
+    const arrival = await read('arrivals/pilot1');
+    assert.deepStrictEqual(arrival.paymentMethod, paymentMethod);
+    assert.strictEqual(arrival.remarks, 'edited');
+    await db.ref('arrivals/pilot1/paymentMethod').set(null);
   });
 
   await check('pilot cannot update another pilot\'s departure (403, unchanged)', async () => {

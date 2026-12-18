@@ -454,18 +454,41 @@ describe('functions', () => {
         });
       });
 
-      it('sets only the payment method of an arrival', async () => {
+      it('refuses setting the payment method of an arrival (the payment API records it)', async () => {
         storeArrival(KEY, { createdBy: 'pilot@example.com' });
         const paymentMethod = { method: 'invoice', invoiceRecipientName: 'Motorfluggruppe' };
 
         const response = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, { body: { paymentMethod } });
 
+        expect(response.status).toBe(400);
+        expect((await response.json()).error.details.validationErrors).toEqual([
+          { field: 'paymentMethod', reason: 'not-allowed' },
+        ]);
+        expect(repository.updateMovement).not.toHaveBeenCalled();
+      });
+
+      it('refuses marking the own payment completed', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com', paymentMethod: { method: 'checkout', status: 'pending' } });
+
+        const response = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, {
+          body: { paymentMethod: { method: 'checkout', status: 'completed' } },
+        });
+
+        expect(response.status).toBe(400);
+        expect((await response.json()).error.details.validationErrors).toEqual([
+          { field: 'paymentMethod', reason: 'not-allowed' },
+        ]);
+        expect(repository.updateMovement).not.toHaveBeenCalled();
+      });
+
+      it('rewrites the stored payment method unchanged next to another field', async () => {
+        const paymentMethod = { method: 'checkout', status: 'pending' };
+        storeArrival(KEY, { createdBy: 'pilot@example.com', paymentMethod });
+
+        const response = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, { body: { remarks: 'x', paymentMethod } });
+
         expect(response.status).toBe(200);
-        expect(repository.updateMovement).toHaveBeenCalledWith('arrival', KEY, {
-          paymentMethod,
-          negativeTimestamp: NEGATIVE_TIMESTAMP,
-          createdBy_orderKey: toOrderKey('pilot@example.com', NEGATIVE_TIMESTAMP),
-        }, actor('pilot-uid'));
+        expect(repository.updateMovement).toHaveBeenCalledWith('arrival', KEY, expect.objectContaining({ remarks: 'x' }), actor('pilot-uid'));
       });
 
       it('rejects an unknown payment method', async () => {

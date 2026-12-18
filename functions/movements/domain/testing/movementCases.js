@@ -384,11 +384,14 @@ function arrivalOnlyCases(policy) {
     input: arrivalInput(policy, overrides),
     expected,
   }));
-  PAYMENT_METHODS.forEach(method => create(`paymentMethod ${method}`, { paymentMethod: { method } }, accepted()));
+  // The payment method is the server's (the payment API records it): a
+  // create never sets one, whatever it is.
+  PAYMENT_METHODS.forEach(method => create(`paymentMethod ${method}`, { paymentMethod: { method } },
+    invalid(['paymentMethod', REASONS.NOT_ALLOWED])));
   create('paymentMethod invoice with recipient', { paymentMethod: { method: 'invoice', invoiceRecipientName: 'Acme AG' } },
-    accepted());
+    invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
   create('paymentMethod checkout pending (extra child)', { paymentMethod: { method: 'checkout', status: 'pending' } },
-    accepted());
+    invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
   create('paymentMethod unknown method', { paymentMethod: { method: 'bitcoin' } },
     invalid(['paymentMethod.method', REASONS.NOT_ALLOWED]));
   create('paymentMethod method as a number', { paymentMethod: { method: 1 } },
@@ -499,18 +502,32 @@ function updateCases(type, policy) {
     update('of passengerCount and the stored carriageVoucher', { passengerCount: 0, carriageVoucher: 'maybe' },
       { passengerCount: 2, carriageVoucher: 'maybe' }, invalid(['carriageVoucher', REASONS.NOT_ALLOWED]));
   } else {
+    // The payment method is the server's (the payment API and the card
+    // payment trigger): an update may only rewrite it unchanged.
     update('setting the payment method', {}, { paymentMethod: { method: 'invoice', invoiceRecipientName: 'Acme' } },
-      accepted());
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('setting a pending payment method', {}, { paymentMethod: { method: 'checkout', status: 'pending' } },
-      accepted());
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('replacing the payment method', { paymentMethod: { method: 'checkout', status: 'pending' } },
-      { paymentMethod: { method: 'cash' } }, accepted());
+      { paymentMethod: { method: 'cash' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('removing the payment method with {}', { paymentMethod: { method: 'cash' } }, { paymentMethod: {} },
-      accepted());
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('removing the payment method with null', { paymentMethod: { method: 'cash' } }, { paymentMethod: null },
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('setting an invalid payment method', {}, { paymentMethod: { method: 'gold' } },
       invalid(['paymentMethod.method', REASONS.NOT_ALLOWED]));
     update('setting the payment method of a legacy movement', { aircraftType: '', landingFeeCode: '' },
-      { paymentMethod: { method: 'cash' } }, accepted());
+      { paymentMethod: { method: 'cash' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('rewriting the stored payment method unchanged', { paymentMethod: { method: 'checkout', status: 'pending' } },
+      { paymentMethod: { method: 'checkout', status: 'pending' } }, accepted());
+    update('marking the payment completed', { paymentMethod: { method: 'checkout', status: 'pending' } },
+      { paymentMethod: { method: 'checkout', status: 'completed' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('dropping the pending status', { paymentMethod: { method: 'checkout', status: 'pending' } },
+      { paymentMethod: { method: 'checkout' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('changing a field next to the stored payment method', { paymentMethod: { method: 'cash' } },
+      { remarks: 'x' }, accepted());
+    update('updating a legacy movement without the payment method', { aircraftType: '', landingFeeCode: '' },
+      { remarks: 'x' }, accepted());
   }
   return cases;
 }

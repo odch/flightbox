@@ -2,7 +2,7 @@
 
 const { saveMovement } = require('./saveMovement');
 const { loadVariant } = require('../domain/testing/projectPolicies');
-const { ACTORS, departureInput, stored } = require('../domain/testing/movementCases');
+const { ACTORS, departureInput, arrivalInput, stored } = require('../domain/testing/movementCases');
 
 const LOCKED = { lockDate: Date.parse('2026-12-01T00:00:00.000Z'), lockDateIso: null, customsBaseUrl: null };
 
@@ -107,6 +107,37 @@ describe('functions', () => {
       repository.createMovement.mockRejectedValue(failure);
 
       await expect(save(repository, { input: departureInput(policy) })).rejects.toBe(failure);
+    });
+
+    describe('the payment method of an arrival is the server\'s', () => {
+      const saveArrival = (repository, props) => save(repository, { type: 'arrival', ...props });
+      const NOT_ALLOWED = { ok: false, code: 'invalid-argument', validationErrors: [{ field: 'paymentMethod', reason: 'not-allowed' }] };
+
+      it('refuses a create with a payment method', async () => {
+        const repository = repositoryWith();
+
+        expect(await saveArrival(repository, { input: arrivalInput(policy, { paymentMethod: { method: 'cash' } }) })).toEqual(NOT_ALLOWED);
+        expect(repository.createMovement).not.toHaveBeenCalled();
+      });
+
+      it('compares an update with the stored arrival: setting or changing it is refused', async () => {
+        const existing = stored('arrival', policy, { createdBy: ACTORS.pilot.email, paymentMethod: { method: 'checkout', status: 'pending' } });
+        const repository = repositoryWith({ existing });
+
+        expect(await saveArrival(repository, { key: 'k1', input: { paymentMethod: { method: 'checkout', status: 'completed' } } }))
+          .toEqual(NOT_ALLOWED);
+        expect(await saveArrival(repository, { key: 'k1', input: { paymentMethod: null } })).toEqual(NOT_ALLOWED);
+        expect(repository.updateMovement).not.toHaveBeenCalled();
+      });
+
+      it('accepts the stored payment method rewritten unchanged next to another field', async () => {
+        const existing = stored('arrival', policy, { createdBy: ACTORS.pilot.email, paymentMethod: { method: 'checkout', status: 'pending' } });
+        const repository = repositoryWith({ existing });
+
+        expect(await saveArrival(repository, {
+          key: 'k1', input: { remarks: 'x', paymentMethod: { method: 'checkout', status: 'pending' } },
+        })).toEqual({ ok: true, key: 'k1', created: false });
+      });
     });
   });
 });

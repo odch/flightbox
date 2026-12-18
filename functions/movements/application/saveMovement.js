@@ -65,6 +65,8 @@ async function saveMovement({ repository, policy, actor, type, key = null, input
     ...validateMovement(type, prepared.movement, policy, {
       writtenFields: prepared.writtenFields,
       customsBaseUrl: settings.customsBaseUrl,
+      // The payment method is compared with the stored one (null: create).
+      existing,
     }),
     // What the app's wizard requires beyond the database rules.
     ...checkAppRules(prepared.movement, policy, { writtenFields: prepared.writtenFields, isCreate }),

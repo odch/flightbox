@@ -112,7 +112,7 @@
       "$arrival_id": {
         ".read": "{movementItemRead}",
         ".write": "auth !== null && ({movementLock}){movementOwnership}",
-        ".validate": "newData.hasChildren(['aircraftType', 'arrivalRoute', 'dateTime', 'email', 'firstname', 'flightType', 'immatriculation', 'landingCount', 'lastname', 'location', 'mtow', 'aircraftCategory', 'negativeTimestamp'])",
+        ".validate": "newData.hasChildren(['aircraftType', 'arrivalRoute', 'dateTime', 'email', 'firstname', 'flightType', 'immatriculation', 'landingCount', 'lastname', 'location', 'mtow', 'aircraftCategory', 'negativeTimestamp']) && (!data.child('paymentMethod').exists() || newData.child('paymentMethod').exists())",
         "aircraftType": {
           ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
         },
@@ -219,7 +219,7 @@
           ".validate": "newData.isString() && newData.val().length <= 320 && newData.parent().child('createdBy').isString() && newData.val().beginsWith(newData.parent().child('createdBy').val() + '_')"
         },
         "paymentMethod": {
-          ".validate": "newData.hasChildren(['method'])",
+          ".validate": "newData.hasChildren(['method']) && newData.child('method').val() === data.child('method').val() && newData.child('status').val() === data.child('status').val() && newData.child('invoiceRecipientName').val() === data.child('invoiceRecipientName').val()",
           "method": {
             ".validate": "newData.val() === 'card' || newData.val() === 'checkout' || newData.val() === 'cash' || newData.val() === 'card_external' || newData.val() === 'twint_external' || newData.val() === 'invoice'"
           },

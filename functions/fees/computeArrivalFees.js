@@ -4,7 +4,7 @@ const { onValueWritten } = require('firebase-functions/v2/database');
 const { logger } = require('firebase-functions/v2');
 const { defineString } = require('firebase-functions/params');
 const { getDatabase } = require('firebase-admin/database');
-const { computeServerFees, readFeeStrategy, normalizeRegistration } = require('./serverFees');
+const { computeServerFees, normalizeRegistration } = require('./serverFees');
 const { loadProjectConfig } = require('../projectConfig');
 
 const RTDB_INSTANCE = defineString('RTDB_INSTANCE');
@@ -21,36 +21,12 @@ const FEE_FIELDS = [
   'feeTotalNet', 'feeVat', 'feeRoundingDifference', 'feeTotalGross',
 ];
 
-/**
- * A pilot may only bill an invoice recipient they are authorized for — one
- * whose configured `emails` include the arrival author's authenticated e-mail.
- * The client only offers authorized recipients, but a direct database writer
- * could name any recipient and misattribute the bill (SEC-03). On the trusted
- * write path, clear an invoice recipient the author is not authorized for.
- *
- * `settings/invoiceRecipients` is an array of `{ name, emails }`, which the
- * security rules cannot search — hence this server-side check.
- */
-async function authorizeInvoiceRecipient(after, arrival, db) {
-  const pm = arrival.paymentMethod;
-  if (!pm || pm.method !== 'invoice' || !pm.invoiceRecipientName) {
-    return;
-  }
-
-  const authEmail = arrival.createdBy;
-  const raw = (await db.ref('/settings/invoiceRecipients').once('value')).val();
-  const recipients = Array.isArray(raw) ? raw : Object.values(raw || {});
-  const authorized = authEmail
-    ? recipients
-        .filter(r => r && Array.isArray(r.emails) && r.emails.includes(authEmail))
-        .map(r => r.name)
-    : [];
-
-  if (!authorized.includes(pm.invoiceRecipientName)) {
-    await after.ref.child('paymentMethod/invoiceRecipientName').remove();
-    logger.warn(`Cleared unauthorized invoiceRecipientName on arrival ${after.ref.key}`);
-  }
-}
+// No check of the invoice recipient here: only the payment API records a
+// payment method (the database rules and the movement API refuse it to
+// every client), and it bills only recipients listed for the payer's own
+// proven address, who may be an admin paying a pilot's arrival. A check
+// against the arrival's author would strip such a recipient after the API
+// confirmed it, and nobody would be billed.
 
 /**
  * Recompute the authoritative fee for an arrival and write it back.
@@ -72,18 +48,9 @@ async function recomputeArrivalFees(event, { loadConfig = loadProjectConfig } = 
     return; // PII stripped by retention job; nothing to price
   }
 
-  const db = getDatabase();
-
-  // Authorize the declared invoice recipient where the server owns the
-  // fees (independent of the fee recompute, so the fee change-guard below
-  // can never skip it).
-  if (await readFeeStrategy(db) !== null) {
-    await authorizeInvoiceRecipient(after, arrival, db);
-  }
-
   let computed;
   try {
-    computed = await computeServerFees(arrival, db, { loadConfig });
+    computed = await computeServerFees(arrival, getDatabase(), { loadConfig });
   } catch (e) {
     logger.error(`Fee computation failed for arrival ${after.ref.key}:`, e);
     return; // fail closed — never write a guessed fee
@@ -114,4 +81,4 @@ exports.computeArrivalFeesOnWrite = onValueWritten(
   recomputeArrivalFees
 );
 
-exports._test = { recomputeArrivalFees, authorizeInvoiceRecipient, normalizeRegistration, FEE_FIELDS };
+exports._test = { recomputeArrivalFees, normalizeRegistration, FEE_FIELDS };
