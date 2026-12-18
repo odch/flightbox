@@ -6,7 +6,7 @@ const {
   localDateOf,
   isValidDate,
   endOfLocalDayMs,
-  defaultDate,
+  defaultDates,
   parseDateArg,
 } = require('./dates');
 
@@ -53,26 +53,32 @@ describe('tasks', () => {
       });
     });
 
-    describe('defaultDate', () => {
+    describe('defaultDates', () => {
       it('uses the previous UTC day for ADS-B', () => {
-        expect(defaultDate('adsb', ms('2026-07-15T00:30:00Z'))).toBe('2026-07-14');
-        expect(defaultDate('adsb', ms('2026-07-15T23:30:00Z'))).toBe('2026-07-14');
-        expect(defaultDate('adsb', ms('2026-07-15T05:37:00Z'))).toBe('2026-07-14');
+        expect(defaultDates('adsb', ms('2026-07-15T00:30:00Z'))).toEqual(['2026-07-14']);
+        expect(defaultDates('adsb', ms('2026-07-15T23:30:00Z'))).toEqual(['2026-07-14']);
+        expect(defaultDates('adsb', ms('2026-07-15T05:37:00Z'))).toEqual(['2026-07-14']);
       });
 
       it.each([
-        ['2026-07-14T21:07:00Z'],
-        ['2026-07-14T22:10:00Z'],
-        ['2026-07-14T22:30:00Z'],
-        ['2026-07-15T01:00:00Z'],
-        ['2026-01-14T21:07:00Z'],
-        ['2026-01-14T23:10:00Z'],
-      ])('uses the local day of the evening run for OGN at %s', now => {
-        expect(defaultDate('ogn', ms(now))).toBe(now.startsWith('2026-01') ? '2026-01-14' : '2026-07-14');
+        ['2026-07-14T21:07:00Z', ['2026-07-13', '2026-07-14']],
+        // 00:30 in Zurich: the local day changed before the UTC day
+        ['2026-07-14T22:30:00Z', ['2026-07-14', '2026-07-15']],
+        ['2026-07-15T13:41:00Z', ['2026-07-14', '2026-07-15']],
+        ['2026-01-14T22:59:59Z', ['2026-01-13', '2026-01-14']],
+        ['2026-01-14T23:00:00Z', ['2026-01-14', '2026-01-15']],
+      ])('uses yesterday and today (Zurich) for OGN at %s', (now, dates) => {
+        expect(defaultDates('ogn', ms(now), 24)).toEqual(dates);
+      });
+
+      it('leaves out an OGN yesterday that ended longer ago than maxAgeH', () => {
+        // 2026-07-13 ended at 21:59:59.999Z; 12 h later it is too old
+        expect(defaultDates('ogn', ms('2026-07-14T10:00:00Z'), 12)).toEqual(['2026-07-14']);
+        expect(defaultDates('ogn', ms('2026-07-14T09:59:00Z'), 12)).toEqual(['2026-07-13', '2026-07-14']);
       });
 
       it('rejects an unknown source', () => {
-        expect(() => defaultDate('radar', 0)).toThrow(UsageError);
+        expect(() => defaultDates('radar', 0)).toThrow(UsageError);
       });
     });
 
@@ -84,7 +90,15 @@ describe('tasks', () => {
         expect(adsb(undefined)).toEqual(['2026-07-14']);
         expect(adsb('')).toEqual(['2026-07-14']);
         expect(parseDateArg(undefined, { source: 'ogn', now: ms('2026-07-14T21:07:00Z'), maxAgeH: 24 }))
-          .toEqual(['2026-07-14']);
+          .toEqual(['2026-07-13', '2026-07-14']);
+      });
+
+      it('accepts a list of up to 5 ADS-B days, sorted and without repeats', () => {
+        expect(adsb('2026-07-14,2026-07-12')).toEqual(['2026-07-12', '2026-07-14']);
+        expect(adsb('2026-07-12,2026-07-12,2026-07-13')).toEqual(['2026-07-12', '2026-07-13']);
+        expect(() => adsb('2026-07-01,2026-07-02,2026-07-03,2026-07-04,2026-07-05,2026-07-06')).toThrow(/at most 5 days/);
+        expect(() => adsb('2026-07-01,')).toThrow(/invalid date/);
+        expect(() => adsb('2026-07-01,2026-02-30')).toThrow(/invalid date/);
       });
 
       it('accepts ADS-B dates and ranges of up to 5 days', () => {
@@ -117,6 +131,7 @@ describe('tasks', () => {
 
         it('rejects ranges, future and invalid dates', () => {
           expect(() => ogn('2026-07-13..2026-07-14', '2026-07-14T21:07:00Z')).toThrow(/single date/);
+          expect(() => ogn('2026-07-13,2026-07-14', '2026-07-14T21:07:00Z')).toThrow(/invalid date/);
           expect(() => ogn('2026-07-15', '2026-07-14T21:07:00Z')).toThrow(/future/);
           expect(() => ogn('2026-02-30', '2026-07-14T21:07:00Z')).toThrow(/invalid date/);
         });

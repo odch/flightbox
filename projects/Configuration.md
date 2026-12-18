@@ -948,35 +948,44 @@ retractable gear, i.e. about 760 and 1060 ft above the field; joining via the ov
 Do not use `null` values in the block (the build cannot packinize them).
 
 The detections are uploaded by the GitHub workflow `Movement detection` (`.github/workflows/movement-detection.yml`).
-The job reads only this block and never sees Flightbox personal data.
-- ADS-B (daily 05:37 UTC, retried at 09:17 UTC): the job `adsb` downloads the adsb.lol archive of the previous day
-  **once** (`run.js --all --source adsb --out-dir payloads`) and writes the payload of every project/env that has
-  the flag and `adsb.enabled` on to `payloads/<project>_<env>.json`.
-- The job `upload` then runs per project/env of its matrix (one Firebase project each). It uploads that
-  file (`run.js --project <p> --env <e> --source adsb --in payloads/<p>_<e>.json`), or, for OGN (daily 21:07 UTC),
-  fetches and uploads the flight book of the day.
-- A project/env that the `adsb` job finds enabled but that is missing from the matrix is detected and not
-  uploaded; a matrix entry without an enabled config logs "disabled" and exits successfully.
+The job reads only this block and never sees Flightbox personal data. GitHub starts scheduled runs late (hours,
+not minutes) or not at all, so the workflow runs every 6 hours (01:41, 07:41, 13:41 and 19:41 UTC) and each run
+works out what is due when it starts:
+- The job `plan` (`tasks/movementDetection/plan.js`) lists the project/envs that have the flag and the source on;
+  they are the matrix of the upload jobs, one Firebase project each. For ADS-B it takes the last 3 UTC days whose
+  adsb.lol archive is published and that are not marked done (artifact `movement-detection-adsb-done-<date>`,
+  kept 7 days).
+- The job `adsb` downloads the archive of each due day **once** (`run.js --all --source adsb --date <days>
+  --out-dir payloads`) and writes the payloads of every project/env to `payloads/<project>_<env>.json`.
+  `upload-adsb` uploads them per project/env (`run.js --project <p> --env <e> --source adsb --in
+  payloads/<p>_<e>.json`), then `adsb-done` marks the days done. A day that failed stays due while it is among the
+  last 3; an older day can still be uploaded by hand.
+- `upload-ogn` fetches and uploads the OGN flight book of yesterday and today per project/env on every run
+  (`run.js --project <p> --env <e> --source ogn`). The API replaces only the detections inside the time a fetch
+  covers (the 24 hours before it), so the fetches add up: a day is complete once a run fetched it within 24 hours
+  after its end. Only when GitHub starts no run for more than 24 hours do OGN flights of that gap go missing.
+- "Run workflow" takes the source (`both`, `adsb` or `ogn`) and optionally a date or (ADS-B) a range of up to 5
+  days, which is processed whether it is done or not.
 
 **Service token.** The upload authenticates with a service token, not with an API key or a user:
-- each project/env of the matrix has its own token, the secret `MOVEMENT_DETECTION_TOKEN_<TARGET>` (e.g.
+- each project/env has its own token, the secret `MOVEMENT_DETECTION_TOKEN_<PROJECT>_<TEST|PROD>` (e.g.
   `MOVEMENT_DETECTION_TOKEN_LSZE_TEST`, at least 32 characters) of the GitHub environment `movement-detection`;
 - the database of that project/env holds only the token's SHA-256 at `/serviceTokens/movementDetection`
   (`{"sha256": "<hex>"}`), set by hand; the API compares it in constant time. The database rules give no client
   access to `/serviceTokens`;
 - the token can do nothing but upload detections, and the job has no Firebase credentials. So the environment
   `movement-detection` needs no required reviewers, unlike the deploy environments, and the scheduled runs do not
-  wait for an approval. A matrix entry without its secret is skipped with a notice.
+  wait for an approval. A project/env without its secret is skipped with a notice.
 
 Attribution: the operator check contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL). OGN data is
 never older than 24 hours when fetched or stored, and devices that are not tracked or not identified are dropped.
 
 **Maintainer TODO (setup)**, once: create the GitHub environment `movement-detection` without required reviewers,
 with `develop` (the default branch, where the schedule runs) as its only deployment branch, so that workflows of
-other branches cannot read its secrets. Then per project/env of the matrix (currently `LSZE_TEST`, `LSZE_PROD`,
+other branches cannot read its secrets. Then per project/env with the flag (currently `LSZE_TEST`, `LSZE_PROD`,
 `LSZT_TEST` and `LSZT_PROD`):
-1. Generate a token, e.g. `openssl rand -base64 32`, and store it as secret `MOVEMENT_DETECTION_TOKEN_<TARGET>` of
-   the environment `movement-detection`.
+1. Generate a token, e.g. `openssl rand -base64 32`, and store it as secret
+   `MOVEMENT_DETECTION_TOKEN_<PROJECT>_<TEST|PROD>` of the environment `movement-detection`.
 2. Store its SHA-256 in the database of that project/env: get the hash with
    `read -rs TOKEN && printf '%s' "$TOKEN" | sha256sum` (paste the token, then Enter; it stays out of the shell
    history) and set `/serviceTokens/movementDetection/sha256` to the 64 hex characters, in the Firebase console or
@@ -984,17 +993,17 @@ other branches cannot read its secrets. Then per project/env of the matrix (curr
    project>`. To rotate the token, change the secret and the hash; until both are changed, the uploads fail with
    401.
 3. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections.
-4. Start the workflow once by hand ("Run workflow", source `adsb`) and check the "Abgleich" tab.
+4. Start the workflow once by hand ("Run workflow", source `both`) and check the "Abgleich" tab.
 
 **Teardown** (turning the flag off again), in this order:
-1. Remove the project/env from the matrix of the workflow.
-2. Delete the secret `MOVEMENT_DETECTION_TOKEN_<TARGET>` and remove `/serviceTokens/movementDetection` from the
-   database.
-3. `firebase functions:delete movementDetectionsOnDepartureWrite movementDetectionsOnArrivalWrite
+1. Delete the secret `MOVEMENT_DETECTION_TOKEN_<PROJECT>_<TEST|PROD>` (the workflow then skips the project/env)
+   and remove `/serviceTokens/movementDetection` from the database.
+2. `firebase functions:delete movementDetectionsOnDepartureWrite movementDetectionsOnArrivalWrite
    scheduledCleanupMovementDetections --region europe-west1 --project <firebase project> --force` (the
    non-interactive `firebase deploy --only functions` aborts when it would have to delete functions).
-4. Remove `/movementDetections` from the database.
-5. Set the flag to false or remove it together with the block, and deploy.
+3. Remove `/movementDetections` from the database.
+4. Set the flag to false or remove it together with the block, and deploy; the workflow no longer lists the
+   project/env.
 
 ## Full example
 
