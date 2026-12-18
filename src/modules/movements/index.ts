@@ -14,7 +14,6 @@ export {
   editMovement,
   leaveWizard,
   saveMovement,
-  saveMovementPaymentMethod,
   setMovementsFilter,
   loadMovement,
   setAssociatedMovements,

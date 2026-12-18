@@ -1,14 +1,12 @@
 import React, { useEffect } from 'react';
 import {connect} from 'react-redux';
-import {loadAircraftSettings} from '../modules/settings/aircrafts';
-import {loadUserInvoiceRecipients} from '../modules/invoiceRecipients';
 import {createMovementFromMovement} from '../modules/ui/movements';
 import {saveMovement} from '../modules/movements';
-import Finish, {FinishLoading} from '../components/wizards/ArrivalWizard/Finish';
+import {loadPayment, reset as resetPayment} from '../modules/ui/arrivalPayment';
+import Finish from '../components/wizards/ArrivalWizard/Finish';
 import {HeadingType} from '../components/wizards/MovementWizard';
-import objectToArray from '../util/objectToArray';
-import {getSelectablePaymentMethods} from '../util/paymentMethods';
 import {RootState} from '../modules';
+import {PaymentInfo} from '../modules/ui/arrivalPayment/reducer';
 
 interface Fees {
   landings: number;
@@ -26,62 +24,42 @@ interface Fees {
 }
 
 interface Props {
-  aircraftSettings: {club?: object; homeBase?: object};
-  invoiceRecipients?: string[];
   createMovementFromMovement: (key: string, type: string) => void;
-  loadAircraftSettings: () => void;
-  loadUserInvoiceRecipients: () => void;
+  loadPayment: (key: string) => void;
+  resetPayment: () => void;
   finish: () => void;
   isUpdate?: boolean;
   headingType: string;
   itemKey: string;
-  email: string;
-  immatriculation: string;
   fees: Fees;
-  auth: any;
-  localUser: any;
+  payment: PaymentInfo;
   saveMovement: () => void;
 }
 
+// The end of the arrival wizard and the payment page of an arrival: loads
+// how the landing fee of the arrival may be paid from the API (the server
+// decides whether a fee is due, the amount and the options) and forgets it
+// when the page goes, which also stops a running card payment's polling.
 const ArrivalFinishContainer = (props: Props) => {
   useEffect(() => {
-    props.loadAircraftSettings();
-    props.loadUserInvoiceRecipients();
+    if (!props.isUpdate && props.itemKey) {
+      props.loadPayment(props.itemKey);
+    }
+    return () => {
+      props.resetPayment();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const {
-    aircraftSettings,
-    invoiceRecipients,
-    email,
-    immatriculation,
     fees,
+    payment,
     createMovementFromMovement,
     finish,
     isUpdate,
     headingType,
     itemKey,
-    auth,
-    localUser,
   } = props;
-
-  if (!aircraftSettings.club || !aircraftSettings.homeBase) {
-    return <FinishLoading />;
-  }
-
-  if (!invoiceRecipients) {
-    return <FinishLoading />;
-  }
-
-  const enabledPaymentMethods = getSelectablePaymentMethods(
-    objectToArray(__CONF__.paymentMethods),
-    {...auth.data, local: !!localUser},
-    invoiceRecipients,
-  );
-
-  const isHomeBase =
-    (aircraftSettings.club as any)[immatriculation] === true ||
-    (aircraftSettings.homeBase as any)[immatriculation] === true;
 
   const FinishAny = Finish as any;
   return (
@@ -90,53 +68,45 @@ const ArrivalFinishContainer = (props: Props) => {
       finish={finish}
       isUpdate={isUpdate}
       headingType={headingType}
-      email={email}
-      immatriculation={immatriculation}
-      isHomeBase={isHomeBase}
       itemKey={itemKey}
       fees={fees}
-      localUser={localUser}
-      enabledPaymentMethods={enabledPaymentMethods}
-      invoiceRecipientNames={invoiceRecipients}
+      payment={payment}
     />
   );
 };
 
+const feesOf = (wizardValues: any): Fees => ({
+  landings: wizardValues.landingCount,
+  landingFeeSingle: wizardValues.landingFeeSingle,
+  landingFeeCode: wizardValues.landingFeeCode,
+  landingFeeTotal: wizardValues.landingFeeTotal,
+  goArounds: wizardValues.goAroundCount,
+  goAroundFeeSingle: wizardValues.goAroundFeeSingle,
+  goAroundFeeCode: wizardValues.goAroundFeeCode,
+  goAroundFeeTotal: wizardValues.goAroundFeeTotal,
+  totalNet: wizardValues.feeTotalNet,
+  vat: wizardValues.feeVat,
+  roundingDifference: wizardValues.feeRoundingDifference,
+  totalGross: wizardValues.feeTotalGross,
+});
+
 const mapStateToProps = (state: RootState, ownProps: any) => {
   const wizardValues = (state.ui.wizard as any).values || {};
   return Object.assign({}, ownProps, {
-    aircraftSettings: state.settings.aircrafts,
-    invoiceRecipients: state.invoiceRecipients.recipients,
     finish: ownProps.finish,
     isUpdate: ownProps.isUpdate,
     headingType: ownProps.headingType || HeadingType.NONE,
     itemKey: wizardValues.key || (state.ui.wizard as any).itemKey,
-    email: wizardValues.email,
-    immatriculation: wizardValues.immatriculation,
-    fees: {
-      landings: wizardValues.landingCount,
-      landingFeeSingle: wizardValues.landingFeeSingle,
-      landingFeeCode: wizardValues.landingFeeCode,
-      landingFeeTotal: wizardValues.landingFeeTotal,
-      goArounds: wizardValues.goAroundCount,
-      goAroundFeeSingle: wizardValues.goAroundFeeSingle,
-      goAroundFeeCode: wizardValues.goAroundFeeCode,
-      goAroundFeeTotal: wizardValues.goAroundFeeTotal,
-      totalNet: wizardValues.feeTotalNet,
-      vat: wizardValues.feeVat,
-      roundingDifference: wizardValues.feeRoundingDifference,
-      totalGross: wizardValues.feeTotalGross,
-    },
-    auth: state.auth,
-    localUser: (state.auth as any).data.local,
-    authEmail: (state.auth as any).data.email,
+    // The wizard's fee breakdown
+    fees: feesOf(wizardValues),
+    payment: state.ui.arrivalPayment.payment,
   });
 };
 
 const mapActionCreators = {
   createMovementFromMovement,
-  loadAircraftSettings,
-  loadUserInvoiceRecipients,
+  loadPayment,
+  resetPayment,
   saveMovement,
 };
 

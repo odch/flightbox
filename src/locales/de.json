@@ -292,7 +292,20 @@
       "checkoutCta": "Direkt zahlen",
       "twintMessage": "Bitte überweisen Sie die fällige Landetaxe über den ausliegenden TWINT QR-Code.",
       "cardExternalMessage": "Bitte bezahlen Sie die fällige Landetaxe über das Kartenlesegerät.",
-      "cashMessage": "Bitte deponieren Sie die fällige Landetaxe im Briefkasten vor dem C-Büro und kennzeichnen Sie den Umschlag mit der Referenznummer {{referenceNumber}}."
+      "cashMessage": "Bitte deponieren Sie die fällige Landetaxe im Briefkasten vor dem C-Büro und kennzeichnen Sie den Umschlag mit der Referenznummer {{referenceNumber}}.",
+      "loadFailed": "Die Zahlungsarten konnten nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "noAnswer": "Das Kartenlesegerät antwortet nicht. Die Zahlung wurde abgebrochen, bitte versuchen Sie es erneut.",
+      "cancelFailed": "Der Abbruch konnte nicht bestätigt werden. Bitte prüfen Sie das Kartenlesegerät.",
+      "chooseFailed": "Die Zahlungsart konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
+      "locked": "Diese Landung ist gesperrt, die Zahlungsart kann nicht mehr gewählt werden.",
+      "alreadySettled": "Die Landetaxe ist bereits bezahlt oder ihre Zahlung vereinbart.",
+      "amountDue": "Fällige Landetaxe: {{amount}}",
+      "unknown": "Keine Antwort erhalten. Bitte prüfen Sie, ob das Kartenlesegerät eine Zahlung zeigt, bevor Sie erneut wählen.",
+      "unknownChoice": "Keine Antwort erhalten. Die Seite zeigt, was gespeichert ist. Bitte prüfen Sie dies, bevor Sie erneut wählen.",
+      "feeNotComputable": "Diese Zahlungsart ist für diese Landung zurzeit nicht möglich. Bitte wählen Sie eine andere.",
+      "unavailable": "Die Landetaxe dieser Landung kann hier nicht bezahlt werden.",
+      "checkoutCancelled": "Die Zahlung wurde abgebrochen. Sie können erneut eine Zahlungsart wählen."
     }
   },
   "message": {

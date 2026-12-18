@@ -764,6 +764,11 @@ export function* saveMovement() {
 
   delete movement.type;
   delete movement.associatedMovement;
+  // The payment method is the server's (chosen through the payment API,
+  // completed by the card payment trigger): an edit never sends it, so a
+  // value loaded before the trigger completed it cannot be written back.
+  // The write merges top-level fields, so the stored one stays.
+  delete movement.paymentMethod;
 
   if (!key && auth.email) {
     movement.createdBy = auth.email
@@ -787,23 +792,6 @@ export function* saveMovement() {
       console.error('movement path', path, 'key', key);
     }
     yield put(actions.saveMovementFailed(e))
-  }
-}
-
-export function* saveMovementPaymentMethod(action: any) {
-  const {movementType, key, paymentMethod} = action.payload;
-  const path = getPathByMovementType(movementType);
-  try {
-    yield call(remote.saveMovement, path, key, {
-      paymentMethod
-    });
-    // The list shows the new payment state at once.
-    yield put(actions.refreshMovements());
-  } catch(e) {
-    if (console && typeof console.error === 'function') {
-      console.error('Failed to save movement payment method', e);
-      console.error('movement key', key);
-    }
   }
 }
 
@@ -850,7 +838,6 @@ export default function* sagas() {
     // The patterns are evaluated when the saga starts, never at module load.
     takeLatest(wizardInitPatterns(), initWizard),
     watchSaveMovement(),
-    takeEvery(actions.SAVE_MOVEMENT_PAYMENT_METHOD, saveMovementPaymentMethod),
     // One polling loop at a time; the start, the stop and a sign-out end
     // the running one.
     takeLatest(isPollingControl, pollMovements),

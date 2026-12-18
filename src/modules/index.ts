@@ -7,7 +7,6 @@ import aircrafts, {sagas as aircraftsSagas} from './aircrafts';
 import apiKeys, {sagas as apiKeysSagas} from './apiKeys';
 import auth, {sagas as authSagas} from './auth';
 import customs, {sagas as customsSagas} from './customs';
-import invoiceRecipients, {sagas as invoiceRecipientsSagas} from './invoiceRecipients';
 import movements, {sagas as movementSagas} from './movements';
 import settings, {sagas as settingsSagas} from './settings';
 import messages, {sagas as messagesSagas} from './messages';
@@ -24,7 +23,6 @@ const createRootReducer = () => combineReducers({
   apiKeys,
   auth,
   customs,
-  invoiceRecipients,
   movements,
   settings,
   messages,
@@ -54,7 +52,6 @@ export const sagas = function* rootSaga() {
     aircraftsSagas,
     apiKeysSagas,
     authSagas,
-    invoiceRecipientsSagas,
     movementSagas,
     settingsSagas,
     messagesSagas,

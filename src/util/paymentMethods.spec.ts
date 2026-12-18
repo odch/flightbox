@@ -1,49 +1,13 @@
-import {getEnabledPaymentMethods, getLabel, PAYMENT_METHODS} from './paymentMethods';
+import * as paymentMethods from './paymentMethods';
+import {getLabel} from './paymentMethods';
 
 describe('util', () => {
   describe('paymentMethods', () => {
-    describe('getEnabledPaymentMethods', () => {
-      it('includes methods without authCondition', () => {
-        const methods = [{name: 'card'}, {name: 'cash'}];
-        const result = getEnabledPaymentMethods(methods, {kiosk: false});
-        expect(result).toEqual(['card', 'cash']);
-      });
-
-      it('filters out kiosk-only methods for non-kiosk auth', () => {
-        const methods = [
-          {name: 'card', authCondition: 'kiosk'},
-          {name: 'cash'}
-        ];
-        const result = getEnabledPaymentMethods(methods, {kiosk: false});
-        expect(result).toEqual(['cash']);
-      });
-
-      it('includes kiosk-only methods for kiosk auth', () => {
-        const methods = [
-          {name: 'card', authCondition: 'kiosk'},
-          {name: 'cash'}
-        ];
-        const result = getEnabledPaymentMethods(methods, {kiosk: true});
-        expect(result).toEqual(['card', 'cash']);
-      });
-
-      it('filters in notKiosk methods for non-kiosk auth', () => {
-        const methods = [
-          {name: 'card', authCondition: 'notKiosk'},
-          {name: 'cash'}
-        ];
-        const result = getEnabledPaymentMethods(methods, {kiosk: false});
-        expect(result).toEqual(['card', 'cash']);
-      });
-
-      it('filters out notKiosk methods for kiosk auth', () => {
-        const methods = [
-          {name: 'card', authCondition: 'notKiosk'},
-          {name: 'cash'}
-        ];
-        const result = getEnabledPaymentMethods(methods, {kiosk: true});
-        expect(result).toEqual(['cash']);
-      });
+    it('no longer decides the options or whether a fee is due (the server does)', () => {
+      const exported = paymentMethods as Record<string, unknown>;
+      expect(exported.getEnabledPaymentMethods).toBeUndefined();
+      expect(exported.getSelectablePaymentMethods).toBeUndefined();
+      expect(exported.isPaymentDue).toBeUndefined();
     });
 
     describe('getLabel', () => {

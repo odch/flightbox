@@ -292,7 +292,20 @@
       "checkoutCta": "Pay now",
       "twintMessage": "Please transfer the landing fee due via the displayed TWINT QR code.",
       "cardExternalMessage": "Please pay the landing fee due via the card reader.",
-      "cashMessage": "Please deposit the landing fee due in the letterbox in front of the office and label the envelope with the reference number {{referenceNumber}}."
+      "cashMessage": "Please deposit the landing fee due in the letterbox in front of the office and label the envelope with the reference number {{referenceNumber}}.",
+      "loadFailed": "The payment options could not be loaded.",
+      "retry": "Try again",
+      "noAnswer": "The card reader does not answer. The payment was cancelled, please try again.",
+      "cancelFailed": "The cancellation could not be confirmed. Please check the card reader.",
+      "chooseFailed": "The payment method could not be saved. Please try again.",
+      "locked": "This arrival is locked, its payment method can no longer be chosen.",
+      "alreadySettled": "The landing fee is already paid or its payment arranged.",
+      "amountDue": "Landing fee due: {{amount}}",
+      "unknown": "No answer received. Please check whether the card reader shows a payment before you choose again.",
+      "unknownChoice": "No answer received. The page shows what is recorded. Please check it before you choose again.",
+      "feeNotComputable": "This payment method is currently not possible for this arrival. Please choose another one.",
+      "unavailable": "The landing fee of this arrival cannot be paid here.",
+      "checkoutCancelled": "The payment was cancelled. You can choose a payment method again."
     }
   },
   "message": {

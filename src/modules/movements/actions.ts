@@ -14,7 +14,6 @@ export const INIT_NEW_MOVEMENT_FROM_DETECTION = 'INIT_NEW_MOVEMENT_FROM_DETECTIO
 export const SAVE_MOVEMENT = 'SAVE_MOVEMENT' as const;
 export const SAVE_MOVEMENT_SUCCESS = 'SAVE_MOVEMENT_SUCCESS' as const;
 export const SAVE_MOVEMENT_FAILED = 'SAVE_MOVEMENT_FAILED' as const;
-export const SAVE_MOVEMENT_PAYMENT_METHOD = 'SAVE_MOVEMENT_PAYMENT_METHOD' as const;
 export const EDIT_MOVEMENT = 'EDIT_MOVEMENT' as const;
 export const LEAVE_WIZARD = 'LEAVE_WIZARD' as const;
 export const START_INITIALIZE_WIZARD = 'START_INITIALIZE_WIZARD' as const;
@@ -56,7 +55,6 @@ export type MovementsAction =
   | { type: typeof SAVE_MOVEMENT }
   | { type: typeof SAVE_MOVEMENT_SUCCESS; payload: { key: string; values: unknown } }
   | { type: typeof SAVE_MOVEMENT_FAILED; payload: { error: unknown } }
-  | { type: typeof SAVE_MOVEMENT_PAYMENT_METHOD; payload: { movementType: string; key: string; paymentMethod: string } }
   | { type: typeof EDIT_MOVEMENT; payload: { movementType: string; key: string } }
   | { type: typeof LEAVE_WIZARD }
   | { type: typeof START_INITIALIZE_WIZARD }
@@ -216,17 +214,6 @@ export function saveMovementFailed(error: unknown) {
     type: SAVE_MOVEMENT_FAILED,
     payload: {
       error,
-    },
-  };
-}
-
-export function saveMovementPaymentMethod(movementType: string, key: string, paymentMethod: string) {
-  return {
-    type: SAVE_MOVEMENT_PAYMENT_METHOD,
-    payload: {
-      movementType,
-      key,
-      paymentMethod,
     },
   };
 }

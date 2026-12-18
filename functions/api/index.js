@@ -3,7 +3,6 @@ const { getDatabase } = require('firebase-admin/database')
 const express = require('express')
 const cors = require('cors')({origin: true, credentials: true})
 const fetchAerodromeStatus = require('./fetchAerodromeStatus')
-const fetchUserInvoiceRecipients = require('./fetchUserInvoiceRecipients')
 const {fetchInvoices, fetchCheckouts, isCustomsDeclarationAppAvailable} = require('./customs/fetchFromCustoms')
 const {registerPrepopulatedFormRoute} = require('./customs/prepopulatedFormRoute')
 const {reportQueryOf} = require('../reports/domain/reportQuery')
@@ -122,17 +121,6 @@ api.get(['/customs/availability', '/api/customs/availability'], fbAuth, async (r
   } catch (e) {
     console.error('Failed to check customs availability', e)
     res.status(500).send({ error: 'Failed to check customs availability' })
-  }
-})
-
-api.get(['/users/me/invoice-recipients', '/api/users/me/invoice-recipients'], fbAuth, async (req, res) => {
-  try {
-    const db = getDatabase()
-    const invoiceRecipients = await fetchUserInvoiceRecipients(db, req.fbUserEmail)
-    res.status(200).send(invoiceRecipients)
-  } catch (e) {
-    console.error('Failed to get user invoice recipients', e)
-    res.status(500).send({ error: 'Failed to get user invoice recipients' })
   }
 })
 

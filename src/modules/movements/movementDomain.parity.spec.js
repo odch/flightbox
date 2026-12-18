@@ -1,6 +1,5 @@
-// Parity: the payloads the client's saveMovement and
-// saveMovementPaymentMethod sagas write today must pass the server-side
-// movement domain (functions/movements/domain) unchanged, so switching a
+// Parity: the payloads the client's saveMovement saga writes today must
+// pass the server-side movement domain (functions/movements/domain) unchanged, so switching a
 // project to `movementWritesViaApi` does not reject anything the database
 // rules accept. The server derives createdBy, negativeTimestamp and
 // createdBy_orderKey itself; they must come out as the client computes them.
@@ -49,14 +48,6 @@ function clientSave(values, actor) {
   return {path, key, movement};
 }
 
-function clientSavePaymentMethod(key, paymentMethod) {
-  const generator = sagas.saveMovementPaymentMethod({payload: {movementType: 'arrival', key, paymentMethod}});
-  const effect = generator.next().value;
-  expect(effect.payload.fn).toBe(remote.saveMovement);
-  const [path, savedKey, movement] = effect.payload.args;
-  return {path, key: savedKey, movement};
-}
-
 const TYPES = {'/departures': 'departure', '/arrivals': 'arrival'};
 
 function serverDecision({path, movement: input}, actor, existing = null) {
@@ -64,7 +55,7 @@ function serverDecision({path, movement: input}, actor, existing = null) {
   const prepared = prepareWrite({type, actor, existing, input});
   return {
     prepared,
-    errors: validateMovement(type, prepared.movement, policy, {writtenFields: prepared.writtenFields}),
+    errors: validateMovement(type, prepared.movement, policy, {writtenFields: prepared.writtenFields, existing}),
     access: checkWriteAccess({actor, existing, next: prepared.movement, policy, settings: {}}),
   };
 }
@@ -191,24 +182,22 @@ describe('modules', () => {
         expect(prepared.movement).toEqual({...created, ...saved.movement});
       });
 
+      // The payment method is the server's: the wizard leaves it out of an
+      // edit, and the stored one stays as it is.
       it.each([
-        ['cash', {method: 'cash'}],
-        ['card at the kiosk terminal', {method: 'card_external'}],
-        ['invoice', {method: 'invoice', invoiceRecipientName: 'Flugschule Bad Ragaz'}],
-        ['online checkout (pending)', {method: 'checkout', status: 'pending'}],
-      ])('accepts setting the payment method %s on an arrival', (label, paymentMethod) => {
-        const kioskArrival = clientSave(arrivalValues(), KIOSK).movement;
-        const pilotArrival = clientSave(arrivalValues(), PILOT).movement;
+        ['a completed checkout', {method: 'checkout', status: 'completed'}, PILOT],
+        ['an invoice', {method: 'invoice', invoiceRecipientName: 'Flugschule Bad Ragaz'}, ADMIN],
+      ])('accepts an edit of an arrival with %s and keeps the stored payment method', (label, paymentMethod, actor) => {
+        const stored = {...clientSave(arrivalValues(), PILOT).movement, paymentMethod};
+        const saved = clientSave({...editValues(stored, 'arr-1', 'arrival'), remarks: 'korrigiert'}, actor);
+        expect(saved.key).toBe('arr-1');
+        expect(saved.movement).not.toHaveProperty('paymentMethod');
 
-        const fromKiosk = serverDecision(clientSavePaymentMethod('arr-k', paymentMethod), KIOSK, kioskArrival);
-        expect(fromKiosk.errors).toEqual([]);
-        expect(fromKiosk.access).toEqual({ok: true});
-        expect(fromKiosk.prepared.movement).toEqual({...kioskArrival, paymentMethod});
-
-        const fromPilot = serverDecision(clientSavePaymentMethod('arr-p', paymentMethod), PILOT, pilotArrival);
-        expect(fromPilot.errors).toEqual([]);
-        expect(fromPilot.access).toEqual({ok: true});
-        expect(fromPilot.prepared.movement).toEqual({...pilotArrival, paymentMethod});
+        const {prepared, errors, access} = serverDecision(saved, actor, stored);
+        expect(errors).toEqual([]);
+        expect(access).toEqual({ok: true});
+        expect(prepared.movement.paymentMethod).toEqual(paymentMethod);
+        expect(prepared.movement.remarks).toBe('korrigiert');
       });
 
       it('computes the same order key as the client', () => {

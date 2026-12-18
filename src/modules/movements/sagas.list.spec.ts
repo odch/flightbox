@@ -894,10 +894,11 @@ describe('modules', () => {
           expect(effects).toContainEqual(takeEvery(actions.SET_MOVEMENTS_FILTER, sagas.filterMovements));
           expect(effects).toContainEqual(takeEvery(actions.LOAD_MOVEMENT, sagas.loadMovement));
           expect(effects).toContainEqual(takeEvery(actions.DELETE_MOVEMENT, sagas.deleteMovement));
-          expect(effects).toContainEqual(takeEvery(actions.SAVE_MOVEMENT_PAYMENT_METHOD,
-            sagas.saveMovementPaymentMethod));
           expect(effects).toContainEqual(takeLatest(sagas.isPollingControl, sagas.pollMovements));
           expect(effects).toContainEqual(takeLatest(sagas.wizardInitPatterns(), sagas.initWizard));
+          // The payment method is recorded by the server's payment route only
+          const patterns = effects.map((e: any) => e.payload && e.payload.args && e.payload.args[0]);
+          expect(patterns).not.toContain('SAVE_MOVEMENT_PAYMENT_METHOD');
         });
 
         it('has no live database listeners any more', () => {
@@ -908,7 +909,7 @@ describe('modules', () => {
           expect(patterns).not.toContain('MOVEMENT_CHANGED');
           expect(patterns).not.toContain('MOVEMENT_DELETED');
           expect(patterns).not.toContain(FIREBASE_AUTHENTICATION_EVENT);
-          expect(effects).toHaveLength(8);
+          expect(effects).toHaveLength(7);
           expect((sagas as any).monitorRef).toBeUndefined();
           expect((sagas as any).teardownOnAuthLost).toBeUndefined();
           expect((sagas as any).monitorAssociations).toBeUndefined();
