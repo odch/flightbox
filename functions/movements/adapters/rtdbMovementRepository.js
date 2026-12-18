@@ -8,6 +8,8 @@ const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients
 const { hasReadAccess } = require('../../settings/adapters/rtdbReadAccessStore');
 // The app's Firebase user of a verified e-mail, or null
 const { appUserUid } = require('../../api/appUser');
+const { isSharedUid } = require('../../auth/sharedSessions');
+const { expectedFeeTotalGross, isFeeStrategy } = require('../../fees/serverFees');
 
 // Realtime Database implementation of the movement repository port (see
 // functions/movements/application/saveMovement.js).
@@ -19,7 +21,8 @@ const { appUserUid } = require('../../api/appUser');
 // (listMovements), go through the REST API as the caller
 // (auth_variable_override), so the database rules apply to them exactly as
 // they apply to the web client's requests. The web app's read of one
-// movement (findMovement), deletes (deleteMovementIf) and the associations
+// movement (findMovement), deletes (deleteMovementIf), the payment method
+// an arrival's payer chooses (recordPaymentMethodIf) and the associations
 // of listed movements (loadMovementAssociations; /movementAssociations is
 // locked for clients) use the Admin SDK as well; the domain decides what
 // the caller gets (domain/fullView.js, domain/decideDelete.js,
@@ -140,27 +143,48 @@ const byNewest = (a, b) => (a[1].negativeTimestamp ?? 0) - (b[1].negativeTimesta
 // for callers of the central login.
 const defaultAuth = () => require('firebase-admin/auth').getAuth();
 
-const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
 function createRtdbMovementRepository({
-  db = getDatabase, auth = defaultAuth, rest = createDatabaseRestClient(), sleep = defaultSleep,
+  db = getDatabase, auth = defaultAuth, rest = createDatabaseRestClient(),
 } = {}) {
   return {
     /**
      * What decides how the actor may pay an arrival (domain/paymentOptions.js):
-     * {invoiceRecipientNames, isHomeBase}: the invoice recipients the actor's
-     * e-mail is listed for (as the app's /users/me/invoice-recipients) and
-     * whether the aircraft is a club or home-base aircraft (/settings/aircrafts).
+     * {invoiceRecipientNames, isHomeBase, serverComputesFees}: the invoice
+     * recipients the actor's proven e-mail is listed for, whether the
+     * aircraft is a club or home-base aircraft (/settings/aircrafts), and
+     * whether a function computes the fees of written arrivals (a strategy
+     * in /settings/landingFeesStrategy, as functions/fees reads it). An
+     * address the actor never proved may be anybody's (an account
+     * registered with a password through the public API key, the shared
+     * guest account after a session set one), so it bills no recipient.
+     * Nor does any address of the shared guest and kiosk sessions: a
+     * session can set one and prove it with the shared account's own
+     * token, and every later session of that account would then bill it.
      */
     async loadPaymentFacts(actor, arrival) {
       const database = db();
-      const [invoiceRecipientNames, based] = await Promise.all([
-        fetchUserInvoiceRecipients(database, actor.email),
+      const shared = actor.isGuest === true || actor.isKiosk === true || isSharedUid(actor.uid);
+      const provenEmail = actor.emailVerified === true && !shared ? actor.email : null;
+      const [invoiceRecipientNames, based, strategy] = await Promise.all([
+        fetchUserInvoiceRecipients(database, provenEmail),
         readBasedAircraft(database),
+        readValue(database, '/settings/landingFeesStrategy'),
       ]);
       const registration = arrival.immatriculation;
       const isHomeBase = typeof registration === 'string' && based.has(registration);
-      return { invoiceRecipientNames, isHomeBase };
+      const serverComputesFees = isFeeStrategy(strategy);
+      return { invoiceRecipientNames, isHomeBase, serverComputesFees };
+    },
+
+    /**
+     * The gross fee the server computes for `arrival` (functions/fees, as
+     * the fee function and the completion of a card payment compute it,
+     * read with the Admin SDK): undefined where no strategy is set, null
+     * where it computes none, else francs. Rejects where the strategy
+     * cannot be computed.
+     */
+    async expectedFeeTotalGross(arrival) {
+      return expectedFeeTotalGross(arrival, db());
     },
 
     /**
@@ -171,35 +195,6 @@ function createRtdbMovementRepository({
      */
     async loadBasedAircraft() {
       return readBasedAircraft(db());
-    },
-
-    // push() of an online payment to /card-payments as the actor; the key.
-    async createCardPayment(payment, actor) {
-      const answer = await rest.write('POST', 'card-payments', payment, authOverrideFor(actor));
-      if (!answer || typeof answer.name !== 'string') {
-        throw new Error('Database answered a push without the new key');
-      }
-      return answer.name;
-    },
-
-    /**
-     * Waits for the payment service's answer to an online payment:
-     * {url} (the checkout page), {failed: true}, or {pending: true} after
-     * `timeoutMs`.
-     */
-    async waitForCheckout(paymentId, { timeoutMs = 10000, intervalMs = 500 } = {}) {
-      const database = db();
-      for (let waited = 0; waited <= timeoutMs; waited += intervalMs) {
-        const payment = await readValue(database, `card-payments/${paymentId}`);
-        if (payment && typeof payment.data === 'string' && payment.data !== '') {
-          return { url: payment.data };
-        }
-        if (payment && payment.status === 'failure') {
-          return { failed: true };
-        }
-        await sleep(intervalMs);
-      }
-      return { pending: true };
     },
 
     /**
@@ -416,6 +411,29 @@ function createRtdbMovementRepository({
         throw new Error('Movement delete was not committed');
       }
       return decision;
+    },
+
+    // Records the payment method of an arrival in a transaction iff
+    // decide(stored) allows it, with the Admin SDK (the domain is the
+    // gate). Only paymentMethod changes, every other field stays as the
+    // attempt found it. Resolves with the decision on the last value the
+    // transaction saw, and when it was recorded also with the committed
+    // arrival. Null first and applyLocally false as in deleteMovementIf.
+    async recordPaymentMethodIf(key, decide) {
+      assertMovementKey(key);
+      let decision = null;
+      const { committed, snapshot } = await db().ref(`arrivals/${key}`).transaction(current => {
+        decision = decide(current);
+        if (current === null) {
+          return null;
+        }
+        // undefined aborts the transaction.
+        return decision.ok ? { ...current, paymentMethod: decision.paymentMethod } : undefined;
+      }, undefined, false);
+      if (decision.ok && !committed) {
+        throw new Error('Payment method was not committed');
+      }
+      return decision.ok ? { ...decision, arrival: snapshot.val() } : decision;
     },
 
     // What the domain needs from /settings for a movement write.

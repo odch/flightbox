@@ -1,21 +1,22 @@
 'use strict';
 
 const { PAYMENT_METHODS } = require('./validateMovement');
-const { hasOwn, isPlainObject } = require('./normalize');
+const { hasOwn, isPlainObject, ownValue } = require('./normalize');
+const { CENTRAL_LOGIN_UID_PREFIX } = require('./fullView');
 // The server's port of the app's reference number (with client parity tests,
 // src/util/airstatOracles/referenceNumber.spec.js).
 const { getFromItemKey: referenceNumber } = require('../../reports/airstat/referenceNumber');
 
-// How a landing fee can be paid, decided exactly as the app's arrival wizard
-// does (parity: src/util/paymentOptions.parity.spec.ts):
+// How a landing fee can be paid. The server decides it for every caller;
+// the app's arrival wizard and the pilot app only show what the API
+// answers (per-project checks: paymentOptions.projects.spec.js):
 //  - whether to pay at all: a fee is due (feeTotalGross > 0) and the aircraft
 //    is not a home-base or club aircraft, unless the aerodrome wants those to
-//    pay too (homebasePayment) (Finish.tsx showPayment);
+//    pay too (homebasePayment);
 //  - which methods: the aerodrome's paymentMethods whose authCondition holds
-//    for the caller (getEnabledPaymentMethods), the card terminal only for
-//    local sign-ins, invoice only to recipients the caller's e-mail is listed
-//    for (ArrivalFinishContainer.tsx), in the order of the client's
-//    PAYMENT_METHODS, invoice once per recipient (PaymentMethod.tsx).
+//    for the caller, the card terminal only for local sign-ins (guest and
+//    kiosk), invoice only to recipients the caller's e-mail is listed for,
+//    in the configured order, invoice once per recipient.
 
 const AUTH_CONDITIONS = Object.freeze({
   kiosk: caller => caller.kiosk === true,
@@ -32,7 +33,7 @@ function paymentCaller(actor) {
   return { kiosk, local: kiosk || actor.isGuest === true };
 }
 
-/** The method names the caller may choose (getEnabledPaymentMethods + container filters). */
+/** The method names the caller may choose. */
 function enabledPaymentMethods(paymentMethods, caller, invoiceRecipientNames) {
   return paymentMethods
     .filter(method => !method.authCondition || (hasOwn(AUTH_CONDITIONS, method.authCondition)
@@ -43,9 +44,11 @@ function enabledPaymentMethods(paymentMethods, caller, invoiceRecipientNames) {
 }
 
 /**
- * Where the payment of an arrival stands: 'open' (no method chosen),
+ * Where the payment of an arrival stands: 'open' (no method chosen, or a
+ * terminal payment not completed: it may be cancelled and chosen again),
  * 'pending' (online payment started, not completed), 'paid' (completed) or
- * 'arranged' (cash, terminal, TWINT or invoice: settled outside the app).
+ * 'arranged' (any other method, e.g. cash, TWINT or invoice: settled
+ * outside the app).
  */
 function paymentState(arrival) {
   const payment = arrival.paymentMethod;
@@ -57,6 +60,9 @@ function paymentState(arrival) {
   }
   if (payment.method === 'checkout' && payment.status === 'pending') {
     return 'pending';
+  }
+  if (payment.method === 'card' && payment.status === 'pending') {
+    return 'open';
   }
   return 'arranged';
 }
@@ -93,26 +99,58 @@ function paymentOptions({ arrival, policy, caller, isHomeBase, invoiceRecipientN
 }
 
 /**
- * Pure. The /card-payments entry of an online payment, as the app writes it
- * (src/modules/ui/arrivalPayment/sagas.ts createCardPayment); the payment
- * service listening there answers with the checkout URL (`data`) and the
- * status. The amount is the arrival's fee in cents, which
- * updateArrivalPaymentStatus.js checks before it marks the arrival paid.
+ * Pure. `payment` (as paymentOptions answers it) without the methods that
+ * charge the stored fee (a terminal or an online payment): for an arrival
+ * whose fee the server cannot check, where a choice of them is refused.
  */
+function withoutChargedMethods(payment) {
+  return { ...payment, options: payment.options.filter(option => option.method !== 'card' && option.method !== 'checkout') };
+}
+
 // Where the payment service sends the pilot after the checkout page:
 // 'app' for a pilot of the pilot app (a token of the central login, uid
 // login:<account>), whom the service sends to the pilot app's page
 // (its APP_RETURN_URL); for anyone else nothing, and the service sends
 // them to this instance's web app, as for a payment started there.
 function checkoutReturn(actor) {
-  return typeof actor.uid === 'string' && actor.uid.startsWith('login:') ? 'app' : undefined;
+  return typeof actor.uid === 'string' && actor.uid.startsWith(CENTRAL_LOGIN_UID_PREFIX) ? 'app' : undefined;
 }
 
-function checkoutPayment(key, arrival, { owner, now, returnTo }) {
+/** A fee in francs in cents, or null for anything but a finite number. */
+function centsOf(fee) {
+  return typeof fee === 'number' && Number.isFinite(fee) ? Math.round(fee * 100) : null;
+}
+
+function amountInCents(arrival) {
+  return centsOf(ownValue(arrival, 'feeTotalGross'));
+}
+
+/**
+ * Pure. Whether the stored fee of `arrival` is the one the server computes
+ * (`expectedFee`: francs, or null for none), to the cent.
+ */
+function feeMatches(arrival, expectedFee) {
+  return amountInCents(arrival) === centsOf(expectedFee);
+}
+
+/**
+ * Pure. The /card-payments entry of a terminal (`card`) or online
+ * (`checkout`) payment. The server builds it from the stored arrival and
+ * pushes it once, complete, through the card payment store
+ * (rtdbCardPaymentStore.create): the payment service listening there acts
+ * only on a new entry and answers in it with the checkout URL (`data`) and
+ * the status. The amount is the arrival's fee in cents, which
+ * updateArrivalPaymentStatus.js checks before it marks the arrival paid.
+ * `returnTo` is kept for online payments only.
+ */
+function cardPaymentEntry(key, arrival, { method, owner, now, returnTo }) {
+  if (method !== 'card' && method !== 'checkout') {
+    throw new TypeError('Not a card payment method');
+  }
   const payment = {
-    amount: Math.round(arrival.feeTotalGross * 100),
+    amount: amountInCents(arrival),
     currency: 'CHF',
-    method: 'checkout',
+    method,
     email: arrival.email,
     immatriculation: arrival.immatriculation,
     landings: arrival.landingCount,
@@ -126,7 +164,7 @@ function checkoutPayment(key, arrival, { owner, now, returnTo }) {
   if (owner) {
     payment.owner = owner;
   }
-  if (returnTo) {
+  if (returnTo && method === 'checkout') {
     payment.returnTo = returnTo;
   }
   if (arrival.landingFeeCode) {
@@ -142,6 +180,6 @@ function checkoutPayment(key, arrival, { owner, now, returnTo }) {
 }
 
 module.exports = {
-  paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutPayment, checkoutReturn, referenceNumber,
-  landingFeePayable,
+  paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutReturn, referenceNumber,
+  landingFeePayable, cardPaymentEntry, amountInCents, centsOf, feeMatches, withoutChargedMethods,
 };

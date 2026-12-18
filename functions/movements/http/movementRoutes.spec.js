@@ -77,8 +77,20 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
     findMovementOwners: jest.fn(async () => new Map()),
     findMovementTimes: jest.fn(async () => new Map()),
     loadPaymentFacts: jest.fn(async () => ({ invoiceRecipientNames: [], isHomeBase: false })),
-    createCardPayment: jest.fn(async () => '-Npay1'),
-    waitForCheckout: jest.fn(async () => ({ url: 'https://pay.example.com/c/1' })),
+    // As the adapter: decides on the stored arrival, records the payment
+    // method iff allowed.
+    recordPaymentMethodIf: jest.fn(async (key, decide) => {
+      const current = movements[`arrival/${key}`] ?? null;
+      let decision = decide(null);
+      if (current !== null) {
+        decision = decide(current);
+      }
+      if (!decision.ok) {
+        return decision;
+      }
+      movements[`arrival/${key}`] = { ...current, paymentMethod: decision.paymentMethod };
+      return { ...decision, arrival: movements[`arrival/${key}`] };
+    }),
     loadMovementsOfPeriod: jest.fn(async () => period),
     // As the adapter: decides on the stored value, removes it iff allowed.
     deleteMovementIf: jest.fn(async (type, key, decide) => {
@@ -1265,47 +1277,6 @@ describe('functions', () => {
       });
     });
 
-    describe('GET/POST /api/app/movements/arrivals/:key/payment', () => {
-      const priced = { createdBy: 'pilot@example.com', landingFeeSingle: 27.75, landingFeeTotal: 27.75, feeTotalGross: 30 };
-
-      it('tells the pilot how to pay, as the app would', async () => {
-        storeArrival(KEY, priced);
-
-        const response = await send('GET', `/api/app/movements/arrivals/${KEY}/payment`);
-
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({
-          due: true, amount: 30, currency: 'CHF', state: 'open', options: [{ method: 'checkout' }],
-        });
-      });
-
-      it('starts an online payment and answers the checkout URL', async () => {
-        storeArrival(KEY, priced);
-
-        const response = await send('POST', `/api/app/movements/arrivals/${KEY}/payment`, { body: { method: 'checkout' } });
-
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ method: 'checkout', checkoutUrl: 'https://pay.example.com/c/1' });
-        expect(repository.createCardPayment).toHaveBeenCalledWith(expect.objectContaining({ amount: 3000, arrivalReference: KEY }), actor('pilot-uid'));
-      });
-
-      it('answers 400, 403, 404 and 409 in the envelope', async () => {
-        storeArrival(KEY, priced);
-        await expectError(await send('POST', `/api/app/movements/arrivals/${KEY}/payment`, { body: { method: 'invoice', invoiceRecipientName: 'X' } }), 400, {
-          code: 'invalid-argument', message: 'This payment method is not offered for this arrival', details: { reason: 'method-not-offered' },
-        });
-        await expectError(await send('POST', `/api/app/movements/arrivals/${KEY}/payment`, { body: { foo: 1 } }), 400, {
-          code: 'invalid-argument',
-          message: 'Validation failed',
-          details: { reason: 'validation-failed', validationErrors: [{ field: 'method', reason: 'required' }, { field: 'foo', reason: 'unknown-field' }] },
-        });
-        expect((await send('GET', `/api/app/movements/arrivals/${KEY}/payment`, { uid: 'other-uid' })).status).toBe(403);
-        expect((await send('GET', '/api/app/movements/arrivals/-Nmissing/payment')).status).toBe(404);
-        storeArrival(KEY, { ...priced, paymentMethod: { method: 'checkout', status: 'completed' } });
-        expect((await send('POST', `/api/app/movements/arrivals/${KEY}/payment`, { body: { method: 'checkout' } })).status).toBe(409);
-      });
-    });
-
     describe('failures', () => {
       it('answers 500 and logs the disagreement when the rules reject an accepted write', async () => {
         repository.createMovement.mockRejectedValue(new RulesRejectedError('departures'));
@@ -1565,6 +1536,15 @@ describe('functions', () => {
         expect(deletion.status).toBe(401);
         expect((await deletion.json()).error.code).toBe('unauthenticated');
         expect(repository.deleteMovementIf).not.toHaveBeenCalled();
+
+        // Nor the status and the cancel of a card payment (the web app's).
+        for (const [method, path] of [
+          ['GET', `/api/app/movements/arrivals/${KEY}/payment/-Npay1aaaaaaaaaaaaaa`],
+          ['POST', `/api/app/movements/arrivals/${KEY}/payment/-Npay1aaaaaaaaaaaaaa/cancel`],
+        ]) {
+          const response = await login.request(path, { method, headers: { Authorization: `Bearer ${loginToken()}` } });
+          expect([method, path, response.status]).toEqual([method, path, 401]);
+        }
         expect(repository.movements[`arrival/${KEY}`]).toBeDefined();
       });
 
@@ -2009,6 +1989,55 @@ describe('functions', () => {
         expect(routes[getOne + 2]).toEqual([['get'], ['/app/movements/list', '/api/app/movements/list']]);
         expect(routes.filter(([methods]) => methods.includes('delete'))).toHaveLength(1);
         expect(routes.filter(([, paths]) => paths[0] === '/app/movements/list')).toHaveLength(1);
+      });
+
+      it('is followed in registerMovementRoutes by the four payment routes, once each', () => {
+        const app = express();
+        registerMovementRoutes(app, serverConfig, {
+          auth: fakeAuth, db: fakeDb, repository: fakeRepository(), cardPayments: { create: jest.fn(), find: jest.fn() },
+        });
+
+        const routes = routesOf(app);
+        const paymentPaths = [
+          ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment'],
+          ['/app/movements/arrivals/:key/payment/:paymentId', '/api/app/movements/arrivals/:key/payment/:paymentId'],
+          ['/app/movements/arrivals/:key/payment/:paymentId/cancel', '/api/app/movements/arrivals/:key/payment/:paymentId/cancel'],
+        ];
+        const payment = routes.filter(([, paths]) => paymentPaths.some(candidate => JSON.stringify(candidate) === JSON.stringify(paths)));
+        expect(payment).toEqual([
+          [['get'], paymentPaths[0], 5],
+          [['post'], paymentPaths[0], 6],
+          [['get'], paymentPaths[1], 4],
+          [['post'], paymentPaths[2], 4],
+        ]);
+        const list = routes.findIndex(([, paths]) => paths[0] === '/app/movements/list');
+        const firstPayment = routes.findIndex(([, paths]) => paths[0] === paymentPaths[0][0]);
+        expect(firstPayment).toBeGreaterThan(list);
+      });
+
+      it('serves the status of a card payment through registerMovementRoutes with the given store', async () => {
+        const entries = {
+          '-Npay1aaaaaaaaaaaaaa': { arrivalReference: KEY, owner: 'pilot-uid', status: 'success', method: 'card', amount: 3000 },
+        };
+        const app = express();
+        const ownRepository = fakeRepository();
+        ownRepository.movements[`arrival/${KEY}`] = { ...stored('arrival', policy, { createdBy: 'pilot@example.com' }), feeTotalGross: 30 };
+        registerMovementRoutes(app, serverConfig, {
+          auth: fakeAuth,
+          db: fakeDb,
+          repository: ownRepository,
+          cardPayments: { find: jest.fn(async id => entries[id] ?? null), cancelPending: jest.fn(), create: jest.fn(), waitForCheckout: jest.fn() },
+        });
+        const own = await listen(app);
+        try {
+          const response = await own.request(`/api/app/movements/arrivals/${KEY}/payment/-Npay1aaaaaaaaaaaaaa`, {
+            headers: { Authorization: 'Bearer token-pilot-uid' },
+          });
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({ status: 'success', method: 'card' });
+        } finally {
+          await own.close();
+        }
       });
 
       it('is exported by the movements module', () => {

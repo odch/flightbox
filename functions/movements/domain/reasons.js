@@ -28,6 +28,15 @@ const REASONS = Object.freeze({
   NOT_FOUND: 'not-found',
   // decideDelete: the shared guest and kiosk sessions never delete.
   SHARED_SESSION: 'shared-session',
+  // decidePaymentRecord and payArrival: {code, reason}
+  ALREADY_PAID: 'already-paid',
+  NO_PAYMENT_DUE: 'no-payment-due',
+  METHOD_NOT_OFFERED: 'method-not-offered',
+  CHECKOUT_FAILED: 'checkout-failed',
+  // The stored fee is not (yet) the one the server computes.
+  FEE_PENDING: 'fee-pending',
+  // The server could not compute its fee (a strategy it does not have).
+  FEE_NOT_COMPUTABLE: 'fee-not-computable',
 });
 
 const CODES = Object.freeze({
@@ -35,6 +44,8 @@ const CODES = Object.freeze({
   FAILED_PRECONDITION: 'failed-precondition',
   // decideDelete: none stored, or none the caller may see.
   NOT_FOUND: 'not-found',
+  // decidePaymentRecord: a method the caller is not offered.
+  INVALID_ARGUMENT: 'invalid-argument',
 });
 
 module.exports = { REASONS, CODES };

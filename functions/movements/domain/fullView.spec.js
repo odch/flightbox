@@ -301,7 +301,7 @@ describe('fullView', () => {
       // eslint-disable-next-line global-require
       const { decideDelete, isSharedSession } = require('./decideDelete');
       // eslint-disable-next-line global-require
-      const { isOwnerOrAdmin } = require('./checkWriteAccess');
+      const { isOwnerOrAdmin, mayActAsWriter } = require('./checkWriteAccess');
       expect(domain.mayReadInFull).toBe(mayReadInFull);
       expect(domain.toFullView).toBe(toFullView);
       expect(domain.FULL_VIEW_FIELDS).toBe(FULL_VIEW_FIELDS);
@@ -309,6 +309,8 @@ describe('fullView', () => {
       expect(domain.isSharedSession).toBe(isSharedSession);
       expect(domain.isOwnerOrAdmin).toBe(isOwnerOrAdmin);
       expect(typeof isOwnerOrAdmin).toBe('function');
+      expect(domain.mayActAsWriter).toBe(mayActAsWriter);
+      expect(typeof mayActAsWriter).toBe('function');
     });
   });
 });

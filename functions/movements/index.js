@@ -14,10 +14,14 @@
 //   http/         Express routes of the app API
 //   triggers/     bump the list's change marker on every movement write
 //                 (exported by functions/index.js)
-// functions/api/index.js registers the item routes (with the list) on every
-// project and the rest only when one of the two is set.
+// functions/api/index.js registers the item routes (with the list) and the
+// landing fee payment routes on every project and the rest only when one
+// of the two is set. The payment routes write /card-payments with the
+// Admin SDK (adapters/rtdbCardPaymentStore.js).
 
 const { registerMovementRoutes, registerMovementItemRoutes } = require('./http/movementRoutes');
 const { registerMovementListRoutes } = require('./http/movementListRoutes');
 
-module.exports = { registerMovementRoutes, registerMovementItemRoutes, registerMovementListRoutes };
+const { registerArrivalPaymentRoutes } = require('./http/arrivalPaymentRoutes');
+
+module.exports = { registerMovementRoutes, registerMovementItemRoutes, registerMovementListRoutes, registerArrivalPaymentRoutes };

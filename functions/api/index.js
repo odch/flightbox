@@ -176,7 +176,9 @@ const loginTokens = createLoginTokenVerifier(projectConfig.centralLogin)
 // For the web app on every project: reading one movement, deleting
 // movements, and the movement list with its change marker and the frequent
 // aerodromes (functions/movements: registerMovementItemRoutes, the list in
-// movementListRoutes.js, Firebase ID tokens only). The rest of
+// movementListRoutes.js, Firebase ID tokens only), and paying the landing
+// fee (functions/movements: registerArrivalPaymentRoutes, with the status
+// and the cancel of a card payment for Firebase ID tokens only). The rest of
 // the movement API: the web app's movement writes (movementWritesViaApi)
 // and API clients with tokens of the central login (centralLogin, e.g. the
 // Open Digital MCP hub). centralLogin alone leaves the app writing to the
@@ -186,6 +188,7 @@ if (projectConfig.movementWritesViaApi === true || projectConfig.centralLogin) {
   movements.registerMovementRoutes(api, projectConfig, {loginTokens})
 } else {
   movements.registerMovementItemRoutes(api, projectConfig, {loginTokens})
+  movements.registerArrivalPaymentRoutes(api, projectConfig, {loginTokens})
 }
 // The pilot app's routes (functions/pilotApp), on every instance with a
 // generated config: the instance's configuration and the caller's profile.

@@ -133,4 +133,14 @@ function isOwnerOrAdmin({ actor, movement, policy }) {
     || isOwnedBy(movement, ownerEmailOf(actor));
 }
 
-module.exports = { checkWriteAccess, isOwnerOrAdmin, ONE_DAY_MS };
+/**
+ * Pure. Whether `actor` may act on the stored `movement` as a writer would:
+ * anyone where access is shared, otherwise whoever the ownership check of
+ * a write allows. Unlike isOwnerOrAdmin it lets the guest and the kiosk act
+ * on movements without an owner, as the write rule does.
+ */
+function mayActAsWriter({ actor, movement, policy }) {
+  return isPlainObject(movement) && (!policy.personalAccess || isOwnershipAllowed({ actor, existing: movement, next: movement }));
+}
+
+module.exports = { checkWriteAccess, isOwnerOrAdmin, mayActAsWriter, ONE_DAY_MS };

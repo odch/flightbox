@@ -237,6 +237,13 @@ generated config (`feeTables`, validated by `tasks/generateServerConfig.js`). Ea
 tariff. `default` without `landingFees` prices nothing (logged, like an unknown strategy). Arrivals stored before are
 priced at their next change.
 
+The payment of the landing fee uses the same computation (`functions/fees/serverFees.js`): a card or online payment
+charges only the fee the server computes, and completes the arrival only when the paid amount is that fee. With an
+unknown strategy, or a tariff without a fee for the arrival, no card or online payment is offered or can be started
+(`fee-not-computable`); the payment still shows the stored fee and cash and invoices can be chosen. A failing
+database read is not such a case: the request fails (500) and can be retried. Without the database strategy the amount is
+the fee the app stored, which clients can write; see Paying the landing fee in the README.
+
 ### `environments`
 
 Description of the environments. Each environment description consists of the following properties:
@@ -601,20 +608,28 @@ its `createdBy`, as the caller (at most 10 reads at once); a read the rules deny
 readable. The time of an associated movement not in the list is read by the server (its `negativeTimestamp`, at most
 10 reads at once), also for another pilot's: only `position` reaches the caller.
 
-Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`): the API
-offers exactly what the app's arrival wizard offers the caller (`functions/movements/domain/paymentOptions.js`,
-parity with `src/util/paymentMethods.ts` in `src/util/paymentOptions.parity.spec.js`): payment only when a fee is due
-and the aircraft is not a club or home-base aircraft unless `homebasePayment`; the `paymentMethods` whose
-`authCondition` holds (a caller of the central login is never a kiosk), the card terminal (`card`) only for local
-sign-ins, invoice once per recipient whose `emails` list the caller. `GET` answers `{due, amount, currency, options,
-state}` (`state`: `open`, `pending`, `paid`, `arranged`); `POST {method, invoiceRecipientName?}` records the method on
-the arrival like any change (ownership, lock), and for `checkout` also pushes the `/card-payments` entry the app writes
-(amount = the arrival's `feeTotalGross` in cents), waits up to 10 seconds for the payment service's checkout URL and
-answers `{method, checkoutUrl}` (`null` when the service did not answer in time). `updateArrivalPaymentStatus` marks
-the arrival paid as for the app. For a caller of the central login (the pilot app and its MCP) the entry carries
-`returnTo: 'app'` (the only value the rules accept): the payment service (odch/flightbox-stripe) then sends the pilot
-back from the checkout to the pilot app's page of the arrival (its `APP_RETURN_URL`) instead of this web app, where
-the pilot is mostly not signed in; without `APP_RETURN_URL` as before.
+Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`; on
+every project, not only with `movementWritesViaApi` or `centralLogin`): the server decides what the caller may
+choose (`functions/movements/domain/paymentOptions.js`, checked per project in
+`functions/movements/domain/paymentOptions.projects.spec.js`), and the app's arrival wizard shows exactly that:
+payment only when a fee is due and the aircraft is not a club or home-base aircraft unless `homebasePayment`; the
+`paymentMethods` whose `authCondition` holds (a caller of the central login is never a kiosk), the card terminal
+(`card`) only for local sign-ins (guest and kiosk), invoice once per recipient whose `emails` list the caller's
+verified address. `GET`
+answers `{due, amount, currency, options, state}` (`state`: `open`, also for a terminal payment not completed,
+`pending`, `paid`, `arranged`). `POST {method, invoiceRecipientName?}` records the method on the arrival in a
+transaction with the Admin SDK (ownership as the write rules: the owner, admins, guest and kiosk for arrivals
+without owner, everyone where access is shared; the movement lock). For `card` and `checkout` the server then
+writes the `/card-payments` entry itself with the Admin SDK (amount = the arrival's `feeTotalGross` in cents). The
+terminal (`card`, kiosk sessions) answers `{method, paymentId}` at once; the web app polls
+`GET .../payment/<paymentId>` for its status and may cancel it with `POST .../payment/<paymentId>/cancel` (both
+Firebase ID tokens only). For `checkout` the server waits up to 10 seconds for the payment service's checkout URL
+and answers `{method, checkoutUrl}` (`null` when the service did not answer in time; for Firebase ID tokens also
+`paymentId`). `updateArrivalPaymentStatus` marks the arrival paid with the method that was paid. For a caller of
+the central login (the pilot app and its MCP) the entry carries `returnTo: 'app'`: the payment service
+(odch/flightbox-stripe) then sends the pilot back from the checkout to the pilot app's page of the arrival (its
+`APP_RETURN_URL`) instead of this web app, where the pilot is mostly not signed in; without `APP_RETURN_URL` as
+before.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.
