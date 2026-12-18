@@ -62,7 +62,10 @@ describe('movements', () => {
         cy.get(`[data-cy=remarks]`).type('Testankunft');
         cy.get(`[data-cy=next-button]`).click();
 
-        cy.get(`[data-cy=finish-button]`).click();
+        // The finish page asks the payment API first (a cold start and, for
+        // an arrival without a fee, up to 3 s of waiting for a fee the
+        // server computes)
+        cy.get(`[data-cy=finish-button]`, {timeout: 20000}).click();
         cy.hash().should('eq', '#/');
 
         cy.window().then(win => win.firebase.getRef('/arrivals').once('value').then(snapshot => {
