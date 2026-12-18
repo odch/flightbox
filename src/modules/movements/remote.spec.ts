@@ -346,7 +346,7 @@ describe('modules', () => {
           expect(update).not.toHaveBeenCalled();
         });
 
-        it('patches only the payment method (saveMovementPaymentMethod)', async () => {
+        it('patches a nested field as given', async () => {
           fetchMock.mockResolvedValue(jsonResponse(200, {key: 'arr-key'}));
           const paymentMethod = {method: 'card', status: 'completed'};
 

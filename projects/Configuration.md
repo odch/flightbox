@@ -363,8 +363,8 @@ Example: `true`
 
 ### `movementWritesViaApi`
 
-Moves the app's movement writes (creating and editing departures and arrivals, setting the payment method of an
-arrival) from direct Realtime Database writes to the API of the Cloud Functions. The functions check each write
+Moves the app's movement writes (creating and editing departures and arrivals) from direct Realtime Database
+writes to the API of the Cloud Functions. The functions check each write
 with the same rules as the database (required fields, formats, runways, routes, flight types, ownership,
 movement lock) and derive `negativeTimestamp`, `createdBy` and `createdBy_orderKey` themselves. On top of the
 database rules they check what the app's wizard requires (`functions/movements/domain/checkAppRules.js`), so that
@@ -396,10 +396,8 @@ Differences to direct database writes:
   further clicks on "Speichern" are ignored.
 * Every save is an HTTP request to the `api` function: slower, and a cold start can take a few seconds. No
   progress is shown meanwhile.
-* The payment method of an arrival is saved in the background: if that fails, it is only logged in the
-  browser console, the user is not told, and the arrival stays without payment method (for `checkout` it is
-  then not marked as paid). Before redirecting to the checkout page, the app waits until the write has
-  finished, so that leaving the page does not cancel it.
+* The payment method of an arrival is not part of these writes: on every project the app chooses it through
+  the payment API (README, «Paying the landing fee»), which records it before it answers.
 * Updating a movement that does not exist (any more) fails with `404`; the database created it if the rules
   allowed the write.
 * The server sets `negativeTimestamp`, `createdBy` and `createdBy_orderKey`; the values of the app are ignored.

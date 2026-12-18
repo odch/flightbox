@@ -317,6 +317,13 @@ describe('functions', () => {
       });
     });
 
+    it('lists no invoice recipients per user: the payment options name them', () => {
+      const { api } = loadApi({ reportApiEnabled: false });
+      const paths = routeLayers(api).map(layer => layer.route.path).flat();
+
+      expect(paths.filter(path => path.includes('users/me/invoice-recipients'))).toEqual([]);
+    });
+
     it('has no report or API key routes for tenants without an API feature', () => {
       const { api } = loadApi({ reportApiEnabled: false });
       const paths = routeLayers(api).map(layer => layer.route.path).flat();

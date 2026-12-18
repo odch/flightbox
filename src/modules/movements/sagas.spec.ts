@@ -1413,36 +1413,58 @@ describe('modules', () => {
         });
       });
 
-      describe('saveMovementPaymentMethod', () => {
-        it('should save movement payment method', () => {
-          const key = 'dep-key-1';
-          const paymentMethod = 'cash';
-          const action = actions.saveMovementPaymentMethod('departure', key, paymentMethod);
-
-          const generator = sagas.saveMovementPaymentMethod(action);
-
-          expect(generator.next().value).toEqual(
-            call(remote.saveMovement, '/departures', key, { paymentMethod })
-          );
-          // The list shows the new payment state at once.
-          expect(generator.next('dep-key-1').value).toEqual(put(actions.refreshMovements()));
-          expect(generator.next().done).toEqual(true);
+      // The server alone records the payment method of an arrival: the edit
+      // form loads the stored arrival with it, and sending it back would make
+      // the server refuse the whole edit once the stored value has changed
+      // (e.g. a pending checkout completed meanwhile). A save merges the
+      // top-level fields, so the stored method stays as it is.
+      describe('never sends the payment method of the edited arrival', () => {
+        const arrivalValues = (fields: Record<string, unknown>) => ({
+          type: 'arrival',
+          immatriculation: 'HBABC',
+          date: '2016-10-09',
+          time: '16:00',
+          ...fields,
         });
 
-        it('should handle errors silently', () => {
-          const key = 'dep-key-1';
-          const paymentMethod = 'cash';
-          const action = actions.saveMovementPaymentMethod('departure', key, paymentMethod);
+        const savedMovementOf = (formValues: Record<string, unknown>) => {
+          const generator = sagas.saveMovement();
+          expect(generator.next().value).toEqual(select(sagas.wizardFormValuesSelector));
+          expect(generator.next(formValues).value).toEqual(select(sagas.authSelector));
+          const effect: any = generator.next({email: 'pilot@example.com'}).value;
+          expect(effect.type).toBe('CALL');
+          expect(effect.payload.fn).toBe(remote.saveMovement);
+          return effect.payload.args;
+        };
 
-          const generator = sagas.saveMovementPaymentMethod(action);
+        it('leaves it out of an update', () => {
+          const [path, key, movement] = savedMovementOf(arrivalValues({
+            key: 'existing-arrival-key',
+            paymentMethod: {method: 'checkout', status: 'pending'},
+            createdBy: 'pilot@example.com',
+          }));
 
-          expect(generator.next().value).toEqual(
-            call(remote.saveMovement, '/departures', key, { paymentMethod })
-          );
+          expect(path).toBe('/arrivals');
+          expect(key).toBe('existing-arrival-key');
+          expect(movement).not.toHaveProperty('paymentMethod');
+          expect(movement).toMatchObject({immatriculation: 'HBABC', dateTime: '2016-10-09T14:00:00.000Z'});
+        });
 
-          // Nothing changed, so there is nothing to refresh.
-          const error = new Error('save failed');
-          expect(generator.throw(error).done).toEqual(true);
+        it('leaves it out of a create', () => {
+          const [path, key, movement] = savedMovementOf(arrivalValues({
+            paymentMethod: {method: 'cash'},
+          }));
+
+          expect(path).toBe('/arrivals');
+          expect(key).toBeUndefined();
+          expect(movement).not.toHaveProperty('paymentMethod');
+          expect(movement).toMatchObject({immatriculation: 'HBABC'});
+        });
+
+        it('no longer saves a payment method on its own', () => {
+          expect((sagas as any).saveMovementPaymentMethod).toBeUndefined();
+          expect((actions as any).saveMovementPaymentMethod).toBeUndefined();
+          expect((actions as any).SAVE_MOVEMENT_PAYMENT_METHOD).toBeUndefined();
         });
       });
 

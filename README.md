@@ -192,7 +192,6 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/reports/airstat` | admin | Airstat CSV of a month for the [admin reports](#admin-reports) (airstat, yearly summary) |
 | `GET` | `/api/reports/landings/arrivals` | admin | Arrivals of a month for the landings list, see [admin reports](#admin-reports) |
 | `GET` | `/api/reports/invoices/arrivals` | admin | Paid arrivals of a month for the invoice recipients, see [admin reports](#admin-reports) |
-| `GET` | `/api/users/me/invoice-recipients` | user | [Invoice recipients](#invoice-recipients) of the user |
 | `GET` | `/api/users/me/session` | user | The [session flags](#session-profile-and-passkeys) |
 | `GET` | `/api/users/me/profile` | user, not guest or kiosk | The own [profile](#session-profile-and-passkeys) |
 | `PATCH` | `/api/users/me/profile` | user, not guest or kiosk | Changes its fields |
@@ -896,9 +895,11 @@ so the request logs of the platform and the path of a logged internal error cont
 
 #### Invoice recipients ####
 
-`GET /api/users/me/invoice-recipients` (user): the names of the invoice recipients (`/settings/invoiceRecipients`)
-whose e-mail addresses include the user's, as a JSON array, e.g. `["Motorfluggruppe"]`; `[]` for a login without
-e-mail address, such as guest and kiosk. `500` with an `error` message when the lookup fails.
+Admins keep the invoice recipients (`/settings/invoiceRecipients`, see [setting lists](#setting-lists)). A
+caller whose verified e-mail address is on a recipient's list is offered an invoice to that recipient among the
+options of [Paying the landing fee](#paying-the-landing-fee); an address the caller never proved is offered
+none, and neither is any address of the shared guest and kiosk sessions. There is no route of its own that
+lists a user's recipients.
 
 #### Help text ####
 
