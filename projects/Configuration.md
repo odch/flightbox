@@ -952,35 +952,44 @@ The job reads only this block and never sees Flightbox personal data.
 - ADS-B (daily 05:37 UTC, retried at 09:17 UTC): the job `adsb` downloads the adsb.lol archive of the previous day
   **once** (`run.js --all --source adsb --out-dir payloads`) and writes the payload of every project/env that has
   the flag and `adsb.enabled` on to `payloads/<project>_<env>.json`.
-- The job `upload` then runs per GitHub environment of the matrix (one Firebase project each). It uploads that
+- The job `upload` then runs per project/env of its matrix (one Firebase project each). It uploads that
   file (`run.js --project <p> --env <e> --source adsb --in payloads/<p>_<e>.json`), or, for OGN (daily 21:07 UTC),
   fetches and uploads the flight book of the day.
 - A project/env that the `adsb` job finds enabled but that is missing from the matrix is detected and not
   uploaded; a matrix entry without an enabled config logs "disabled" and exits successfully.
 
 **Service token.** The upload authenticates with a service token, not with an API key or a user:
-- the token is the environment secret `MOVEMENT_DETECTION_TOKEN` of the GitHub environment (at least 32 characters);
-- each run first stores its SHA-256 at `/serviceTokens/movementDetection` (`{"sha256": "<hex>"}`) with
-  `firebase database:set`, so changing the secret takes effect on the next run, without a deploy;
-- the API compares the hash in constant time. The database rules give no client access to `/serviceTokens`;
-- the token can do nothing but upload detections. An environment without the secret is skipped with a notice.
+- each project/env of the matrix has its own token, the secret `MOVEMENT_DETECTION_TOKEN_<TARGET>` (e.g.
+  `MOVEMENT_DETECTION_TOKEN_LSZE_TEST`, at least 32 characters) of the GitHub environment `movement-detection`;
+- the database of that project/env holds only the token's SHA-256 at `/serviceTokens/movementDetection`
+  (`{"sha256": "<hex>"}`), set by hand; the API compares it in constant time. The database rules give no client
+  access to `/serviceTokens`;
+- the token can do nothing but upload detections, and the job has no Firebase credentials. So the environment
+  `movement-detection` needs no required reviewers, unlike the deploy environments, and the scheduled runs do not
+  wait for an approval. A matrix entry without its secret is skipped with a notice.
 
 Attribution: the operator check contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL). OGN data is
 never older than 24 hours when fetched or stored, and devices that are not tracked or not identified are dropped.
 
-**Maintainer TODO (setup)** per GitHub environment of the matrix (currently `lsze_test`, `lsze_prod`, `lszt_test`
-and `lszt_prod`):
-1. Generate a token, e.g. `openssl rand -base64 32`, and store it as environment secret `MOVEMENT_DETECTION_TOKEN`.
-   To rotate it, store a new value; the next run replaces the hash.
-2. Make sure the environment has the secret `FIREBASE_TOKEN` and the variables `PROJECT`, `FIREBASE_PROJECT` and
-   `FIREBASE_RTDB_NAME` (the deploy workflows use the same ones).
-3. Allow `develop` (the default branch, where the schedule runs) as a deployment branch of the environment.
-4. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections.
-5. Start the workflow once by hand ("Run workflow", source `adsb`) and check the "Abgleich" tab.
+**Maintainer TODO (setup)**, once: create the GitHub environment `movement-detection` without required reviewers,
+with `develop` (the default branch, where the schedule runs) as its only deployment branch, so that workflows of
+other branches cannot read its secrets. Then per project/env of the matrix (currently `LSZE_TEST`, `LSZE_PROD`,
+`LSZT_TEST` and `LSZT_PROD`):
+1. Generate a token, e.g. `openssl rand -base64 32`, and store it as secret `MOVEMENT_DETECTION_TOKEN_<TARGET>` of
+   the environment `movement-detection`.
+2. Store its SHA-256 in the database of that project/env: get the hash with
+   `read -rs TOKEN && printf '%s' "$TOKEN" | sha256sum` (paste the token, then Enter; it stays out of the shell
+   history) and set `/serviceTokens/movementDetection/sha256` to the 64 hex characters, in the Firebase console or
+   with `firebase database:set /serviceTokens/movementDetection --data '{"sha256":"<hex>"}' --project <firebase
+   project>`. To rotate the token, change the secret and the hash; until both are changed, the uploads fail with
+   401.
+3. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections.
+4. Start the workflow once by hand ("Run workflow", source `adsb`) and check the "Abgleich" tab.
 
 **Teardown** (turning the flag off again), in this order:
-1. Remove the environment from the matrix of the workflow.
-2. Delete the secret `MOVEMENT_DETECTION_TOKEN` and remove `/serviceTokens/movementDetection` from the database.
+1. Remove the project/env from the matrix of the workflow.
+2. Delete the secret `MOVEMENT_DETECTION_TOKEN_<TARGET>` and remove `/serviceTokens/movementDetection` from the
+   database.
 3. `firebase functions:delete movementDetectionsOnDepartureWrite movementDetectionsOnArrivalWrite
    scheduledCleanupMovementDetections --region europe-west1 --project <firebase project> --force` (the
    non-interactive `firebase deploy --only functions` aborts when it would have to delete functions).

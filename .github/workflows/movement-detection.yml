@@ -72,9 +72,13 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
-  # Per GitHub environment (one Firebase project each): stores the hash of
-  # the service token and uploads the ADS-B payload, or fetches and uploads
-  # the OGN day.
+  # Per project/env: uploads the ADS-B payload, or fetches and uploads the
+  # OGN day, with the project/env's service token. The environment
+  # movement-detection has no required reviewers (the scheduled runs must
+  # not wait for an approval) and holds nothing but the service tokens, one
+  # secret per target; it has no Firebase credentials. The SHA-256 of each
+  # token is set once by hand in the target's database
+  # (projects/Configuration.md).
   upload:
     needs: adsb
     if: >-
@@ -89,33 +93,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - environment: lsze_test
+          - target: LSZE_TEST
+            project: lsze
             env: test
-          - environment: lsze_prod
+          - target: LSZE_PROD
+            project: lsze
             env: production
-          - environment: lszt_test
+          - target: LSZT_TEST
+            project: lszt
             env: test
-          - environment: lszt_prod
+          - target: LSZT_PROD
+            project: lszt
             env: production
-    environment: ${{ matrix.environment }}
+    environment: movement-detection
     concurrency:
-      group: movement-detection-${{ matrix.environment }}
+      group: movement-detection-${{ matrix.target }}
       cancel-in-progress: false
     env:
       SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.source || (github.event.schedule == '7 21 * * *' && 'ogn' || 'adsb') }}
+      PROJECT: ${{ matrix.project }}
       TARGET_ENV: ${{ matrix.env }}
-      PROJECT: ${{ vars.PROJECT }}
-      FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
-    # The service token is given only to the steps that use it (not to the
-    # actions or to firebase-tools); the first step sees only whether it is set.
+      TOKEN_SECRET: MOVEMENT_DETECTION_TOKEN_${{ matrix.target }}
+    # The service token is given only to the step that uses it (not to the
+    # actions); the first step sees only whether it is set.
     steps:
-      - name: Skip environments without a service token
+      - name: Skip targets without a service token
         id: token
         env:
-          HAS_TOKEN: ${{ secrets.MOVEMENT_DETECTION_TOKEN != '' }}
+          HAS_TOKEN: ${{ secrets[format('MOVEMENT_DETECTION_TOKEN_{0}', matrix.target)] != '' }}
         run: |
           if [ "$HAS_TOKEN" != true ]; then
-            echo "::notice::MOVEMENT_DETECTION_TOKEN is not set for ${{ matrix.environment }}; skipped"
+            echo "::notice::$TOKEN_SECRET is not set; skipped"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -129,34 +137,18 @@ jobs:
         with:
           name: adsb-payloads
           path: payloads/
-      # The API only stores the SHA-256 of the token. Writing it on every
-      # run makes a rotated secret effective without a functions deploy.
-      - name: Store the token hash in the database
-        if: steps.token.outputs.skip != 'true'
-        env:
-          MOVEMENT_DETECTION_TOKEN: ${{ secrets.MOVEMENT_DETECTION_TOKEN }}
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-          RTDB_NAME: ${{ vars.FIREBASE_RTDB_NAME }}
-        run: |
-          if [ "${#MOVEMENT_DETECTION_TOKEN}" -lt 32 ]; then
-            echo "::error::MOVEMENT_DETECTION_TOKEN must be at least 32 characters"
-            exit 1
-          fi
-          hash=$(printf '%s' "$MOVEMENT_DETECTION_TOKEN" | sha256sum | cut -d' ' -f1)
-          unset MOVEMENT_DETECTION_TOKEN  # firebase-tools needs only the hash
-          printf '{"sha256":"%s"}' "$hash" > token-hash.json
-          npx --yes firebase-tools@14.27.0 database:set /serviceTokens/movementDetection token-hash.json \
-            --project "$FIREBASE_PROJECT" --instance "$RTDB_NAME" --force
-          rm token-hash.json
       - name: Upload the detected movements
         if: steps.token.outputs.skip != 'true'
         env:
-          MOVEMENT_DETECTION_TOKEN: ${{ secrets.MOVEMENT_DETECTION_TOKEN }}
+          MOVEMENT_DETECTION_TOKEN: ${{ secrets[format('MOVEMENT_DETECTION_TOKEN_{0}', matrix.target)] }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DATE: ${{ inputs.date }}
         run: |
-          args=(--project "$PROJECT" --env "$TARGET_ENV" --source "$SOURCE"
-            --expect-firebase-project "$FIREBASE_PROJECT")
+          if [ "${#MOVEMENT_DETECTION_TOKEN}" -lt 32 ]; then
+            echo "::error::$TOKEN_SECRET must be at least 32 characters"
+            exit 1
+          fi
+          args=(--project "$PROJECT" --env "$TARGET_ENV" --source "$SOURCE")
           if [ "$SOURCE" = adsb ]; then
             args+=(--in "payloads/${PROJECT}_${TARGET_ENV}.json")
           elif [ -n "$DATE" ]; then
