@@ -864,6 +864,9 @@ function buildServerConfig(project, conf, env) {
     movementWritesViaApi,
     lockOnDateTime: readFlag(project, env, merged, 'lockOnDateTime'),
     loginForm: buildLoginForm(project, env, merged),
+    // The movement list masks the contact data of others for non-admins
+    // (as the app's list did).
+    maskContactInformation: readFlag(project, env, merged, 'maskContactInformation'),
     enabledFlightTypes: buildFlightTypes(project, env, merged),
     // Not per project: the list the database rules accept (aircraftCategory).
     aircraftCategories: aircraftCategoriesData.map(category => category.name),
