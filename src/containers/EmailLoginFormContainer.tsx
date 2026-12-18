@@ -16,6 +16,7 @@ const mapStateToProps = (state: RootState) => {
   let otpVerificationFailure = false;
   let passkeyLoginSubmitting = false;
   let passkeyLoginFailure = false;
+  let passkeyLoginEmailNotVerified = false;
 
   if (state.auth) {
     submitting = state.auth.submitting || false;
@@ -25,6 +26,7 @@ const mapStateToProps = (state: RootState) => {
     otpVerificationFailure = state.auth.otpVerificationFailure || false;
     passkeyLoginSubmitting = (state.auth.passkeyLogin && state.auth.passkeyLogin.submitting) || false;
     passkeyLoginFailure = (state.auth.passkeyLogin && state.auth.passkeyLogin.failure) || false;
+    passkeyLoginEmailNotVerified = (state.auth.passkeyLogin && state.auth.passkeyLogin.emailNotVerified) || false;
   }
 
   return {
@@ -39,6 +41,7 @@ const mapStateToProps = (state: RootState) => {
     passkeysEnabled: __CONF__.passkeysEnabled === true,
     passkeyLoginSubmitting,
     passkeyLoginFailure,
+    passkeyLoginEmailNotVerified,
   };
 };
 

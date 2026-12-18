@@ -1,4 +1,4 @@
-import {call, put, select, take} from 'redux-saga/effects';
+import {call, cancel, fork, join, put, select, take} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
@@ -20,6 +20,7 @@ import {
   registerPasskey as fbRegisterPasskey,
   authenticateWithPasskey as fbAuthenticateWithPasskey,
   removePasskey as fbRemovePasskey,
+  isEmailNotVerifiedError,
 } from '../../util/webauthn';
 import {
   allowCentralSignIn,
@@ -33,8 +34,10 @@ import {
   startCentralSignIn,
   takeCentralSignInCallback,
   takeCentralSignInToken,
-  turnOffCentralSignIn
+  turnOffCentralSignIn,
+  centralLoginOnly
 } from '../../util/centralSignIn';
+import {updateEmail} from '../ui/loginPage/actions';
 
 jest.mock('../../util/firebase');
 jest.mock('../../util/webauthn');
@@ -169,6 +172,7 @@ describe('modules', () => {
             token: 'validtoken',
             uid: 'myadminuser',
             email: 'admin@example.com',
+            emailVerified: false,
             guest: false,
             kiosk: false,
             local: false
@@ -204,6 +208,7 @@ describe('modules', () => {
             token: 'validtoken',
             uid: 'myadminuser',
             email: 'admin@example.com',
+            emailVerified: false,
             guest: false,
             kiosk: false,
             local: false
@@ -232,6 +237,7 @@ describe('modules', () => {
             token: 'validtoken',
             uid: 'terminaluser',
             email: 'terminal@example.com',
+            emailVerified: false,
             guest: false,
             kiosk: false,
             local: false
@@ -261,6 +267,7 @@ describe('modules', () => {
             token: 'validtoken',
             uid: 'testuser',
             email: 'testuser@example.com',
+            emailVerified: false,
             guest: false,
             kiosk: false,
             local: false
@@ -291,6 +298,7 @@ describe('modules', () => {
             token: 'validtoken',
             uid: 'vieweruser',
             email: 'viewer@example.com',
+            emailVerified: true,
             guest: false,
             kiosk: false,
             local: false
@@ -328,6 +336,7 @@ describe('modules', () => {
             token: 'sharedtoken',
             uid,
             email: 'listed@example.com',
+            emailVerified: true,
             ...shared,
             local: true
           })));
@@ -448,6 +457,20 @@ describe('modules', () => {
             generator.next();
             expect(generator.next(null)).toEqual({done: true, value: false});
           });
+        });
+
+        it('carries whether the session\'s address is verified (only true counts)', () => {
+          const verifiedOf = (emailVerified: unknown) => {
+            const generator = sagas.doListenFirebaseAuthentication(actions.firebaseAuthentication({
+              uid: 'pilot', expires: 1, token: 'validtoken', email: 'pilot@example.com', emailVerified
+            }));
+            generator.next();
+            return (generator.next(flagsOf()).value as any).payload.action.payload.authData.emailVerified;
+          };
+          expect(verifiedOf(true)).toBe(true);
+          expect(verifiedOf(false)).toBe(false);
+          expect(verifiedOf(undefined)).toBe(false);
+          expect(verifiedOf('true')).toBe(false);
         });
 
         it('remembers a personal account with a verified address, not a shared or unverified one', () => {
@@ -993,6 +1016,111 @@ describe('modules', () => {
           expect(generator.throw(error).value).toEqual(put(actions.loginWithPasskeyFailure()));
 
           expectDoneWithoutReturn(generator);
+        });
+      });
+
+      describe('doLoginWithPasskey of an account whose address was never verified', () => {
+        let setItemSpy: jest.SpyInstance;
+
+        beforeEach(() => {
+          setItemSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+          setItemSpy.mockRestore();
+        });
+
+        it('puts the failure that sends the pilot to the e-mail code', () => {
+          const generator = sagas.doLoginWithPasskey(actions.loginWithPasskey('user@example.com'));
+          generator.next();
+          const error = new Error('Email address not verified');
+          (isEmailNotVerifiedError as jest.Mock).mockImplementation(e => e === error);
+          expect(generator.throw(error).value).toEqual(put(actions.loginWithPasskeyFailure(true)));
+          expect(isEmailNotVerifiedError).toHaveBeenCalledWith(error);
+          expectDoneWithoutReturn(generator);
+          (isEmailNotVerifiedError as jest.Mock).mockReset();
+        });
+      });
+
+      describe('doConfirmEmailWithCode', () => {
+        const PILOT = {uid: 'pilot', email: 'pilot@example.com', emailVerified: false, guest: false, kiosk: false, local: true};
+
+        beforeEach(() => {
+          (global as any).__CONF__ = {...(global as any).__CONF__, loginForm: 'email'};
+        });
+
+        it('signs out and sends a code to the session\'s own address', () => {
+          const generator = sagas.doConfirmEmailWithCode();
+          expect(generator.next().value).toEqual(select(sagas.authDataSelector));
+          expect(generator.next(PILOT).value).toEqual(call(centralLoginOnly));
+          expect(generator.next(false).value).toEqual(fork(sagas.waitForSignOut));
+          const task: any = {id: 'sign-out-task'};
+          // No silent sign-in through the central login meanwhile: the
+          // login page waits for the code
+          expect(generator.next(task).value).toEqual(call(turnOffCentralSignIn));
+          expect(generator.next().value).toEqual(call(fbUnauth));
+          expect(generator.next().value).toEqual(join(task));
+          // After the sign-out, which resets the login page
+          expect(generator.next().value).toEqual(put(updateEmail('pilot@example.com')));
+          expect(generator.next().value).toEqual(
+            call(sagas.sendAuthenticationEmail, actions.sendAuthenticationEmail('pilot@example.com', true))
+          );
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('leaves the central login to verify the address where it is the only login', () => {
+          const generator = sagas.doConfirmEmailWithCode();
+          generator.next();
+          generator.next(PILOT);
+          expect(generator.next(true).value).toEqual(fork(sagas.waitForSignOut));
+          const task: any = {id: 'sign-out-task'};
+          expect(generator.next(task).value).toEqual(call(fbUnauth));
+          expect(generator.next().value).toEqual(join(task));
+          expectDoneWithoutReturn(generator);
+        });
+
+        it('stays signed in and logs when the sign-out fails', () => {
+          const generator = sagas.doConfirmEmailWithCode();
+          generator.next();
+          generator.next(PILOT);
+          generator.next(false);
+          const task: any = {id: 'sign-out-task'};
+          generator.next(task);
+          generator.next();
+          const error = new Error('offline');
+          expect(generator.throw(error).value).toEqual(cancel(task));
+          expectDoneWithoutReturn(generator);
+          expect(logError).toHaveBeenCalledWith('Sign-out to confirm the address failed', error);
+        });
+
+        // Never signs out a shared session, a verified one or one where
+        // logins are not personal
+        it.each([
+          ['the guest', {...PILOT, uid: 'guest', guest: true}],
+          ['the kiosk', {...PILOT, uid: 'kiosk', kiosk: true}],
+          ['a verified session', {...PILOT, emailVerified: true}],
+          ['a session without address', {...PILOT, email: null}],
+          ['no session', null],
+        ])('does nothing for %s', (_name, authData) => {
+          const generator = sagas.doConfirmEmailWithCode();
+          generator.next();
+          expectDoneWithoutReturn(generator, authData);
+        });
+
+        it('does nothing where logins are shared', () => {
+          (global as any).__CONF__ = {...(global as any).__CONF__, loginForm: 'usernamePassword'};
+          const generator = sagas.doConfirmEmailWithCode();
+          generator.next();
+          expectDoneWithoutReturn(generator, PILOT);
+        });
+
+        it('waits for the sign-out event, not a sign-in', () => {
+          const generator = sagas.waitForSignOut();
+          const effect: any = generator.next().value;
+          const pattern = effect.payload.pattern;
+          expect(pattern(actions.firebaseAuthenticationEvent(null))).toBe(true);
+          expect(pattern(actions.firebaseAuthenticationEvent({uid: 'pilot'}))).toBe(false);
+          expect(pattern(actions.logout())).toBe(false);
         });
       });
 

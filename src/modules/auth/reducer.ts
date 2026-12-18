@@ -16,6 +16,8 @@ interface PasskeyRegistrationState {
 interface PasskeyLoginState {
   submitting: boolean;
   failure: boolean;
+  // Refused because the account's address was never verified
+  emailNotVerified?: boolean;
 }
 
 interface PasskeyRemovalState {
@@ -182,9 +184,11 @@ const ACTION_HANDLERS = {
     ...state,
     passkeyLogin: { submitting: true, failure: false }
   }),
-  [actions.LOGIN_WITH_PASSKEY_FAILURE]: (state: AuthState) => ({
+  [actions.LOGIN_WITH_PASSKEY_FAILURE]: (state: AuthState, action: any) => ({
     ...state,
-    passkeyLogin: { submitting: false, failure: true }
+    passkeyLogin: action.payload && action.payload.emailNotVerified === true
+      ? { submitting: false, failure: true, emailNotVerified: true }
+      : { submitting: false, failure: true }
   }),
   [actions.LOAD_PASSKEYS_SUCCESS]: (state: AuthState, action: AuthAction & { type: typeof actions.LOAD_PASSKEYS_SUCCESS }) => ({
     ...state,

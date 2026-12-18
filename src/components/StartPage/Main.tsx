@@ -6,6 +6,7 @@ import EntryPoints from './EntryPoints';
 import InstallCard from './InstallCard';
 import AerodromeStatusBanner from '../AerodromeStatusBanner';
 import PostLoginPasskeyPrompt from '../../containers/PostLoginPasskeyPromptContainer';
+import EmailConfirmationNotice from '../EmailConfirmationNotice';
 
 const Wrapper = styled.div`
   padding-top: 70px;
@@ -22,6 +23,7 @@ const Promotions = styled.div`
 const Main = ({ auth }: any) => (
   <Wrapper>
     <AerodromeStatusBanner/>
+    <EmailConfirmationNotice/>
     <Hints guest={auth.data.guest} kiosk={auth.data.kiosk} hintsDismissable={auth.data.hintsDismissable}/>
     <EntryPoints
       admin={auth.data.admin}

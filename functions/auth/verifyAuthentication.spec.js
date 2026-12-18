@@ -105,7 +105,7 @@ describe('functions', () => {
         counter: 5,
         transports: ['internal'],
       }));
-      mockAuthAdmin.getUser.mockResolvedValue({ email: 'a@b.c' });
+      mockAuthAdmin.getUser.mockResolvedValue({ email: 'a@b.c', emailVerified: true });
       mockVerifyAuthenticationResponse.mockResolvedValue({
         verified: true,
         authenticationInfo: { newCounter: 6 },
@@ -148,7 +148,7 @@ describe('functions', () => {
       mockDbRef.once
         .mockResolvedValueOnce(snap({ uid: 'u1' }))
         .mockResolvedValueOnce(snap({ publicKey: publicKeyB64url, counter: 0 }));
-      mockAuthAdmin.getUser.mockResolvedValue({ email: 'x@y.z' });
+      mockAuthAdmin.getUser.mockResolvedValue({ email: 'x@y.z', emailVerified: true });
       mockVerifyAuthenticationResponse.mockResolvedValue({
         verified: true,
         authenticationInfo: { newCounter: 0 },
@@ -171,7 +171,7 @@ describe('functions', () => {
       mockDbRef.once
         .mockResolvedValueOnce(snap({ uid: 'u1' }))
         .mockResolvedValueOnce(snap({ publicKey: publicKeyB64url, counter: 0 }));
-      mockAuthAdmin.getUser.mockResolvedValue({ email: 'x@y.z' });
+      mockAuthAdmin.getUser.mockResolvedValue({ email: 'x@y.z', emailVerified: true });
       mockVerifyAuthenticationResponse.mockResolvedValue({
         verified: true,
         authenticationInfo: { newCounter: 0 },
@@ -185,6 +185,44 @@ describe('functions', () => {
 
       expect(mockAuthAdmin.createCustomToken).toHaveBeenCalledWith('u1', { email: 'x@y.z' });
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    describe('an account whose address was never verified', () => {
+      const signIn = async () => {
+        mockConsumeChallenge.mockResolvedValue({ challenge: 'c', uid: 'u1', email: 'a@b.c' });
+        mockDbRef.once.mockResolvedValueOnce(snap({ publicKey: publicKeyB64url, counter: 0 }));
+        mockVerifyAuthenticationResponse.mockResolvedValue({
+          verified: true,
+          authenticationInfo: { newCounter: 0 },
+        });
+        const res = makeRes();
+        await capturedHandler(makeReq('POST', {
+          challengeKey: 'k',
+          assertionResponse: { id: credentialId },
+        }), res);
+        return res;
+      };
+
+      // Its address owns no movements where logins are personal; the
+      // sign-in with an e-mail code verifies it, so the login page sends
+      // the pilot there.
+      it('is refused with its own error and gets no token', async () => {
+        mockAuthAdmin.getUser.mockResolvedValue({ email: 'a@b.c', emailVerified: false });
+        const res = await signIn();
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Email address not verified',
+          code: 'email-not-verified',
+        });
+        expect(mockAuthAdmin.createCustomToken).not.toHaveBeenCalled();
+      });
+
+      it('is refused when the flag is missing', async () => {
+        mockAuthAdmin.getUser.mockResolvedValue({ email: 'a@b.c' });
+        const res = await signIn();
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(mockAuthAdmin.createCustomToken).not.toHaveBeenCalled();
+      });
     });
 
     it('mints a token without e-mail claim when the account has none', async () => {

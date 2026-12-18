@@ -31,10 +31,9 @@ async function loadCredential(uid, credentialId) {
   return snapshot.val();
 }
 
-async function resolveUserEmail(uid) {
+async function loadAccount(uid) {
   try {
-    const record = await getAuth().getUser(uid);
-    return record.email || null;
+    return await getAuth().getUser(uid);
   } catch (e) {
     return null;
   }
@@ -117,7 +116,17 @@ exports.verifyWebauthnAuthentication = onRequest({ region: 'europe-west1' }, (re
       // for an address without an account the challenge has no uid, and the
       // passkey, found by its owner index, belongs to another account. The
       // e-mail claim decides what the database rules let the session see.
-      const email = await resolveUserEmail(uid);
+      const account = await loadAccount(uid);
+      const email = (account && account.email) || null;
+
+      // Where logins are personal only a verified address owns movements,
+      // so a session of an account whose address was never verified (made
+      // by an earlier code sign-in) could neither list nor record its own.
+      // The sign-in with an e-mail code verifies the address; the login
+      // page sends the pilot there on this error.
+      if (email && account.emailVerified !== true) {
+        return res.status(403).json({ error: 'Email address not verified', code: 'email-not-verified' });
+      }
 
       const customToken = await getAuth().createCustomToken(uid, email ? { email } : {});
       res.status(200).json({ token: customToken });
