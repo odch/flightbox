@@ -7,8 +7,16 @@ const PERSONAL = { personalAccess: true, lockOnDateTime: false };
 const SHARED = { personalAccess: false, lockOnDateTime: false };
 const ISO_LOCK = { personalAccess: true, lockOnDateTime: true };
 
-const PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', isAdmin: false };
+// A pilot signed in with an e-mail code: the address is proven.
+const PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false };
+// Another account carrying the pilot's address without having proven it
+// (e.g. registered with a password through the public API key).
+const UNVERIFIED_PILOT = { uid: 'copy-uid', email: 'pilot@example.com', emailVerified: false, isAdmin: false };
+// The pilot's address without the flag at all: not proven either.
+const UNFLAGGED_PILOT = { uid: 'copy2-uid', email: 'pilot@example.com', isAdmin: false };
 const GUEST = { uid: 'guest', email: null, isAdmin: false };
+// The shared guest session after its account was given the pilot's address.
+const GUEST_WITH_EMAIL = { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false };
 const ADMIN = { uid: 'admin-uid', email: null, isAdmin: true };
 
 const DATE_TIME = '2026-06-16T10:00:00.000Z';
@@ -61,6 +69,15 @@ describe('movement domain', () => {
         ['pilot deletes another', PILOT, owned('other@example.com'), null, NOT_OWNER],
         ['guest deletes ownerless', GUEST, movement(), null, NOT_OWNER],
         ['admin does anything', ADMIN, owned('other@example.com'), owned('x@example.com'), OK],
+        ['unverified address creates as the pilot', UNVERIFIED_PILOT, null, owned(), NOT_OWNER],
+        ['unverified address updates the pilot movement', UNVERIFIED_PILOT, owned(), owned(), NOT_OWNER],
+        ['unverified address deletes the pilot movement', UNVERIFIED_PILOT, owned(), null, NOT_OWNER],
+        ['address without the verified flag creates as the pilot', UNFLAGGED_PILOT, null, owned(), NOT_OWNER],
+        ['address without the verified flag deletes the pilot movement', UNFLAGGED_PILOT, owned(), null, NOT_OWNER],
+        ['guest with the pilot address creates as the pilot', GUEST_WITH_EMAIL, null, owned(), NOT_OWNER],
+        ['guest with the pilot address updates the pilot movement', GUEST_WITH_EMAIL, owned(), owned(), NOT_OWNER],
+        ['guest with the pilot address deletes the pilot movement', GUEST_WITH_EMAIL, owned(), null, NOT_OWNER],
+        ['guest with an address still creates ownerless', GUEST_WITH_EMAIL, null, movement(), OK],
       ])('%s', (label, actor, existing, next, expected) => {
         expect(checkWriteAccess({ actor, existing, next, policy: PERSONAL })).toEqual(expected);
       });
@@ -88,6 +105,11 @@ describe('movement domain', () => {
         const actor = { uid: 'phone-uid' };
         expect(checkWriteAccess({ actor, existing: owned(), next: owned('x@example.com'), policy: SHARED })).toEqual(OK);
         expect(checkWriteAccess({ actor, existing: owned(), next: null, policy: SHARED })).toEqual(OK);
+      });
+
+      it('lets an unverified address write on shared-access projects', () => {
+        expect(checkWriteAccess({ actor: UNVERIFIED_PILOT, existing: null, next: owned(), policy: SHARED })).toEqual(OK);
+        expect(checkWriteAccess({ actor: UNVERIFIED_PILOT, existing: owned(), next: null, policy: SHARED })).toEqual(OK);
       });
     });
 
@@ -184,7 +206,7 @@ describe('movement domain', () => {
   // form, functions/api/customs/prepopulatedFormRoute.js).
   describe('isOwnerOrAdmin', () => {
     const ADMIN_WITH_EMAIL = { uid: 'admin-uid', email: 'admin@example.com', isAdmin: true };
-    const OTHER = { uid: 'other-uid', email: 'other@example.com', isAdmin: false };
+    const OTHER = { uid: 'other-uid', email: 'other@example.com', emailVerified: true, isAdmin: false };
     const NO_EMAIL = { uid: 'phone-uid', email: null, isAdmin: false };
 
     describe('personal access', () => {
@@ -200,6 +222,9 @@ describe('movement domain', () => {
         ['user without e-mail, ownerless movement', NO_EMAIL, movement(), false],
         ['user without e-mail property, ownerless movement', { uid: 'x-uid', isAdmin: false }, movement(), false],
         ['isAdmin not exactly true', { ...OTHER, isAdmin: 'true' }, owned(), false],
+        ['owner\'s address unverified', UNVERIFIED_PILOT, owned(), false],
+        ['owner\'s address without the verified flag', UNFLAGGED_PILOT, owned(), false],
+        ['guest with the owner\'s address', GUEST_WITH_EMAIL, owned(), false],
       ])('%s', (label, actor, stored, expected) => {
         expect(isOwnerOrAdmin({ actor, movement: stored, policy: PERSONAL })).toBe(expected);
       });
@@ -217,6 +242,7 @@ describe('movement domain', () => {
         ['guest', GUEST, owned()],
         ['user without e-mail', NO_EMAIL, movement()],
         ['admin', ADMIN, movement()],
+        ['an unverified address', UNVERIFIED_PILOT, owned('other@example.com')],
       ])('lets %s use any movement', (label, actor, stored) => {
         expect(isOwnerOrAdmin({ actor, movement: stored, policy: SHARED })).toBe(true);
       });

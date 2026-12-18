@@ -40,7 +40,8 @@ const isFirebaseActor = actor =>
 /**
  * Pure. Whether `actor` (a Firebase actor of appAuth) may read `movement` in
  * full: as the rule, `reader.all` (shared access; admin; read access, see
- * readAccess.js) or own (createdBy === the token's e-mail, exact case).
+ * readAccess.js) or own (createdBy === the token's verified e-mail, exact
+ * case; an unverified address may be another pilot's).
  * Never for a token of the central login, nor for anything but a stored
  * movement (a plain object).
  */
@@ -51,7 +52,8 @@ function mayReadInFull(actor, reader, movement) {
   if (reader && reader.all === true) {
     return true;
   }
-  return typeof actor.email === 'string'
+  return actor.emailVerified === true
+    && typeof actor.email === 'string'
     && actor.email !== ''
     && ownValue(movement, 'createdBy') === actor.email;
 }

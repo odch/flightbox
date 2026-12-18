@@ -57,8 +57,12 @@ async function listMovements({
   const reader = readAccess(actor, policy, await repository.loadReaderFacts(actor));
   const ownOnly = mine || !reader.all;
   // Own movements are those created with the caller's e-mail; a caller
-  // without one (guest, kiosk) has none.
-  if (ownOnly && !actor.email) {
+  // without one (guest, kiosk) has none, nor where logins are personal a
+  // caller whose address is not verified (it may be another pilot's; the
+  // database rules refuse its own query too). Tokens of the central login
+  // always carry a verified address.
+  const ownsNothing = !actor.email || (policy.personalAccess && actor.emailVerified !== true);
+  if (ownOnly && ownsNothing) {
     return { movements: [], truncated: false };
   }
   const owner = ownOnly ? actor.email : null;

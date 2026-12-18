@@ -35,7 +35,9 @@ function contextFor(env, actor) {
   if (actor === null) {
     return env.unauthenticatedContext();
   }
-  return env.authenticatedContext(actor.uid, actor.email ? { email: actor.email } : {});
+  return env.authenticatedContext(actor.uid, actor.email
+    ? { email: actor.email, email_verified: actor.emailVerified === true }
+    : {});
 }
 
 async function seed(env, testCase, path) {
@@ -104,8 +106,10 @@ async function runVariant(variantName) {
     database: { rules: emulatorRulesFor(rulesConfig) },
   });
   const databases = new Map();
+  // One database per token: the same uid can come with another address
+  // (the guest session with an address, see IMPOSTORS).
   const databaseFor = actor => {
-    const key = actor === null ? null : actor.uid;
+    const key = actor === null ? null : `${actor.uid}|${actor.email}|${actor.emailVerified === true}`;
     if (!databases.has(key)) {
       databases.set(key, contextFor(env, actor).database());
     }

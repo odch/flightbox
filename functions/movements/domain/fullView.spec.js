@@ -48,6 +48,14 @@ describe('fullView', () => {
       expect(mayReadInFull(pilot, OWN_ONLY, departure())).toBe(true);
     });
 
+    it('lets only a verified address own a movement', () => {
+      expect(mayReadInFull({ ...pilot, emailVerified: false }, OWN_ONLY, departure())).toBe(false);
+      expect(mayReadInFull({ ...pilot, emailVerified: undefined }, OWN_ONLY, departure())).toBe(false);
+      expect(mayReadInFull({ ...pilot, emailVerified: 'true' }, OWN_ONLY, departure())).toBe(false);
+      // Whoever reads all needs no proof of the address.
+      expect(mayReadInFull({ ...pilot, emailVerified: false }, ALL, departure())).toBe(true);
+    });
+
     it('compares createdBy exactly, as the rule', () => {
       expect(mayReadInFull(pilot, OWN_ONLY, departure({ createdBy: 'Pilot@example.com' }))).toBe(false);
       expect(mayReadInFull({ ...pilot, email: 'PILOT@example.com' }, OWN_ONLY, departure())).toBe(false);

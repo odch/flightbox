@@ -43,10 +43,13 @@ function prepopulatedFormHandler({ config, db = getDatabase, post = postPrepopul
       }
 
       const database = db()
-      // As the write rule: /admins/<uid> and the token's e-mail.
+      // As the write rule: /admins/<uid> and the token's e-mail, which owns
+      // movements only when verified (an unproven address may be another
+      // pilot's).
       const actor = {
         uid: req.fbUserId,
         email: req.fbUserEmail || null,
+        emailVerified: req.fbUserEmailVerified === true,
         isAdmin: await isAdmin(database, req.fbUserId),
       }
       const payload = await buildCustomsPayload(database, movementType, movementKey, {

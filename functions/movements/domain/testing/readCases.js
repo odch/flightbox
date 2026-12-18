@@ -54,6 +54,10 @@ const ACTORS = Object.freeze({
   unverifiedReader: actorOf({ uid: 'unverified-uid', email: 'unverified@example.com', isAdmin: false }, false),
   // The pilot's address in other letter case (createdBy compares exactly)
   pilotOtherCase: actorOf({ uid: 'pilot2-uid', email: 'PILOT@example.com', isAdmin: false }),
+  // Another account carrying the pilot's address unverified, e.g. one
+  // registered with a password through the public API key: the address
+  // proves nothing, so it owns nothing where logins are personal.
+  unverifiedPilot: actorOf({ uid: 'unverified-pilot-uid', email: 'pilot@example.com', isAdmin: false }, false),
 });
 
 // /settings/readAccess as the database holds it for these actors.
@@ -138,7 +142,11 @@ function readCases(type, policy) {
 
   Object.entries(ACTORS).forEach(([name, actor]) => {
     if (typeof actor.email === 'string' && actor.email !== '') {
-      add(`${name} reads own`, { actor, existing: stored(type, policy, { createdBy: actor.email }), expected: true });
+      // Where logins are personal, only a verified address owns movements;
+      // on shared access everybody reads every movement.
+      add(`${name} reads own`, {
+        actor, existing: stored(type, policy, { createdBy: actor.email }), expected: !personal || actor.emailVerified,
+      });
     }
     add(`${name} reads another's`, {
       actor, existing: stored(type, policy, { createdBy: FOREIGN_OWNER }), expected: seesOthers(name),
@@ -210,7 +218,15 @@ function deleteCases(type, policy) {
 
   Object.entries(ACTORS).forEach(([name, actor]) => {
     if (typeof actor.email === 'string' && actor.email !== '') {
-      add(`${name} deletes own`, { actor, existing: stored(type, policy, { createdBy: actor.email }), expected: OK });
+      // An unverified address owns nothing where logins are personal: the
+      // API answers as for a movement it may not see, and the write rule
+      // refuses the delete too (it requires a verified address).
+      const unprovenOwner = personal && !actor.emailVerified;
+      add(`${name} deletes own`, {
+        actor,
+        existing: stored(type, policy, { createdBy: actor.email }),
+        expected: unprovenOwner ? NOT_FOUND : OK,
+      });
     }
     add(`${name} deletes another's`, {
       actor, existing: stored(type, policy, { createdBy: FOREIGN_OWNER }), ...deleteOthersExpectation(name, personal),

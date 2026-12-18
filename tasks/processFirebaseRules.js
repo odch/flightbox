@@ -20,15 +20,25 @@ const IS_ADMIN = "root.child('admins/' + auth.uid).val() === true";
 const IS_GUEST_OR_KIOSK = "(auth.uid === 'guest' || auth.uid === 'kiosk')";
 
 // A pilot (email/passkey) may only create/edit/delete movements they own
-// (createdBy === their email). Guest/kiosk sessions have no email; they may
-// create ownerless movements and edit those ownerless movements (e.g. to set a
-// payment method right after creating), but never touch an owned movement.
+// (createdBy === their verified email). Guest/kiosk sessions have no email;
+// they may create ownerless movements and edit those ownerless movements
+// (e.g. to set a payment method right after creating), but never touch an
+// owned movement.
+//
+// Where logins are personal, only a verified address owns movements, for
+// reads and writes: any account can carry an address it never proved (one
+// registered with a password through the public API key, or the shared guest
+// account after its session set one), and such an address may be another
+// pilot's. Must mirror the movement API (functions/movements/domain
+// checkWriteAccess.js and fullView.js).
+const IS_VERIFIED_OWNER = "auth.token.email_verified === true";
+
 const MOVEMENT_OWNERSHIP = [
-  "(!data.exists() && newData.child('createdBy').exists() && newData.child('createdBy').val() === auth.token.email)",
+  "(" + IS_VERIFIED_OWNER + " && !data.exists() && newData.child('createdBy').exists() && newData.child('createdBy').val() === auth.token.email)",
   "(!data.exists() && " + IS_GUEST_OR_KIOSK + " && !newData.child('createdBy').exists())",
-  "(data.exists() && newData.exists() && data.child('createdBy').exists() && data.child('createdBy').val() === auth.token.email && newData.child('createdBy').val() === auth.token.email)",
+  "(" + IS_VERIFIED_OWNER + " && data.exists() && newData.exists() && data.child('createdBy').exists() && data.child('createdBy').val() === auth.token.email && newData.child('createdBy').val() === auth.token.email)",
   "(data.exists() && newData.exists() && " + IS_GUEST_OR_KIOSK + " && !data.child('createdBy').exists() && !newData.child('createdBy').exists())",
-  "(data.exists() && !newData.exists() && data.child('createdBy').exists() && data.child('createdBy').val() === auth.token.email)"
+  "(" + IS_VERIFIED_OWNER + " && data.exists() && !newData.exists() && data.child('createdBy').exists() && data.child('createdBy').val() === auth.token.email)"
 ].join(" || ");
 
 function processMovementOwnership(config) {
@@ -73,9 +83,10 @@ function processMovementLock(config) {
 
 // Read scoping for movements. On personal-access projects a list/query read is
 // only allowed when bounded to the caller's own createdBy_orderKey prefix
-// (their email), and a single-record read only for the record's owner; admins
-// read everything. Guest/kiosk (no email) read nothing. Shared-access projects
-// keep the permissive rule.
+// (their verified email), and a single-record read only for the record's
+// owner (a verified email, see IS_VERIFIED_OWNER); admins read everything.
+// Guest/kiosk (no email) read nothing. Shared-access projects keep the
+// permissive rule.
 //
 // The owner comparison must first require a non-null `auth.token.email`:
 // guest/kiosk tokens carry no email claim, and ownerless (guest-created)
@@ -151,14 +162,14 @@ function processMovementListRead(config) {
   if (config.loginForm !== 'email') {
     return "auth !== null";
   }
-  return "auth !== null && (" + CAN_SEE_ALL_MOVEMENTS + " || (query.orderByChild === 'createdBy_orderKey' && query.startAt.beginsWith(auth.token.email + '_') && query.endAt.beginsWith(auth.token.email + '_')))";
+  return "auth !== null && (" + CAN_SEE_ALL_MOVEMENTS + " || (" + IS_VERIFIED_OWNER + " && query.orderByChild === 'createdBy_orderKey' && query.startAt.beginsWith(auth.token.email + '_') && query.endAt.beginsWith(auth.token.email + '_')))";
 }
 
 function processMovementItemRead(config) {
   if (config.loginForm !== 'email') {
     return "auth !== null";
   }
-  return "auth !== null && (" + CAN_SEE_ALL_MOVEMENTS + " || (auth.token.email !== null && data.child('createdBy').val() === auth.token.email))";
+  return "auth !== null && (" + CAN_SEE_ALL_MOVEMENTS + " || (" + IS_VERIFIED_OWNER + " && auth.token.email !== null && data.child('createdBy').val() === auth.token.email))";
 }
 
 function newValEquals(val) {

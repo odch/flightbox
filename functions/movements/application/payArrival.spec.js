@@ -5,7 +5,8 @@ const { loadVariant } = require('../domain/testing/projectPolicies');
 const { stored } = require('../domain/testing/movementCases');
 
 const KEY = '-Nabc123_XYZ-def4567';
-const PILOT = { uid: 'login:s1', email: 'pilot@example.com', isAdmin: false, isGuest: false, isKiosk: false, scopes: ['movements:write'] };
+// A token of the central login: its address is always verified (loginActor).
+const PILOT = { uid: 'login:s1', email: 'pilot@example.com', emailVerified: true, isAdmin: false, isGuest: false, isKiosk: false, scopes: ['movements:write'] };
 
 function repositoryWith({ arrival, facts = {}, checkout = { url: 'https://pay.example.com/c/1' }, feeLater } = {}) {
   let current = arrival;
@@ -72,7 +73,7 @@ describe('functions', () => {
     });
 
     it('sends only a pilot of the pilot app back to the pilot app from the checkout', async () => {
-      const webPilot = { uid: 'firebase-uid-1', email: 'pilot@example.com', isAdmin: false, isGuest: false, isKiosk: false };
+      const webPilot = { uid: 'firebase-uid-1', email: 'pilot@example.com', emailVerified: true, isAdmin: false, isGuest: false, isKiosk: false };
       const repository = repositoryWith({ arrival: arrival() });
 
       expect((await run(payArrival, repository, { actor: webPilot, choice: { method: 'checkout' } })).ok).toBe(true);
@@ -100,6 +101,28 @@ describe('functions', () => {
         .toEqual({ ok: false, code: 'failed-precondition', reason: 'no-payment-due' });
       expect(await run(payArrival, repositoryWith({ arrival: null }), { choice: { method: 'checkout' } }))
         .toEqual({ ok: false, code: 'not-found', reason: 'not-found' });
+    });
+
+    it('refuses an account with the owner\'s address unverified where logins are personal, without writing', async () => {
+      const unverified = { uid: 'firebase-uid-2', email: 'pilot@example.com', emailVerified: false, isAdmin: false, isGuest: false, isKiosk: false };
+      const guestWithEmail = { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false, isGuest: true, isKiosk: false };
+      for (const actor of [unverified, guestWithEmail]) {
+        const repository = repositoryWith({ arrival: arrival() });
+        expect(await run(getArrivalPayment, repository, { actor }))
+          .toEqual({ ok: false, code: 'permission-denied', reason: 'not-owner' });
+        expect(await run(payArrival, repository, { actor, choice: { method: 'checkout' } }))
+          .toEqual({ ok: false, code: 'permission-denied', reason: 'not-owner' });
+        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.createCardPayment).not.toHaveBeenCalled();
+      }
+    });
+
+    it('lets a login with an unverified address pay its arrival where access is shared', async () => {
+      const shared = loadVariant('lspv').policy;
+      const unverified = { uid: 'firebase-uid-2', email: 'pilot@example.com', emailVerified: false, isAdmin: false, isGuest: false, isKiosk: false };
+      const repository = repositoryWith({ arrival: { ...stored('arrival', shared, { createdBy: PILOT.email }), feeTotalGross: 30 } });
+
+      expect((await run(getArrivalPayment, repository, { actor: unverified, policy: shared })).ok).toBe(true);
     });
 
     it('lets a pending online payment be started again, and reports a failed or slow one', async () => {
