@@ -511,8 +511,7 @@ describe('functions', () => {
     describe('associated movements', () => {
       const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
 
-      // The server reads /movementAssociations itself, so that the node can
-      // be locked for clients.
+      // /movementAssociations is locked for clients: the server reads it.
       it('queries the key range of the associations per type with the Admin SDK', async () => {
         const fake = recordingDb((path) => (path === 'movementAssociations/departures'
           ? children([['d1', { type: 'arrival', key: 'a1' }], ['d3', { type: 'none' }], ['dX', { type: 'none' }]])

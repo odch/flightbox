@@ -18,9 +18,9 @@ const { landingFeePayable } = require('../domain/paymentOptions');
 //   loadMovementAssociations([{type, key}])
 //                             -> Map refId -> stored /movementAssociations
 //                                entry (absent: none stored or unread),
-//                                read by the server (so that the node
-//                                can be locked for clients); the domain
-//                                decides which keys go out
+//                                read by the server (the node is locked
+//                                for clients); the domain decides which
+//                                keys go out
 //   findMovementOwners([{type, key}], caller)
 //                             -> Map refId -> createdBy, of those the
 //                                caller may read (others left out)

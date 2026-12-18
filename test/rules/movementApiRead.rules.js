@@ -15,11 +15,13 @@
  *  - queries the API would never make for a pilot (unbounded, another
  *    pilot's index), sent straight through the adapter, are denied by the
  *    rules;
- *  - the associated movement (from /movementAssociations) comes with its
- *    key to a pilot only when it is their own (also outside the period,
- *    read as the pilot), otherwise with its type only; admins get every
- *    key; 'none' as stored, nothing while not determined; with whether it
- *    lies before or after (its time read by the server, for anyone's).
+ *  - the associated movement (from /movementAssociations, read by the
+ *    server with the Admin SDK: the rules refuse that node to every
+ *    client) comes with its key to a pilot only when it is their own (also
+ *    outside the period; its owner read as the pilot), otherwise with its
+ *    type only; admins get every key; 'none' as stored, nothing while not
+ *    determined; with whether it lies before or after (its time read by
+ *    the server, for anyone's).
  * Only ID token verification and the app user lookup are faked.
  */
 'use strict';
@@ -308,17 +310,17 @@ async function main() {
       { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } }));
   });
 
-  await check('the key range query of the associations is allowed to a pilot', async () => {
+  await check('the rules refuse the associations to a pilot (the server reads them)', async () => {
     const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    // The server reads them with the Admin SDK, without the caller.
     const associations = await repo.loadMovementAssociations(
-      [{ type: 'departure', key: 'otherDep' }, { type: 'departure', key: 'pilotOld' }],
-      { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true });
+      [{ type: 'departure', key: 'otherDep' }, { type: 'departure', key: 'pilotOld' }]);
     assert.deepStrictEqual([...associations.keys()], ['departure/otherDep', 'departure/pilotOld']);
     const rest = createDatabaseRestClient({ app: () => app });
-    const range = await rest.read('movementAssociations/departures',
-      { orderBy: '$key', startAt: 'otherDep', endAt: 'pilotOld', limitToFirst: 10 },
-      { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } });
-    assert.deepStrictEqual(Object.keys(range).sort(), ['otherDep', 'pilotDep', 'pilotOld']);
+    const pilot = { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } };
+    await rejectedByRules(rest.read('movementAssociations/departures',
+      { orderBy: '$key', startAt: 'otherDep', endAt: 'pilotOld', limitToFirst: 10 }, pilot));
+    await rejectedByRules(rest.read('movementAssociations/departures/pilotOld', null, pilot));
   });
 
   await check('the rules deny a pilot the index of another pilot', async () => {

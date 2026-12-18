@@ -1,5 +1,6 @@
 // Tests write movements directly to Firebase (not via UI) to isolate trigger behavior.
-// Cloud Function triggers are async, so cy.waitForAssociation polls until settled.
+// Cloud Function triggers are async, so cy.waitForAssociation polls the movement list
+// API until settled (the associations are locked for direct reads).
 // See cypress/CYPRESS_TESTING_SETUP.md for required persistent DB data.
 
 import dates from '../../../src/util/dates';
