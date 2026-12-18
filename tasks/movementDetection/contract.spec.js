@@ -34,7 +34,7 @@ const { createMemoryDb } = require('../../functions/apiKeys/testing/memoryDb');
 
 const ADSB_DATE = '2026-07-14';
 const ADSB_NOW = Date.parse('2026-07-15T06:00:00.000Z'); // the 05:37 UTC run of the next morning
-const OGN_NOW = Date.parse('2026-07-14T21:10:00.000Z'); // the 21:07 UTC run of the same day
+const OGN_NOW = Date.parse('2026-07-14T21:10:00.000Z'); // a run in the evening of the same day
 const API_URL = 'https://europe-west1-lsze-test.cloudfunctions.net/api';
 const TOKEN = 'synthetic-service-token-0123456789abcdef';
 
@@ -87,7 +87,7 @@ function logbook() {
 
 // Serves PUT requests of the job with the real route handlers of stream B
 // (registered on a minimal app) behind the real service token check, with
-// the hash of the synthetic token stored as the workflow stores it.
+// the hash of the synthetic token stored as the maintainer stores it.
 function apiServer({ db, now }) {
   const routes = [];
   const app = {
@@ -152,17 +152,24 @@ function apiServer({ db, now }) {
   return { handle, requests };
 }
 
+// The OGN logbook of ADSB_DATE has the flights above; other days are empty.
+// fetch.ognDates lists the days fetched.
 function jobFetch({ archive, api }) {
-  return async (url, init = {}) => {
+  const ognDates = [];
+  const fetch = async (url, init = {}) => {
     if (url.startsWith(API_URL)) {
       return api.handle(url, init);
     }
     if (url.startsWith('https://flightbook.glidernet.org/')) {
-      expect(url).toBe(`https://flightbook.glidernet.org/api/logbook/LSZE/${ADSB_DATE}`);
-      return response(200, { text: JSON.stringify(logbook()) });
+      const date = url.slice('https://flightbook.glidernet.org/api/logbook/LSZE/'.length);
+      ognDates.push(date);
+      const book = date === ADSB_DATE ? logbook() : { airfield: { code: 'LSZE' }, date, devices: [], flights: [] };
+      return response(200, { text: JSON.stringify(book) });
     }
     return archive(url, init);
   };
+  fetch.ognDates = ognDates;
+  return fetch;
 }
 
 const noSleep = async () => {};
@@ -293,31 +300,52 @@ describe('tasks', () => {
       expect(day.match.summary).toMatchObject({ detected: 2, missing: 2 });
     });
 
-    it('run.js uploads an OGN day through the real route and ingest', async () => {
-      const db = createFakeDb();
-      const api = apiServer({ db, now: OGN_NOW + 5000 });
+    // One OGN run of run.js at `now` (without --date: yesterday and today).
+    const runOgn = async (db, now) => {
+      const fetch = jobFetch({ archive: () => response(404, { text: '' }), api: apiServer({ db, now: now + 5000 }) });
       const lines = [];
       const code = await main(
         ['--project', 'lsze', '--env', 'test', '--source', 'ogn', '--expect-firebase-project', 'lsze-test'],
-        {
-          fetch: jobFetch({ archive: () => response(404, { text: '' }), api }),
-          now: () => OGN_NOW,
-          log: line => lines.push(line),
-          sleep: noSleep,
-          env: { MOVEMENT_DETECTION_TOKEN: TOKEN },
-        },
+        { fetch, now: () => now, log: line => lines.push(line), sleep: noSleep, env: { MOVEMENT_DETECTION_TOKEN: TOKEN } },
       );
-      expect(lines.join('\n')).toMatch(/uploaded: stored=7 carried=0 superseded=0 removed=0/);
-      expect(code).toBe(0);
+      return { code, log: lines.join('\n'), ognDates: fetch.ognDates };
+    };
+
+    it('run.js uploads the OGN days through the real route and ingest', async () => {
+      const db = createFakeDb();
+      const run = await runOgn(db, OGN_NOW);
+      expect(run.ognDates).toEqual(['2026-07-13', ADSB_DATE]);
+      expect(run.log).toMatch(/uploaded: stored=7 carried=0 superseded=0 removed=0/);
+      expect(run.code).toBe(0);
 
       const root = (await db.ref('/movementDetections').once('value')).val();
       const day = root.days[ADSB_DATE];
       expect(Object.keys(day.detections)).toHaveLength(7);
       expect(day.sources.ogn).toMatchObject({ count: 7, coverage: { flights: 5, devicesDropped: 1 } });
-      expect(root.ognDays).toEqual({ [ADSB_DATE]: true });
+      expect(root.ognDays).toEqual({ '2026-07-13': true, [ADSB_DATE]: true });
       const rows = Object.values(day.match.rows);
       expect(rows.filter(r => r.notExpectedReason === 'aerotowed')).toHaveLength(2);
       expect(rows.filter(r => r.towPlane === true)).toHaveLength(1);
+    });
+
+    // The schedule relies on this: a run that starts late fetches the day
+    // again with only its last 24 h, and the API keeps the detections that
+    // earlier fetches found before that window.
+    it('keeps what an earlier OGN fetch found outside the window of a later one', async () => {
+      const db = createFakeDb();
+      await runOgn(db, OGN_NOW);
+      const nextAfternoon = Date.parse('2026-07-15T16:00:00.000Z');
+      const later = await runOgn(db, nextAfternoon);
+      expect(later.code).toBe(0);
+      expect(later.ognDates).toEqual([ADSB_DATE, '2026-07-15']);
+      expect(later.log).toMatch(/uploaded: stored=0 carried=0 superseded=0 removed=0/);
+
+      const day = (await db.ref(`/movementDetections/days/${ADSB_DATE}`).once('value')).val();
+      expect(Object.keys(day.detections)).toHaveLength(7);
+      expect(day.sources.ogn.coverage).toMatchObject({
+        startAt: '2026-07-13T22:00:00.000Z',
+        endAt: '2026-07-14T21:59:59.999Z',
+      });
     });
   });
 });

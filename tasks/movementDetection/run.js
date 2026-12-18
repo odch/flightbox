@@ -12,13 +12,14 @@ const { fetchLogbook, ognToDetections } = require('./ogn');
 const { buildPayload } = require('./payload');
 const { putDetections } = require('./post');
 
-const DATE_USAGE = '[--date YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD]';
+const DATE_USAGE = '[--date YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD | YYYY-MM-DD,YYYY-MM-DD,...]';
 const USAGE = 'Usage:\n'
   + `  node tasks/movementDetection/run.js --project <name> --env <test|production> --source <adsb|ogn> ${DATE_USAGE}`
   + ' [--expect-firebase-project <id>] [--dry-run] [--out <file> | --in <file>]\n'
   + `  node tasks/movementDetection/run.js --all --source adsb ${DATE_USAGE} [--out-dir <dir>] [--dry-run]\n`
   + '--all downloads the ADS-B archive once and writes the payload of each enabled'
-  + ' project/env to <dir>/<project>_<env>.json; --in uploads such a file.';
+  + ' project/env to <dir>/<project>_<env>.json; --in uploads such a file.\n'
+  + 'Without --date: ADS-B the previous UTC day, OGN yesterday and today (Zurich).';
 
 const FLAG_OPTIONS = {
   '--dry-run': 'dryRun',
