@@ -7,8 +7,8 @@ const { expectedFeeTotalGross } = require('./fees/serverFees');
 // Marks an arrival paid when its /card-payments entry turns to success:
 // in one transaction on the arrival's payment method, only while it is a
 // pending card or online payment, recording the method that was paid.
-// Writes with the Admin SDK, so the server-owned paymentMethod does not
-// stand in its way.
+// Writes with the Admin SDK, so the closed /card-payments node and the
+// server-owned paymentMethod do not stand in its way.
 
 const RTDB_INSTANCE = defineString('RTDB_INSTANCE');
 const RTDB_REGION = defineString('RTDB_REGION', { default: 'europe-west1' });

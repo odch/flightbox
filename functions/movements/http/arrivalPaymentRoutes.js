@@ -2,7 +2,7 @@
 
 // The app API's landing fee routes: the methods offered for an arrival,
 // the chosen method, and the status and cancel of a card or online
-// payment. The server writes /card-payments with the Admin SDK.
+// payment. /card-payments itself is closed to clients.
 
 const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');

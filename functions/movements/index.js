@@ -16,8 +16,8 @@
 //                 (exported by functions/index.js)
 // functions/api/index.js registers the item routes (with the list) and the
 // landing fee payment routes on every project and the rest only when one
-// of the two is set. The payment routes write /card-payments with the
-// Admin SDK (adapters/rtdbCardPaymentStore.js).
+// of the two is set. The payment routes keep /card-payments with the Admin
+// SDK (adapters/rtdbCardPaymentStore.js); clients cannot reach the node.
 
 const { registerMovementRoutes, registerMovementItemRoutes } = require('./http/movementRoutes');
 const { registerMovementListRoutes } = require('./http/movementListRoutes');

@@ -11,13 +11,13 @@
  *    writes the /card-payments entry complete in its first write (the
  *    payment service starts on that event); a stand-in for the service
  *    answers with the checkout URL;
- *  - the rules accept no other return than the pilot app's;
- *  - another pilot's arrival is refused and nothing is written; the rules
- *    deny that write too, sent straight as the caller.
+ *  - another pilot's arrival is refused and nothing is written.
  * On lszt, as the kiosk (terminal payments for kiosk sessions):
  *  - a terminal payment of an owner-less arrival, its status for the kiosk
  *    and for nobody else, the cancellation (pending only) and a failure
  *    that leaves the arrival open for another choice.
+ * On both: no client reads or writes /card-payments, admins included; the
+ * server (Admin SDK) does.
  */
 'use strict';
 
@@ -47,6 +47,21 @@ const PAYMENT_ID = /^[-0-9A-Za-z_]{20}$/;
 
 const KIOSK = { uid: 'kiosk', email: null, isKiosk: true, isGuest: false, isAdmin: false };
 const FIREBASE_PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false, isGuest: false, isKiosk: false };
+
+// A card payment as a client might try to write it
+const ENTRY = {
+  amount: 3000, currency: 'CHF', method: 'card', arrivalReference: 'own1', refNr: '0001',
+  status: 'pending', timestamp: 1765000000000,
+};
+
+// The callers of the database REST API (auth overrides as the rules see
+// them): no client may touch /card-payments.
+const CLIENTS = [
+  ['admin', { uid: 'admin-uid', token: { email: 'admin@example.com', email_verified: true } }],
+  ['pilot', { uid: 'pilot-uid', token: { email: 'pilot@example.com', email_verified: true } }],
+  ['kiosk', { uid: 'kiosk', token: {} }],
+  ['guest', { uid: 'guest', token: {} }],
+];
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -162,19 +177,11 @@ async function centralPilotOnLsze() {
     assert.deepStrictEqual(await valueOf(db, 'arrivals/own2/paymentMethod'), { method: 'invoice', invoiceRecipientName: 'Fluggruppe A' });
   });
 
-  await check('the rules accept no other return than the pilot app\'s', async () => {
-    const entry = { amount: 3000, currency: 'CHF', arrivalReference: 'own1', refNr: '0001', timestamp: 1, status: 'pending', owner: 'login:sub-1' };
-    const auth = { uid: 'login:sub-1', token: { email: 'pilot@example.com' } };
-    await rejected(rest.write('POST', 'card-payments', { ...entry, returnTo: 'https://evil.example.com' }, auth));
-  });
-
-  await check('another pilot\'s arrival: refused, nothing written, and the rules deny the write too', async () => {
+  await check('another pilot\'s arrival: refused, nothing written', async () => {
     const before = await countOf(db, 'card-payments');
     assert.strictEqual((await run(payArrival, 'other1', { method: 'checkout' })).reason, 'not-owner');
     assert.strictEqual(await countOf(db, 'card-payments'), before);
     assert.deepStrictEqual(await valueOf(db, 'arrivals/other1'), arrivals.other1);
-    await rejected(rest.write('PATCH', 'arrivals/other1', { paymentMethod: { method: 'cash' } },
-      { uid: 'login:sub-1', token: { email: 'pilot@example.com' } }));
   });
 
   await check('where the server computes the fees, only its fee is charged', async () => {
@@ -199,6 +206,14 @@ async function centralPilotOnLsze() {
     }
   });
 
+  await check('clients cannot read or write /card-payments, the server can (lsze)', async () => {
+    for (const [, auth] of CLIENTS) {
+      await rejected(rest.read('card-payments', {}, auth));
+      await rejected(rest.write('POST', 'card-payments', { ...ENTRY, owner: auth.uid }, auth));
+    }
+    assert.ok(await countOf(db, 'card-payments') >= 1);
+  });
+
   db.ref('card-payments').off('child_added', service);
   snapshots.stop();
   await deleteApp(app);
@@ -207,7 +222,7 @@ async function centralPilotOnLsze() {
 async function kioskOnLszt() {
   console.log('terminal payments through the API (lszt, kiosk)');
   const ctx = await adminAppOn(KIOSK_NAMESPACE, 'lszt');
-  const { app, db, policy, repository, cardPayments } = ctx;
+  const { app, db, rest, policy, repository, cardPayments } = ctx;
 
   const arrivals = {
     k1: priced(policy, {}),
@@ -273,6 +288,16 @@ async function kioskOnLszt() {
     const cash = await run(payArrival, { key: 'k3', choice: { method: 'cash' } });
     assert.strictEqual(cash.ok, true, JSON.stringify(cash));
     assert.deepStrictEqual(await valueOf(db, 'arrivals/k3/paymentMethod'), { method: 'cash' });
+  });
+
+  await check('clients cannot read or write /card-payments, the server can (lszt)', async () => {
+    for (const [, auth] of CLIENTS) {
+      await rejected(rest.read('card-payments', {}, auth));
+      await rejected(rest.read(`card-payments/${paymentId}`, {}, auth));
+      await rejected(rest.write('POST', 'card-payments', { ...ENTRY, arrivalReference: 'k1', owner: auth.uid }, auth));
+      await rejected(rest.write('PATCH', `card-payments/${paymentId}`, { status: 'cancelled' }, auth));
+    }
+    assert.strictEqual(await countOf(db, 'card-payments'), 3);
   });
 
   snapshots.stop();

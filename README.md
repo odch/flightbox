@@ -111,6 +111,9 @@ In the https://github.com/odch/flightbox-stripe repository, set the following Gi
 - `FIREBASE_RTDB_NAME`
 - `FIREBASE_RTDB_URL`
 
+The service and `updateArrivalPaymentStatus` write `/card-payments` and the arrivals with the Admin SDK, so the
+rules that close `/card-payments` to clients do not affect them.
+
 Deploy the cloud functions first, then the app and its rules: the app reads data through the API that the
 functions serve, and the rules lock the database nodes the previous app read. The deploy workflows do the same
 (`needs: build_and_deploy_functions`).
@@ -650,6 +653,9 @@ computed and stored, and nothing on the server checks it: such a project trusts 
 Other refusals: `400 invalid-argument` (`validation-failed`, `method-not-offered`), `409
 failed-precondition` (`already-paid`, `no-payment-due`, `fee-pending`, `fee-not-computable`, `movement-locked`,
 `checkout-failed`). Logs carry only the request id, uid, key, payment id, method, status and reason.
+
+`/card-payments` is closed to every client (`.read`/`.write` false); only the functions and the payment
+service write it, with the Admin SDK.
 
 #### Pilot app ####
 

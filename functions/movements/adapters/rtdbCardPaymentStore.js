@@ -1,8 +1,9 @@
 'use strict';
 
-// /card-payments through the Admin SDK: the app API creates the entries,
-// reads them back for the caller that started them, and cancels pending
-// ones. The payment service adds the checkout URL (`data`) and the outcome.
+// /card-payments through the Admin SDK. Clients can neither read nor write
+// the node; the app API creates the entries, reads them back for the
+// caller that started them, and cancels pending ones. The payment service
+// adds the checkout URL (`data`) and the outcome.
 
 const { getDatabase } = require('firebase-admin/database');
 const { isPaymentId } = require('../domain/cardPayment');

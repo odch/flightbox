@@ -1,9 +1,9 @@
 'use strict';
 
-// Entries of /card-payments as the app API shows them. The server writes
-// each entry once with the Admin SDK, the payment service adds the
-// checkout URL and the outcome, and the caller that started a payment
-// reads it back through the API.
+// Entries of /card-payments as the app API shows them. The node is closed
+// to clients: the server writes each entry once, the payment service adds
+// the checkout URL and the outcome, and the caller that started a payment
+// reads it back through the API only.
 
 const { isPlainObject, ownValue } = require('./normalize');
 
