@@ -1,28 +1,17 @@
 import {all, call, put, select, takeLatest} from 'redux-saga/effects'
 import * as actions from './actions';
-import * as remote from '../movements/remote';
+import * as remote from './remote';
 import {authSelector, canSeeAllMovements} from '../movements/sagas';
-import {frequentAerodromesFrom} from '../../util/frequentAerodromes';
-
-const FETCH_LIMIT = 50;
 
 export const stateSelector = (state: any) => state.frequentAerodromes;
 
-function toMovements(result: any): any[] {
-  const movements: any[] = [];
-  if (result && result.snapshot) {
-    result.snapshot.forEach((child: any) => {
-      movements.push(child.val());
-    });
-  }
-  return movements;
-}
-
 /**
- * Only admins / logins with read access need this fetch: their movement list is
- * club-wide, so their own movements may not be in the loaded window (the "row 51"
- * problem). Regular users already have their own movements in `state.movements`
- * and derive favourites client-side without any request.
+ * Only admins / logins with read access need this request: their movement list
+ * is club-wide, so their own movements may not be in the loaded window (the "row
+ * 51" problem). The server counts their own newest movements (GET
+ * app/movements/frequent-aerodromes). Regular users already have their own
+ * movements in `state.movements` and derive favourites client-side without any
+ * request.
  */
 export function* loadFrequentAerodromes() {
   try {
@@ -41,11 +30,8 @@ export function* loadFrequentAerodromes() {
       return;
     }
 
-    const departures = yield call(remote.loadLimited, '/departures', null, FETCH_LIMIT, null, auth.email);
-    const arrivals = yield call(remote.loadLimited, '/arrivals', null, FETCH_LIMIT, null, auth.email);
-
-    const movements = toMovements(departures).concat(toMovements(arrivals));
-    const data = frequentAerodromesFrom(movements, auth);
+    // Already without the home aerodrome and cut to the most frequent.
+    const data = yield call(remote.loadFrequentAerodromes);
 
     yield put(actions.frequentAerodromesLoaded(data));
   } catch (e) {

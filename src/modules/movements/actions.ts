@@ -2,9 +2,6 @@ export const LOAD_MOVEMENTS = 'LOAD_MOVEMENTS' as const;
 export const SET_MOVEMENTS_LOADING = 'SET_MOVEMENTS_LOADING' as const;
 export const LOAD_MOVEMENTS_FAILURE = 'LOAD_MOVEMENTS_FAILURE' as const;
 export const SET_MOVEMENTS = 'SET_MOVEMENTS' as const;
-export const MOVEMENT_ADDED = 'MOVEMENT_ADDED' as const;
-export const MOVEMENT_CHANGED = 'MOVEMENT_CHANGED' as const;
-export const MOVEMENT_DELETED = 'MOVEMENT_DELETED' as const;
 export const LOAD_MOVEMENT = 'LOAD_MOVEMENT' as const;
 export const ADD_MOVEMENT_BY_KEY = 'ADD_MOVEMENT_BY_KEY' as const;
 export const MOVEMENT_BY_KEY_UNAVAILABLE = 'MOVEMENT_BY_KEY_UNAVAILABLE' as const;
@@ -25,15 +22,28 @@ export const WIZARD_INITIALIZED = 'WIZARD_INITIALIZED' as const;
 export const SET_MOVEMENTS_FILTER = 'SET_MOVEMENTS_FILTER' as const;
 export const SET_ASSOCIATED_MOVEMENT = 'SET_ASSOCIATED_MOVEMENT' as const;
 export const CLEAR_ASSOCIATED_MOVEMENTS = 'CLEAR_ASSOCIATED_MOVEMENTS' as const;
+export const SET_ASSOCIATED_MOVEMENTS = 'SET_ASSOCIATED_MOVEMENTS' as const;
+export const SET_MOVEMENT_LIST_WINDOW = 'SET_MOVEMENT_LIST_WINDOW' as const;
+export const START_MOVEMENT_POLLING = 'START_MOVEMENT_POLLING' as const;
+export const STOP_MOVEMENT_POLLING = 'STOP_MOVEMENT_POLLING' as const;
+export const REFRESH_MOVEMENTS = 'REFRESH_MOVEMENTS' as const;
+
+export interface AssociatedMovementsByType {
+  departures: Record<string, unknown>;
+  arrivals: Record<string, unknown>;
+}
+
+export interface MovementListWindow {
+  next: number | null;
+  truncated: boolean;
+  version?: number;
+}
 
 export type MovementsAction =
   | { type: typeof LOAD_MOVEMENTS; payload: { clear: boolean } }
   | { type: typeof SET_MOVEMENTS_LOADING }
   | { type: typeof LOAD_MOVEMENTS_FAILURE }
   | { type: typeof SET_MOVEMENTS; payload: { movements: unknown } }
-  | { type: typeof MOVEMENT_ADDED; payload: { snapshot: unknown; movementType: string } }
-  | { type: typeof MOVEMENT_CHANGED; payload: { snapshot: unknown; movementType: string } }
-  | { type: typeof MOVEMENT_DELETED; payload: { snapshot: unknown; movementType: string } }
   | { type: typeof LOAD_MOVEMENT; payload: { key: string; type: string } }
   | { type: typeof ADD_MOVEMENT_BY_KEY; payload: { movement: unknown } }
   | { type: typeof MOVEMENT_BY_KEY_UNAVAILABLE; payload: { key: string } }
@@ -53,7 +63,12 @@ export type MovementsAction =
   | { type: typeof WIZARD_INITIALIZED; payload: { values: Record<string, unknown> } }
   | { type: typeof SET_MOVEMENTS_FILTER; payload: { filter: unknown } }
   | { type: typeof SET_ASSOCIATED_MOVEMENT; payload: { movementType: string; movementKey: string; associatedMovement: unknown } }
-  | { type: typeof CLEAR_ASSOCIATED_MOVEMENTS };
+  | { type: typeof CLEAR_ASSOCIATED_MOVEMENTS }
+  | { type: typeof SET_ASSOCIATED_MOVEMENTS; payload: { associatedMovements: AssociatedMovementsByType; replace: boolean } }
+  | { type: typeof SET_MOVEMENT_LIST_WINDOW; payload: MovementListWindow }
+  | { type: typeof START_MOVEMENT_POLLING }
+  | { type: typeof STOP_MOVEMENT_POLLING }
+  | { type: typeof REFRESH_MOVEMENTS };
 
 export function loadMovements(clear: boolean) {
   return {
@@ -81,36 +96,6 @@ export function setMovements(movements: unknown) {
     type: SET_MOVEMENTS,
     payload: {
       movements
-    },
-  };
-}
-
-export function movementAdded(snapshot: unknown, movementType: string) {
-  return {
-    type: MOVEMENT_ADDED,
-    payload: {
-      snapshot,
-      movementType
-    },
-  };
-}
-
-export function movementChanged(snapshot: unknown, movementType: string) {
-  return {
-    type: MOVEMENT_CHANGED,
-    payload: {
-      snapshot,
-      movementType
-    },
-  };
-}
-
-export function movementDeleted(snapshot: unknown, movementType: string) {
-  return {
-    type: MOVEMENT_DELETED,
-    payload: {
-      snapshot,
-      movementType
     },
   };
 }
@@ -302,5 +287,49 @@ export function setAssociatedMovement(movementType: string, movementKey: string,
 export function clearAssociatedMovements() {
   return {
     type: CLEAR_ASSOCIATED_MOVEMENTS
+  };
+}
+
+// The associations of the rows of a list answer, by type and key. A new
+// window replaces both maps; an older page appended merges into them.
+export function setAssociatedMovements(associatedMovements: AssociatedMovementsByType, replace: boolean) {
+  return {
+    type: SET_ASSOCIATED_MOVEMENTS,
+    payload: {
+      associatedMovements,
+      replace
+    }
+  };
+}
+
+// The window of the list API: the cursor of the next older page, whether a
+// filtered span was cut, and the change marker the rows were read at (only
+// when given: an older page appended keeps the stored one).
+export function setMovementListWindow(window: MovementListWindow) {
+  return {
+    type: SET_MOVEMENT_LIST_WINDOW,
+    payload: window
+  };
+}
+
+// The list is on screen: poll the change marker (sagas only).
+export function startMovementPolling() {
+  return {
+    type: START_MOVEMENT_POLLING
+  };
+}
+
+// The list is gone: stop polling.
+export function stopMovementPolling() {
+  return {
+    type: STOP_MOVEMENT_POLLING
+  };
+}
+
+// An own write changed movements: read the loaded window again at once
+// (ignored while no polling runs).
+export function refreshMovements() {
+  return {
+    type: REFRESH_MOVEMENTS
   };
 }

@@ -121,6 +121,7 @@
     "noMovements": "No movements found.",
     "loading": "Loading movements ...",
     "loadingFailed": "Failed to load movements.",
+    "listTruncated": "The period holds more movements than can be shown; only the newest are shown. Please narrow the period.",
     "groups": {
       "tomorrow": "From tomorrow",
       "today": "Today",

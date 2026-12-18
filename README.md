@@ -495,7 +495,8 @@ ignored. The function writes as the caller, so the database rules apply to the w
 
 On every project (`functions/movements/http/movementRoutes.js`, `registerMovementItemRoutes`), for the app: reading
 one movement (the edit form, the prefill of a departure from an arrival and the other way round, the associated
-movement under a list entry) and deleting movements. `<type>` is `departures` or `arrivals`, `<key>` a
+movement under a list entry) and deleting movements. The edit form and the prefill always read the movement here,
+never from the rows of the [movement list](#movement-list-of-the-app) (those of others are list views). `<type>` is `departures` or `arrivals`, `<key>` a
 movement key (`-`, `0-9`, `A-Z`, `a-z`, `_`, at most 128 characters). Both answer `Cache-Control: no-store`; no body
 is read. Errors are JSON as for the [movement writes](#movement-writes), with an `X-Request-Id` header.
 
@@ -540,10 +541,10 @@ at most `8999999999999`):
 * pages: `limit` (1 to 100) and optionally `before` (exclusive): the newest `limit` departures and arrivals together
   older than `before`, plus every other one at the same time as the oldest of them. `next` is the cursor of the
   next older page (`null`: none). A page can hold fewer rows, or none, while `next` is set (stored rows that are
-  not listed stood in the way).
+  not listed stood in the way); the app then loads on by itself.
 * a span: `from` and optionally `to` (both inclusive; without `to` up to the newest): at most 1000 movements (plus
   the rest of those at the same time as the last). When more exist, `truncated` is `true` and `next` is the cut:
-  the answer holds every movement from `next` to `to`.
+  the answer holds every movement from `next` to `to`. The admin date filter shows a note then.
 
 Any other parameter, a repeated one, `limit` or `before` together with `from`, `to` without `from` or before `from`
 is refused with `400 invalid-argument` (reason `validation-failed`, `details.validationErrors` as
@@ -578,12 +579,16 @@ their keys are logged (at most 10 per request).
 `GET /api/app/movements/version`: `200 {"version": 42}` (`0` when none). The change marker lies at
 `/movementChanges/version`; the triggers `movementChangesOnDepartureWrite`, `movementChangesOnArrivalWrite` and
 `movementChangesOnAssociationWrite` raise it by one on every write of a departure, an arrival or an association
-(`functions/movements/triggers/movementChanges.js`).
+(`functions/movements/triggers/movementChanges.js`). The app asks for it every 15 seconds while the list is shown and
+the tab is visible, at once when the tab becomes visible again, and reads the loaded window again when it changed and
+right after its own writes (save, delete, payment method, customs form). A `401` or `403` stops the polling until
+the list is shown again; other failures are logged and leave the list as it is.
 
 `GET /api/app/movements/frequent-aerodromes`: `200 {"aerodromes": ["LSZR", "LSZB"]}`, at most 5 ICAO codes, most
 frequent first, without the home aerodrome, counted over the caller's own newest 50 departures and 50 arrivals (the
 owner comes from the token only; `[]` without an e-mail address, and where `loginForm` is `email` without a
-verified one).
+verified one). The app asks for it for admins and logins with
+read access, whose list is not their own.
 
 Each list request is logged with the request id, uid, mode, count, `next` and `truncated`; never with the e-mail
 address or any movement value.

@@ -28,6 +28,12 @@ interface MovementsState {
   // Keys whose delete the API confirmed, until the page reloads or the user
   // signs out.
   deletedKeys: Record<string, true>;
+  // The window of the list API: the cursor of the next older page (null:
+  // none older, or a filtered span), whether a filtered span was cut, and
+  // the change marker the rows were read at (null before the first load).
+  next: number | null;
+  truncated: boolean;
+  version: number | null;
 }
 
 const withoutDeleted = (data: any, deletedKeys: Record<string, true>) => {
@@ -38,14 +44,17 @@ const withoutDeleted = (data: any, deletedKeys: Record<string, true>) => {
   return result;
 };
 
-// Every list write passes here. The listeners (and a load read before the
-// delete) can still report a movement the API has deleted; it must not come
-// back. Push keys are unique, so a deleted key hardly ever returns (another
+// Every list write passes here. A list answer read before the delete (a
+// refetch or a page that was under way) can still hold a movement the API
+// has deleted; it must not come back. Push keys are unique, so a deleted key hardly ever returns (another
 // tab rewriting the same key is the rare, accepted exception).
+// The rows written are current, so an earlier failure to load no longer
+// applies (a refresh after a failed load must not leave its message).
 export function setMovements(state: MovementsState, action: any) {
   return Object.assign({}, state, {
     data: withoutDeleted(action.payload.movements, state.deletedKeys),
-    loading: false
+    loading: false,
+    loadingFailed: false
   });
 }
 
@@ -174,6 +183,31 @@ export const deleteConfirmed = (state: MovementsState, action: any) => ({
 export const authenticationChanged = (state: MovementsState, action: any) =>
   action.payload.authData ? state : { ...state, deletedKeys: {} };
 
+// A new window replaces both maps; an older page appended merges into
+// them, its entries winning.
+export const setAssociatedMovements = (state: MovementsState, action: any) => {
+  const {associatedMovements, replace} = action.payload;
+  return {
+    ...state,
+    associatedMovements: replace
+      ? {departures: associatedMovements.departures, arrivals: associatedMovements.arrivals}
+      : {
+        departures: {...state.associatedMovements.departures, ...associatedMovements.departures},
+        arrivals: {...state.associatedMovements.arrivals, ...associatedMovements.arrivals}
+      }
+  };
+};
+
+export const setMovementListWindow = (state: MovementsState, action: any) => {
+  const {next, truncated, version} = action.payload;
+  return {
+    ...state,
+    next,
+    truncated,
+    ...(version !== undefined ? {version} : {})
+  };
+};
+
 const ACTION_HANDLERS: Record<string, (state: MovementsState, action: any) => MovementsState> = {
   [actions.SET_MOVEMENTS]: setMovements,
   [actions.SET_MOVEMENTS_LOADING]: setLoading,
@@ -185,6 +219,8 @@ const ACTION_HANDLERS: Record<string, (state: MovementsState, action: any) => Mo
   [actions.CLEAR_MOVEMENTS_BY_KEY]: clearMovementsByKey,
   [actions.SET_ASSOCIATED_MOVEMENT]: setAssociatedMovement,
   [actions.CLEAR_ASSOCIATED_MOVEMENTS]: clearAssociatedMovements,
+  [actions.SET_ASSOCIATED_MOVEMENTS]: setAssociatedMovements,
+  [actions.SET_MOVEMENT_LIST_WINDOW]: setMovementListWindow,
   [actions.SAVE_MOVEMENT_SUCCESS]: saveMovementSuccess,
   [WIZARD_FINISH]: clearLastSaved,
   [DELETE_MOVEMENT_SUCCEEDED]: deleteConfirmed,
@@ -210,7 +246,10 @@ const INITIAL_STATE: MovementsState = {
     onlyWithoutAssociatedMovement: false
   },
   previousFilter: null,
-  deletedKeys: {}
+  deletedKeys: {},
+  next: null,
+  truncated: false,
+  version: null
 };
 
 const reducer = (initialState: MovementsState, actionHandlers: Record<string, (state: MovementsState, action: any) => MovementsState>) => {

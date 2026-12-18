@@ -14,13 +14,17 @@ jest.mock('../components/MovementList', () => {
 import MovementList from '../components/MovementList';
 import MovementListContainer from './MovementListContainer';
 
-const stateWith = (uiMovements: any) => ({
+const stateWith = (uiMovements: any, movements: any = {}) => ({
   movements: {
     data: new ImmutableItemsArray([]),
     associatedMovements: { departures: {}, arrivals: {} },
     filter: { date: { start: null, end: null } },
     loading: false,
     loadingFailed: false,
+    next: null,
+    truncated: false,
+    version: null,
+    ...movements,
   },
   settings: {
     lockDate: { loading: false, date: null },
@@ -30,8 +34,8 @@ const stateWith = (uiMovements: any) => ({
   auth: { data: { uid: 'pilot-uid', admin: false } },
 });
 
-const propsFor = (uiMovements: any) => {
-  const state = stateWith(uiMovements);
+const propsFor = (uiMovements: any, movements: any = {}) => {
+  const state = stateWith(uiMovements, movements);
   const store: any = {
     getState: () => state,
     dispatch: (a: any) => a,
@@ -104,5 +108,57 @@ describe('MovementListContainer', () => {
       type: 'DELETE_MOVEMENT',
       payload: { movementType: 'departure', key: 'movement-key', successAction: hide },
     });
+  });
+
+  const NO_DIALOG = {
+    deleteConfirmation: null,
+    deleteFailure: null,
+    selected: null,
+    filterExpanded: false,
+  };
+  const DATE_FILTER = { date: { start: '2017-04-11', end: '2017-04-13' } };
+
+  it('passes the start and stop of the polling', () => {
+    const props = propsFor(NO_DIALOG);
+
+    expect(props.startPolling()).toEqual({ type: 'START_MOVEMENT_POLLING' });
+    expect(props.stopPolling()).toEqual({ type: 'STOP_MOVEMENT_POLLING' });
+  });
+
+  it('shows the truncation of a filtered span', () => {
+    expect(propsFor(NO_DIALOG, { filter: DATE_FILTER, truncated: true }).truncated).toBe(true);
+  });
+
+  it.each([
+    ['without a date filter', { truncated: true }],
+    ['when the span was not cut', { filter: DATE_FILTER, truncated: false }],
+  ])('shows no truncation %s', (label, movements) => {
+    expect(propsFor(NO_DIALOG, movements).truncated).toBe(false);
+  });
+
+  // The rows of the list API carry their association in the state's maps:
+  // with a key, without one (a partner the user may not read), none, or
+  // null while nothing is stored yet.
+  it('puts every association of the state on its row', () => {
+    const rows = [
+      { key: 'd1', type: 'departure', date: '2017-04-11', time: '10:00' },
+      { key: 'd2', type: 'departure', date: '2017-04-11', time: '09:00' },
+      { key: 'a1', type: 'arrival', date: '2017-04-11', time: '08:00' },
+      { key: 'a2', type: 'arrival', date: '2017-04-11', time: '07:00' },
+    ];
+    const props = propsFor(NO_DIALOG, {
+      data: new ImmutableItemsArray(rows),
+      associatedMovements: {
+        departures: { d1: { type: 'arrival', key: 'a1' }, d2: { type: 'arrival' } },
+        arrivals: { a1: { type: 'none' }, a2: null },
+      },
+    });
+
+    expect(props.items.array.map((m: any) => [m.key, m.associatedMovement])).toEqual([
+      ['d1', { type: 'arrival', key: 'a1' }],
+      ['d2', { type: 'arrival' }],
+      ['a1', { type: 'none' }],
+      ['a2', null],
+    ]);
   });
 });

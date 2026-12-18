@@ -121,6 +121,7 @@
     "noMovements": "Keine Bewegungen gefunden.",
     "loading": "Bewegungen werden geladen ...",
     "loadingFailed": "Bewegungen konnten nicht geladen werden.",
+    "listTruncated": "Der Zeitraum enthält mehr Bewegungen, als angezeigt werden können; es werden nur die neuesten angezeigt. Bitte den Zeitraum einschränken.",
     "groups": {
       "tomorrow": "Ab morgen",
       "today": "Heute",
