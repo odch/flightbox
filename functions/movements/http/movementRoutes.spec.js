@@ -657,6 +657,11 @@ describe('functions', () => {
         expect(repository.findMovementOwners).toHaveBeenCalledWith(
           [{ type: 'arrival', key: 'a-own' }, { type: 'arrival', key: 'a-other' }],
           { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+        // The server reads the associations itself, not as the caller.
+        expect(repository.loadMovementAssociations).toHaveBeenCalledTimes(1);
+        expect(repository.loadMovementAssociations.mock.calls[0]).toEqual([
+          ['d1', 'd2', 'd3', 'd4'].map(key => ({ type: 'departure', key })),
+        ]);
       });
 
       it('names every associated movement to a login with read access, without owner reads', async () => {

@@ -207,7 +207,7 @@ describe('functions', () => {
       const associated = movements => movements.map(m => [m.key, m.associatedMovement]);
       const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
 
-      it('loads the stored associations of the listed movements once, as the caller', async () => {
+      it('loads the stored associations of the listed movements once, read by the server', async () => {
         const repository = repositoryWith({
           departures: [['d1', own('2026-11-20T08:00:00.000Z')]],
           arrivals: [['a1', own('2026-11-20T10:00:00.000Z')]],
@@ -216,8 +216,8 @@ describe('functions', () => {
         await list(repository);
 
         expect(repository.loadMovementAssociations).toHaveBeenCalledTimes(1);
-        expect(repository.loadMovementAssociations).toHaveBeenCalledWith(
-          [{ type: 'departure', key: 'd1' }, { type: 'arrival', key: 'a1' }], CALLER);
+        expect(repository.loadMovementAssociations.mock.calls[0]).toEqual(
+          [[{ type: 'departure', key: 'd1' }, { type: 'arrival', key: 'a1' }]]);
       });
 
       it('is left out while not determined, says none, and ignores a stray stored field', async () => {
