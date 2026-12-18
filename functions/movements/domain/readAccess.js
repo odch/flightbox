@@ -42,4 +42,4 @@ function hasReadAccess(actor, facts) {
     && actor.isKiosk !== true;
 }
 
-module.exports = { readAccess };
+module.exports = { readAccess, hasReadAccess };

@@ -41,7 +41,7 @@ const isFirebaseActor = actor =>
  * Pure. Whether `actor` (a Firebase actor of appAuth) may read `movement` in
  * full: as the rule, `reader.all` (shared access; admin; read access, see
  * readAccess.js) or own (createdBy === the token's verified e-mail, exact
- * case; an unverified address may be another pilot's).
+ * case; an unverified address may be another pilot's, see listScope.js).
  * Never for a token of the central login, nor for anything but a stored
  * movement (a plain object).
  */

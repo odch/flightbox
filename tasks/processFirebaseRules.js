@@ -30,7 +30,7 @@ const IS_GUEST_OR_KIOSK = "(auth.uid === 'guest' || auth.uid === 'kiosk')";
 // registered with a password through the public API key, or the shared guest
 // account after its session set one), and such an address may be another
 // pilot's. Must mirror the movement API (functions/movements/domain
-// checkWriteAccess.js and fullView.js).
+// checkWriteAccess.js, listScope.js and fullView.js).
 const IS_VERIFIED_OWNER = "auth.token.email_verified === true";
 
 const MOVEMENT_OWNERSHIP = [

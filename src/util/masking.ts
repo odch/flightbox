@@ -20,6 +20,12 @@ export function maskPhone(phone: string | null | undefined): string | null | und
   }
 
   const visibleDigits = 2
+  // A single character used to throw ('*'.repeat(-1)) and break the list;
+  // masked wholly, as nothing would be left to show (as the server does,
+  // functions/movements/domain/masking.js).
+  if (phone.length < visibleDigits) {
+    return '*'.repeat(phone.length)
+  }
   const maskedLength = phone.length - visibleDigits
   return '*'.repeat(maskedLength) + phone.slice(-visibleDigits)
 }

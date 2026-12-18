@@ -29,13 +29,22 @@ function loadVariant(name, env = 'test') {
   // functions config is the env-merged view of the same file.
   const rulesConfig = { ...projects.load(variant.project), ...variant.overrides };
   const serverConfig = buildServerConfig(variant.project, rulesConfig, env);
-  return {
+  const result = {
     name,
     project: variant.project,
     rulesConfig,
     serverConfig,
     policy: buildMovementPolicy(serverConfig),
   };
+  // The view policy of the movement list, built when first read.
+  Object.defineProperty(result, 'listViewPolicy', {
+    enumerable: true,
+    get() {
+      const { buildListViewPolicy } = require('../listViewPolicy');
+      return buildListViewPolicy(serverConfig);
+    },
+  });
+  return result;
 }
 
 module.exports = { VARIANTS, VARIANT_NAMES, loadVariant };
