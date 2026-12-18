@@ -153,22 +153,6 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
-// Writes that have been started and not settled yet. A checkout redirect
-// waits for them (see ui/arrivalPayment), otherwise leaving the page could
-// cancel the payment method write before it is sent.
-const pendingWrites = new Set<Promise<unknown>>();
-
-export const hasPendingMovementWrites = () => pendingWrites.size > 0;
-
-/**
- * Resolves once every movement write started so far has settled
- * (successfully or not). Never rejects.
- */
-export function movementWritesSettled(): Promise<void> {
-  return Promise.all(Array.from(pendingWrites, write => write.catch(() => undefined)))
-    .then(() => undefined);
-}
-
 /**
  * Creates (no key) or updates (key) a movement through the app API and
  * resolves to its key, like remote.saveMovement does with the database.
@@ -180,13 +164,7 @@ export function saveMovementViaApi(
   key: string | null | undefined,
   movement: Record<string, unknown>
 ): Promise<string> {
-  const write = sendMovement(path, key, movement);
-  pendingWrites.add(write);
-  const forget = () => {
-    pendingWrites.delete(write);
-  };
-  write.then(forget, forget);
-  return write;
+  return sendMovement(path, key, movement);
 }
 
 async function sendMovement(

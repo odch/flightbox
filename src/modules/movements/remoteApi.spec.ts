@@ -3,8 +3,6 @@ jest.mock('../../util/firebase');
 import {getIdToken} from '../../util/firebase';
 import {
   MovementApiError,
-  hasPendingMovementWrites,
-  movementWritesSettled,
   movementsApiUrl,
   saveMovementViaApi,
 } from './remoteApi';
@@ -50,52 +48,12 @@ describe('modules', () => {
       global.fetch = originalFetch;
     });
 
-    describe('pending writes', () => {
-      const deferred = () => {
-        let resolve: (value: unknown) => void = () => undefined;
-        let reject: (reason: unknown) => void = () => undefined;
-        const promise = new Promise((res, rej) => {
-          resolve = res;
-          reject = rej;
-        });
-        return {promise, resolve, reject};
-      };
-
-      it('has none and settles at once without writes', async () => {
-        expect(hasPendingMovementWrites()).toBe(false);
-        await expect(movementWritesSettled()).resolves.toBeUndefined();
-      });
-
-      it('tracks a write until it has succeeded', async () => {
-        const response = deferred();
-        fetchMock.mockReturnValue(response.promise);
-        const settled = jest.fn();
-
-        const write = saveMovementViaApi('/arrivals', 'key', {paymentMethod: {method: 'checkout'}});
-        expect(hasPendingMovementWrites()).toBe(true);
-        movementWritesSettled().then(settled);
-        await Promise.resolve();
-        expect(settled).not.toHaveBeenCalled();
-
-        response.resolve(jsonResponse(200, {key: 'key'}));
-        await expect(write).resolves.toBe('key');
-        await movementWritesSettled();
-        expect(settled).toHaveBeenCalled();
-        expect(hasPendingMovementWrites()).toBe(false);
-      });
-
-      it('tracks a write until it has failed, and settles without rejecting', async () => {
-        const response = deferred();
-        fetchMock.mockReturnValue(response.promise);
-
-        const write = saveMovementViaApi('/arrivals', 'key', {});
-        const settled = movementWritesSettled();
-        response.reject(new TypeError('Failed to fetch'));
-
-        await expect(write).rejects.toBeInstanceOf(MovementApiError);
-        await expect(settled).resolves.toBeUndefined();
-        expect(hasPendingMovementWrites()).toBe(false);
-      });
+    // The payment method is recorded by the server before it answers the
+    // payment request, so nothing waits for movement writes any more.
+    it('no longer tracks pending movement writes', () => {
+      const api = require('./remoteApi');
+      expect(api.hasPendingMovementWrites).toBeUndefined();
+      expect(api.movementWritesSettled).toBeUndefined();
     });
 
     describe('movementsApiUrl', () => {
