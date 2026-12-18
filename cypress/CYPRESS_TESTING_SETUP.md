@@ -239,6 +239,15 @@ page: future-dated rows left on the shared database by earlier runs could push t
 rows out of the newest 100, while the specs that use the command write their movements
 on the current day.
 
+`movement_list_spec.js` checks the list without live listeners: the app polls the change
+marker every 15 s. Its movements are created through `POST app/movements/departures` in
+both runs (the functions of this project are deployed with the `cypress-testing-api`
+config, so the route exists in both). Before it looks for a row, it waits for
+`GET app/movements/version` to rise (every 2 s, up to 90 s: the trigger's first run after a
+deploy is a cold start), then gives the list 40 s (two poll ticks). It also checks that the
+direct reads of `/movementAssociations` and `/movementChanges` are refused and that an
+e-mail login sees only its own rows while a static login sees them with masked contact data.
+
 **Important:** The existing `create_departure_spec.js` asserts exactly 1 departure exists.
 The association spec uses `afterEach` cleanup to avoid leaving data that interferes.
 If a test run is interrupted, clean up manually:
