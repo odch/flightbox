@@ -173,8 +173,10 @@ if (projectConfig.reportApiEnabled === true) {
 // Access tokens of the central login (centralLogin), for the movement and
 // pilot app routes; null without it. One verifier, so they share the keys.
 const loginTokens = createLoginTokenVerifier(projectConfig.centralLogin)
-// For the web app on every project: reading one movement and deleting
-// movements (functions/movements: registerMovementItemRoutes). The rest of
+// For the web app on every project: reading one movement, deleting
+// movements, and the movement list with its change marker and the frequent
+// aerodromes (functions/movements: registerMovementItemRoutes, the list in
+// movementListRoutes.js, Firebase ID tokens only). The rest of
 // the movement API: the web app's movement writes (movementWritesViaApi)
 // and API clients with tokens of the central login (centralLogin, e.g. the
 // Open Digital MCP hub). centralLogin alone leaves the app writing to the

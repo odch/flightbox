@@ -22,6 +22,7 @@ const { checkCounterpart } = require('../application/checkCounterpart');
 const { createRtdbMovementRepository } = require('../adapters/rtdbMovementRepository');
 const { createRtdbCounterpartLimiter } = require('../adapters/rtdbCounterpartLimiter');
 const { RulesRejectedError } = require('../adapters/databaseRest');
+const { registerMovementListRoutes } = require('./movementListRoutes');
 
 // App API for movement writes (flag movementWritesViaApi): the web app's
 // replacement for writing departures and arrivals to the database directly.
@@ -29,7 +30,8 @@ const { RulesRejectedError } = require('../adapters/databaseRest');
 // movements of a period and one movement by its key, and for the pilot app
 // whether a counterpart of a pilot's movement elsewhere is recorded here.
 // And, on every project, the web app's read of one movement and its delete
-// (registerMovementItemRoutes).
+// (registerMovementItemRoutes), and its movement list with the list's
+// change marker and the frequent aerodromes (movementListRoutes.js).
 
 const CREATE_PATHS = ['/app/movements/:type', '/api/app/movements/:type'];
 const UPDATE_PATHS = ['/app/movements/:type/:key', '/api/app/movements/:type/:key'];
@@ -295,7 +297,8 @@ function deleteHandler({ repository, policy }) {
  * GET answers 200 {movement} or 404 not-found; DELETE answers 204, 403
  * not-owner or shared-session, 404 not-found, 409 movement-locked. Both
  * send Cache-Control: no-store; errors in the envelope of
- * functions/api/http/errors.js.
+ * functions/api/http/errors.js. Then the movement list, its version and
+ * the frequent aerodromes (movementListRoutes.js), Firebase ID tokens only.
  */
 function registerMovementItemRoutes(app, config, {
   auth = getAuth,
@@ -308,6 +311,7 @@ function registerMovementItemRoutes(app, config, {
     getHandler({ repository, policy }));
   // Firebase ID tokens only: no API client of the central login deletes.
   app.delete(MOVEMENT_PATHS, requestId, appAuth({ auth, db }), deleteHandler({ repository, policy }));
+  registerMovementListRoutes(app, config, { auth, db, repository, policy });
 }
 
 // GET ?type=departure|arrival&immatriculation=<registration>&location=<ICAO>

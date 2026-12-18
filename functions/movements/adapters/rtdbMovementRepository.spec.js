@@ -361,6 +361,41 @@ describe('functions', () => {
         await expect(repository.loadReaderFacts(PILOT)).rejects.toBe(failure);
       });
 
+      describe('loadLoginAdmin', () => {
+        it('reads the admin flag of the app\'s UI at /logins/<uid>/admin, exactly true', async () => {
+          const data = { 'logins/admin-uid/admin': true, 'logins/pilot-uid/admin': 'true', 'logins/other-uid/admin': 1 };
+          const repository = reader(data);
+
+          expect(await repository.loadLoginAdmin({ uid: 'admin-uid', email: null })).toBe(true);
+          expect(await repository.loadLoginAdmin(PILOT)).toBe(false);
+          expect(await repository.loadLoginAdmin({ uid: 'other-uid', email: null })).toBe(false);
+          expect(await repository.loadLoginAdmin({ uid: 'none-uid', email: null })).toBe(false);
+        });
+
+        it.each([
+          ['a token of the central login', LOGIN_ADMIN],
+          ['a uid with a path character', { uid: 'a/b', email: null }],
+          ['a uid with a dot', { uid: 'a.b', email: null }],
+          ['no uid', { email: null }],
+          ['an empty uid', { uid: '', email: null }],
+        ])('answers false for %s without reading', async (_, actor) => {
+          const db = fakeDb({ 'logins/a/b/admin': true });
+          const repository = createRtdbMovementRepository({ db: () => db, rest: {} });
+
+          expect(await repository.loadLoginAdmin(actor)).toBe(false);
+          expect(db.ref).not.toHaveBeenCalled();
+        });
+
+        it('passes failures on', async () => {
+          const failure = new Error('database down');
+          const repository = createRtdbMovementRepository({
+            db: () => ({ ref: () => ({ once: async () => { throw failure; } }) }), rest: {},
+          });
+
+          await expect(repository.loadLoginAdmin(PILOT)).rejects.toBe(failure);
+        });
+      });
+
       it('queries the owner\'s index or the timestamp, as the caller, newest first', async () => {
         const rest = {
           read: jest.fn(async () => ({

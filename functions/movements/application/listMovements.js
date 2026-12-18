@@ -6,9 +6,9 @@ const { associatedRefOf, associatedMovementView, refId, timeOf } = require('../d
 const { landingFeePayable } = require('../domain/paymentOptions');
 
 // Use case: the movements of a period for a caller (GET /app/movements),
-// for API clients such as the Open Digital MCP hub; the app reads the
-// database directly. viewsOf also gives getMovement.js its view for tokens
-// of the central login.
+// for API clients such as the Open Digital MCP hub; the web app has its own
+// list (listMovementWindow.js). viewsOf also gives getMovement.js its view
+// for tokens of the central login.
 //
 // Repository port (functions/movements/adapters/rtdbMovementRepository.js):
 //   loadReaderFacts(actor)    -> {appUid, admin, onReadAccessList}

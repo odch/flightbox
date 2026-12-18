@@ -225,6 +225,21 @@ function createRtdbMovementRepository({
     },
 
     /**
+     * Whether the Firebase actor's login record marks it as an admin of the
+     * app's UI (/logins/<uid>/admin === true, as the session flags of
+     * functions/account read it). Not the /admins entry of the server's
+     * checks; false for a caller of the central login or an unusable uid,
+     * without a read.
+     */
+    async loadLoginAdmin(actor) {
+      const { uid } = actor;
+      if (typeof uid !== 'string' || uid === '' || uid.startsWith(LOGIN_UID_PREFIX) || INVALID_KEY_CHARS.test(uid)) {
+        return false;
+      }
+      return (await readValue(db(), `logins/${uid}/admin`)) === true;
+    },
+
+    /**
      * Movements of `type` with dateTime in [fromMs, toMs], newest first, at
      * most `limit`; only those created by `owner` unless owner is null.
      * Read as `caller` ({uid, email, emailVerified}, as authOverrideFor
