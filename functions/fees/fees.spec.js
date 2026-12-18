@@ -1,6 +1,8 @@
 'use strict';
 
-const { computeFees, getAircraftOrigin, AircraftOrigin } = require('./index');
+const {
+  computeFees, getAircraftOrigin, AircraftOrigin, FeeNotComputableError, isFeeNotComputable,
+} = require('./index');
 const lspl = require('./landingFeeStrategies/lspl');
 
 // These tables are copied verbatim from src/util/landingFeeStrategies/lspl.spec.ts.
@@ -385,5 +387,52 @@ describe('functions/fees (default strategy: the project\'s fee tables)', () => {
   it('knows no strategy by an inherited name', () => {
     const args = { mtow: 1000, flightType: 'private', aircraftOrigin: AircraftOrigin.OTHER, aircraftCategory: 'Flugzeug' };
     expect(() => computeFees({ strategy: 'constructor', ...args })).toThrow("Unknown landing-fee strategy 'constructor'");
+  });
+});
+
+describe('functions/fees: a fee the strategy cannot compute', () => {
+  const args = { mtow: 1000, flightType: 'private', aircraftOrigin: AircraftOrigin.OTHER, aircraftCategory: 'Flugzeug', landingCount: 1 };
+  const thrown = (call) => {
+    try {
+      call();
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected a throw');
+  };
+
+  it.each([
+    ['an unknown strategy', () => computeFees({ ...args, strategy: 'lszt' })],
+    ['default without a landing fee table', () => computeFees({ ...args, strategy: 'default' })],
+    ['a weight the fee table does not cover', () => computeFees({
+      ...args, strategy: 'default', mtow: 5000,
+      feeTables: { landingFees: { default: { default: [{ mtowMax: 2000, fee: 20 }] } } },
+    })],
+    ['a flight type the tariff does not know', () => computeFees({
+      ...args, strategy: 'lszm', aircraftCategory: 'Segelflugzeug', flightType: 'unknown', aircraftOrigin: AircraftOrigin.HOME_BASE,
+    })],
+  ])('is a FeeNotComputableError for %s, keeping the message', (label, call) => {
+    const error = thrown(call);
+    expect(error).toBeInstanceOf(FeeNotComputableError);
+    expect(error.name).toBe('FeeNotComputableError');
+    expect(error.code).toBe('fee-not-computable');
+    expect(isFeeNotComputable(error)).toBe(true);
+    expect(error.message).not.toBe('');
+  });
+
+  it('keeps the strategy\'s own message and error as the cause', () => {
+    const error = thrown(() => computeFees({
+      ...args, strategy: 'default', mtow: 5000,
+      feeTables: { landingFees: { default: { default: [{ mtowMax: 2000, fee: 20 }] } } },
+    }));
+    expect(error.message).toBe("No fees defined for MTOW 5000 and flight type 'private'");
+    expect(error.cause).toBeInstanceOf(Error);
+  });
+
+  it('tells any other error apart', () => {
+    expect(isFeeNotComputable(new Error('database down'))).toBe(false);
+    expect(isFeeNotComputable(undefined)).toBe(false);
+    expect(isFeeNotComputable(null)).toBe(false);
+    expect(isFeeNotComputable('fee-not-computable')).toBe(false);
   });
 });
