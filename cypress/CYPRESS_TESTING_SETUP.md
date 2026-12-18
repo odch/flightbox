@@ -155,6 +155,10 @@ Each test starts on a blank page (Cypress test isolation, `testIsolation` is
 on by default), so the new and changed specs sign in again in `beforeEach`
 (as `aerodrome_status_spec.js`) and never rely on another test's page.
 
+`/card-payments` is locked for reads and writes alike; the landing fee goes
+through `apiRequest` (`app/movements/arrivals/<key>/payment…`, see «Landing
+fee payment through the API»).
+
 `/logins`, `/profiles`, `/webauthnCredentials` and `/settings/readAccess` are
 locked as well: the session flags, the profile and the passkeys go through
 `apiRequest` (`users/me/session`, `users/me/profile…`, `users/me/passkeys`).
@@ -303,6 +307,26 @@ shared access (`loginForm` is not `email`), where every signed-in user may
 delete every unlocked movement. The unit tests on `lsze`
 (`functions/movements/http/movementRoutes.spec.js`) and the rules parity test
 (`test/rules/movementReadDeleteParity.rules.js`) cover it.
+
+### Landing fee payment through the API
+
+The arrival wizard asks the server how the landing fee may be paid
+(`GET app/movements/arrivals/<key>/payment`) and records the choice with
+`POST` on the same path, in both runs: the payment routes exist on every
+deploy. The server records the method on the arrival; a direct write of
+`paymentMethod` is refused by the rules, and an edit in the wizard keeps
+the stored method.
+
+cypress-testing offers only `cash` (no Stripe, no card terminal), so the
+terminal and the online checkout cannot be run end to end here. Clients
+cannot create `/card-payments` entries, so neither can a spec show that a
+payment id of another caller answers `404`; the unit tests
+(`functions/movements/http/arrivalPaymentRoutes.spec.js`) and the emulator
+tests (`test/rules/movementApiPayment.rules.js`) cover the terminal, the
+checkout, status, cancel and the locked node. Specs that record an arrival
+clean up through `DELETE app/movements/arrivals/<key>`. Choosing the method
+waits for the server's answer before the wizard moves on, so the finish
+button can take a few seconds longer than before.
 
 ## Reports
 
