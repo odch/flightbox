@@ -627,7 +627,7 @@ and answers `{method, checkoutUrl}` (`null` when the service did not answer in t
 the central login (the pilot app and its MCP) the entry carries `returnTo: 'app'`: the payment service
 (odch/flightbox-stripe) then sends the pilot back from the checkout to the pilot app's page of the arrival (its
 `APP_RETURN_URL`) instead of this web app, where the pilot is mostly not signed in; without `APP_RETURN_URL` as
-before.
+before. `/card-payments` is closed to clients; only the functions and the payment service write it.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.

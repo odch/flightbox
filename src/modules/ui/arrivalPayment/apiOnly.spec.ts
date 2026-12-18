@@ -1,7 +1,7 @@
 // The landing fee payment goes through the app API only: the browser no
-// longer reads or writes the card payments in the database, so the node
-// can be closed for clients, and the server alone decides the options,
-// records the payment method and starts terminal and checkout payments.
+// longer reads or writes the card payments in the database (the node is
+// closed for clients), and the server alone decides the options, records
+// the payment method and starts terminal and checkout payments.
 import * as fs from 'fs';
 import * as path from 'path';
 

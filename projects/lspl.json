@@ -105,7 +105,6 @@
   "confirmPassengerCountAbove": 10,
   "maskContactInformation": false,
   "privacySettings": true,
-  "scopeCardPaymentsToOwner": true,
   "lockOnDateTime": true,
   "movementWritesViaApi": true,
   "ppr": true,

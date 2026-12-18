@@ -133,6 +133,18 @@ describe('tasks', () => {
       expect(text).not.toContain('$email');
     });
 
+    // The card payments go through the API (functions/movements,
+    // arrivalPaymentRoutes): only the functions and the payment service
+    // write them, with the Admin SDK.
+    it.each(CASES)('%s / %s: locks /card-payments for clients', (project, env) => {
+      const actual = load().buildRules(projects.load(project), { env, project });
+      expect(actual.rules['card-payments']).toEqual({ '.read': false, '.write': false });
+      const text = JSON.stringify(actual);
+      expect(text).not.toContain('cardPayment');
+      expect(text).not.toContain('scopeCardPaymentsToOwner');
+      expect(text).not.toContain('$card_payment_id');
+    });
+
     // Only the server (the payment API and the card payment trigger) sets,
     // changes or removes the payment method of an arrival; a client may
     // rewrite it unchanged.
@@ -147,6 +159,10 @@ describe('tasks', () => {
         + " && newData.child('invoiceRecipientName').val() === data.child('invoiceRecipientName').val()");
       expect(arrival.paymentMethod.method).toHaveProperty(['.validate']);
       expect(arrival.paymentMethod.invoiceRecipientName).toHaveProperty(['.validate']);
+    });
+
+    it('lspl no longer scopes card payments to their owner', () => {
+      expect(projects.load('lspl')).not.toHaveProperty('scopeCardPaymentsToOwner');
     });
 
     it('reads the env from ENV and the project from npm_config_project by default', () => {

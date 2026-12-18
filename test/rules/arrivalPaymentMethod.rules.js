@@ -1,6 +1,6 @@
 /**
  * Emulator-based security-rules test: the payment method of an arrival is
- * the server's.
+ * the server's, and /card-payments is closed for every client.
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
@@ -17,6 +17,9 @@
  *  - the server (Admin SDK, rules disabled) completes the payment.
  * An unverified address owns nothing where access is personal: every write
  * of the payment method is refused there already by the ownership rule.
+ *
+ * On lspl (whose card payments used to be scoped to their owner): no client
+ * reads, pushes or changes /card-payments.
  */
 'use strict';
 
@@ -26,7 +29,7 @@ const {
   assertFails,
 } = require('@firebase/rules-unit-testing');
 const { isDeepStrictEqual } = require('util');
-const { ref, set, update, get } = require('firebase/database');
+const { ref, set, update, push, get } = require('firebase/database');
 
 const projects = require('../../projects');
 const aircraftCategories = require('../../src/util/aircraftCategoriesData');
@@ -254,14 +257,58 @@ async function testSharedAccess() {
   await env.cleanup();
 }
 
+// A card payment as the server writes it
+const ENTRY = {
+  amount: 3000, currency: 'CHF', method: 'checkout', arrivalReference: 'own', refNr: '0001',
+  status: 'pending', timestamp: 1765000000000, owner: 'pilot-uid',
+};
+
+async function testCardPaymentsLocked() {
+  console.log('/card-payments closed for clients (lspl, formerly scoped to the owner)');
+  const env = await initializeTestEnvironment({
+    projectId: 'demo-card-payments-locked',
+    database: { rules: rulesFor('lspl') },
+  });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.database();
+    await set(ref(db, 'admins/admin-uid'), true);
+    await set(ref(db, 'settings/readAccess/operator@example%2Ecom'), true);
+    await set(ref(db, 'card-payments/-P1'), ENTRY);
+  });
+  const clients = contexts(env);
+  const uids = { admin: 'admin-uid', pilot: 'pilot-uid', reader: 'operator-uid', guest: 'guest', kiosk: 'kiosk' };
+
+  for (const [name, db] of Object.entries(clients)) {
+    await expect(`${name} cannot read /card-payments`, false, get(ref(db, 'card-payments')));
+    await expect(`${name} cannot read a card payment`, false, get(ref(db, 'card-payments/-P1')));
+    await expect(`${name} cannot push a card payment of its own`, false,
+      push(ref(db, 'card-payments'), { ...ENTRY, owner: uids[name] }));
+    await expect(`${name} cannot cancel a card payment`, false,
+      update(ref(db, 'card-payments/-P1'), { status: 'cancelled' }));
+    await expect(`${name} cannot overwrite a card payment`, false,
+      set(ref(db, 'card-payments/-P1'), { ...ENTRY, owner: uids[name], status: 'success' }));
+    await expect(`${name} cannot remove a card payment`, false, set(ref(db, 'card-payments/-P1'), null));
+    await expect(`${name} cannot write a card payment under an id of its choice`, false,
+      set(ref(db, `card-payments/-P_${name}`), { ...ENTRY, owner: uids[name] }));
+  }
+  const anon = env.unauthenticatedContext().database();
+  await expect('unauthenticated cannot read /card-payments', false, get(ref(anon, 'card-payments')));
+  await expect('unauthenticated cannot read a card payment', false, get(ref(anon, 'card-payments/-P1')));
+  await expect('unauthenticated cannot push a card payment', false, push(ref(anon, 'card-payments'), ENTRY));
+  await expectUnchanged(env, 'the card payment is unchanged', 'card-payments/-P1', ENTRY);
+
+  await env.cleanup();
+}
+
 (async () => {
   await testPersonalAccess();
   await testSharedAccess();
+  await testCardPaymentsLocked();
   if (failures > 0) {
     console.error(`\n${failures} payment method rule assertion(s) failed`);
     process.exit(1);
   }
-  console.log('\nAll payment method rule assertions passed');
+  console.log('\nAll payment method and card payment rule assertions passed');
 })().catch((e) => {
   console.error(e);
   process.exit(1);

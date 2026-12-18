@@ -22,7 +22,7 @@ const {
   assertFails,
 } = require('@firebase/rules-unit-testing');
 const {
-  ref, set, update, remove,
+  ref, set, update, remove, push,
   query, orderByChild, startAt, endAt, limitToFirst, get,
 } = require('firebase/database');
 
@@ -313,9 +313,16 @@ async function testSharedAccess() {
   await env.cleanup();
 }
 
+// A card payment as the server writes it
+const CARD_PAYMENT = {
+  amount: 3000, currency: 'CHF', method: 'card', arrivalReference: '-A1', refNr: '0001',
+  status: 'pending', timestamp: 1765000000000, owner: 'alice-uid',
+};
+
 // The settings of functions/settings, the registers of
 // functions/referenceData, the messages of functions/messages and the
-// aerodrome status of functions/aerodromeStatus: the app reads and changes
+// aerodrome status of functions/aerodromeStatus, and the card payments of
+// functions/movements (arrivalPaymentRoutes): the app reads and changes
 // them through the API, never in the database.
 const LOCKED_NODES = [
   ['settings/lockDate', 1767225600000],
@@ -341,10 +348,12 @@ const LOCKED_NODES = [
   ['messages', { '-M1': { name: 'Max', email: 'max@example.com', message: 'Hallo', timestamp: 1, negativeTimestamp: -1 } }],
   ['status/-S1', { status: 'closed', details: 'Schnee', timestamp: 1765000000000, by: 'admin-uid' }],
   ['status', { '-S1': { status: 'open', details: '', timestamp: 1, by: 'admin-uid' } }],
+  ['card-payments/-P1', CARD_PAYMENT],
+  ['card-payments', { '-P1': CARD_PAYMENT }],
 ];
 
 async function testLockedSettings() {
-  console.log('settings, registers, messages and status through the API (lszm)');
+  console.log('settings, registers, messages, status and card payments through the API (lszm)');
   const env = await initializeTestEnvironment({
     projectId: 'demo-locked-settings',
     database: { rules: rulesFor('lszm') },
@@ -353,6 +362,7 @@ async function testLockedSettings() {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.database();
     await set(ref(db, 'admins/admin-uid'), true);
+    await set(ref(db, 'settings/readAccess/operator@example%2Ecom'), true);
     for (const [path, value] of LOCKED_NODES) {
       await set(ref(db, path), value);
     }
@@ -362,6 +372,8 @@ async function testLockedSettings() {
   const alice = env.authenticatedContext('alice-uid', { email: 'alice@example.com', email_verified: true }).database();
   const guest = env.authenticatedContext('guest').database();
   const kiosk = env.authenticatedContext('kiosk').database();
+  // A login with read access to all movements
+  const reader = env.authenticatedContext('operator-uid', { email: 'operator@example.com', email_verified: true }).database();
   const anon = env.unauthenticatedContext().database();
 
   for (const [path, value] of LOCKED_NODES) {
@@ -374,8 +386,17 @@ async function testLockedSettings() {
     await expect(`guest cannot write ${path}`, false, set(ref(guest, path), value));
     await expect(`kiosk cannot read ${path}`, false, get(ref(kiosk, path)));
     await expect(`kiosk cannot write ${path}`, false, set(ref(kiosk, path), value));
+    await expect(`reader cannot read ${path}`, false, get(ref(reader, path)));
+    await expect(`reader cannot write ${path}`, false, set(ref(reader, path), value));
     await expect(`unauthenticated cannot read ${path}`, false, get(ref(anon, path)));
   }
+
+  // The owner of a card payment can neither cancel it nor start one: both
+  // go through the payment routes of the API.
+  await expect('alice cannot cancel her card payment', false,
+    update(ref(alice, 'card-payments/-P1'), { status: 'cancelled' }));
+  await expect('kiosk cannot push a card payment', false,
+    push(ref(kiosk, 'card-payments'), { ...CARD_PAYMENT, owner: 'kiosk' }));
 
   await env.cleanup();
 }
