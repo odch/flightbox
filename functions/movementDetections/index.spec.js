@@ -9,11 +9,13 @@ const { getDatabase } = require('firebase-admin/database');
 const { getAuth } = require('firebase-admin/auth');
 const operatorCheck = require('./index');
 const { registerOperatorCheckRoutes } = require('./http/operatorCheckRoutes');
+const { requireOperatorCheckForActions } = require('./http/actionGate');
 
 describe('functions', () => {
   describe('movementDetections/index', () => {
-    it('exports the operator check routes', () => {
+    it('exports the operator check routes and the action gate', () => {
       expect(operatorCheck.registerOperatorCheckRoutes).toBe(registerOperatorCheckRoutes);
+      expect(operatorCheck.requireOperatorCheckForActions).toBe(requireOperatorCheckForActions);
     });
 
     it('touches neither the database nor the auth when loaded', () => {

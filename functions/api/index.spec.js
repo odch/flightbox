@@ -23,11 +23,16 @@ const { listen } = require('./http/testing/listen');
 
 const routeLayers = app => app.router.stack.filter(layer => layer.route);
 
-function loadApi(projectConfig, { pprEnabled = false } = {}) {
+// `realAdminAuth`: the routes get the real fbAdminAuth (token check with
+// getAuth, /admins/<uid> with getDatabase) instead of the pass-through mock.
+function loadApi(projectConfig, { pprEnabled = false, realAdminAuth = false } = {}) {
   let loaded;
   jest.isolateModules(() => {
     require('../projectConfig').loadProjectConfig.mockReturnValue(projectConfig);
     require('../ppr/enabled').isPprEnabled.mockReturnValue(pprEnabled);
+    if (realAdminAuth) {
+      require('./fbAuth').fbAdminAuth.mockImplementation(jest.requireActual('./fbAuth').fbAdminAuth);
+    }
     loaded = {
       api: require('./index'),
       fbAdminAuth: require('./fbAuth').fbAdminAuth,
@@ -1056,7 +1061,11 @@ describe('functions', () => {
 
       expect(ingest.route.path).toEqual(['/v1/movement-detections/:date/:source', '/api/v1/movement-detections/:date/:source']);
       expect(actions.route.path).toEqual(['/v1/movement-detections/:date/actions', '/api/v1/movement-detections/:date/actions']);
-      expect(actions.route.stack[0].handle).toBe(fbAdminAuth);
+      // noStore, fbAdminAuth, the operator check gate, the handler
+      expect(actions.route.stack).toHaveLength(4);
+      expect(actions.route.stack[0].name).toBe('noStore');
+      expect(actions.route.stack[1].handle).toBe(fbAdminAuth);
+      expect(actions.route.stack[2].name).toBe('operatorCheckActionGate');
 
       // The ingest takes the job's service token; a Firebase ID token goes to
       // the admin check.
@@ -1133,6 +1142,125 @@ describe('functions', () => {
       } finally {
         await server.close();
       }
+    });
+
+    // The operator actions end to end: token -> fbAdminAuth (sets
+    // req.fbUserId, checks /admins/<uid>) -> the operator check gate
+    // (/logins/<uid>/movementDetectionVisible) -> the handler, with the
+    // wiring of index.js and the Admin SDK database.
+    describe('operator action route with the real admin check and gate', () => {
+      const { createFakeRtdb } = require('../reports/airstat/testing/fakeRtdb');
+      const PATH = '/api/v1/movement-detections/2026-07-14/actions';
+      // An action the handler refuses as invalid before it reads or writes
+      // anything: a 400 proves that the request got through both checks.
+      const INVALID_ACTION = { action: 'bogus', detectionIds: ['adsb_icao_4b0001_T_29733840'] };
+      const TOKENS = {
+        'token-visible': { uid: 'visible' },
+        'token-noflag': { uid: 'noflag' },
+        'token-pilot': { uid: 'pilot' },
+        'token-guest': { uid: 'guest' },
+        'token-kiosk': { uid: 'kiosk' },
+      };
+      const SEED = {
+        admins: { visible: true, noflag: true, guest: true, kiosk: true },
+        logins: {
+          visible: { admin: true, movementDetectionVisible: true },
+          noflag: { admin: true },
+          pilot: { movementDetectionVisible: true },
+          guest: { movementDetectionVisible: true },
+          kiosk: { movementDetectionVisible: true },
+        },
+        movementDetections: { days: { '2026-07-14': { match: { seq: 1, rows: {} } } } },
+      };
+
+      async function withActionRoute(run) {
+        const { api, getAuth, getDatabase } = loadApi({
+          reportApiEnabled: false, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] },
+          movementDetection: {},
+        }, { realAdminAuth: true });
+        getAuth.mockReturnValue({
+          verifyIdToken: jest.fn(async token => {
+            if (!TOKENS[token]) {
+              throw Object.assign(new Error('x'), { code: 'auth/argument-error' });
+            }
+            return { ...TOKENS[token] };
+          }),
+        });
+        const fake = createFakeRtdb(SEED);
+        getDatabase.mockReturnValue(fake);
+        // Cloud Functions parse a JSON body before the api sees the request.
+        const express = require('express');
+        const server = await listen(express().use(express.json(), api));
+        const post = (uid, body = INVALID_ACTION) => server.request(PATH, {
+          method: 'POST',
+          headers: { Authorization: `Bearer token-${uid}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        try {
+          await run({ post, reads: () => fake.calls.map(call => call.path) });
+        } finally {
+          await server.close();
+        }
+      }
+
+      beforeEach(() => {
+        ['log', 'info', 'error'].forEach(level => jest.spyOn(console, level).mockImplementation(() => {}));
+      });
+
+      afterEach(() => jest.restoreAllMocks());
+
+      it('refuses an admin without the operator check, reading only the admin entry and the flag', async () => {
+        await withActionRoute(async ({ post, reads }) => {
+          const response = await post('noflag');
+
+          expect(response.status).toBe(403);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ error: 'forbidden', message: expect.any(String) });
+          expect(reads()).toEqual(['/admins/noflag', '/logins/noflag/movementDetectionVisible']);
+        });
+      });
+
+      it('lets an admin with the operator check through to the handler', async () => {
+        await withActionRoute(async ({ post, reads }) => {
+          const response = await post('visible');
+
+          expect(response.status).toBe(400);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual(expect.objectContaining({ error: 'invalid_request', field: 'action' }));
+          expect(reads()).toEqual(['/admins/visible', '/logins/visible/movementDetectionVisible']);
+        });
+      });
+
+      it.each([['guest'], ['kiosk']])('refuses the shared %s session listed in /admins', async uid => {
+        await withActionRoute(async ({ post, reads }) => {
+          const response = await post(uid);
+
+          expect(response.status).toBe(403);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ error: 'forbidden', message: expect.any(String) });
+          expect(reads()).toEqual([`/admins/${uid}`]);
+        });
+      });
+
+      it('refuses a pilot with the flag at the admin check', async () => {
+        await withActionRoute(async ({ post, reads }) => {
+          const response = await post('pilot');
+
+          expect(response.status).toBe(403);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(reads()).toEqual(['/admins/pilot']);
+        });
+      });
+
+      it('refuses a request without a valid token, reading nothing', async () => {
+        await withActionRoute(async ({ post, reads }) => {
+          const response = await post('unknown');
+
+          expect(response.status).toBe(401);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(reads()).toEqual([]);
+        });
+      });
     });
 
     describe('ingest route service token', () => {

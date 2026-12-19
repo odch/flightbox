@@ -92,10 +92,13 @@ function apiServer({ db, now }) {
   const routes = [];
   const app = {
     put: (paths, auth, handler) => routes.push({ method: 'PUT', paths, auth, handler }),
-    post: (paths, auth, handler) => routes.push({ method: 'POST', paths, auth, handler }),
+    post: (paths, ...handlers) => routes.push({ method: 'POST', paths, handlers }),
   };
   const adminAuth = () => {
     throw new Error('the job never calls an admin route');
+  };
+  const actionGate = () => {
+    throw new Error('the job never calls an action route');
   };
   const tokenDb = createMemoryDb({
     serviceTokens: { movementDetection: { sha256: require('crypto').createHash('sha256').update(TOKEN).digest('hex') } },
@@ -104,7 +107,7 @@ function apiServer({ db, now }) {
     db: () => tokenDb, adminAuth,
   });
   registerMovementDetectionRoutes(app, buildServerConfigFor('lsze', 'test'), {
-    ingestAuth, adminAuth, db: () => db, now: () => now,
+    ingestAuth, adminAuth, actionGate, db: () => db, now: () => now,
   });
 
   const toRegExp = route => new RegExp(`^${route.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`);

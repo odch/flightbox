@@ -238,6 +238,7 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/app/movement-detections/days/<date>/rows/<rowId>` | admin with the operator check, only with `movementDetectionEnabled` | A row's prefill, see [operator check](#operator-check) |
 | `GET` | `/api/app/movement-detections/days/<date>/link-candidates` | admin with the operator check, only with `movementDetectionEnabled` | The movements of the day a row can be linked to, see [operator check](#operator-check) |
 | `GET` | `/api/app/movement-detections/pilot-hints?registration=<reg>` | admin with the operator check, only with `movementDetectionEnabled` | Who flew an aircraft recently, see [operator check](#operator-check) |
+| `POST` | `/api/v1/movement-detections/<date>/actions` | admin with the operator check, only with `movementDetectionEnabled` | An operator action on detections, see [operator check](#operator-check) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
 | `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
@@ -429,6 +430,9 @@ not exist (`404`). Firebase ID tokens only (an access token of the central login
 * `GET /api/app/movement-detections/pilot-hints?registration=HB-XYZ`: `200 {"hints": [...]}`, at most three
   persons who flew the aircraft recently (of its newest 10 departures and 10 arrivals), newest first: `firstname`,
   `lastname`, `email` and `lastDate` (local date), nothing else of the movements.
+* `POST /api/v1/movement-detections/<date>/actions` (also under `/v1`): the operator actions (contact, close,
+  reopen, link, recorded, unlink); each ends with a recompute of the day. Same access as the reads: an admin
+  without the operator check gets `403 {"error": "forbidden"}`.
 
 `date` is `YYYY-MM-DD` (2000-2099), `rowId` up to 200 letters, digits, `_` and `-`, `registration` up to 20
 letters, digits and `-` (compared without separators, in upper case); any other query parameter is refused. Errors
