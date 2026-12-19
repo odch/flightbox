@@ -189,13 +189,17 @@ if (projectConfig.centralSignIn) {
   require('../centralSignIn').registerCentralSignInRoutes(api, projectConfig)
 }
 // The detection job uploads with its service token (functions/api/
-// serviceTokenAuth.js), not with an API key of the admins.
+// serviceTokenAuth.js), not with an API key of the admins. The operator
+// check reads its day, rows, pilot hints and link candidates through
+// functions/movementDetections (admins with movementDetectionVisible).
 if (projectConfig.movementDetectionEnabled === true) {
   const {serviceTokenOrAdminAuth} = require('./serviceTokenAuth')
+  const operatorCheck = require('../movementDetections')
   require('./movementDetections').registerMovementDetectionRoutes(api, projectConfig, {
     ingestAuth: serviceTokenOrAdminAuth('/serviceTokens/movementDetection', 'movement-detection'),
     adminAuth: fbAdminAuth,
   })
+  operatorCheck.registerOperatorCheckRoutes(api, projectConfig)
 }
 
 module.exports = onRequest({ region: 'europe-west1' }, api)

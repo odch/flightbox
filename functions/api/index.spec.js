@@ -1066,6 +1066,75 @@ describe('functions', () => {
       expect(fbAdminAuth).toHaveBeenCalledWith(req, {}, next);
     });
 
+    it('registers the operator check routes on both path forms with the flag', () => {
+      const { api, getDatabase } = loadApi({
+        reportApiEnabled: false, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+      });
+      const layers = routeLayers(api).filter(layer => layer.route.path.some(path => path.includes('/app/movement-detections')));
+      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path]).sort()).toEqual([
+        [['get'], ['/app/movement-detections/days/:date', '/api/app/movement-detections/days/:date']],
+        [['get'], ['/app/movement-detections/days/:date/version', '/api/app/movement-detections/days/:date/version']],
+        [['get'], ['/app/movement-detections/days/:date/rows/:rowId', '/api/app/movement-detections/days/:date/rows/:rowId']],
+        [['get'], ['/app/movement-detections/days/:date/link-candidates', '/api/app/movement-detections/days/:date/link-candidates']],
+        [['get'], ['/app/movement-detections/pilot-hints', '/api/app/movement-detections/pilot-hints']],
+      ].sort());
+      // requestId, noStore, appAuth, requireAdmin, the handler; the row
+      // route first takes the row id out of the path a failure logs.
+      layers.forEach(layer => {
+        const isRow = layer.route.path[0].includes('/rows/');
+        expect(layer.route.stack.map(entry => entry.name)).toEqual([
+          ...(isRow ? ['hideRowIdInPath'] : []),
+          'requestId', 'noStore', expect.any(String), 'requireAdmin', expect.any(String),
+        ]);
+      });
+      // Registering at module load reads nothing.
+      expect(getDatabase).not.toHaveBeenCalled();
+    });
+
+    // Guards against a later {loginTokens} on these routes: an access token
+    // of the central login must never reach the operator check, also where
+    // the tenant sets centralLogin.
+    it('never lets central login tokens into the operator check routes', async () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const { api, getAuth, getDatabase } = loadApi({
+        reportApiEnabled: false, movementDetectionEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] }, movementDetection: {},
+        centralLogin,
+      });
+      const verifyIdToken = jest.fn().mockRejectedValue(Object.assign(new Error('x'), { code: 'auth/argument-error' }));
+      getAuth.mockReturnValue({ verifyIdToken });
+      getDatabase.mockClear();
+      const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+      const token = [
+        part({ alg: 'RS256', typ: 'at+jwt', kid: 'k1' }),
+        part({ iss: centralLogin.issuer, sub: 'acc-1', aud: centralLogin.audience, email: 'admin@example.com' }),
+        'c2lnbmF0dXJl',
+      ].join('.');
+
+      const server = await listen(api);
+      try {
+        const paths = [
+          '/app/movement-detections/days/2026-07-14',
+          '/app/movement-detections/days/2026-07-14/version',
+          '/app/movement-detections/days/2026-07-14/rows/d_x',
+          '/app/movement-detections/days/2026-07-14/link-candidates',
+          '/app/movement-detections/pilot-hints?registration=HBXYZ',
+        ].flatMap(path => [path, `/api${path}`]);
+        for (const path of paths) {
+          verifyIdToken.mockClear();
+          const response = await server.request(path, { headers: { Authorization: `Bearer ${token}` } });
+
+          expect([path, response.status]).toEqual([path, 401]);
+          expect(response.headers.get('www-authenticate')).toBe('Bearer');
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect((await response.json()).error.code).toBe('unauthenticated');
+          expect(verifyIdToken).toHaveBeenCalledWith(token, true);
+        }
+        expect(getDatabase).not.toHaveBeenCalled();
+      } finally {
+        await server.close();
+      }
+    });
+
     describe('ingest route service token', () => {
       const TOKEN = 'a'.repeat(20) + 'B'.repeat(20);
       const sha256 = value => require('crypto').createHash('sha256').update(value).digest('hex');

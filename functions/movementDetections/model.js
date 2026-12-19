@@ -22,6 +22,11 @@ const REASONS_BY_RESOLUTION = Object.freeze({
 const MAX_NOTE_LENGTH = 1000;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// What the action route accepts as a detection id (see detectionId) and as
+// the key of a recorded movement; the operator check's views filter with
+// the same patterns, so they offer nothing an action would refuse.
+const DETECTION_ID_RE = /^[a-z]+_[a-z]+_[0-9a-f]{6}_[TLG]_\d+(_\d+)?$/;
+const MOVEMENT_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -102,6 +107,8 @@ module.exports = {
   CLOSE_RESOLUTIONS,
   REASONS_BY_RESOLUTION,
   MAX_NOTE_LENGTH,
+  DETECTION_ID_RE,
+  MOVEMENT_KEY_RE,
   DAY_MS,
   isPlainObject,
   normalizeRegistration,
