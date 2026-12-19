@@ -8,6 +8,7 @@ const INITIAL_STATE = {
   values: {},
   commitError: null,
   dialogs: {},
+  saving: false,
   session: 0,
 };
 
@@ -111,11 +112,13 @@ describe('modules', () => {
             expect(
               wizard({
                 committed: false,
+                saving: true,
               } as any, actions.setCommitted(key, values))
             ).toEqual({
               committed: true,
               itemKey: key,
               values,
+              saving: false,
             });
           });
         });
@@ -127,10 +130,12 @@ describe('modules', () => {
               wizard({
                 commitError: null,
                 showCommitRequirementsDialog: true,
+                saving: true,
               } as any, actions.setCommitError(error))
             ).toEqual({
               commitError: error,
               showCommitRequirementsDialog: false,
+              saving: false,
             });
           });
         });
@@ -174,6 +179,44 @@ describe('modules', () => {
             ).toEqual({
               values,
             });
+          });
+        });
+
+        describe('saving', () => {
+          const filled = (props = {}) => ({
+            ...INITIAL_STATE,
+            initialized: true,
+            page: 5,
+            session: 3,
+            values: {type: 'departure', immatriculation: 'HBKOF', remarks: 'Testflug'},
+            ...props,
+          });
+
+          it('sets saving when a save starts and clears it on success, failure and reset', () => {
+            const saving = wizard(filled(), actions.setSaving());
+            expect(saving).toEqual({...filled(), saving: true});
+
+            expect(wizard(saving, actions.setCommitted('key', saving.values)).saving).toBe(false);
+            expect(wizard(saving, actions.setCommitError(new Error('x'))).saving).toBe(false);
+            expect(wizard(saving, actions.reset()).saving).toBe(false);
+          });
+
+          it('keeps the values when a save fails', () => {
+            const before = wizard(filled(), actions.setSaving());
+            const error = {status: 0, reason: 'network-error'};
+
+            const after = wizard(before, actions.setCommitError(error));
+
+            expect(after.values).toBe(before.values);
+            expect(after.values).toEqual({type: 'departure', immatriculation: 'HBKOF', remarks: 'Testflug'});
+            expect(after.committed).toBe(false);
+            expect(after.page).toBe(5);
+            expect(after.commitError).toBe(error);
+          });
+
+          it('has an action that starts the saving state', () => {
+            expect(actions.setSaving()).toEqual({type: actions.WIZARD_SET_SAVING});
+            expect(actions.WIZARD_SET_SAVING).toBe('WIZARD_SET_SAVING');
           });
         });
 

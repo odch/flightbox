@@ -9,6 +9,7 @@ export const WIZARD_HIDE_DIALOG = 'WIZARD_HIDE_DIALOG' as const;
 export const WIZARD_SET_COMMITTED = 'WIZARD_SET_COMMITTED' as const;
 export const WIZARD_SET_COMMIT_ERROR = 'WIZARD_SET_COMMIT_ERROR' as const;
 export const WIZARD_UNSET_COMMIT_ERROR = 'WIZARD_UNSET_COMMIT_ERROR' as const;
+export const WIZARD_SET_SAVING = 'WIZARD_SET_SAVING' as const;
 
 export type WizardAction =
   | { type: typeof WIZARD_SET_INITIALIZED; payload: { values: Record<string, unknown> } }
@@ -21,7 +22,8 @@ export type WizardAction =
   | { type: typeof WIZARD_HIDE_DIALOG; payload: { name: string } }
   | { type: typeof WIZARD_SET_COMMITTED; payload: { key: string; values: Record<string, unknown> } }
   | { type: typeof WIZARD_SET_COMMIT_ERROR; payload: { error: unknown } }
-  | { type: typeof WIZARD_UNSET_COMMIT_ERROR };
+  | { type: typeof WIZARD_UNSET_COMMIT_ERROR }
+  | { type: typeof WIZARD_SET_SAVING };
 
 export function setInitialized(values: Record<string, unknown>) {
   return {
@@ -105,5 +107,13 @@ export function setCommitError(error: unknown) {
 export function unsetCommitError() {
   return {
     type: WIZARD_UNSET_COMMIT_ERROR,
+  };
+}
+
+// A save of the wizard's movement has started (cleared by setCommitted,
+// setCommitError and reset).
+export function setSaving() {
+  return {
+    type: WIZARD_SET_SAVING,
   };
 }

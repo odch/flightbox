@@ -128,8 +128,11 @@ function errorFromResponse(status: number, body: unknown): MovementApiError {
 // fetch also rejects when the connection drops after the request reached
 // the function, so the movement may have been saved; the message must not
 // claim otherwise (a create is not idempotent, saving again duplicates it).
+// The message states only what happened: the failure dialog shows it under
+// a hint that says what to do, and that advice depends on the user (a guest
+// or the kiosk cannot open the movement list to check it).
 const networkError = () => new MovementApiError(
-  'Network error: it is unknown whether the movement was saved, check the list before saving again',
+  'Network error: no answer from the server',
   {status: 0, code: 'unavailable', reason: 'network-error'}
 );
 

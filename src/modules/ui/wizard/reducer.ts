@@ -11,6 +11,8 @@ interface WizardState {
   dialogs: Record<string, boolean>;
   itemKey?: string;
   showCommitRequirementsDialog?: boolean;
+  // A save of the movement runs (the wizard shows a notice and cannot be left).
+  saving?: boolean;
   // Counts the wizards started (reset); optional for states built in specs.
   session?: number;
 }
@@ -22,6 +24,7 @@ const INITIAL_STATE: WizardState = {
   values: {},
   commitError: null,
   dialogs: {},
+  saving: false,
   session: 0,
 };
 
@@ -58,6 +61,13 @@ function reset(state: WizardState) {
   return {...INITIAL_STATE, session: (state.session || 0) + 1};
 }
 
+function setSaving(state: WizardState) {
+  return {
+    ...state,
+    saving: true,
+  };
+}
+
 function showDialog(state: WizardState, action: WizardAction & { type: typeof actions.WIZARD_SHOW_DIALOG }) {
   const dialogs = Object.assign({}, state.dialogs, {
     [action.payload.name]: true
@@ -81,6 +91,7 @@ function setCommitted(state: WizardState, action: WizardAction & { type: typeof 
     committed: true,
     itemKey: action.payload.key,
     values: action.payload.values,
+    saving: false,
   });
 }
 
@@ -88,6 +99,7 @@ function setCommitError(state: WizardState, action: WizardAction & { type: typeo
   return Object.assign({}, state, {
     commitError: action.payload.error,
     showCommitRequirementsDialog: false,
+    saving: false,
   });
 }
 
@@ -108,6 +120,7 @@ const ACTION_HANDLERS = {
   [actions.WIZARD_SET_COMMITTED]: setCommitted,
   [actions.WIZARD_SET_COMMIT_ERROR]: setCommitError,
   [actions.WIZARD_UNSET_COMMIT_ERROR]: unsetCommitError,
+  [actions.WIZARD_SET_SAVING]: setSaving,
 };
 
 export type { WizardState };
