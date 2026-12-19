@@ -11,6 +11,7 @@ const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError, internalErrorWithReason } = require('../../api/http/errors');
 const { jsonBody } = require('../../api/http/jsonBody');
 const { REASONS, CODES } = require('../domain');
+const { movementFieldNames } = require('../domain/validateMovement');
 const { hasOwn } = require('../domain/normalize');
 const { TYPES: COUNTERPART_TYPES, registrationOf, icaoCodeOf } = require('../domain/counterpart');
 const { saveMovement, OUTCOMES } = require('../application/saveMovement');
@@ -75,6 +76,18 @@ function toApiError(result) {
   return new ApiError(result.code, MESSAGES[result.code], { reason: result.reason });
 }
 
+// The nested names validateMovement's payment method check reports.
+const LOGGED_NESTED_FIELDS = Object.freeze(['paymentMethod.method', 'paymentMethod.invoiceRecipientName']);
+
+// The field names a write log may carry: those the domain knows for the
+// type. Any other name is the caller's own key (any length, any content),
+// so it is only counted, never logged.
+function loggedFields(type, names) {
+  const known = new Set([...movementFieldNames(type), ...LOGGED_NESTED_FIELDS]);
+  const fields = names.filter(name => known.has(name));
+  return { fields, unknownFieldCount: names.length - fields.length };
+}
+
 // The domain accepted the write, the database rules did not: the two
 // disagree, which needs fixing. The caller gets an internal error with
 // reason rules-rejected (nothing was written).
@@ -84,7 +97,24 @@ function logRulesDisagreement(req, { type, key }) {
     type,
     key,
     uid: req.actor.uid,
-    fields: Object.keys(req.body),
+    ...loggedFields(type, Object.keys(req.body)),
+  });
+}
+
+// A refused write, with the refused fields and their reasons (never values).
+function logRefusedWrite(req, { type, key }, result) {
+  const errors = result.code === OUTCOMES.INVALID ? result.validationErrors : [];
+  const { fields: knownNames, unknownFieldCount } = loggedFields(type, errors.map(error => error.field));
+  const known = new Set(knownNames);
+  logger.info('Movement write refused', {
+    requestId: req.requestId,
+    uid: req.actor.uid,
+    type,
+    key,
+    code: result.code,
+    reason: result.code === OUTCOMES.INVALID ? null : result.reason,
+    fields: errors.filter(error => known.has(error.field)).map(({ field, reason }) => ({ field, reason })),
+    unknownFieldCount,
   });
 }
 
@@ -105,8 +135,12 @@ function saveHandler({ repository, policy, isCreate }) {
       throw error;
     }
     if (!result.ok) {
+      logRefusedWrite(req, { type, key }, result);
       throw toApiError(result);
     }
+    logger.info('Movement saved', {
+      requestId: req.requestId, uid: req.actor.uid, type, key: result.key, created: result.created,
+    });
     res.status(result.created ? 201 : 200).json({ key: result.key });
   });
 }
@@ -345,7 +379,9 @@ function counterpartHandler({ repository, limiter }) {
  * of the central login with movements:read (Firebase ID tokens: 403
  * central-login-required), at most 120 checks per caller and hour (429
  * resource-exhausted), each one logged. The writes and the period list
- * send Cache-Control: no-store on every answer, refusals included.
+ * send Cache-Control: no-store on every answer, refusals included; each
+ * saved or refused write is logged with ids and field names only (never
+ * values).
  */
 function registerMovementRoutes(app, config, {
   auth = getAuth,
