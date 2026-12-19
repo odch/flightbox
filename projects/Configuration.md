@@ -7,8 +7,8 @@ project.
 
 A project can extend another one with `"extends": "<project>"`: its top-level properties replace those of the
 base project as a whole, and each of its environments is merged into the base project's environment of the same
-name. This is meant for build variants of one Firebase project, such as `cypress-testing-api` (the Cypress run
-with `movementWritesViaApi`). The deploy workflows read `privacySettings` from the project file directly, so a
+name. This is meant for build variants of one Firebase project, such as `cypress-testing-api` (the second Cypress
+run, the same configuration under another title). The deploy workflows read `privacySettings` from the project file directly, so a
 deployed tenant should not use `extends`.
 
 ## Properties
@@ -34,7 +34,6 @@ deployed tenant should not use `extends`.
 * `departureCommitRequirements`
 * `confirmPassengerCountAbove`
 * `reportApiEnabled`
-* `movementWritesViaApi`
 * `centralLogin`
 * `centralLoginOnly`
 * `customsSelfDeclarationEnabled`
@@ -89,7 +88,7 @@ Example: `[ { "name": "06", "type": "G" }, { "name": "24", "type": "G" } ]`
 
 With `true`, helicopters (aircraft category `Hubschrauber` or `Eigenbauhubschrauber`; a movement without category by
 its registration, `HBX…` or `HBZ…`) are asked for no runway: the movement wizards hide the field, the movement API
-requires none (see `movementWritesViaApi`), and the PPR request form, where it asks for the runway (see `runways`),
+requires none (README, «Movement writes»), and the PPR request form, where it asks for the runway (see `runways`),
 asks helicopters for none. Disabled by default.
 
 Example: `true`
@@ -267,7 +266,7 @@ Description of the test environment.
 Description of the production environment.
 
 A property set in an environment replaces the top-level property of the same name in the app's configuration
-and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
+and in the functions' generated configs (`reportApiEnabled`, `memberManagement`,
 `maskContactInformation`, `movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
 `departureCommitRequirements`; for PPR `ppr`, `themeColor`, `appUrl` and the aerodrome's
 `name`, `runways` and `noRunwayIfHelicopter`), e.g.
@@ -278,8 +277,8 @@ always read from the top level.
 
 `enabledFlightTypes`, `loginForm` and `lockOnDateTime` must be set at the top level: the database rules are
 built from the top level only, and the functions apply the same movement rules, so the functions deploy fails
-when an environment sets one of them. For the same reason, while the movement API is on (`movementWritesViaApi` or
-`centralLogin`), an environment-level `aerodrome` may not change the `ICAO`, the runway names or the departure and arrival route
+when an environment sets one of them. For the same reason (the movement API runs on
+every project), an environment-level `aerodrome` may not change the `ICAO`, the runway names or the departure and arrival route
 names of the top-level one.
 
 ### `theme`
@@ -361,70 +360,64 @@ the app's list shows them.
 
 Example: `true`
 
-### `movementWritesViaApi`
+### Movement writes through the API
 
-Moves the app's movement writes (creating and editing departures and arrivals) from direct Realtime Database
-writes to the API of the Cloud Functions. The functions check each write
-with the same rules as the database (required fields, formats, runways, routes, flight types, ownership,
-movement lock) and derive `negativeTimestamp`, `createdBy` and `createdBy_orderKey` themselves. On top of the
-database rules they check what the app's wizard requires (`functions/movements/domain/checkAppRules.js`), so that
-other API clients (the Open Digital MCP hub) cannot record movements the app would not: a runway, except for
-helicopters where `aerodrome.noRunwayIfHelicopter` is set, and a flight type that exists for the aircraft category
-(e.g. `glider_*` only for gliders; reason `not-for-aircraft-category`). A new movement is checked as a whole; a
-change only in what it writes, so movements stored before without a runway can still be changed. They write as
-the signed-in user, so the database rules still apply to every write. Reading one movement and deleting movements
-go through the API on every project (see README, «One movement and its delete»); listing movements still reads the
-database directly. Disabled by default; without it the app writes to the database as before.
-
-Both the app and the functions read it: the app from its configuration, the functions, like `reportApiEnabled`,
-from `functions/project-config.generated.json`. Set it in an environment to try it on test first
-(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` test and on `lspl`.
+Not a property: on every project the app saves every movement (creating and editing departures and arrivals, and
+the customs form link) through the API of the Cloud Functions (README, «Movement writes»). The functions check
+each write with the same rules as the database (required fields, formats, runways, routes, flight types,
+ownership, movement lock) and derive `negativeTimestamp`, `createdBy` and `createdBy_orderKey` themselves. On top
+of the database rules they check what the app's wizard requires (`functions/movements/domain/checkAppRules.js`),
+so that other API clients (the Open Digital MCP hub) cannot record movements the app would not: a runway, except
+for helicopters where `aerodrome.noRunwayIfHelicopter` is set, and a flight type that exists for the aircraft
+category (e.g. `glider_*` only for gliders; reason `not-for-aircraft-category`). A new movement is checked as a
+whole; a change only in what it writes, so movements stored before without a runway can still be changed. They
+write as the signed-in user, so the database rules still apply to every write.
 
 In the app (`src/modules/movements/remoteApi.ts`), the writes go to
 `https://europe-west1-<firebaseProjectId>.cloudfunctions.net/api/app/movements/...` with the user's ID token,
 like the app's other API calls, so they work the same from `npm start` (the webpack dev server has no proxy for
-`/api`) and from Firebase Hosting; with `npm start --project=lsze` they go to the functions of `lsze-test`. The
-customs form link of a movement is saved the same way. A rejected write shows the usual "Speichern
-fehlgeschlagen" dialog with the API's message (e.g. `Movement is locked`, or `Validation failed: runway`).
-Differences to direct database writes:
+`/api`) and from Firebase Hosting; with `npm start --project=lsze` they go to the functions of `lsze-test`. A
+rejected write shows the "Speichern fehlgeschlagen" dialog with what the failure means and the API's message
+below it (e.g. `Movement is locked`, or `Validation failed: runway`). Differences to direct database writes:
 
-* Offline or on a network error, saving fails right away; a database write waited and was sent once the
-  connection was back. Nothing is retried automatically.
-* A new movement is created with `POST`, which is not idempotent: if the connection drops after the request
-  reached the functions, the movement may be saved although the app reports a network error. The message says
-  so ("check the list before saving again"); saving again creates a second movement. While a save is running,
-  further clicks on "Speichern" are ignored.
-* Every save is an HTTP request to the `api` function: slower, and a cold start can take a few seconds. No
-  progress is shown meanwhile.
+* Offline nothing is sent ("Keine Verbindung: Die Bewegung wurde nicht gesendet. ...") and nothing is queued;
+  a database write waited and was sent once the connection was back. The entries stay in the wizard; saving
+  again sends them.
+* After 70 s without an answer the app gives up (the function itself times out after 60 s). A new movement is
+  created with `POST`, which is not idempotent: after a network error, a timeout or a server error the app says
+  that it is unknown whether the movement was saved and asks to check the list before saving again. Guest and
+  kiosk cannot open the list, so they are asked to save again instead; a duplicate this may cause is removed by
+  the aerodrome staff (creates have no idempotency key yet). An edit can safely be saved again, and the app
+  says so. When the database rules refuse a write the checks accepted (`500`, reason `rules-rejected`), nothing
+  was written and the app says that the data could not be saved.
+* A "Wird gespeichert ..." notice is shown while saving, further clicks on "Speichern" are ignored, and the
+  wizard cannot be left until the save has ended (the back button and links do nothing; the browser asks before
+  a reload).
+* The customs form opens as soon as the customs service has answered; its link is stored on the movement
+  afterwards. If that fails it is logged and not queued.
 * The payment method of an arrival is not part of these writes: on every project the app chooses it through
   the payment API (README, «Paying the landing fee»), which records it before it answers.
-* Updating a movement that does not exist (any more) fails with `404`; the database created it if the rules
-  allowed the write.
+* Updating a movement that does not exist (any more) fails with `404` ("Diese Bewegung gibt es nicht mehr");
+  the database created it if the rules allowed the write.
 * The server sets `negativeTimestamp`, `createdBy` and `createdBy_orderKey`; the values of the app are ignored.
+* A flight type that does not fit the aircraft category is refused; the wizard now shows it at the flight type
+  field.
+* A revoked or disabled account cannot save, even with an ID token that has not expired yet.
 
-Switching it on or off: the routes only exist in functions deployed with the flag or with `centralLogin`
-(`functions/api/index.js`),
-while the app has the flag built in, also in tabs and kiosks that stay open after a deployment. An app with the
-flag and functions without it means every save fails with `Request failed (HTTP 404)` (also if the functions
-reject the generated configuration, e.g. a `firebaseProjectId` mismatch). The test deployment
-(`.github/workflows/firebase-hosting-dev.yml`) deploys hosting and functions in parallel jobs, so:
-
-* On: deploy the functions with the flag first, the way the `build_and_deploy_functions` job does it
-  (generated configuration and `.env` file, then `firebase deploy --only functions`), then push the change.
-  Otherwise saves fail until the functions job has finished.
-* Off: first deploy the app without the flag (build and `firebase deploy --only hosting`) while the functions
-  keep it, wait until open tabs and kiosks have been reloaded, then push the change that removes the flag.
+**Deploy order:** the functions must serve the routes before an app that calls them. Both deploy workflows
+(`.github/workflows/firebase-hosting-dev.yml` and `firebase-hosting-prod.yml`) deploy the functions first, then
+build and deploy hosting and the rules, in the same job. A deploy whose functions config fails (e.g. a
+`firebaseProjectId` mismatch) stops before hosting. Functions without a valid generated configuration answer
+`500` to every save. Tabs and kiosks left open with the previous app keep writing to the database directly until
+they reload, which works as long as the rules allow it.
 
 The database triggers (fees, payment status, associated movements, lock date) run as before.
 
-Example: `true`
-
 ### `centralLogin`
 
-Offers the movement API (the routes of `movementWritesViaApi`) and lets it and the pilot's profile
-(`GET /api/app/profile`, see «Pilot app» in the README) accept access tokens of the central login (the Flightbox
-account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of the app. With `centralLogin` alone the routes exist for API clients, while the app keeps writing to the database
-directly. The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record
+Lets the movement API (README, «Movement writes») and the pilot's profile (`GET /api/app/profile`, see «Pilot
+app» in the README) accept access tokens of the central login (the Flightbox account of the Flightbox pilot app,
+`odch/flightbox-app`), next to the Firebase ID tokens of the app. The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record
 departures and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login
 (token exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
 
@@ -607,7 +600,7 @@ readable. The time of an associated movement not in the list is read by the serv
 10 reads at once), also for another pilot's: only `position` reaches the caller.
 
 Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`; on
-every project, not only with `movementWritesViaApi` or `centralLogin`): the server decides what the caller may
+every project): the server decides what the caller may
 choose (`functions/movements/domain/paymentOptions.js`, checked per project in
 `functions/movements/domain/paymentOptions.projects.spec.js`), and the app's arrival wizard shows exactly that:
 payment only when a fee is due and the aircraft is not a club or home-base aircraft unless `homebasePayment`; the
@@ -639,9 +632,6 @@ Set on:
 
 No production environment sets it yet. There it would be the pilot app's production: issuer
 `https://app.flightbox.aero`, keys `https://app.flightbox.aero/oidc/jwks`, audience `flightbox-<project>-prod`.
-
-The app of these instances keeps writing movements to the database directly (it reads one movement and deletes
-through the API on every instance; `movementWritesViaApi` is on `lsze` test and on `lspl`).
 
 The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
 arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see
