@@ -224,6 +224,7 @@ with it. All routes answer CORS requests from any origin.
 | `POST` | `/api/aerodrome/status/history` | admin | Sets the [aerodrome status](#changes-of-the-aerodrome-status) |
 | `POST` | `/api/app/movements/<type>` | user | Creates a departure or arrival, see [Movement writes](#movement-writes) |
 | `PATCH` | `/api/app/movements/<type>/<key>` | user | Updates a departure or arrival, see [Movement writes](#movement-writes) |
+| `GET` | `/api/app/movements?from=<ISO>&to=<ISO>[&type][&mine=true]` | user (not guest or kiosk); central login (`movements:read`) | The movements of a period the caller may see, see [pilot app](#pilot-app) |
 | `GET` | `/api/app/movements/<type>/<key>` | user; central login (`movements:read`) | One movement, see [One movement and its delete](#one-movement-and-its-delete) |
 | `DELETE` | `/api/app/movements/<type>/<key>` | user, not guest or kiosk | Deletes a movement, see [One movement and its delete](#one-movement-and-its-delete) |
 | `GET` | `/api/app/movements/arrivals/<key>/payment` | user; central login (`movements:write`) | How the caller may pay the landing fee, see [Paying the landing fee](#paying-the-landing-fee) |
@@ -250,9 +251,9 @@ with it. All routes answer CORS requests from any origin.
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
 (see [Authentication](#authentication)). The airstat report and the API keys exist only on projects with
-`reportApiEnabled`, the admin report data on every project, the movement writes only on projects with
-`movementWritesViaApi` (one movement and its delete, the movement list and paying the landing fee on every
-project), the counterpart check only on
+`reportApiEnabled`, the admin report data on every project, the movement routes (writes, the period list, one
+movement and its delete, the movement list and paying the landing fee) on every project, the counterpart check
+only on
 projects with `centralLogin`, the silent sign-in only where the environment's `centralLogin` has a `webClientId`
 (see `projects/Configuration.md`).
 
@@ -536,15 +537,20 @@ push is not retried automatically; the next change of the list pushes the whole 
 
 #### Movement writes ####
 
-Only on projects with `movementWritesViaApi` (reading one movement and deleting are on every project, see
-[One movement and its delete](#one-movement-and-its-delete)). `<type>` is `departures` or `arrivals`; the body is
+On every project; the web app saves every departure and arrival this way (creating, editing, the customs form
+link). Reading one movement and deleting it: see
+[One movement and its delete](#one-movement-and-its-delete). `<type>` is `departures` or `arrivals`; the body is
 a JSON object with the movement's fields, as the app stores them in the database.
 
 * `POST /api/app/movements/<type>` (user): creates the movement, `201 {"key": "<key>"}`.
 * `PATCH /api/app/movements/<type>/<key>` (user): updates it like a Realtime Database `update()`: each field of the
   body replaces the stored one, `null` removes it, other fields stay. `200 {"key": "<key>"}`.
 
-The checks are those of the database rules (fields, runways, routes, flight types, ownership, movement lock);
+The checks are those of the database rules (fields, runways, routes, flight types, ownership, movement lock;
+a `customsFormUrl` must start with `settings/customsDeclarationApp/baseUrl`). On top of them the API checks what
+the app's wizard requires (`functions/movements/domain/checkAppRules.js`): a runway, except for helicopters where
+`aerodrome.noRunwayIfHelicopter` is set, and a flight type offered for the aircraft category (reason
+`not-for-aircraft-category`).
 `negativeTimestamp`, `createdBy` and `createdBy_orderKey` are set by the server, values sent for them are
 ignored. `paymentMethod` is the server's: a write that sets, changes or removes it is refused (`400`,
 `{field: 'paymentMethod', reason: 'not-allowed'}`), an unchanged rewrite is accepted; the method is chosen
@@ -560,7 +566,13 @@ rules apply to the write as well. Errors are JSON,
   rules; guest and kiosk only those without owner, admins all);
 * `404 not-found`: unknown `<type>` or key;
 * `409 failed-precondition`: the movement is in a locked period;
-* `500 internal`: anything else, also when the database rules reject a write the checks accepted.
+* `500 internal` with `details.reason` `rules-rejected`: the database rules refused a write the checks
+  accepted; nothing was written (the app says so instead of "unknown whether saved");
+* `500 internal`: anything else.
+
+Every answer has `Cache-Control: no-store`; each saved or refused write is logged with its request ID, the
+caller's uid, the type, the key and the refused fields, never values. The app gives up after 70 s and, offline,
+sends nothing; see `projects/Configuration.md` for what the user sees.
 
 #### One movement and its delete ####
 
@@ -826,7 +838,8 @@ movements of a period the caller may see, `{from, to, movements, truncated}` (at
 `functions/movements/application/listMovements.js`). Pilots get their own, admins and the logins with
 [read access](#read-access) all, those of others without personal data. With `mine=true` everyone gets only their
 own, read by owner like a pilot's list, so an admin's own list is complete too; the pilot app pairs its flights
-from it.
+from it (on every project; tokens of the central login only where `centralLogin` is set; guest and kiosk get
+`403 shared-session`, as on the app's own list).
 
 `GET /api/app/movements/<type>/<key>` (`departures` or `arrivals`, scope `movements:read`): one of these movements
 by its key, `{movement}`. With an access token of the central login the movement is given as the list would give
