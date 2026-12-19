@@ -831,8 +831,13 @@ function buildServerConfig(project, conf, env) {
   if (typeof firebaseProjectId !== 'string' || firebaseProjectId === '') {
     throw configError(project, env, 'firebaseProjectId', `must be a non-empty string: ${JSON.stringify(firebaseProjectId)}`);
   }
+  // The app writes movements through the API on every project; a leftover
+  // switch would suggest it still turns something on or off.
+  if (hasOwn(merged, 'movementWritesViaApi')) {
+    throw configError(project, env, 'movementWritesViaApi',
+      'was removed: the app writes movements through the API on every project');
+  }
   const { ICAO, name, ...aerodromeRest } = buildAerodrome(project, env, merged.aerodrome);
-  const movementWritesViaApi = readFlag(project, env, merged, 'movementWritesViaApi');
   const centralLogin = buildCentralLogin(project, env, merged);
   const centralSignIn = buildCentralSignIn(project, env, merged);
   // Validated only: the functions do not need it.
@@ -859,7 +864,6 @@ function buildServerConfig(project, conf, env) {
     reportApiEnabled: readFlag(project, env, merged, 'reportApiEnabled'),
     memberManagement: readFlag(project, env, merged, 'memberManagement'),
     movementDetectionEnabled,
-    movementWritesViaApi,
     lockOnDateTime: readFlag(project, env, merged, 'lockOnDateTime'),
     loginForm: buildLoginForm(project, env, merged),
     // The movement list masks the contact data of others for non-admins

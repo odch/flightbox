@@ -11,7 +11,6 @@ const CONFIG = Object.freeze({
   reportApiEnabled: true,
   memberManagement: true,
   movementDetectionEnabled: true,
-  movementWritesViaApi: false,
   lockOnDateTime: false,
   loginForm: 'email',
   enabledFlightTypes: ['private', 'instruction', 'aerotow'],
@@ -225,7 +224,7 @@ describe('functions', () => {
 
       it.each([
         ['no config', null, 'aerodrome'],
-        ['the disabled config', { reportApiEnabled: false, movementWritesViaApi: false }, 'aerodrome'],
+        ['the disabled config', { reportApiEnabled: false }, 'aerodrome'],
         ['no aerodrome name', withoutAerodrome('name'), 'aerodrome.name'],
         ['no time zone', withoutAerodrome('timeZone'), 'aerodrome.timeZone'],
         ['no reference point', withoutAerodrome('referencePoint'), 'aerodrome.referencePoint'],

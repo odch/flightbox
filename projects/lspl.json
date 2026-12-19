@@ -106,7 +106,6 @@
   "maskContactInformation": false,
   "privacySettings": true,
   "lockOnDateTime": true,
-  "movementWritesViaApi": true,
   "ppr": true,
   "customsSelfDeclarationEnabled": true
 }
