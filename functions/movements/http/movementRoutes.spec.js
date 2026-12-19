@@ -1301,12 +1301,16 @@ describe('functions', () => {
     });
 
     describe('failures', () => {
-      it('answers 500 and logs the disagreement when the rules reject an accepted write', async () => {
+      // Nothing was written (a refused REST write changes nothing), so the
+      // client may tell the user that the movement was certainly not saved.
+      it('answers 500 with reason rules-rejected and logs the disagreement when the rules reject an accepted write', async () => {
         repository.createMovement.mockRejectedValue(new RulesRejectedError('departures'));
 
         const response = await send('POST', '/api/app/movements/departures', { body: departureInput(policy) });
 
-        await expectError(response, 500, { code: 'internal', message: 'Internal error' });
+        await expectError(response, 500, {
+          code: 'internal', message: 'Internal error', details: { reason: 'rules-rejected' },
+        });
         expect(logger.error).toHaveBeenCalledWith(
           'Movement write rejected by database rules after the domain accepted it',
           expect.objectContaining({

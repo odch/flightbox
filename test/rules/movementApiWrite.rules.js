@@ -291,12 +291,14 @@ async function main() {
   registerMovementRoutes(laxApi, laxConfig, { ...appOptions, repository });
   const laxServer = await listen(laxApi);
 
-  await check('a write the rules reject is a logged 500, not a success', async () => {
+  await check('a write the rules reject is a logged 500 that says the rules refused it', async () => {
     let response;
     const logged = await captureStderr(async () => {
       response = await client(laxServer)('POST', '/api/app/movements/departures', 'pilot-uid', departureInput(policy, { runway: '99' }));
     });
-    assert.deepStrictEqual(await expectStatus(response, 500), { error: { code: 'internal', message: 'Internal error' } });
+    assert.deepStrictEqual(await expectStatus(response, 500), {
+      error: { code: 'internal', message: 'Internal error', details: { reason: 'rules-rejected' } },
+    });
     assert.ok(logged.includes('Movement write rejected by database rules after the domain accepted it'), 'distinct log line missing');
     assert.strictEqual(Object.values((await read('departures')) || {}).filter(m => m.runway === '99').length, 0);
   });
