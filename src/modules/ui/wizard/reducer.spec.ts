@@ -7,7 +7,8 @@ const INITIAL_STATE = {
   committed: false,
   values: {},
   commitError: null,
-  dialogs: {}
+  dialogs: {},
+  session: 0,
 };
 
 describe('modules', () => {
@@ -59,8 +60,9 @@ describe('modules', () => {
             expect(
               wizard({
                 page: 3,
+                session: 4,
               } as any, actions.reset())
-            ).toEqual(INITIAL_STATE);
+            ).toEqual({...INITIAL_STATE, session: 5});
           });
         });
 
@@ -172,6 +174,20 @@ describe('modules', () => {
             ).toEqual({
               values,
             });
+          });
+        });
+
+        describe('session', () => {
+          it('starts every wizard with a new session', () => {
+            const first = wizard(undefined, {} as any);
+            expect(first.session).toBe(0);
+
+            const filled = {...INITIAL_STATE, initialized: true, page: 5, values: {type: 'departure'}};
+            const second = wizard({...filled, session: first.session}, actions.reset());
+            const third = wizard({...second, page: 4, values: {type: 'arrival'}} as any, actions.reset());
+
+            expect(second).toEqual({...INITIAL_STATE, session: 1});
+            expect(third).toEqual({...INITIAL_STATE, session: 2});
           });
         });
       });

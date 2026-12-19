@@ -1,7 +1,7 @@
 import {getIdToken} from '../../util/firebase';
 
-// Movement writes through the app API of the Cloud Functions (flag
-// movementWritesViaApi): POST /api/app/movements/<type> creates, PATCH
+// Movement writes through the app API of the Cloud Functions, on every
+// project: POST /api/app/movements/<type> creates, PATCH
 // /api/app/movements/<type>/<key> updates (merged like RTDB update()).
 // Server side see functions/movements/http/movementRoutes.js.
 

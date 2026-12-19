@@ -13,29 +13,26 @@ jest.mock('firebase/database', () => ({
   push: jest.fn(),
 }));
 
-import firebase, {getIdToken} from '../../util/firebase';
+import {getIdToken} from '../../util/firebase';
 import {get, child, onValue, remove, update, push} from 'firebase/database';
 import {appApiRequest, AppApiError} from '../../util/appApi';
 import {
-  loadMovementByKey, deleteMovementByKey, isMovementNotFound, saveMovement, movementWritesViaApi,
+  loadMovementByKey, deleteMovementByKey, isMovementNotFound, saveMovement,
   loadMovementList, loadMovementsVersion
 } from './remote';
 import * as remote from './remote';
 
 describe('modules', () => {
   describe('movements/remote', () => {
-    let mockRef;
     let childRef;
     let mockSnapshot;
 
     beforeEach(() => {
       jest.clearAllMocks();
 
-      mockRef = {};
       childRef = {};
       mockSnapshot = {val: () => ({})};
 
-      (firebase as jest.Mock).mockReturnValue(mockRef);
       (child as jest.Mock).mockReturnValue(childRef);
       (get as jest.Mock).mockResolvedValue(mockSnapshot);
       (remove as jest.Mock).mockResolvedValue(undefined);
@@ -236,25 +233,7 @@ describe('modules', () => {
     });
 
     describe('saveMovement', () => {
-      it('updates existing movement when key is provided', async () => {
-        const result = await saveMovement('/departures', 'existing-key', {immatriculation: 'HBKOF'});
-        expect(child).toHaveBeenCalledWith(mockRef, 'existing-key');
-        expect(update).toHaveBeenCalled();
-        expect(result).toBe('existing-key');
-      });
-
-      it('pushes new movement when no key provided', async () => {
-        const result = await saveMovement('/departures', null, {immatriculation: 'HBKOF'});
-        expect(push).toHaveBeenCalled();
-        expect(result).toBe('new-key');
-      });
-
-      it('rejects when firebase operation fails', async () => {
-        (update as jest.Mock).mockRejectedValue(new Error('Save failed'));
-        await expect(saveMovement('/departures', 'key', {})).rejects.toThrow('Save failed');
-      });
-
-      describe('with movementWritesViaApi', () => {
+      describe('through the app API', () => {
         const API = 'https://europe-west1-flightbox-test.cloudfunctions.net/api/app/movements';
         const originalFetch = global.fetch;
         let fetchMock: jest.Mock;
@@ -272,7 +251,6 @@ describe('modules', () => {
 
         beforeEach(() => {
           (global as any).__FIREBASE_PROJECT_ID__ = 'flightbox-test';
-          (global as any).__CONF__ = {movementWritesViaApi: true};
           (getIdToken as jest.Mock).mockResolvedValue('id-token');
           fetchMock = jest.fn();
           global.fetch = fetchMock;
@@ -362,65 +340,40 @@ describe('modules', () => {
           expect(update).not.toHaveBeenCalled();
         });
 
-        it('writes to the database when the flag is not exactly true', async () => {
-          (global as any).__CONF__ = {movementWritesViaApi: 'true'};
-
-          await expect(saveMovement('/departures', null, {})).resolves.toBe('new-key');
-
-          expect(push).toHaveBeenCalledWith(mockRef, {});
-          expect(fetchMock).not.toHaveBeenCalled();
-        });
-      });
-
-      describe('without movementWritesViaApi', () => {
-        const originalFetch = global.fetch;
-        let fetchMock: jest.Mock;
-
-        beforeEach(() => {
-          fetchMock = jest.fn();
-          global.fetch = fetchMock;
-        });
-
-        afterEach(() => {
-          delete (global as any).__CONF__;
-          global.fetch = originalFetch;
-        });
-
         it.each([
           ['no configuration', undefined],
-          ['the flag absent', {}],
-          ['the flag false', {movementWritesViaApi: false}],
-        ])('writes to the database with %s', async (_, conf) => {
+          ['an empty configuration', {}],
+          ['the former switch set to false', {movementWritesViaApi: false}],
+        ])('never writes to the database, whatever the configuration (%s)', async (_, conf) => {
           (global as any).__CONF__ = conf;
-          const movement = {immatriculation: 'HBKOF'};
+          fetchMock
+            .mockResolvedValueOnce(jsonResponse(201, {key: 'api-key'}))
+            .mockResolvedValueOnce(jsonResponse(200, {key: 'key'}));
 
-          await expect(saveMovement('/departures', null, movement)).resolves.toBe('new-key');
-          await expect(saveMovement('/departures', 'key', movement)).resolves.toBe('key');
+          await expect(saveMovement('/departures', null, {immatriculation: 'HBKOF'})).resolves.toBe('api-key');
+          await expect(saveMovement('/departures', 'key', {immatriculation: 'HBKOF'})).resolves.toBe('key');
 
-          expect(push).toHaveBeenCalledWith(mockRef, movement);
-          expect(child).toHaveBeenCalledWith(mockRef, 'key');
-          expect(update).toHaveBeenCalledWith(childRef, movement);
-          expect(fetchMock).not.toHaveBeenCalled();
-          expect(getIdToken).not.toHaveBeenCalled();
+          expect(fetchMock).toHaveBeenCalledTimes(2);
+          expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'PATCH']);
+          expect(push).not.toHaveBeenCalled();
+          expect(update).not.toHaveBeenCalled();
+          expect(child).not.toHaveBeenCalled();
         });
-      });
-    });
 
-    describe('movementWritesViaApi', () => {
-      afterEach(() => {
-        delete (global as any).__CONF__;
-      });
+        it('has no switch for direct database writes any more', () => {
+          expect((remote as any).movementWritesViaApi).toBeUndefined();
+        });
 
-      it.each([
-        [undefined, false],
-        [null, false],
-        [{}, false],
-        [{movementWritesViaApi: 'true'}, false],
-        [{movementWritesViaApi: false}, false],
-        [{movementWritesViaApi: true}, true],
-      ])('is true only for the flag exactly true (%p)', (conf, expected) => {
-        (global as any).__CONF__ = conf;
-        expect(movementWritesViaApi()).toBe(expected);
+        // The module mocks above cannot tell whether the source still holds
+        // a direct write path, so read it.
+        it('does not import the database SDK or read the former switch', () => {
+          const source: string = jest.requireActual('fs').readFileSync(
+            jest.requireActual('path').join(__dirname, 'remote.ts'), 'utf8');
+
+          expect(source).not.toMatch(/firebase\/database/);
+          expect(source).not.toMatch(/movementWritesViaApi/);
+          expect(source).not.toMatch(/\b(push|update|child)\s*\(/);
+        });
       });
     });
 
