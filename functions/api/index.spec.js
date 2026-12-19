@@ -25,7 +25,10 @@ const routeLayers = app => app.router.stack.filter(layer => layer.route);
 
 // `realAdminAuth`: the routes get the real fbAdminAuth (token check with
 // getAuth, /admins/<uid> with getDatabase) instead of the pass-through mock.
-function loadApi(projectConfig, { pprEnabled = false, realAdminAuth = false } = {}) {
+// `spyMovementRoutes`: registerMovementRoutes of the movements module is
+// spied on (calling through) before index.js loads; index.js calls it
+// through the module object, so the spy sees how it is called.
+function loadApi(projectConfig, { pprEnabled = false, realAdminAuth = false, spyMovementRoutes = false } = {}) {
   let loaded;
   jest.isolateModules(() => {
     require('../projectConfig').loadProjectConfig.mockReturnValue(projectConfig);
@@ -33,7 +36,11 @@ function loadApi(projectConfig, { pprEnabled = false, realAdminAuth = false } = 
     if (realAdminAuth) {
       require('./fbAuth').fbAdminAuth.mockImplementation(jest.requireActual('./fbAuth').fbAdminAuth);
     }
+    const registerMovementRoutes = spyMovementRoutes
+      ? jest.spyOn(require('../movements'), 'registerMovementRoutes')
+      : undefined;
     loaded = {
+      registerMovementRoutes,
       api: require('./index'),
       fbAdminAuth: require('./fbAuth').fbAdminAuth,
       fbAuthExcludingShared: require('./fbAuth').fbAuthExcludingShared,
@@ -351,33 +358,40 @@ describe('functions', () => {
       expect(fbAdminAuth).toHaveBeenCalledWith(req, {}, next);
     });
 
-    it('serves one movement, its delete, the list, its version, the frequent aerodromes and the landing fee payment unless the tenant enables movementWritesViaApi or centralLogin', () => {
+    it('serves the movement writes, the period list, one movement, its delete, the list, its version, the frequent aerodromes and the landing fee payment on every project', () => {
       [
-        { reportApiEnabled: false, movementWritesViaApi: false },
+        { reportApiEnabled: false },
         { reportApiEnabled: true, aerodrome: { ICAO: 'LSZE', runways: [] } },
+        { reportApiEnabled: false, loginForm: 'email' },
       ].forEach(config => {
         const { api } = loadApi(config);
         const movementLayers = routeLayers(api).filter(layer =>
           [].concat(layer.route.path).some(path => path.includes('/app/movements')));
 
         expect(movementLayers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
+          [['post'], ['/app/movements/:type', '/api/app/movements/:type']],
+          [['patch'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
+          [['get'], ['/app/movements', '/api/app/movements']],
           [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
           [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
           ...LIST_ROUTES,
           ...PAYMENT_ROUTES,
         ]);
-        // GET: requestId, appAuth, requireScope, handler; DELETE, the list,
-        // the version and the frequent aerodromes: requestId, appAuth,
-        // handler. Payment: requestId, noStore, appAuth, requireScope,
-        // (JSON body,) handler; status and cancel: requestId, noStore,
-        // appAuth, handler.
-        expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([4, 3, 3, 3, 3, 5, 6, 4, 4]);
+        // Writes: requestId, noStore, appAuth, requireScope, JSON body,
+        // handler; the period list: requestId, noStore, appAuth,
+        // requireScope, handler; one movement: requestId, appAuth,
+        // requireScope, handler; its delete, the list, its version and the
+        // frequent aerodromes: requestId, appAuth, handler. Payment:
+        // requestId, noStore, appAuth, requireScope, (JSON body,) handler;
+        // status and cancel: requestId, noStore, appAuth, handler.
+        expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([6, 6, 5, 4, 3, 3, 3, 3, 5, 6, 4, 4]);
         movementLayers.forEach(layer => expect(layer.route.stack[0].name).toBe('requestId'));
-        movementLayers.slice(-4).forEach(layer => expect(layer.route.stack[1].name).toBe('noStore'));
+        [...movementLayers.slice(0, 3), ...movementLayers.slice(-4)]
+          .forEach(layer => expect(layer.route.stack[1].name).toBe('noStore'));
       });
     });
 
-    it('serves the list, its version and the frequent aerodromes without movementWritesViaApi and centralLogin', () => {
+    it('serves the list, its version and the frequent aerodromes once', () => {
       const { api } = loadApi({ reportApiEnabled: false });
       const listLayers = routeLayers(api).filter(layer =>
         LIST_ROUTES.some(([, paths]) => JSON.stringify(paths) === JSON.stringify(layer.route.path)));
@@ -387,36 +401,54 @@ describe('functions', () => {
       listLayers.forEach(layer => expect(layer.route.stack[0].name).toBe('requestId'));
     });
 
-    it('serves movement writes to users when the tenant enables movementWritesViaApi', () => {
-      const { api } = loadApi({ reportApiEnabled: false, movementWritesViaApi: true });
-      const movementLayers = routeLayers(api).filter(layer =>
-        [].concat(layer.route.path).some(path => path.startsWith('/api/app/movements')));
-      const routes = movementLayers.map(layer => [Object.keys(layer.route.methods), layer.route.path]);
+    it('hands the movement routes a verifier for tokens of the central login only where the project sets centralLogin', () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
 
-      expect(routes).toEqual([
-        [['post'], ['/app/movements/:type', '/api/app/movements/:type']],
-        [['patch'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
-        [['get'], ['/app/movements', '/api/app/movements']],
-        [['get'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
-        [['delete'], ['/app/movements/:type/:key', '/api/app/movements/:type/:key']],
-        ...LIST_ROUTES,
-        ...PAYMENT_ROUTES,
-      ]);
-      // Writes: requestId, noStore, appAuth, requireScope, JSON body,
-      // handler; the period list: requestId, noStore, appAuth,
-      // requireScope, handler; one movement: requestId, appAuth,
-      // requireScope, handler; its delete, the list, its version and the
-      // frequent aerodromes: requestId, appAuth, handler. Payment:
-      // requestId, noStore, appAuth, requireScope, (JSON body,) handler;
-      // status and cancel: requestId, noStore, appAuth, handler.
-      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([6, 6, 5, 4, 3, 3, 3, 3, 5, 6, 4, 4]);
-      [...movementLayers.slice(0, 3), ...movementLayers.slice(-4)]
-        .forEach(layer => expect(layer.route.stack[1].name).toBe('noStore'));
+      const without = loadApi({ reportApiEnabled: false }, { spyMovementRoutes: true });
+      expect(without.registerMovementRoutes).toHaveBeenCalledTimes(1);
+      expect(without.registerMovementRoutes).toHaveBeenCalledWith(without.api, { reportApiEnabled: false }, { loginTokens: null });
+
+      const withLogin = loadApi({ reportApiEnabled: false, centralLogin }, { spyMovementRoutes: true });
+      expect(withLogin.registerMovementRoutes).toHaveBeenCalledTimes(1);
+      const [app, config, { loginTokens }] = withLogin.registerMovementRoutes.mock.calls[0];
+      expect(app).toBe(withLogin.api);
+      expect(config).toEqual({ reportApiEnabled: false, centralLogin });
+      expect(loginTokens).toEqual(expect.objectContaining({ isLoginToken: expect.any(Function), verify: expect.any(Function) }));
+
+      const { createLoginTokenVerifier } = require('./http/loginTokens');
+      const { buildServerConfigFor } = require('../../tasks/generateServerConfig');
+      const { DEPLOYED_PROJECTS } = require('../movements/domain/testing/deployedProjects');
+      DEPLOYED_PROJECTS.forEach(([project, env]) => {
+        const generated = buildServerConfigFor(project, env);
+        const verifier = createLoginTokenVerifier(generated.centralLogin);
+        expect([project, env, verifier === null]).toEqual([project, env, generated.centralLogin === undefined]);
+      });
+    });
+
+    it('serves the movement writes exactly once with the generated config of every deployed project', () => {
+      const { buildServerConfigFor } = require('../../tasks/generateServerConfig');
+      const { DEPLOYED_PROJECTS } = require('../movements/domain/testing/deployedProjects');
+
+      DEPLOYED_PROJECTS.forEach(([project, env]) => {
+        const { api } = loadApi(buildServerConfigFor(project, env));
+        const count = (method, path) => routeLayers(api).filter(layer => layer.route.methods[method] === true
+          && [].concat(layer.route.path).includes(path)).length;
+
+        expect([project, env, [
+          count('post', '/app/movements/:type'),
+          count('post', '/api/app/movements/:type'),
+          count('patch', '/app/movements/:type/:key'),
+          count('patch', '/api/app/movements/:type/:key'),
+          count('get', '/api/app/movements'),
+          count('get', '/api/app/movements/:type/:key'),
+          count('delete', '/api/app/movements/:type/:key'),
+        ]]).toEqual([project, env, [1, 1, 1, 1, 1, 1, 1]]);
+      });
     });
 
     it('serves the movement API to central login clients when the tenant sets centralLogin', () => {
       const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
-      const { api } = loadApi({ reportApiEnabled: false, movementWritesViaApi: false, centralLogin });
+      const { api } = loadApi({ reportApiEnabled: false, centralLogin });
       const paths = routeLayers(api).map(layer => layer.route.path).flat();
 
       expect(paths).toEqual(expect.arrayContaining([
@@ -437,6 +469,12 @@ describe('functions', () => {
       expect(deletes[0].route.path).toEqual(['/app/movements/:type/:key', '/api/app/movements/:type/:key']);
       // The list routes once, also next to the central-login routes.
       LIST_ROUTES.forEach(([, [path]]) => expect(paths.filter(p => p === path)).toHaveLength(1));
+      // The writes once each.
+      [['post', '/api/app/movements/:type'], ['patch', '/api/app/movements/:type/:key']].forEach(([method, path]) => {
+        const writes = routeLayers(api).filter(layer => layer.route.methods[method] === true
+          && [].concat(layer.route.path).includes(path));
+        expect([method, writes.length]).toEqual([method, 1]);
+      });
     });
 
     it('serves the counterpart check to the pilot app only where the tenant sets centralLogin', () => {
@@ -444,7 +482,7 @@ describe('functions', () => {
       const counterpartLayers = config => routeLayers(loadApi(config).api).filter(layer =>
         [].concat(layer.route.path).includes('/api/app/movements/counterpart'));
 
-      const layers = counterpartLayers({ reportApiEnabled: false, movementWritesViaApi: true, centralLogin });
+      const layers = counterpartLayers({ reportApiEnabled: false, centralLogin });
       expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
         [['get'], ['/app/movements/counterpart', '/api/app/movements/counterpart']],
       ]);
@@ -453,11 +491,11 @@ describe('functions', () => {
         expect.arrayContaining(['requestId', 'requireCentralLogin']));
       expect(layers[0].route.stack).toHaveLength(5);
 
-      expect(counterpartLayers({ reportApiEnabled: false, movementWritesViaApi: true })).toEqual([]);
+      expect(counterpartLayers({ reportApiEnabled: false })).toEqual([]);
     });
 
     it('serves the pilot app its configuration and the profile on every instance with a generated config', () => {
-      const { api } = loadApi({ firebaseProjectId: 'lszo-prod', reportApiEnabled: false, movementWritesViaApi: false });
+      const { api } = loadApi({ firebaseProjectId: 'lszo-prod', reportApiEnabled: false });
       const layers = routeLayers(api).filter(layer =>
         [].concat(layer.route.path).some(path => ['/api/app/config', '/api/app/profile'].includes(path)));
 
@@ -474,14 +512,14 @@ describe('functions', () => {
 
     it('serves the movement API and the pilot app routes to central login clients', () => {
       const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
-      const { api } = loadApi({ firebaseProjectId: 'lszm-test', reportApiEnabled: false, movementWritesViaApi: false, centralLogin });
+      const { api } = loadApi({ firebaseProjectId: 'lszm-test', reportApiEnabled: false, centralLogin });
       const paths = routeLayers(api).map(layer => layer.route.path).flat();
 
       expect(paths).toEqual(expect.arrayContaining(['/api/app/movements', '/api/app/config', '/api/app/profile']));
     });
 
     it('has no pilot app routes without a generated config', () => {
-      const { api } = loadApi({ reportApiEnabled: false, movementWritesViaApi: false, movementDetectionEnabled: false });
+      const { api } = loadApi({ reportApiEnabled: false, movementDetectionEnabled: false });
       const paths = routeLayers(api).map(layer => layer.route.path).flat();
 
       expect(paths.filter(path => path.includes('/app/config') || path.includes('/app/profile'))).toEqual([]);
@@ -763,7 +801,7 @@ describe('functions', () => {
       it.each([
         ['without an API feature', { reportApiEnabled: false }],
         ['with personal logins', { reportApiEnabled: false, loginForm: 'email' }],
-        ['with the API features', { reportApiEnabled: true, movementWritesViaApi: true, aerodrome: AERODROME }],
+        ['with the API features', { reportApiEnabled: true, aerodrome: AERODROME }],
       ])('serves the report data to admins on every project (%s)', (_, projectConfig) => {
         const { api } = loadApi(projectConfig);
         const layers = reportLayers(api);

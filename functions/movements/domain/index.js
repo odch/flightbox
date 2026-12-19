@@ -2,9 +2,9 @@
 
 // Movement domain core: pure functions, no Firebase. Mirrors the movement
 // rules of the Realtime Database (firebase-rules-template.json as processed
-// by tasks/processFirebaseRules.js) so that movement writes (flag
-// `movementWritesViaApi`), the read of one movement in full (fullView) and
-// deletes (decideDelete) can go through the API with the same outcome.
+// by tasks/processFirebaseRules.js) so that movement writes, the read of
+// one movement in full (fullView) and deletes (decideDelete) can go through
+// the API with the same outcome.
 // checkAppRules adds, for the API only, what the app's wizard requires
 // beyond the rules; decideDelete what the app enforces beyond them. The
 // list* modules decide what the web app's movement list holds for a caller
