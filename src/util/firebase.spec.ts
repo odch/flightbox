@@ -11,8 +11,6 @@ jest.mock('firebase/app', () => ({
 jest.mock('firebase/database', () => ({
   getDatabase: jest.fn(),
   ref: jest.fn(),
-  query: jest.fn(),
-  orderByKey: jest.fn(),
   get: jest.fn(),
   push: jest.fn(),
   remove: jest.fn(),
@@ -29,7 +27,7 @@ jest.mock('firebase/auth', () => ({
 }));
 
 import { initializeApp, getApps } from 'firebase/app';
-import { getDatabase, ref, query, orderByKey, get } from 'firebase/database';
+import { getDatabase, ref } from 'firebase/database';
 import {
   getAuth,
   onAuthStateChanged,
@@ -43,22 +41,20 @@ import firebaseDefault, {
   requestSignInCode,
   verifyOtpCode,
   unauth,
-  loadValue,
   getIdToken,
   isSignedIn,
   currentUid,
 } from './firebase';
+import * as firebaseModule from './firebase';
 
 describe('util/firebase', () => {
   let mockDb;
   let mockRef;
-  let mockQueryRef;
   let mockAuth;
 
   beforeEach(() => {
     mockDb = { _type: 'db' };
     mockRef = { _type: 'ref' };
-    mockQueryRef = { _type: 'queryRef' };
     mockAuth = {
       currentUser: { getIdToken: jest.fn() },
     };
@@ -67,8 +63,6 @@ describe('util/firebase', () => {
     (getApps as jest.Mock).mockReturnValue([]);
     (getDatabase as jest.Mock).mockReturnValue(mockDb);
     (ref as jest.Mock).mockReturnValue(mockRef);
-    (query as jest.Mock).mockReturnValue(mockQueryRef);
-    (orderByKey as jest.Mock).mockReturnValue('orderByKey_constraint');
     (getAuth as jest.Mock).mockReturnValue(mockAuth);
   });
 
@@ -285,17 +279,11 @@ describe('util/firebase', () => {
     });
   });
 
+  // The last database read of the operator check (a row by path) goes
+  // through the app API: no generic value loader is left.
   describe('loadValue', () => {
-    it('resolves with snapshot from firebase ref', async () => {
-      const mockSnapshot = { val: () => ({ data: 'test' }) };
-      (get as jest.Mock).mockResolvedValue(mockSnapshot);
-
-      const result = await loadValue('/some/path');
-      expect(result).toBe(mockSnapshot);
-      expect(ref).toHaveBeenCalledWith(mockDb, '/some/path');
-      expect(orderByKey).toHaveBeenCalled();
-      expect(query).toHaveBeenCalledWith(mockRef, 'orderByKey_constraint');
-      expect(get).toHaveBeenCalledWith(mockQueryRef);
+    it('is gone', () => {
+      expect((firebaseModule as any).loadValue).toBeUndefined();
     });
   });
 

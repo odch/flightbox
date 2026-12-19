@@ -1,26 +1,8 @@
 import firebase, {getIdToken} from '../../util/firebase';
-import {
-  get, child, query, orderByChild, startAt, limitToFirst,
-  endAt as fbEndAt, update, push
-} from 'firebase/database';
+import {child, update, push} from 'firebase/database';
 import {appApiRequest, AppApiError} from '../../util/appApi';
 import {firebaseToLocal} from '../../util/movements'
 import {saveMovementViaApi} from './remoteApi'
-
-// Only the movement detections still read the movements straight from the
-// database; the movement list goes through the app API (loadMovementList).
-export function loadLimited(path: string, start: any, limit: number | null | undefined, endAt: any) {
-  const baseQuery = query(
-    firebase(path),
-    orderByChild('negativeTimestamp'),
-    startAt(start)
-  );
-  const limitedQuery = limit
-    ? query(baseQuery, limitToFirst(limit))
-    : query(baseQuery, fbEndAt(endAt));
-
-  return get(limitedQuery).then(snapshot => ({snapshot, ref: limitedQuery}));
-}
 
 // One movement by its key and its delete go through the app API on every
 // project (GET and DELETE app/movements/<type>/<key>, server side
