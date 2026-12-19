@@ -1392,6 +1392,144 @@ describe('functions', () => {
 
     });
 
+    describe('logging of the writes', () => {
+      // Every argument the logger got, as one string.
+      const loggedText = () => JSON.stringify([logger.info, logger.warn, logger.error].map(fn => fn.mock.calls));
+      const PERSONAL = { email: 'contact.hidden@example.org', lastname: 'Wolkenschieber', phone: '+41 79 123 45 67' };
+
+      it('logs a saved movement without its values', async () => {
+        const body = departureInput(policy, PERSONAL);
+
+        const response = await send('POST', '/api/app/movements/departures', { body });
+
+        expect(response.status).toBe(201);
+        expect(logger.info).toHaveBeenCalledWith('Movement saved', {
+          requestId: response.headers.get('x-request-id'),
+          uid: 'pilot-uid',
+          type: 'departure',
+          key: 'new-key',
+          created: true,
+        });
+        [...Object.values(PERSONAL), 'pilot@example.com', 'token-pilot-uid'].forEach(value =>
+          expect(loggedText()).not.toContain(value));
+      });
+
+      it('logs a saved edit as not created', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com' });
+
+        const response = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, { body: { remarks: 'Wolkenschieber' } });
+
+        expect(response.status).toBe(200);
+        expect(logger.info).toHaveBeenCalledWith('Movement saved', {
+          requestId: response.headers.get('x-request-id'), uid: 'pilot-uid', type: 'arrival', key: KEY, created: false,
+        });
+        expect(loggedText()).not.toContain('Wolkenschieber');
+      });
+
+      it('logs a refused write with its fields and reasons, without values', async () => {
+        storeDeparture(KEY, { createdBy: 'other@example.com' });
+
+        const invalid = await send('POST', '/api/app/movements/departures', {
+          body: departureInput(policy, { ...PERSONAL, runway: '99' }),
+        });
+        const notOwner = await send('PATCH', `/api/app/movements/departures/${KEY}`, { body: { remarks: 'Wolkenschieber' } });
+
+        expect([invalid.status, notOwner.status]).toEqual([400, 403]);
+        expect(logger.info).toHaveBeenCalledWith('Movement write refused', {
+          requestId: invalid.headers.get('x-request-id'),
+          uid: 'pilot-uid',
+          type: 'departure',
+          key: null,
+          code: 'invalid-argument',
+          reason: null,
+          fields: [{ field: 'runway', reason: 'not-allowed' }],
+          unknownFieldCount: 0,
+        });
+        expect(logger.info).toHaveBeenCalledWith('Movement write refused', {
+          requestId: notOwner.headers.get('x-request-id'),
+          uid: 'pilot-uid',
+          type: 'departure',
+          key: KEY,
+          code: 'permission-denied',
+          reason: 'not-owner',
+          fields: [],
+          unknownFieldCount: 0,
+        });
+        expect(logger.info).not.toHaveBeenCalledWith('Movement saved', expect.anything());
+        [...Object.values(PERSONAL), 'pilot@example.com', 'other@example.com', '"99"'].forEach(value =>
+          expect(loggedText()).not.toContain(value));
+      });
+
+      it('logs the lock and a missing movement with their reasons', async () => {
+        repository = fakeRepository({ settings: { lockDate: Date.parse('2026-06-30T00:00:00.000Z') } });
+
+        const locked = await send('POST', '/api/app/movements/departures', { body: departureInput(policy) });
+        const missing = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, { body: { remarks: 'x' } });
+
+        expect([locked.status, missing.status]).toEqual([409, 404]);
+        expect(logger.info).toHaveBeenCalledWith('Movement write refused', expect.objectContaining({
+          key: null, code: 'failed-precondition', reason: 'movement-locked', fields: [], unknownFieldCount: 0,
+        }));
+        expect(logger.info).toHaveBeenCalledWith('Movement write refused', expect.objectContaining({
+          type: 'arrival', key: KEY, code: 'not-found', reason: 'not-found', fields: [], unknownFieldCount: 0,
+        }));
+      });
+
+      it('logs the nested fields of the payment method by their known names', async () => {
+        storeArrival(KEY, { createdBy: 'pilot@example.com' });
+
+        const response = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, {
+          body: { paymentMethod: { method: 'bitcoin' } },
+        });
+
+        expect(response.status).toBe(400);
+        expect(logger.info).toHaveBeenCalledWith('Movement write refused', expect.objectContaining({
+          code: 'invalid-argument',
+          fields: [{ field: 'paymentMethod.method', reason: 'not-allowed' }],
+          unknownFieldCount: 0,
+        }));
+        expect(loggedText()).not.toContain('bitcoin');
+      });
+
+      it('logs no field name the caller made up', async () => {
+        const forged = 'x'.repeat(300) + '<forged log line>';
+        const body = { ...departureInput(policy), [forged]: 1 };
+
+        const response = await send('POST', '/api/app/movements/departures', { body });
+
+        expect(response.status).toBe(400);
+        expect((await response.json()).error.details.validationErrors).toEqual([{ field: forged, reason: 'unknown-field' }]);
+        expect(logger.info).toHaveBeenCalledWith('Movement write refused', expect.objectContaining({
+          code: 'invalid-argument', reason: null, fields: [], unknownFieldCount: 1,
+        }));
+        expect(loggedText()).not.toContain('<forged log line>');
+        expect(loggedText()).not.toContain('x'.repeat(300));
+      });
+
+      it('logs the known fields of a write the database rules refused, never made-up keys', async () => {
+        repository.createMovement.mockRejectedValue(new RulesRejectedError('departures'));
+        const odd = 'y'.repeat(300) + '<odd>';
+        const input = departureInput(policy, PERSONAL);
+        const body = { ...input, [odd]: null };
+
+        const response = await send('POST', '/api/app/movements/departures', { body });
+
+        await expectError(response, 500, {
+          code: 'internal', message: 'Internal error', details: { reason: 'rules-rejected' },
+        });
+        expect(logger.error).toHaveBeenCalledWith('Movement write rejected by database rules after the domain accepted it', {
+          requestId: response.headers.get('x-request-id'),
+          type: 'departure',
+          key: null,
+          uid: 'pilot-uid',
+          fields: Object.keys(input),
+          unknownFieldCount: 1,
+        });
+        expect(loggedText()).not.toContain('<odd>');
+        Object.values(PERSONAL).forEach(value => expect(loggedText()).not.toContain(value));
+      });
+    });
+
     // What @google-cloud/functions-framework mounts before any route: every
     // content type parsed, up to 1 GB, the bytes kept in req.rawBody.
     function useFunctionsFrameworkParsers(app) {
