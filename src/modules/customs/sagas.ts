@@ -85,6 +85,14 @@ export function* startCustoms(action: any) {
       movementKey: movementData.key,
     })
 
+    // Open the form first: browsers allow a popup only shortly after the
+    // click, and storing the link takes another round trip to the functions.
+    if (result && result.completionUrl) {
+      openCompletionUrl(result.completionUrl)
+    }
+
+    // Stored before the loading state ends, so the customs button stays
+    // disabled and a second click cannot start a second form.
     if (result && result.id && result.completionUrl) {
       try {
         yield call(saveCustomsFormData, movementData, result.id, result.completionUrl)
@@ -94,10 +102,6 @@ export function* startCustoms(action: any) {
       } catch (error) {
         console.error('Failed to save customs form data:', error)
       }
-    }
-
-    if (result && result.completionUrl) {
-      openCompletionUrl(result.completionUrl)
     }
 
     yield put(actions.setStartCustomsSuccess())
