@@ -4,6 +4,8 @@ const { toReadView, isOwnMovement } = require('../domain/readView');
 const { readAccess } = require('../domain/readAccess');
 const { associatedRefOf, associatedMovementView, refId, timeOf } = require('../domain/associatedMovementView');
 const { landingFeePayable } = require('../domain/paymentOptions');
+const { isSharedSession } = require('../domain/decideDelete');
+const { CODES, REASONS } = require('../domain/reasons');
 
 // Use case: the movements of a period for a caller (GET /app/movements),
 // for API clients such as the Open Digital MCP hub; the web app has its own
@@ -43,6 +45,8 @@ const { landingFeePayable } = require('../domain/paymentOptions');
 // (domain/paymentOptions.js: not a based aircraft's unless homebasePayment). With `mine`, everyone gets only their own movements (the
 // pilot app pairs its flights from them): an admin's list is then read by
 // owner like a pilot's, so it is complete and small.
+// Guest and kiosk get nothing (403 shared-session), as on the web app's
+// list: their sessions are shared, so nobody's movements are theirs to list.
 
 const MAX_PER_TYPE = 200;
 const TYPES = Object.freeze(['departure', 'arrival']);
@@ -52,11 +56,16 @@ const timestampOf = (movement) => -movement.negativeTimestamp;
 /**
  * from, to: ms since the epoch (from <= to); types: subset of TYPES; mine:
  * only the caller's own movements, also for those who may see all.
- * Resolves with {movements: [view], truncated}, views sorted by dateTime.
+ * Resolves with {movements: [view], truncated}, views sorted by dateTime,
+ * or {ok: false, code: 'permission-denied', reason: 'shared-session'} for
+ * guest and kiosk.
  */
 async function listMovements({
   repository, policy, actor, fromMs, toMs, types = TYPES, limit = MAX_PER_TYPE, mine = false,
 }) {
+  if (isSharedSession(actor)) {
+    return { ok: false, code: CODES.PERMISSION_DENIED, reason: REASONS.SHARED_SESSION };
+  }
   const reader = readAccess(actor, policy, await repository.loadReaderFacts(actor));
   const ownOnly = mine || !reader.all;
   // Own movements are those created with the caller's e-mail; a caller

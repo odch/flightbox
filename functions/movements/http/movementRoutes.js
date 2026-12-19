@@ -194,6 +194,11 @@ function listHandler({ repository, policy }) {
       }
       throw error;
     }
+    if (result.ok === false) {
+      // The only refusal of the use case: guest and kiosk.
+      throw new ApiError('permission-denied', DELETE_MESSAGES[REASONS.SHARED_SESSION],
+        { reason: REASONS.SHARED_SESSION });
+    }
     res.status(200).json({
       from: new Date(query.fromMs).toISOString(),
       to: new Date(query.toMs).toISOString(),
@@ -381,7 +386,7 @@ function counterpartHandler({ repository, limiter }) {
  * resource-exhausted), each one logged. The writes and the period list
  * send Cache-Control: no-store on every answer, refusals included; each
  * saved or refused write is logged with ids and field names only (never
- * values).
+ * values); the period list answers 403 shared-session to guest and kiosk.
  */
 function registerMovementRoutes(app, config, {
   auth = getAuth,

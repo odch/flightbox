@@ -345,8 +345,48 @@ describe('functions', () => {
     it('gives a caller without e-mail and without the right to see all nothing', async () => {
       const repository = repositoryWith();
 
-      expect(await list(repository, { actor: ACTORS.guest })).toEqual({ movements: [], truncated: false });
+      const withoutEmail = { uid: 'nomail-uid', email: null, emailVerified: false, isAdmin: false, isGuest: false, isKiosk: false };
+
+      expect(await list(repository, { actor: withoutEmail })).toEqual({ movements: [], truncated: false });
       expect(repository.listMovements).not.toHaveBeenCalled();
+    });
+
+    describe('shared sessions', () => {
+      const shared = loadVariant('lspv').policy;
+      const SESSIONS = [
+        ['guest by flag', { uid: 'guest-session', email: null, isAdmin: false, isGuest: true, isKiosk: false }],
+        ['kiosk by flag', { uid: 'kiosk-session', email: null, isAdmin: false, isGuest: false, isKiosk: true }],
+        ['guest by uid', { ...ACTORS.guest }],
+        ['kiosk by uid', { ...ACTORS.kiosk }],
+      ];
+
+      it.each([['personal', policy], ['shared', shared]])(
+        'refuses guest and kiosk as the web app\'s list does, without reading anything (%s access)', async (label, access) => {
+          expect(access.personalAccess).toBe(label === 'personal');
+          for (const [name, actor] of SESSIONS) {
+            const repository = repositoryWith({
+              all: true,
+              departures: [['d1', { ...at('2026-11-20T09:00:00.000Z'), createdBy: 'pilot@example.com' }]],
+            });
+
+            const result = await listMovements({ repository, policy: access, actor, fromMs: FROM, toMs: TO });
+
+            expect([name, result]).toEqual([name, { ok: false, code: 'permission-denied', reason: 'shared-session' }]);
+            Object.entries(repository).forEach(([method, fn]) => expect([name, method, fn.mock.calls.length]).toEqual([name, method, 0]));
+          }
+        });
+
+      it('keeps listing everything to a static login where access is shared, in the same shape', async () => {
+        const staticLogin = { uid: 'foo', email: null, isAdmin: false, isGuest: false, isKiosk: false };
+        const repository = repositoryWith({
+          departures: [['d1', { ...at('2026-11-20T09:00:00.000Z'), createdBy: 'pilot@example.com' }]],
+        });
+
+        const result = await listMovements({ repository, policy: shared, actor: staticLogin, fromMs: FROM, toMs: TO });
+
+        expect(Object.keys(result).sort()).toEqual(['movements', 'truncated']);
+        expect(result.movements.map(m => m.key)).toEqual(['d1']);
+      });
     });
   });
 });
