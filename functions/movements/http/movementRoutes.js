@@ -4,6 +4,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
+const { noStore } = require('../../api/http/noStore');
 const { appAuth, requireScope, requireCentralLogin, LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
@@ -157,7 +158,6 @@ function listHandler({ repository, policy }) {
       }
       throw error;
     }
-    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       from: new Date(query.fromMs).toISOString(),
       to: new Date(query.toMs).toISOString(),
@@ -342,7 +342,8 @@ function counterpartHandler({ repository, limiter }) {
  * whoever recorded it (application/checkCounterpart.js); only for tokens
  * of the central login with movements:read (Firebase ID tokens: 403
  * central-login-required), at most 120 checks per caller and hour (429
- * resource-exhausted), each one logged.
+ * resource-exhausted), each one logged. The writes and the period list
+ * send Cache-Control: no-store on every answer, refusals included.
  */
 function registerMovementRoutes(app, config, {
   auth = getAuth,
@@ -356,10 +357,11 @@ function registerMovementRoutes(app, config, {
   const policy = lazyPolicy(config);
   const authenticate = appAuth({ auth, db, loginTokens });
   const body = jsonBody({ limit: BODY_LIMIT_BYTES });
-  const write = [requestId, authenticate, requireScope('movements:write'), body];
+  const write = [requestId, noStore, authenticate, requireScope('movements:write'), body];
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
-  app.get(LIST_PATHS, requestId, authenticate, requireScope('movements:read'), listHandler({ repository, policy }));
+  app.get(LIST_PATHS, requestId, noStore, authenticate, requireScope('movements:read'),
+    listHandler({ repository, policy }));
   registerMovementItemRoutes(app, config, { auth, db, repository, loginTokens, policy });
   if (loginTokens) {
     app.get(COUNTERPART_PATHS, requestId, authenticate, requireCentralLogin, requireScope('movements:read'),
