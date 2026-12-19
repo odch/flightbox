@@ -740,6 +740,21 @@ describe('functions', () => {
         expect(logger.error).toHaveBeenCalledWith(
           'Movement list rejected by database rules after the API allowed it', expect.objectContaining({ uid: 'pilot-uid' }));
       });
+
+      it.each(['guest', 'kiosk'])('refuses %s on the period list', async uid => {
+        listed = [['k1', { dateTime: '2026-11-20T09:00:00.000Z', negativeTimestamp: -Date.parse('2026-11-20T09:00:00.000Z') }]];
+
+        const response = await send('GET', `/api/app/movements?${new URLSearchParams({ from: FROM, to: TO })}`, { uid });
+
+        await expectError(response, 403, {
+          code: 'permission-denied',
+          message: 'Not available to shared sessions',
+          details: { reason: 'shared-session' },
+        });
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(repository.loadReaderFacts).not.toHaveBeenCalled();
+        expect(repository.listMovements).not.toHaveBeenCalled();
+      });
     });
 
     describe('GET /api/app/movements/:type/:key (Firebase ID tokens)', () => {
@@ -1389,7 +1404,6 @@ describe('functions', () => {
         expect([ok, bad, unauthenticated].map(response => [response.status, response.headers.get('cache-control')]))
           .toEqual([[200, 'no-store'], [400, 'no-store'], [401, 'no-store']]);
       });
-
     });
 
     describe('logging of the writes', () => {
