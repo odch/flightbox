@@ -1,8 +1,8 @@
 // The movement list through the app API (GET /api/app/movements/list) with
 // polling of its change marker (GET /api/app/movements/version) instead of
-// live database listeners. Runs in both Cypress runs: the functions of
-// cypress-testing are deployed with the cypress-testing-api config
-// (movementWritesViaApi), so movements are created through the API in both.
+// live database listeners. Runs in both Cypress runs: movements are created
+// through the API (POST app/movements/departures), as the app saves them on
+// every project.
 //
 // cypress-testing has shared access (loginForm usernamePassword) and masks
 // contact data (maskContactInformation): an e-mail login lists its own

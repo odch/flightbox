@@ -1,10 +1,5 @@
-// Behaviour that only exists when the app saves movements through the app
-// API (movementWritesViaApi). Runs in `npm run cy:test:api`, which builds
-// the app from projects/cypress-testing-api.json and exposes the Cypress value
-// movementWritesViaApi; skipped in the default run (direct database writes).
-// The other movement specs run in both modes.
-
-const describeWithApi = Cypress.expose('movementWritesViaApi') ? describe : describe.skip;
+// Saving movements through the app API: what the UI does with the API's
+// answers. Runs in both Cypress runs.
 
 const CREATE_DEPARTURE = '**/api/app/movements/departures';
 const UPDATE_DEPARTURE = '**/api/app/movements/departures/*';
@@ -21,6 +16,17 @@ const confirmLocationIfAsked = () => {
     .then($els => {
       if ($els.filter('[data-cy=location-confirmation-dialog-confirm]').length > 0) {
         cy.get('[data-cy=location-confirmation-dialog-confirm]').click();
+      }
+    });
+};
+
+// An edit asks for the commit requirements only where the aerodrome has
+// any; confirm the dialog if it shows up.
+const confirmCommitIfAsked = () => {
+  cy.get('[data-cy=commit-requirement-dialog-confirm], [data-cy=finish-button], [data-cy=commit-failure-message]')
+    .then($els => {
+      if ($els.filter('[data-cy=commit-requirement-dialog-confirm]').length > 0) {
+        cy.get('[data-cy=commit-requirement-dialog-confirm]').click();
       }
     });
 };
@@ -56,7 +62,7 @@ const fillNewDeparture = remarks => {
   cy.get('[data-cy=next-button]').click();
 };
 
-describeWithApi('movements_api', () => {
+describe('movements_api', () => {
   describe('save_movement_api', () => {
     beforeEach(() => {
       cy.visit('#/');
@@ -168,8 +174,11 @@ describeWithApi('movements_api', () => {
       fillNewDeparture('Double click');
       cy.get('[data-cy=commit-requirement-dialog-confirm]').dblclick();
 
+      // The saving notice covers the page while the answer is delayed
+      cy.get('[data-cy=wizard-saving]').should('be.visible');
       cy.wait('@create');
       cy.get('[data-cy=finish-button]').should('be.visible');
+      cy.get('[data-cy=wizard-saving]').should('not.exist');
       // Leave time for a second request to show up, then count
       cy.wait(2000);
       cy.get('@create.all').should('have.length', 1);
@@ -177,6 +186,94 @@ describeWithApi('movements_api', () => {
       readDepartures().then(departures => {
         expect(Object.keys(departures)).to.have.length(1);
       });
+    });
+
+    it('keeps the entries when the connection drops while saving, and saves them on the next try', () => {
+      // Every request fails as a network error and never reaches the
+      // function until the failure is shown; later ones go through. Not
+      // only the first one: the browser resends a request on its own when
+      // the connection it reused drops before an answer, and that resend
+      // must fail as well.
+      let dropping = true;
+      cy.intercept('POST', CREATE_DEPARTURE, req => {
+        if (dropping) {
+          req.destroy();
+        }
+      }).as('create');
+
+      fillNewDeparture('Network error');
+      cy.get('[data-cy=commit-requirement-dialog-confirm]').click();
+
+      cy.get('[data-cy=commit-failure-message]')
+        .should('contain', 'Es ist nicht bekannt, ob die Bewegung gespeichert wurde');
+      cy.get('[data-cy=finish-button]').should('not.exist');
+      cy.then(() => {
+        dropping = false;
+      });
+
+      cy.get('[data-cy=commit-failure-close]').click();
+      cy.get('[data-cy=commit-failure-message]').should('not.exist');
+      cy.get('[data-cy=remarks]').should('have.value', 'Network error');
+
+      cy.get('[data-cy=next-button]').click();
+      cy.get('[data-cy=commit-requirement-dialog-confirm]').click();
+
+      cy.get('[data-cy=finish-button]').should('be.visible');
+      cy.get('@create.all').then(requests => {
+        const saved = requests.filter(({response}) => response && response.statusCode === 201);
+        expect(requests.length).to.be.at.least(2);
+        expect(saved).to.have.length(1);
+        expect(saved[0].response.body.key).to.be.a('string');
+      });
+    });
+
+    it('tells that an edit may be saved again when the server fails, and saves it then', () => {
+      cy.intercept('POST', CREATE_DEPARTURE).as('create');
+
+      fillNewDeparture('Before the edit');
+      cy.get('[data-cy=commit-requirement-dialog-confirm]').click();
+
+      cy.wait('@create').then(({response}) => {
+        expect(response.statusCode).to.equal(201);
+        expect(response.body.key).to.be.a('string');
+        cy.wrap(response.body.key).as('key');
+      });
+      cy.get('[data-cy=finish-button]').should('be.visible').click();
+
+      let patches = 0;
+      cy.intercept('PATCH', UPDATE_DEPARTURE, req => {
+        patches += 1;
+        if (patches === 1) {
+          req.reply({statusCode: 500, body: {error: {code: 'internal', message: 'Internal error'}}});
+        }
+      }).as('update');
+
+      cy.get('@key').then(key => {
+        cy.visit(`#/departure/${key}`);
+      });
+      cy.get('[data-cy=next-button]').click();
+      cy.get('[data-cy=next-button]').click();
+      cy.get('[data-cy=next-button]').click();
+      cy.get('[data-cy=next-button]').click();
+      confirmLocationIfAsked();
+      cy.get('[data-cy=remarks]').clear().type('Edited after a failure');
+      cy.get('[data-cy=next-button]').click();
+      confirmCommitIfAsked();
+
+      cy.wait('@update').its('response.statusCode').should('equal', 500);
+      cy.get('[data-cy=commit-failure-message]')
+        .should('contain', 'Die Änderung konnte nicht bestätigt werden');
+      cy.contains('Internal error').should('be.visible');
+      cy.get('[data-cy=finish-button]').should('not.exist');
+
+      cy.get('[data-cy=commit-failure-close]').click();
+      cy.get('[data-cy=remarks]').should('have.value', 'Edited after a failure');
+      cy.get('[data-cy=next-button]').click();
+      confirmCommitIfAsked();
+
+      cy.wait('@update').its('response.statusCode').should('equal', 200);
+      cy.get('[data-cy=finish-button]').should('be.visible');
+      cy.get('@update.all').should('have.length', 2);
     });
   });
 });

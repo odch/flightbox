@@ -81,7 +81,7 @@ deployed_fingerprint() {
 }
 
 write_functions_config() {
-  node tasks/generateServerConfig.js cypress-testing-api test \
+  node tasks/generateServerConfig.js cypress-testing test \
     functions/project-config.generated.json "$PROJECT"
   echo 'module.exports = true;' > functions/test-config.generated.js
   # No PPR and no retention jobs on cypress-testing
