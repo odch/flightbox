@@ -233,6 +233,11 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/app/movements/list` | user, not guest or kiosk | The app's [movement list](#movement-list-of-the-app) |
 | `GET` | `/api/app/movements/version` | user, not guest or kiosk | Its change marker, see [movement list](#movement-list-of-the-app) |
 | `GET` | `/api/app/movements/frequent-aerodromes` | user, not guest or kiosk | The caller's most frequent aerodromes, see [movement list](#movement-list-of-the-app) |
+| `GET` | `/api/app/movement-detections/days/<date>` | admin with the operator check, only with `movementDetectionEnabled` | The day of the [operator check](#operator-check) |
+| `GET` | `/api/app/movement-detections/days/<date>/version` | admin with the operator check, only with `movementDetectionEnabled` | Its version, see [operator check](#operator-check) |
+| `GET` | `/api/app/movement-detections/days/<date>/rows/<rowId>` | admin with the operator check, only with `movementDetectionEnabled` | A row's prefill, see [operator check](#operator-check) |
+| `GET` | `/api/app/movement-detections/days/<date>/link-candidates` | admin with the operator check, only with `movementDetectionEnabled` | The movements of the day a row can be linked to, see [operator check](#operator-check) |
+| `GET` | `/api/app/movement-detections/pilot-hints?registration=<reg>` | admin with the operator check, only with `movementDetectionEnabled` | Who flew an aircraft recently, see [operator check](#operator-check) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
 | `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
@@ -400,6 +405,49 @@ of the airstat CSV); a refusal with its reason; never the entries, the rows or t
 
 The [airstat report](#airstat-report) of the API builds the same CSV for external programs with API keys, on projects
 with `reportApiEnabled`; the admin route exists on every project.
+
+#### Operator check ####
+
+The operator check («Abgleich», a tab of the admin area) compares the movements detected by the detection job
+(ADS-B, OGN) with the recorded ones. Where `movementDetectionEnabled` is set (`projects/Configuration.md`,
+`movementDetection`), it reads everything through these routes (`functions/movementDetections`); elsewhere they do
+not exist (`404`). Firebase ID tokens only (an access token of the central login or an API key gets
+`401 unauthenticated`), for admins (`/admins/<uid>`) whose login has the operator check turned on
+(`/logins/<uid>/movementDetectionVisible: true`), never the shared guest and kiosk sessions:
+
+* `GET /api/app/movement-detections/days/<date>`: `200 {"date", "version", "day"}`. `day` holds the `sources`
+  (per source `count`, `purgedAt` and `coverage` with `startAt` and `endAt`) and the `match` with its `summary` and
+  its `rows` (`{}` for none), with the fields the check shows; `null` while nothing is stored for the day.
+* `GET /api/app/movement-detections/days/<date>/version`: `200 {"date", "version"}`, the version alone.
+* `GET /api/app/movement-detections/days/<date>/rows/<rowId>`: `200 {"row": {"detectionIds", "prefill"}}`, what
+  the movement wizard needs to record a row (`prefill` only where the row has one); `404 not-found` for an unknown
+  row.
+* `GET /api/app/movement-detections/days/<date>/link-candidates`: `200 {"date", "candidates": [...]}`, the
+  departures and arrivals of the Europe/Zurich day (by `dateTime`, the window the matching uses) a row can be
+  linked to, sorted by local time, type and key: `type`, `key`, `time`, `immatriculation`, `runway`, `route`,
+  `landingCount`. Anonymised movements and keys the link action would refuse are left out.
+* `GET /api/app/movement-detections/pilot-hints?registration=HB-XYZ`: `200 {"hints": [...]}`, at most three
+  persons who flew the aircraft recently (of its newest 10 departures and 10 arrivals), newest first: `firstname`,
+  `lastname`, `email` and `lastDate` (local date), nothing else of the movements.
+
+`date` is `YYYY-MM-DD` (2000-2099), `rowId` up to 200 letters, digits, `_` and `-`, `registration` up to 20
+letters, digits and `-` (compared without separators, in upper case); any other query parameter is refused. Errors
+of the reads are JSON as for the [movement writes](#movement-writes): `400 invalid-argument` (reason
+`validation-failed`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`, `shared-session`
+or `movement-detection-not-visible`), `404 not-found` (also on a project with the flag but without its
+`movementDetection` block), `500 internal`. Every answer, refusals included, has `Cache-Control: no-store`.
+
+Never answered: the raw detections, the match's groups and movements, `computedAt`, the ingest metadata of the
+sources, the review history, phone numbers or any other field of the movements.
+
+The version is the sequence number of the day's last recompute (`match/seq`, `null` before the first); every change
+the check shows (upload of the job, operator action, movement written, purge) ends in a recompute.
+
+Each answer is logged with the request id, the caller's uid, the date and counts (for a row its kind, `d`, `x`,
+`s`, `t` and so on, not its id, which can hold a registration or an aircraft address); a refusal with its reason;
+never names, e-mail addresses, registrations or tokens, and nothing on a version poll. A failed row request is
+logged with `:rowId` in place of the row id in its path, and a failed row read with the error's name only. The
+request logs of the platform keep the full URL, so they contain the row id and the registration of the pilot hints.
 
 #### API keys ####
 

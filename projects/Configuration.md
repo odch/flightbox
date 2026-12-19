@@ -814,6 +814,9 @@ but unrecorded movements in the "Abgleich" tab of the admin area. With the flag 
 - `PUT /api/v1/movement-detections/<date>/<adsb|ogn>` (upload of the detection job with its service token, or an
   admin),
 - `POST /api/v1/movement-detections/<date>/actions` (operator actions, admins only),
+- the reads of the operator check `GET /api/app/movement-detections/days/<date>`, `.../days/<date>/version`,
+  `.../days/<date>/rows/<rowId>`, `.../days/<date>/link-candidates` and `/api/app/movement-detections/pilot-hints`
+  (see README, «Operator check»),
 - the triggers `movementDetectionsOnDepartureWrite` and `movementDetectionsOnArrivalWrite`, which recompute the
   matching of a day when a movement of that day is created, changed or deleted,
 - the daily cleanup `scheduledCleanupMovementDetections` (03:45 Zurich time),

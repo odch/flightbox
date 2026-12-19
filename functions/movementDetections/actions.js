@@ -8,13 +8,12 @@ const { isoUtcToLocal, isStoredDateTime } = require('../reports/airstat/zurichTi
 const { recomputeDay } = require('./recompute');
 const {
   MOVEMENT_TYPES, CLOSE_RESOLUTIONS, REASONS_BY_RESOLUTION, MAX_NOTE_LENGTH,
+  DETECTION_ID_RE, MOVEMENT_KEY_RE,
   isPlainObject, isValidDate, normalizeRegistration, addressKey, movementRefKey, compact,
 } = require('./model');
 
 const ACTIONS = ['contact', 'close', 'reopen', 'link', 'recorded', 'unlink'];
 const BODY_KEYS = ['action', 'detectionIds', 'note', 'resolution', 'reason', 'movement'];
-const DETECTION_ID_RE = /^[a-z]+_[a-z]+_[0-9a-f]{6}_[TLG]_\d+(_\d+)?$/;
-const MOVEMENT_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_IDS = 200;
 
 class ActionError extends Error {
