@@ -7,11 +7,6 @@ jest.mock('../../util/appApi', () => ({
 jest.mock('firebase/database', () => ({
   get: jest.fn(),
   child: jest.fn(),
-  query: jest.fn(),
-  orderByChild: jest.fn(),
-  startAt: jest.fn(),
-  limitToFirst: jest.fn(),
-  endAt: jest.fn(),
   onValue: jest.fn(),
   remove: jest.fn(),
   update: jest.fn(),
@@ -19,10 +14,10 @@ jest.mock('firebase/database', () => ({
 }));
 
 import firebase, {getIdToken} from '../../util/firebase';
-import {get, child, query, orderByChild, startAt, limitToFirst, endAt, onValue, remove, update, push} from 'firebase/database';
+import {get, child, onValue, remove, update, push} from 'firebase/database';
 import {appApiRequest, AppApiError} from '../../util/appApi';
 import {
-  loadLimited, loadMovementByKey, deleteMovementByKey, isMovementNotFound, saveMovement, movementWritesViaApi,
+  loadMovementByKey, deleteMovementByKey, isMovementNotFound, saveMovement, movementWritesViaApi,
   loadMovementList, loadMovementsVersion
 } from './remote';
 import * as remote from './remote';
@@ -30,7 +25,6 @@ import * as remote from './remote';
 describe('modules', () => {
   describe('movements/remote', () => {
     let mockRef;
-    let queryRef;
     let childRef;
     let mockSnapshot;
 
@@ -38,12 +32,10 @@ describe('modules', () => {
       jest.clearAllMocks();
 
       mockRef = {};
-      queryRef = {};
       childRef = {};
       mockSnapshot = {val: () => ({})};
 
       (firebase as jest.Mock).mockReturnValue(mockRef);
-      (query as jest.Mock).mockReturnValue(queryRef);
       (child as jest.Mock).mockReturnValue(childRef);
       (get as jest.Mock).mockResolvedValue(mockSnapshot);
       (remove as jest.Mock).mockResolvedValue(undefined);
@@ -52,38 +44,16 @@ describe('modules', () => {
       (onValue as jest.Mock).mockReturnValue(jest.fn());
     });
 
-    describe('loadLimited', () => {
-      it('resolves with snapshot and ref', async () => {
-        const result = await loadLimited('/departures', null, 10, undefined);
-        expect(result).toHaveProperty('snapshot', mockSnapshot);
-        expect(result).toHaveProperty('ref');
-        expect(limitToFirst).toHaveBeenCalledWith(10);
-      });
-
-      it('uses endAt when no limit provided', async () => {
-        await loadLimited('/departures', null, null, 'endVal');
-        expect(endAt).toHaveBeenCalled();
-      });
-
-      it('orders by negativeTimestamp from the start, for the movement detections', async () => {
-        await loadLimited('/departures', -100, null, -50);
-        expect(orderByChild).toHaveBeenCalledWith('negativeTimestamp');
-        expect(orderByChild).not.toHaveBeenCalledWith('createdBy_orderKey');
-        expect(startAt).toHaveBeenCalledWith(-100);
-        expect(endAt).toHaveBeenCalledWith(-50);
-      });
-
-      // The owner-bounded query of the old list and frequent aerodromes is
-      // gone: both go through the app API.
-      it('takes no owner to bound the query by', () => {
-        expect(loadLimited.length).toBe(4);
-      });
-    });
-
     describe('the old database accesses', () => {
       it('are gone: no movement is loaded by key or removed from the database', () => {
         expect((remote as any).loadByKey).toBeUndefined();
         expect((remote as any).removeMovement).toBeUndefined();
+      });
+
+      // The link candidates of the operator check come from the app API:
+      // no query of the movements by time is left in the browser.
+      it('are gone: no movements are queried by time', () => {
+        expect((remote as any).loadLimited).toBeUndefined();
       });
     });
 

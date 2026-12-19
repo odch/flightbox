@@ -10,8 +10,6 @@ import {
 import {
   getDatabase,
   ref,
-  query,
-  orderByKey,
   get,
   push,
   remove,
@@ -106,10 +104,6 @@ export function unauth() {
   // Return the promise so callers can await completion before navigating away;
   // otherwise the redirect can race sign-out and leave the session in place.
   return signOut(getAuth());
-}
-
-export function loadValue(path) {
-  return get(query(firebase(path), orderByKey()));
 }
 
 export function getIdToken() {

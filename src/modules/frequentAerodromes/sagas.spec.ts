@@ -66,7 +66,8 @@ describe('modules', () => {
           expect(generator.next(['LSGG', 'LSZR']).value)
             .toEqual(put(actions.frequentAerodromesLoaded(['LSGG', 'LSZR'])));
           expect(generator.next().done).toEqual(true);
-          expect(movementsRemote.loadLimited).not.toHaveBeenCalled();
+          Object.values(movementsRemote).filter(jest.isMockFunction)
+            .forEach(fn => expect(fn).not.toHaveBeenCalled());
         });
 
         it('swallows a failed request (the forms work without the list)', () => {
