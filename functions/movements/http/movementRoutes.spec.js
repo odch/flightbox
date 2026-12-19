@@ -1339,6 +1339,55 @@ describe('functions', () => {
       });
     });
 
+    describe('Cache-Control of the writes and the period list', () => {
+      const FROM = '2026-11-20T00:00:00.000Z';
+      const TO = '2026-11-20T23:59:59.999Z';
+
+      it('sends Cache-Control: no-store on every write answer', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+        storeDeparture('other', { createdBy: 'other@example.com' });
+        const answers = [];
+        const record = async (label, response) => answers.push([label, response.status, response.headers.get('cache-control')]);
+
+        await record('created', await send('POST', '/api/app/movements/departures', { body: departureInput(policy) }));
+        await record('updated', await send('PATCH', `/api/app/movements/departures/${KEY}`, { body: { remarks: 'x' } }));
+        await record('invalid', await send('POST', '/api/app/movements/departures', { body: departureInput(policy, { mtow: 0 }) }));
+        await record('no token', await send('POST', '/api/app/movements/departures', { uid: null, body: departureInput(policy) }));
+        await record('not owner', await send('PATCH', '/api/app/movements/departures/other', { body: { remarks: 'x' } }));
+        await record('unknown key', await send('PATCH', '/api/app/movements/departures/missing', { body: { remarks: 'x' } }));
+        repository.loadWriteSettings.mockResolvedValue({
+          lockDate: Date.parse('2026-06-30T00:00:00.000Z'), lockDateIso: null, customsBaseUrl: null,
+        });
+        await record('locked', await send('PATCH', `/api/app/movements/departures/${KEY}`, { body: { remarks: 'x' } }));
+        repository.loadWriteSettings.mockResolvedValue({ lockDate: null, lockDateIso: null, customsBaseUrl: null });
+        repository.createMovement.mockRejectedValue(new Error('socket hang up'));
+        await record('failed', await send('POST', '/app/movements/departures', { body: departureInput(policy) }));
+
+        expect(answers).toEqual([
+          ['created', 201, 'no-store'],
+          ['updated', 200, 'no-store'],
+          ['invalid', 400, 'no-store'],
+          ['no token', 401, 'no-store'],
+          ['not owner', 403, 'no-store'],
+          ['unknown key', 404, 'no-store'],
+          ['locked', 409, 'no-store'],
+          ['failed', 500, 'no-store'],
+        ]);
+      });
+
+      it('sends Cache-Control: no-store on every answer of the period list', async () => {
+        listed = [];
+        associations = new Map();
+        const ok = await send('GET', `/api/app/movements?${new URLSearchParams({ from: FROM, to: TO })}`);
+        const bad = await send('GET', `/api/app/movements?${new URLSearchParams({ from: 'yesterday', to: TO })}`);
+        const unauthenticated = await send('GET', `/app/movements?${new URLSearchParams({ from: FROM, to: TO })}`, { uid: null });
+
+        expect([ok, bad, unauthenticated].map(response => [response.status, response.headers.get('cache-control')]))
+          .toEqual([[200, 'no-store'], [400, 'no-store'], [401, 'no-store']]);
+      });
+
+    });
+
     // What @google-cloud/functions-framework mounts before any route: every
     // content type parsed, up to 1 GB, the bytes kept in req.rawBody.
     function useFunctionsFrameworkParsers(app) {

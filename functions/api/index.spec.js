@@ -402,14 +402,16 @@ describe('functions', () => {
         ...LIST_ROUTES,
         ...PAYMENT_ROUTES,
       ]);
-      // Writes: requestId, appAuth, requireScope, JSON body, handler; the
-      // period list and one movement: requestId, appAuth, requireScope,
-      // handler; its delete, the list, its version and the frequent
-      // aerodromes: requestId, appAuth, handler.
-      // Payment: requestId, noStore, appAuth, requireScope, (JSON body,)
-      // handler; status and cancel: requestId, noStore, appAuth, handler.
-      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([5, 5, 4, 4, 3, 3, 3, 3, 5, 6, 4, 4]);
-      movementLayers.slice(-4).forEach(layer => expect(layer.route.stack[1].name).toBe('noStore'));
+      // Writes: requestId, noStore, appAuth, requireScope, JSON body,
+      // handler; the period list: requestId, noStore, appAuth,
+      // requireScope, handler; one movement: requestId, appAuth,
+      // requireScope, handler; its delete, the list, its version and the
+      // frequent aerodromes: requestId, appAuth, handler. Payment:
+      // requestId, noStore, appAuth, requireScope, (JSON body,) handler;
+      // status and cancel: requestId, noStore, appAuth, handler.
+      expect(movementLayers.map(layer => layer.route.stack.length)).toEqual([6, 6, 5, 4, 3, 3, 3, 3, 5, 6, 4, 4]);
+      [...movementLayers.slice(0, 3), ...movementLayers.slice(-4)]
+        .forEach(layer => expect(layer.route.stack[1].name).toBe('noStore'));
     });
 
     it('serves the movement API to central login clients when the tenant sets centralLogin', () => {
