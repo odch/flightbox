@@ -205,9 +205,9 @@ const movementRuleView = aerodrome => JSON.stringify({
   arrivalRoutes: aerodrome.arrivalRoutes.map(({ name }) => name).sort()
 });
 
-// The database rules are built from the top-level aerodrome only. With the
-// movement API (movementWritesViaApi or centralLogin), an environment-level
-// aerodrome must not change what the movement rules read, or the API would
+// The database rules are built from the top-level aerodrome only. The
+// movement API runs on every project: an environment-level aerodrome must
+// not change what the movement rules read, or the API would
 // accept runways or routes the rules reject (and the other way round).
 function assertMovementAerodromeMatchesRules(project, env, conf, aerodrome) {
   if (!hasOwn(conf.environments[env], 'aerodrome')) {
@@ -216,8 +216,8 @@ function assertMovementAerodromeMatchesRules(project, env, conf, aerodrome) {
   const topLevel = buildAerodrome(project, env, conf.aerodrome);
   if (movementRuleView(topLevel) !== movementRuleView(aerodrome)) {
     throw configError(project, env, `environments.${env}.aerodrome`,
-      'must not change ICAO, runway or route names while the movement API is on: '
-      + 'the database rules read them from the top level only');
+      'must not change ICAO, runway or route names: the movement API checks them '
+      + 'like the database rules, which read them from the top level only');
   }
 }
 
@@ -837,9 +837,7 @@ function buildServerConfig(project, conf, env) {
   const centralSignIn = buildCentralSignIn(project, env, merged);
   // Validated only: the functions do not need it.
   buildCentralLoginOnly(project, env, merged);
-  if (movementWritesViaApi || centralLogin.centralLogin) {
-    assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
-  }
+  assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
 
   const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
   const movementDetection = buildMovementDetection(project, env, merged);

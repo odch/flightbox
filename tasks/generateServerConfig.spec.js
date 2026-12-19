@@ -551,29 +551,39 @@ describe('tasks/generateServerConfig', () => {
       expect(buildServerConfig('lszt', conf, 'production').reportApiEnabled).toBe(false);
     });
 
+    // The environment's aerodrome keeps ICAO, runway and route names (the
+    // movement API checks them like the database rules, which read the top
+    // level only); everything else comes from it as a whole.
     it('replaces the whole aerodrome when an environment defines one', () => {
       const conf = makeConf({}, {
         test: {
           firebaseProjectId: 'flightbox-test',
           aerodrome: {
-            ICAO: 'LSXX',
+            ICAO: 'LSZT',
             name: 'Testflugplatz',
-            runways: [{ name: '36', type: 'A' }],
-            departureRoutes: [],
-            arrivalRoutes: [{ name: 'west', label: 'West' }]
+            runways: [{ name: '24', type: 'A' }, { name: '06', type: 'A' }],
+            departureRoutes: [
+              { name: 'matzingen', label: 'Matzingen Test' },
+              { name: 'south', label: 'Süd Test' }
+            ],
+            arrivalRoutes: [{ name: 'north', label: 'Nord Test' }],
+            noRunwayIfHelicopter: true
           }
         },
         production: { firebaseProjectId: 'flightbox-prod' }
       });
       expect(buildServerConfig('lszt', conf, 'test').aerodrome).toEqual({
-        ICAO: 'LSXX',
+        ICAO: 'LSZT',
         name: 'Testflugplatz',
         timeZone: 'Europe/Zurich',
         referencePoint: null,
-        runways: [{ name: '36', type: 'A' }],
-        departureRoutes: [],
-        arrivalRoutes: [{ name: 'west', label: 'West' }],
-        noRunwayIfHelicopter: false
+        runways: [{ name: '24', type: 'A' }, { name: '06', type: 'A' }],
+        departureRoutes: [
+          { name: 'matzingen', label: 'Matzingen Test' },
+          { name: 'south', label: 'Süd Test' }
+        ],
+        arrivalRoutes: [{ name: 'north', label: 'Nord Test' }],
+        noRunwayIfHelicopter: true
       });
       expect(buildServerConfig('lszt', conf, 'production').aerodrome).toEqual({
         ICAO: 'LSZT',
@@ -1031,8 +1041,8 @@ describe('tasks/generateServerConfig', () => {
       }
     );
 
-    describe('environment-level aerodrome with the movement API', () => {
-      const withTestAerodrome = (aerodrome, flags = { movementWritesViaApi: true }) => makeConf({}, {
+    describe('environment-level aerodrome', () => {
+      const withTestAerodrome = (aerodrome, flags = {}) => makeConf({}, {
         test: { firebaseProjectId: 'flightbox-test', aerodrome, ...flags },
         production: { firebaseProjectId: 'flightbox-prod' }
       });
@@ -1055,9 +1065,10 @@ describe('tasks/generateServerConfig', () => {
         expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
       });
 
-      it('rejects it when the flag is set at the top level', () => {
-        const conf = { ...withTestAerodrome(makeAerodrome({ ICAO: 'LSXX' }), {}), movementWritesViaApi: true };
-        expectError(conf, 'test', 'environments\\.test\\.aerodrome');
+      it('rejects it on every project, without any setting', () => {
+        const conf = withTestAerodrome(makeAerodrome({ ICAO: 'LSXX' }));
+        expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
+        expect(() => buildServerConfig('lsxy', conf, 'production')).not.toThrow();
       });
 
       it('accepts one that changes only what the movement rules do not read', () => {
@@ -1067,13 +1078,15 @@ describe('tasks/generateServerConfig', () => {
           departureRoutes: [...DEPARTURE_ROUTES].reverse().map(route => ({ ...route, label: 'X' }))
         }));
         const actual = buildServerConfig('lsxy', conf, 'test');
-        expect(actual.movementWritesViaApi).toBe(true);
+        expect(actual.aerodrome.name).toBe('Lommis Test');
         expect(actual.aerodrome.runways).toEqual([{ name: '24', type: 'A' }, { name: '06', type: 'A' }]);
       });
 
-      it('keeps the override working while the flag is off', () => {
+      // Formerly allowed on projects without the movement API; the
+      // movement API now runs everywhere, so no setting exempts it.
+      it('rejects a changed ICAO also with other settings only', () => {
         const conf = withTestAerodrome(makeAerodrome({ ICAO: 'LSXX' }), { reportApiEnabled: true });
-        expect(buildServerConfig('lsxy', conf, 'test').aerodrome.ICAO).toBe('LSXX');
+        expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
       });
     });
 

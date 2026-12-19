@@ -28,9 +28,9 @@ const { registerMovementListRoutes } = require('./movementListRoutes');
 const { registerArrivalPaymentRoutes } = require('./arrivalPaymentRoutes');
 const { lazyPolicy, movementKeyOf, inputOf, BODY_LIMIT_BYTES } = require('./routeSupport');
 
-// App API for movement writes (flag movementWritesViaApi): the web app's
-// replacement for writing departures and arrivals to the database directly.
-// And, for API clients (the Open Digital MCP hub, the pilot app), the
+// The app API for movements, registered on every project: the web app's
+// movement writes (creating and editing departures and arrivals). And, for
+// API clients (the Open Digital MCP hub, the pilot app), the
 // movements of a period and one movement by its key, and for the pilot app
 // whether a counterpart of a pilot's movement elsewhere is recorded here.
 // And, on every project, the web app's read of one movement and its delete
