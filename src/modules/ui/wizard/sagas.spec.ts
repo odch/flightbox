@@ -1,7 +1,9 @@
 import {put, select} from 'redux-saga/effects';
+import {runSaga, stdChannel} from 'redux-saga';
 import * as actions from './actions';
 import * as sagas from './sagas';
-import {saveMovementSuccess} from '../../movements/actions';
+import {saveMovementSuccess, saveMovement, SAVE_MOVEMENT} from '../../movements/actions';
+import * as movements from '../../movements';
 import {history} from '../../../history';
 import {reset as arrivalPaymentReset} from '../arrivalPayment';
 import {finishPathSelector} from '../../movementDetections/selectors';
@@ -113,6 +115,34 @@ describe('modules', () => {
 
             expect(generator.next().value).toEqual(put(actions.setCommitError(error)));
             expect(generator.next().done).toEqual(true);
+          });
+        });
+
+        describe('setSaving', () => {
+          it('puts setSaving', () => {
+            const generator = sagas.setSaving();
+
+            expect(generator.next().value).toEqual(put(actions.setSaving()));
+            expect(generator.next().done).toEqual(true);
+          });
+
+          it('marks the wizard as saving when a save of a movement starts', () => {
+            const channel = stdChannel();
+            const dispatched: any[] = [];
+            const task = runSaga({
+              channel,
+              dispatch: (action: any) => dispatched.push(action),
+              getState: () => ({}),
+            }, sagas.default);
+
+            channel.put(saveMovement());
+
+            expect(dispatched).toEqual([actions.setSaving()]);
+            task.cancel();
+          });
+
+          it('takes the save action the movements module exports', () => {
+            expect((movements as any).SAVE_MOVEMENT).toBe(SAVE_MOVEMENT);
           });
         });
       });

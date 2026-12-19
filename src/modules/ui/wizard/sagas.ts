@@ -1,5 +1,6 @@
 import {all, put, select, takeEvery} from 'redux-saga/effects'
 import {
+  SAVE_MOVEMENT,
   SAVE_MOVEMENT_FAILED,
   SAVE_MOVEMENT_SUCCESS,
   START_INITIALIZE_WIZARD,
@@ -24,6 +25,10 @@ export function* setCommitted(action: any) {
   yield put(actions.setCommitted(action.payload.key, action.payload.values));
 }
 
+export function* setSaving() {
+  yield put(actions.setSaving());
+}
+
 export function* setCommitError(action: any) {
   yield put(actions.setCommitError(action.payload.error));
 }
@@ -44,6 +49,7 @@ export default function* sagas() {
   yield all([
     takeEvery(START_INITIALIZE_WIZARD, init),
     takeEvery(WIZARD_INITIALIZED, setInitialized),
+    takeEvery(SAVE_MOVEMENT, setSaving),
     takeEvery(SAVE_MOVEMENT_SUCCESS, setCommitted),
     takeEvery(actions.WIZARD_FINISH, finish),
     takeEvery(SAVE_MOVEMENT_FAILED, setCommitError)

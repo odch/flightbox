@@ -173,7 +173,7 @@ describe('modules', () => {
         const error = await rejection(saveMovementViaApi('/departures', null, {}));
 
         expect(error).toMatchObject({
-          message: 'Network error: it is unknown whether the movement was saved, check the list before saving again',
+          message: 'Network error: no answer from the server',
           status: 0,
           code: 'unavailable',
           reason: 'network-error',

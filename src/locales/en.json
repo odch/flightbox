@@ -212,13 +212,23 @@
   "commitFailure": {
     "heading": "Save failed",
     "message": "The data could not be saved.",
-    "closeButton": "Close"
+    "closeButton": "Close",
+    "notSent": "No connection: the movement was not sent. Your entries are kept; save again once the connection is back.",
+    "unknownOutcome": "It is not known whether the movement was saved. Check the movement list before saving again, or it may be recorded twice.",
+    "unknownOutcomeShared": "It is not known whether the movement was saved. Your entries are kept; save again. If the movement is then recorded twice, the aerodrome staff will remove the duplicate.",
+    "retry": "The change could not be confirmed. Your entries are kept; you can save again.",
+    "signIn": "Your sign-in is no longer valid. Note your entries and sign in again.",
+    "notAllowed": "You may not save this movement.",
+    "notFound": "This movement no longer exists; it was probably deleted.",
+    "locked": "The movement lies in a locked period and can no longer be saved.",
+    "invalid": "These entries were not accepted:"
   },
   "wizard": {
     "next": "Next",
     "back": "Back",
     "cancel": "Cancel",
     "loading": "Please wait ...",
+    "saving": "Saving ...",
     "aircraftListsFailed": "The aircraft lists could not be loaded.",
     "retry": "Try again",
     "save": "Save",

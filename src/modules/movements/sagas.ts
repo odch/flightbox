@@ -772,8 +772,8 @@ export function* saveMovement(): Generator<any, void, any> {
   let key: string | undefined;
 
   // Everything that can throw is inside the try, so every save ends with
-  // SAVE_MOVEMENT_SUCCESS or SAVE_MOVEMENT_FAILED and no error reaches the
-  // watcher or the root saga.
+  // SAVE_MOVEMENT_SUCCESS or SAVE_MOVEMENT_FAILED (the saving notice always
+  // ends) and no error reaches the watcher or the root saga.
   try {
     const movement = localToFirebase(values);
 
