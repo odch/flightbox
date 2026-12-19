@@ -212,13 +212,23 @@
   "commitFailure": {
     "heading": "Speichern fehlgeschlagen",
     "message": "Die Daten konnten nicht gespeichert werden.",
-    "closeButton": "Schliessen"
+    "closeButton": "Schliessen",
+    "notSent": "Keine Verbindung: Die Bewegung wurde nicht gesendet. Ihre Angaben bleiben erhalten; speichern Sie erneut, sobald die Verbindung wieder besteht.",
+    "unknownOutcome": "Es ist nicht bekannt, ob die Bewegung gespeichert wurde. Prüfen Sie die Bewegungsliste, bevor Sie erneut speichern, sonst wird sie womöglich doppelt erfasst.",
+    "unknownOutcomeShared": "Es ist nicht bekannt, ob die Bewegung gespeichert wurde. Ihre Angaben bleiben erhalten; speichern Sie erneut. Wird die Bewegung dadurch doppelt erfasst, entfernt das Flugplatzpersonal den doppelten Eintrag.",
+    "retry": "Die Änderung konnte nicht bestätigt werden. Ihre Angaben bleiben erhalten; Sie können erneut speichern.",
+    "signIn": "Ihre Anmeldung ist nicht mehr gültig. Notieren Sie Ihre Angaben und melden Sie sich erneut an.",
+    "notAllowed": "Sie dürfen diese Bewegung nicht speichern.",
+    "notFound": "Diese Bewegung gibt es nicht mehr; sie wurde wohl gelöscht.",
+    "locked": "Die Bewegung liegt in einem gesperrten Zeitraum und kann nicht mehr gespeichert werden.",
+    "invalid": "Folgende Angaben wurden nicht akzeptiert:"
   },
   "wizard": {
     "next": "Weiter",
     "back": "Zurück",
     "cancel": "Abbrechen",
     "loading": "Bitte warten ...",
+    "saving": "Wird gespeichert ...",
     "aircraftListsFailed": "Die Flugzeuglisten konnten nicht geladen werden.",
     "retry": "Erneut versuchen",
     "save": "Speichern",

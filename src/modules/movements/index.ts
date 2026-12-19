@@ -2,6 +2,7 @@ import reducer from './reducer';
 import sagas from './sagas';
 
 export {
+  SAVE_MOVEMENT,
   SAVE_MOVEMENT_SUCCESS,
   SAVE_MOVEMENT_FAILED,
   START_INITIALIZE_WIZARD,

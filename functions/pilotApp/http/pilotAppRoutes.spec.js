@@ -23,7 +23,6 @@ const CONFIG = Object.freeze({
   reportApiEnabled: false,
   memberManagement: false,
   movementDetectionEnabled: false,
-  movementWritesViaApi: false,
   lockOnDateTime: false,
   loginForm: 'email',
   enabledFlightTypes: ['private', 'instruction'],

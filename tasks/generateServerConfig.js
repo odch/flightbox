@@ -205,9 +205,9 @@ const movementRuleView = aerodrome => JSON.stringify({
   arrivalRoutes: aerodrome.arrivalRoutes.map(({ name }) => name).sort()
 });
 
-// The database rules are built from the top-level aerodrome only. With the
-// movement API (movementWritesViaApi or centralLogin), an environment-level
-// aerodrome must not change what the movement rules read, or the API would
+// The database rules are built from the top-level aerodrome only. The
+// movement API runs on every project: an environment-level aerodrome must
+// not change what the movement rules read, or the API would
 // accept runways or routes the rules reject (and the other way round).
 function assertMovementAerodromeMatchesRules(project, env, conf, aerodrome) {
   if (!hasOwn(conf.environments[env], 'aerodrome')) {
@@ -216,8 +216,8 @@ function assertMovementAerodromeMatchesRules(project, env, conf, aerodrome) {
   const topLevel = buildAerodrome(project, env, conf.aerodrome);
   if (movementRuleView(topLevel) !== movementRuleView(aerodrome)) {
     throw configError(project, env, `environments.${env}.aerodrome`,
-      'must not change ICAO, runway or route names while the movement API is on: '
-      + 'the database rules read them from the top level only');
+      'must not change ICAO, runway or route names: the movement API checks them '
+      + 'like the database rules, which read them from the top level only');
   }
 }
 
@@ -831,15 +831,18 @@ function buildServerConfig(project, conf, env) {
   if (typeof firebaseProjectId !== 'string' || firebaseProjectId === '') {
     throw configError(project, env, 'firebaseProjectId', `must be a non-empty string: ${JSON.stringify(firebaseProjectId)}`);
   }
+  // The app writes movements through the API on every project; a leftover
+  // switch would suggest it still turns something on or off.
+  if (hasOwn(merged, 'movementWritesViaApi')) {
+    throw configError(project, env, 'movementWritesViaApi',
+      'was removed: the app writes movements through the API on every project');
+  }
   const { ICAO, name, ...aerodromeRest } = buildAerodrome(project, env, merged.aerodrome);
-  const movementWritesViaApi = readFlag(project, env, merged, 'movementWritesViaApi');
   const centralLogin = buildCentralLogin(project, env, merged);
   const centralSignIn = buildCentralSignIn(project, env, merged);
   // Validated only: the functions do not need it.
   buildCentralLoginOnly(project, env, merged);
-  if (movementWritesViaApi || centralLogin.centralLogin) {
-    assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
-  }
+  assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
 
   const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
   const movementDetection = buildMovementDetection(project, env, merged);
@@ -861,7 +864,6 @@ function buildServerConfig(project, conf, env) {
     reportApiEnabled: readFlag(project, env, merged, 'reportApiEnabled'),
     memberManagement: readFlag(project, env, merged, 'memberManagement'),
     movementDetectionEnabled,
-    movementWritesViaApi,
     lockOnDateTime: readFlag(project, env, merged, 'lockOnDateTime'),
     loginForm: buildLoginForm(project, env, merged),
     // The movement list masks the contact data of others for non-admins

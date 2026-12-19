@@ -74,7 +74,7 @@ from what runs there (`.github/scripts/deploy-cypress-testing.sh --if-changed`):
   `cypress-testing`: no other run deploys between this run's deploy and its
   specs. Runs of PRs with different functions deploy in turn.
 * The functions are built as `npm run deploy:cypress` builds them (config of
-  `cypress-testing-api`, the test e-mail token, no PPR, no retention jobs), the
+  `cypress-testing`, the test e-mail token, no PPR, no retention jobs), the
   rules as `npm run build --project=cypress-testing` builds them. The functions
   go first, so the API is there when the rules lock nodes.
 * All PRs share this project: once rules that lock a node are deployed, the
@@ -245,8 +245,7 @@ on the current day.
 
 `movement_list_spec.js` checks the list without live listeners: the app polls the change
 marker every 15 s. Its movements are created through `POST app/movements/departures` in
-both runs (the functions of this project are deployed with the `cypress-testing-api`
-config, so the route exists in both). Before it looks for a row, it waits for
+both runs (the movement routes exist on every deploy). Before it looks for a row, it waits for
 `GET app/movements/version` to rise (every 2 s, up to 90 s: the trigger's first run after a
 deploy is a cold start), then gives the list 40 s (two poll ticks). It also checks that the
 direct reads of `/movementAssociations` and `/movementChanges` are refused and that an
@@ -276,28 +275,21 @@ npm run cy:open
 npm run cy:run
 ```
 
-### Movement writes via the API
-
-The movement specs also run with the app built with `movementWritesViaApi`
-(see `projects/Configuration.md`), so they cover saving through the app API
-as well as direct database writes:
+### The second run (`cy:test:api`)
 
 ```bash
 npm run cy:test:api
 ```
 
-It builds the app from `projects/cypress-testing-api.json` (which extends
-`cypress-testing` and only switches the flag on), exposes
-`movementWritesViaApi=true` to the specs (`cypress run --expose`, read
-with `Cypress.expose()`; `Cypress.env()` is gone since Cypress 16) and runs `cypress/integration/movements/**` and
-`cypress/integration/movements_api/**`. The specs in `movements_api` cover
-behaviour that only exists on the API path; the default run skips them. CI
-runs both (`.github/workflows/test-pull-request.yml`).
-
-The API run needs the movement routes in the deployed functions:
-`npm run deploy:cypress` generates the functions config from
-`cypress-testing-api`, so the `cypress-testing` functions have the flag. The
-default run is not affected: its app keeps writing to the database directly.
+It builds the app from `projects/cypress-testing-api.json`, the same
+configuration as `cypress-testing` under another title, and runs
+`cypress/integration/movements/**` and `cypress/integration/movements_api/**`.
+Both runs save movements through the app API, since the app does so on every
+project (`projects/Configuration.md`, «Movement writes through the API»).
+`movements_api` holds the specs of the UI's answers to the API (validation
+error, double click, network error and server error with a retry) and runs in
+both runs. CI runs both (`.github/workflows/test-pull-request.yml`); whether
+the second run is still needed is open.
 
 Reading one movement and deleting it go through the API in both runs: their
 routes (`GET` and `DELETE app/movements/<type>/<key>`) exist on every deploy,
@@ -378,8 +370,8 @@ the locked node) cover it.
 The association E2E tests (Scenarios 3–6) require the **fixed** trigger functions
 to be deployed to the `cypress-testing` Firebase project. CI deploys them (see
 [Deploy by CI](#deploy-by-ci)); by hand use `npm run deploy:cypress`, not a plain
-`firebase deploy`: without the generated config the movement routes the API run
-needs are missing.
+`firebase deploy`: without the generated config every save of the app fails (the
+movement routes answer 500).
 
 Scenarios 1–2 (basic bidirectional linking) work with both old and new trigger code.
 Scenarios 3 (delete trigger) and 6 (cascade re-evaluation) require the fixed code.

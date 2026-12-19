@@ -5,15 +5,11 @@ const path = require('path');
 const { buildMovementPolicy } = require('./policy');
 const { loadVariant } = require('./testing/projectPolicies');
 const { buildServerConfigFor } = require('../../../tasks/generateServerConfig');
+const { DEPLOYED_PROJECTS } = require('./testing/deployedProjects');
 
 // Every project and environment the deploy workflows build: the functions
 // build the movement policy on each, which needs loginForm in the config.
-const DEPLOYED = Object.freeze([
-  ...['lszt', 'lszm', 'lspl', 'lspv', 'lszo', 'lsze', 'lszi'].map(project => [project, 'test']),
-  ...['lszt', 'lszm', 'lspv', 'lsze', 'lszo', 'lspl'].map(project => [project, 'production']),
-  ['cypress-testing', 'test'],
-  ['cypress-testing-api', 'test'],
-]);
+const DEPLOYED = DEPLOYED_PROJECTS;
 
 const WORKFLOWS = ['firebase-hosting-dev.yml', 'firebase-hosting-prod.yml']
   .map(name => path.join(__dirname, '../../../.github/workflows', name));

@@ -238,7 +238,7 @@ describe('functions/fees/computeArrivalFees', () => {
       immatriculation: 'HBUNK', mtow: 1157, flightType: 'private',
       aircraftCategory: 'Flugzeug', landingCount: 1
     });
-    await _test.recomputeArrivalFees(event, { loadConfig: () => ({ movementWritesViaApi: false }) });
+    await _test.recomputeArrivalFees(event, { loadConfig: () => ({ reportApiEnabled: false }) });
     expect(event._update).not.toHaveBeenCalled();
     expect(mockLogger.error).toHaveBeenCalled();
   });

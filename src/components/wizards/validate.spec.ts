@@ -164,5 +164,60 @@ describe('components', () => {
         expect(Object.keys(errors)).toHaveLength(0);
       });
     });
+
+    // The flight page offers only the flight types of the chosen category,
+    // and the API refuses another one: a type picked before the category
+    // changed, or stored with old data, must be chosen again.
+    describe('flight type for the aircraft category', () => {
+      beforeEach(() => {
+        global.__CONF__ = {...makeConf(), enabledFlightTypes: {0: 'private', 1: 'instruction', 2: 'glider_private_winch'}};
+        jest.resetModules();
+        validate = require('./validate').default;
+      });
+
+      const flightTypeMessage = () => require('../../i18n').default.t('validate.flightType');
+
+      it('refuses a flight type that is not offered for the aircraft category', () => {
+        const errors = validate('departure', ['flightType'], [])({flightType: 'glider_private_winch', aircraftCategory: 'Flugzeug'});
+
+        expect(errors).toEqual({flightType: flightTypeMessage()});
+      });
+
+      it('accepts a flight type offered for the category', () => {
+        expect(validate('departure', ['flightType'], [])({flightType: 'private', aircraftCategory: 'Flugzeug'})).toEqual({});
+        expect(validate('arrival', ['flightType'], [])({flightType: 'glider_private_winch', aircraftCategory: 'Segelflugzeug'}))
+          .toEqual({});
+      });
+
+      it('leaves the flight type to the required check when it is empty', () => {
+        const errors = validate('departure', ['flightType'], [])({aircraftCategory: 'Flugzeug'});
+
+        expect(errors).toEqual({flightType: flightTypeMessage()});
+        expect(Object.keys(errors)).toHaveLength(1);
+      });
+
+      it.each([undefined, '', 'Zeppelin'])('does not check the flight type against an empty or unknown category (%p)', aircraftCategory => {
+        expect(validate('departure', ['flightType'], [])({flightType: 'glider_private_winch', aircraftCategory})).toEqual({});
+      });
+
+      it('leaves an unknown flight type to the allowed-values check', () => {
+        const errors = validate('departure', ['flightType'], [])({flightType: 'space_flight', aircraftCategory: 'Flugzeug'});
+
+        expect(errors).toEqual({flightType: flightTypeMessage()});
+      });
+
+      it('does not check the flight type on pages without it', () => {
+        const values = {flightType: 'glider_private_winch', aircraftCategory: 'Flugzeug', immatriculation: 'HBKOF'};
+
+        expect(validate('departure', ['immatriculation', 'aircraftCategory'], [])(values)).toEqual({});
+      });
+
+      it('checks the flight type also when the page validates other fields with it', () => {
+        const values = {flightType: 'glider_private_winch', aircraftCategory: 'Flugzeug', runway: '10', departureRoute: 'north'};
+
+        expect(validate('departure', ['flightType', 'runway', 'departureRoute'], [])(values))
+          .toEqual({flightType: flightTypeMessage()});
+      });
+    });
   });
 });

@@ -1,7 +1,7 @@
 import {getIdToken} from '../../util/firebase';
 
-// Movement writes through the app API of the Cloud Functions (flag
-// movementWritesViaApi): POST /api/app/movements/<type> creates, PATCH
+// Movement writes through the app API of the Cloud Functions, on every
+// project: POST /api/app/movements/<type> creates, PATCH
 // /api/app/movements/<type>/<key> updates (merged like RTDB update()).
 // Server side see functions/movements/http/movementRoutes.js.
 
@@ -15,26 +15,40 @@ interface MovementApiErrorDetails {
   code: string;
   reason?: string | null;
   validationErrors?: ValidationError[];
+  // Whether the request may have left the browser (default true).
+  sent?: boolean;
 }
 
 // What the sagas' saveMovementFailed path receives. `message` is shown in
 // the commit failure dialog; it never contains movement values (PII).
 // `status` is 0 when no HTTP response arrived (network failure, no token).
+// `sent` is false when nothing left the browser (offline, no sign-in
+// token), so the movement was certainly not saved.
 export class MovementApiError extends Error {
   status: number;
   code: string;
   reason: string | null;
   validationErrors: ValidationError[];
+  sent: boolean;
 
-  constructor(message: string, {status, code, reason = null, validationErrors = []}: MovementApiErrorDetails) {
+  constructor(message: string, {status, code, reason = null, validationErrors = [], sent = true}: MovementApiErrorDetails) {
     super(message);
     this.name = 'MovementApiError';
     this.status = status;
     this.code = code;
     this.reason = reason;
     this.validationErrors = validationErrors;
+    this.sent = sent;
   }
 }
+
+// One deadline for a whole save: the sign-in token, the request and its
+// answer. The api function times out after 60 s, so when the deadline
+// passes during the request the function has ended and only its answer was
+// lost; a token refresh that hangs counts against the same deadline, so
+// a save never waits longer than 70 s. functions/api/index.spec.js checks
+// that the function keeps its timeout of at most 60 s.
+export const SAVE_TIMEOUT_MS = 70000;
 
 const MOVEMENT_TYPES = ['departures', 'arrivals'];
 
@@ -114,9 +128,30 @@ function errorFromResponse(status: number, body: unknown): MovementApiError {
 // fetch also rejects when the connection drops after the request reached
 // the function, so the movement may have been saved; the message must not
 // claim otherwise (a create is not idempotent, saving again duplicates it).
+// The message states only what happened: the failure dialog shows it under
+// a hint that says what to do, and that advice depends on the user (a guest
+// or the kiosk cannot open the movement list to check it).
 const networkError = () => new MovementApiError(
-  'Network error: it is unknown whether the movement was saved, check the list before saving again',
+  'Network error: no answer from the server',
   {status: 0, code: 'unavailable', reason: 'network-error'}
+);
+
+// The deadline passed while the request was out: as with a network error,
+// the movement may have been saved.
+const timeoutAfterSending = () => new MovementApiError(
+  `Timeout: no answer within ${SAVE_TIMEOUT_MS / 1000} s`,
+  {status: 0, code: 'unavailable', reason: 'timeout'}
+);
+
+// The deadline passed before the sign-in token arrived: nothing was sent.
+const timeoutBeforeSending = () => new MovementApiError(
+  'Timeout: the movement could not be sent',
+  {status: 0, code: 'unavailable', reason: 'timeout', sent: false}
+);
+
+const offlineError = () => new MovementApiError(
+  'Offline: the movement was not sent',
+  {status: 0, code: 'unavailable', reason: 'offline', sent: false}
 );
 
 // getIdToken() throws a TypeError when nobody is signed in (no currentUser)
@@ -129,12 +164,15 @@ function idTokenError(e: unknown): MovementApiError {
       status: 0,
       code: 'unavailable',
       reason: 'network-error',
+      sent: false,
     });
   }
   if (code) {
-    return new MovementApiError('Could not verify the sign-in', {status: 0, code: 'unauthenticated', reason: 'id-token-failed'});
+    return new MovementApiError('Could not verify the sign-in', {
+      status: 0, code: 'unauthenticated', reason: 'id-token-failed', sent: false,
+    });
   }
-  return new MovementApiError('Not signed in', {status: 0, code: 'unauthenticated', reason: 'no-id-token'});
+  return new MovementApiError('Not signed in', {status: 0, code: 'unauthenticated', reason: 'no-id-token', sent: false});
 }
 
 async function idToken(): Promise<string> {
@@ -145,11 +183,30 @@ async function idToken(): Promise<string> {
   }
 }
 
-async function send(url: string, init: RequestInit): Promise<Response> {
+// The sign-in token, unless the deadline passes first. The token request
+// itself cannot be cancelled; its late result is ignored.
+function idTokenBefore(signal: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(timeoutBeforeSending());
+    signal.addEventListener('abort', onAbort, {once: true});
+    idToken().then(
+      token => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(token);
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+async function send(url: string, init: RequestInit & {signal: AbortSignal}): Promise<Response> {
   try {
     return await fetch(url, init);
   } catch (e) {
-    throw networkError();
+    throw init.signal.aborted ? timeoutAfterSending() : networkError();
   }
 }
 
@@ -157,7 +214,8 @@ async function send(url: string, init: RequestInit): Promise<Response> {
  * Creates (no key) or updates (key) a movement through the app API and
  * resolves to its key, like remote.saveMovement does with the database.
  * Rejects with a MovementApiError. Unlike a database write, nothing is
- * queued while offline and nothing is retried: the request fails right away.
+ * queued while offline and nothing is retried: offline, nothing is sent,
+ * and after SAVE_TIMEOUT_MS the save gives up.
  */
 export function saveMovementViaApi(
   path: string,
@@ -173,7 +231,25 @@ async function sendMovement(
   movement: Record<string, unknown>
 ): Promise<string> {
   const type = movementTypeOf(path);
-  const token = await idToken();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw offlineError();
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);
+  try {
+    return await sendWithin(controller.signal, type, key, movement);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendWithin(
+  signal: AbortSignal,
+  type: string,
+  key: string | null | undefined,
+  movement: Record<string, unknown>
+): Promise<string> {
+  const token = await idTokenBefore(signal);
   const response = await send(movementsApiUrl(type, key), {
     method: key ? 'PATCH' : 'POST',
     headers: {
@@ -182,9 +258,14 @@ async function sendMovement(
       'Accept': 'application/json',
     },
     body: JSON.stringify(movement),
+    signal,
   });
 
   const body = await readJson(response);
+  if (signal.aborted) {
+    // The answer's body did not arrive in time.
+    throw timeoutAfterSending();
+  }
   if (!response.ok) {
     throw errorFromResponse(response.status, body);
   }

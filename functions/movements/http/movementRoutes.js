@@ -4,12 +4,14 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
+const { noStore } = require('../../api/http/noStore');
 const { appAuth, requireScope, requireCentralLogin, LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
-const { ApiError, validationError } = require('../../api/http/errors');
+const { ApiError, validationError, internalErrorWithReason } = require('../../api/http/errors');
 const { jsonBody } = require('../../api/http/jsonBody');
 const { REASONS, CODES } = require('../domain');
+const { movementFieldNames } = require('../domain/validateMovement');
 const { hasOwn } = require('../domain/normalize');
 const { TYPES: COUNTERPART_TYPES, registrationOf, icaoCodeOf } = require('../domain/counterpart');
 const { saveMovement, OUTCOMES } = require('../application/saveMovement');
@@ -26,9 +28,9 @@ const { registerMovementListRoutes } = require('./movementListRoutes');
 const { registerArrivalPaymentRoutes } = require('./arrivalPaymentRoutes');
 const { lazyPolicy, movementKeyOf, inputOf, BODY_LIMIT_BYTES } = require('./routeSupport');
 
-// App API for movement writes (flag movementWritesViaApi): the web app's
-// replacement for writing departures and arrivals to the database directly.
-// And, for API clients (the Open Digital MCP hub, the pilot app), the
+// The app API for movements, registered on every project: the web app's
+// movement writes (creating and editing departures and arrivals). And, for
+// API clients (the Open Digital MCP hub, the pilot app), the
 // movements of a period and one movement by its key, and for the pilot app
 // whether a counterpart of a pilot's movement elsewhere is recorded here.
 // And, on every project, the web app's read of one movement and its delete
@@ -74,15 +76,45 @@ function toApiError(result) {
   return new ApiError(result.code, MESSAGES[result.code], { reason: result.reason });
 }
 
+// The nested names validateMovement's payment method check reports.
+const LOGGED_NESTED_FIELDS = Object.freeze(['paymentMethod.method', 'paymentMethod.invoiceRecipientName']);
+
+// The field names a write log may carry: those the domain knows for the
+// type. Any other name is the caller's own key (any length, any content),
+// so it is only counted, never logged.
+function loggedFields(type, names) {
+  const known = new Set([...movementFieldNames(type), ...LOGGED_NESTED_FIELDS]);
+  const fields = names.filter(name => known.has(name));
+  return { fields, unknownFieldCount: names.length - fields.length };
+}
+
 // The domain accepted the write, the database rules did not: the two
-// disagree, which needs fixing. The caller gets a plain internal error.
+// disagree, which needs fixing. The caller gets an internal error with
+// reason rules-rejected (nothing was written).
 function logRulesDisagreement(req, { type, key }) {
   logger.error('Movement write rejected by database rules after the domain accepted it', {
     requestId: req.requestId,
     type,
     key,
     uid: req.actor.uid,
-    fields: Object.keys(req.body),
+    ...loggedFields(type, Object.keys(req.body)),
+  });
+}
+
+// A refused write, with the refused fields and their reasons (never values).
+function logRefusedWrite(req, { type, key }, result) {
+  const errors = result.code === OUTCOMES.INVALID ? result.validationErrors : [];
+  const { fields: knownNames, unknownFieldCount } = loggedFields(type, errors.map(error => error.field));
+  const known = new Set(knownNames);
+  logger.info('Movement write refused', {
+    requestId: req.requestId,
+    uid: req.actor.uid,
+    type,
+    key,
+    code: result.code,
+    reason: result.code === OUTCOMES.INVALID ? null : result.reason,
+    fields: errors.filter(error => known.has(error.field)).map(({ field, reason }) => ({ field, reason })),
+    unknownFieldCount,
   });
 }
 
@@ -97,13 +129,18 @@ function saveHandler({ repository, policy, isCreate }) {
     } catch (error) {
       if (error instanceof RulesRejectedError) {
         logRulesDisagreement(req, { type, key });
-        throw new ApiError('internal', 'Internal error');
+        // A refused write changes nothing: the client may say so.
+        throw internalErrorWithReason('rules-rejected');
       }
       throw error;
     }
     if (!result.ok) {
+      logRefusedWrite(req, { type, key }, result);
       throw toApiError(result);
     }
+    logger.info('Movement saved', {
+      requestId: req.requestId, uid: req.actor.uid, type, key: result.key, created: result.created,
+    });
     res.status(result.created ? 201 : 200).json({ key: result.key });
   });
 }
@@ -157,7 +194,11 @@ function listHandler({ repository, policy }) {
       }
       throw error;
     }
-    res.set('Cache-Control', 'no-store');
+    if (result.ok === false) {
+      // The only refusal of the use case: guest and kiosk.
+      throw new ApiError('permission-denied', DELETE_MESSAGES[REASONS.SHARED_SESSION],
+        { reason: REASONS.SHARED_SESSION });
+    }
     res.status(200).json({
       from: new Date(query.fromMs).toISOString(),
       to: new Date(query.toMs).toISOString(),
@@ -342,7 +383,10 @@ function counterpartHandler({ repository, limiter }) {
  * whoever recorded it (application/checkCounterpart.js); only for tokens
  * of the central login with movements:read (Firebase ID tokens: 403
  * central-login-required), at most 120 checks per caller and hour (429
- * resource-exhausted), each one logged.
+ * resource-exhausted), each one logged. The writes and the period list
+ * send Cache-Control: no-store on every answer, refusals included; each
+ * saved or refused write is logged with ids and field names only (never
+ * values); the period list answers 403 shared-session to guest and kiosk.
  */
 function registerMovementRoutes(app, config, {
   auth = getAuth,
@@ -356,10 +400,11 @@ function registerMovementRoutes(app, config, {
   const policy = lazyPolicy(config);
   const authenticate = appAuth({ auth, db, loginTokens });
   const body = jsonBody({ limit: BODY_LIMIT_BYTES });
-  const write = [requestId, authenticate, requireScope('movements:write'), body];
+  const write = [requestId, noStore, authenticate, requireScope('movements:write'), body];
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
-  app.get(LIST_PATHS, requestId, authenticate, requireScope('movements:read'), listHandler({ repository, policy }));
+  app.get(LIST_PATHS, requestId, noStore, authenticate, requireScope('movements:read'),
+    listHandler({ repository, policy }));
   registerMovementItemRoutes(app, config, { auth, db, repository, loginTokens, policy });
   if (loginTokens) {
     app.get(COUNTERPART_PATHS, requestId, authenticate, requireCentralLogin, requireScope('movements:read'),

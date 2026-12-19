@@ -928,6 +928,14 @@ describe('modules', () => {
       });
 
       describe('saveMovement', () => {
+        // After the auth the save reads the wizard's session, and again after
+        // the request: its outcome goes only to the wizard that started it.
+        // `value` answers the step before; the session stays the same (1).
+        const sameSession = (generator: any, value: unknown) => {
+          expect(generator.next(value).value).toEqual(select(sagas.wizardSessionSelector));
+          return generator.next(1).value;
+        };
+
         // The movement records no acceptance of the privacy policy: the
         // wizard shows none (the footer links the policy).
         it('should save a new movement with createdBy', () => {
@@ -956,12 +964,12 @@ describe('modules', () => {
             createdBy_orderKey: 'pilot@example.com_8523978399999',
           };
 
-          expect(generator.next(auth).value)
+          expect(sameSession(generator, auth))
             .toEqual(call(remote.saveMovement, '/departures', undefined, expectedMovementForFirebase));
 
           const key = 'new-departure-key';
 
-          expect(generator.next(key).value).toEqual(put(actions.saveMovementSuccess(key, formValues)));
+          expect(sameSession(generator, key)).toEqual(put(actions.saveMovementSuccess(key, formValues)));
 
           expect(generator.next().value).toEqual(put(actions.refreshMovements()));
           expect(generator.next().done).toEqual(true);
@@ -989,7 +997,7 @@ describe('modules', () => {
             admin: true
           }
 
-          const effect = generator.next(auth).value;
+          const effect = sameSession(generator, auth);
           expect(effect).toEqual(
             call(remote.saveMovement, '/departures', 'existing-departure-key', {
               immatriculation: 'HBABC',
@@ -1003,7 +1011,7 @@ describe('modules', () => {
           const savedMovement = (effect as any).payload.args[2];
           expect(savedMovement.createdBy).toBe('pilotA@example.com');
 
-          expect(generator.next('existing-departure-key').value)
+          expect(sameSession(generator, 'existing-departure-key'))
             .toEqual(put(actions.saveMovementSuccess('existing-departure-key', formValues)));
 
           expect(generator.next().value).toEqual(put(actions.refreshMovements()));
@@ -1031,7 +1039,7 @@ describe('modules', () => {
 
           const auth = { email: 'admin@example.com', admin: true }
 
-          const effect = generator.next(auth).value;
+          const effect = sameSession(generator, auth);
           const savedMovement = (effect as any).payload.args[2];
           expect(savedMovement.createdBy).toBe('pilotA@example.com');
           expect(savedMovement.createdBy_orderKey)
@@ -1039,7 +1047,7 @@ describe('modules', () => {
           // recomputed with the new timestamp, not the stale carried value
           expect(savedMovement.createdBy_orderKey).not.toBe('pilotA@example.com_8523978399999');
 
-          expect(generator.next('existing-departure-key').value)
+          expect(sameSession(generator, 'existing-departure-key'))
             .toEqual(put(actions.saveMovementSuccess('existing-departure-key', formValues)));
           expect(generator.next().value).toEqual(put(actions.refreshMovements()));
           expect(generator.next().done).toEqual(true);
@@ -1064,12 +1072,12 @@ describe('modules', () => {
 
           const auth = { email: 'pilotA@example.com' }
 
-          const effect = generator.next(auth).value;
+          const effect = sameSession(generator, auth);
           const savedMovement = (effect as any).payload.args[2];
           expect(savedMovement.createdBy).toBe('pilotA@example.com');
           expect(savedMovement.createdBy_orderKey).toBe('pilotA@example.com_8523978399999');
 
-          expect(generator.next('existing-departure-key').value)
+          expect(sameSession(generator, 'existing-departure-key'))
             .toEqual(put(actions.saveMovementSuccess('existing-departure-key', formValues)));
           expect(generator.next().value).toEqual(put(actions.refreshMovements()));
           expect(generator.next().done).toEqual(true);
@@ -1094,7 +1102,7 @@ describe('modules', () => {
 
           const auth = { email: 'admin@example.com', admin: true }
 
-          const effect = generator.next(auth).value;
+          const effect = sameSession(generator, auth);
           expect(effect).toEqual(
             call(remote.saveMovement, '/arrivals', 'existing-arrival-key', {
               immatriculation: 'HBABC',
@@ -1105,7 +1113,7 @@ describe('modules', () => {
             })
           );
 
-          expect(generator.next('existing-arrival-key').value)
+          expect(sameSession(generator, 'existing-arrival-key'))
             .toEqual(put(actions.saveMovementSuccess('existing-arrival-key', formValues)));
           expect(generator.next().value).toEqual(put(actions.refreshMovements()));
           expect(generator.next().done).toEqual(true);
@@ -1127,7 +1135,7 @@ describe('modules', () => {
 
           const auth = {}
 
-          const effect = generator.next(auth).value;
+          const effect = sameSession(generator, auth);
           const savedMovement = (effect as any).payload.args[2];
           expect(savedMovement.createdBy).toBeUndefined();
           expect(savedMovement.createdBy_orderKey).toBeUndefined();
@@ -1350,10 +1358,9 @@ describe('modules', () => {
       });
 
       describe('watchSaveMovement', () => {
-        const state = {
-          ui: {wizard: {values: {type: 'departure', immatriculation: 'HBABC', date: '2016-10-09', time: '16:00'}}},
-          auth: {data: {email: 'pilot@example.com'}},
-        };
+        const VALUES_A = {type: 'departure', immatriculation: 'HBABC', date: '2016-10-09', time: '16:00'};
+        const VALUES_B = {type: 'arrival', immatriculation: 'HBXYZ', date: '2016-10-09', time: '17:00'};
+        let state: any;
 
         const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -1365,50 +1372,171 @@ describe('modules', () => {
             dispatch: (action: any) => dispatched.push(action),
             getState: () => state,
           }, function* () {
-            yield sagas.watchSaveMovement();
+            yield call(sagas.watchSaveMovement);
           });
           const dispatch = (action: any) => channel.put(action);
-          return {task, dispatch, dispatched};
+          const ofType = (type: string) => dispatched.filter(action => action.type === type);
+          return {task, dispatch, dispatched, ofType};
         }
 
-        let resolveSave: (key: string) => void;
+        // One settler per call of remote.saveMovement, in call order.
+        let saves: {resolve: (key: string) => void, reject: (e: unknown) => void}[];
 
         beforeEach(() => {
+          state = {
+            ui: {wizard: {values: VALUES_A, session: 1}},
+            auth: {data: {email: 'pilot@example.com'}},
+          };
+          saves = [];
           (remote.saveMovement as jest.Mock).mockReset();
-          (remote.saveMovement as jest.Mock).mockImplementation(() => new Promise(resolve => {
-            resolveSave = resolve;
+          (remote.saveMovement as jest.Mock).mockImplementation(() => new Promise((resolve, reject) => {
+            saves.push({resolve, reject});
           }));
+          jest.spyOn(console, 'error').mockImplementation(() => undefined);
         });
 
         afterEach(() => {
-          (remote.movementWritesViaApi as jest.Mock).mockReset();
+          (console.error as jest.Mock).mockRestore();
         });
 
-        it('ignores a second save while one is running with movementWritesViaApi', async () => {
-          (remote.movementWritesViaApi as jest.Mock).mockReturnValue(true);
-          const {task, dispatch, dispatched} = startWatcher();
+        it('ignores a second save of the same wizard while one is running and accepts the next one after it', async () => {
+          const {task, dispatch, ofType} = startWatcher();
 
           dispatch(actions.saveMovement());
           dispatch(actions.saveMovement());
+          await flush();
           expect(remote.saveMovement).toHaveBeenCalledTimes(1);
 
-          resolveSave('new-key');
+          saves[0].resolve('new-key');
           await flush();
-          expect(dispatched.filter(action => action.type === actions.SAVE_MOVEMENT_SUCCESS)).toHaveLength(1);
+          expect(ofType(actions.SAVE_MOVEMENT_SUCCESS)).toEqual([actions.saveMovementSuccess('new-key', VALUES_A)]);
 
           dispatch(actions.saveMovement());
+          await flush();
           expect(remote.saveMovement).toHaveBeenCalledTimes(2);
           task.cancel();
         });
 
-        it('starts every save with the database', () => {
-          (remote.movementWritesViaApi as jest.Mock).mockReturnValue(false);
-          const {task, dispatch} = startWatcher();
+        it('starts a new save after a failed one (retry)', async () => {
+          const {task, dispatch, ofType} = startWatcher();
+          const failure = new Error('Network error');
 
           dispatch(actions.saveMovement());
+          await flush();
+          saves[0].reject(failure);
+          await flush();
+          expect(ofType(actions.SAVE_MOVEMENT_FAILED)).toEqual([actions.saveMovementFailed(failure)]);
+
           dispatch(actions.saveMovement());
+          await flush();
+          expect(remote.saveMovement).toHaveBeenCalledTimes(2);
+          saves[1].resolve('new-key');
+          await flush();
+          expect(ofType(actions.SAVE_MOVEMENT_SUCCESS)).toEqual([actions.saveMovementSuccess('new-key', VALUES_A)]);
+          task.cancel();
+        });
+
+        it.each([
+          ['saved', (settle: any) => settle.resolve('key-a')],
+          ['failed', (settle: any) => settle.reject(new Error('A failed'))],
+        ])('starts the save of a new wizard while the save of a left one still runs, and shows each outcome only in its own wizard (A %s)', async (_, settleA) => {
+          const {task, dispatch, ofType} = startWatcher();
+
+          dispatch(actions.saveMovement());
+          await flush();
+          // A new wizard: a new session with its own values.
+          state = {...state, ui: {wizard: {values: VALUES_B, session: 2}}};
+          dispatch(actions.saveMovement());
+          await flush();
 
           expect(remote.saveMovement).toHaveBeenCalledTimes(2);
+          expect((remote.saveMovement as jest.Mock).mock.calls.map(([path]) => path)).toEqual(['/departures', '/arrivals']);
+
+          settleA(saves[0]);
+          await flush();
+          expect(ofType(actions.SAVE_MOVEMENT_SUCCESS)).toEqual([]);
+          expect(ofType(actions.SAVE_MOVEMENT_FAILED)).toEqual([]);
+          const refreshesAfterA = ofType(actions.refreshMovements().type).length;
+          expect(refreshesAfterA).toBe(_ === 'saved' ? 1 : 0);
+
+          saves[1].resolve('key-b');
+          await flush();
+          expect(ofType(actions.SAVE_MOVEMENT_SUCCESS)).toEqual([actions.saveMovementSuccess('key-b', VALUES_B)]);
+          expect(ofType(actions.SAVE_MOVEMENT_FAILED)).toEqual([]);
+          expect(ofType(actions.refreshMovements().type)).toHaveLength(refreshesAfterA + 1);
+          task.cancel();
+        });
+
+        it('reports a failure when the movement cannot be prepared, and saves the next one', async () => {
+          state = {...state, ui: {wizard: {values: {...VALUES_A, type: 'glider-launch'}, session: 1}}};
+          const {task, dispatch, ofType} = startWatcher();
+
+          dispatch(actions.saveMovement());
+          await flush();
+
+          expect(remote.saveMovement).not.toHaveBeenCalled();
+          expect(ofType(actions.SAVE_MOVEMENT_FAILED)).toHaveLength(1);
+          expect(task.isRunning()).toBe(true);
+
+          state = {...state, ui: {wizard: {values: VALUES_A, session: 1}}};
+          dispatch(actions.saveMovement());
+          await flush();
+          expect(remote.saveMovement).toHaveBeenCalledTimes(1);
+          task.cancel();
+        });
+
+        it('has no switch between the database and the API any more', () => {
+          expect((remote as any).movementWritesViaApi).toBeUndefined();
+        });
+
+        // The root saga of the module is what the store runs: it must save
+        // through the same one-save-per-wizard watcher, and a failed save
+        // must leave it (and every other watcher) running.
+        it('saves through the root saga once per wizard and keeps running after a failure', async () => {
+          const channel = stdChannel();
+          const dispatched: any[] = [];
+          const task = runSaga({
+            channel,
+            dispatch: (action: any) => dispatched.push(action),
+            getState: () => state,
+          }, sagas.default);
+          const dispatch = (action: any) => channel.put(action);
+          const ofType = (type: string) => dispatched.filter(action => action.type === type);
+
+          dispatch(actions.saveMovement());
+          dispatch(actions.saveMovement());
+          await flush();
+          expect(remote.saveMovement).toHaveBeenCalledTimes(1);
+
+          const failure = new Error('Network error');
+          saves[0].reject(failure);
+          await flush();
+          expect(ofType(actions.SAVE_MOVEMENT_FAILED)).toEqual([actions.saveMovementFailed(failure)]);
+          expect(task.isRunning()).toBe(true);
+
+          state = {...state, ui: {wizard: {values: VALUES_B, session: 2}}};
+          dispatch(actions.saveMovement());
+          await flush();
+          expect(remote.saveMovement).toHaveBeenCalledTimes(2);
+          saves[1].resolve('key-b');
+          await flush();
+          expect(ofType(actions.SAVE_MOVEMENT_SUCCESS)).toEqual([actions.saveMovementSuccess('key-b', VALUES_B)]);
+          task.cancel();
+        });
+
+        it('logs a failed save without the movement\'s personal data', async () => {
+          const personal = {lastname: 'Wolkenschieber', email: 'hidden.pilot@example.org', phone: '+41 79 123 45 67'};
+          state = {...state, ui: {wizard: {values: {...VALUES_A, ...personal}, session: 1}}};
+          const {task, dispatch, ofType} = startWatcher();
+
+          dispatch(actions.saveMovement());
+          await flush();
+          saves[0].reject(new Error('Network error'));
+          await flush();
+
+          expect(ofType(actions.SAVE_MOVEMENT_FAILED)).toHaveLength(1);
+          const logged = JSON.stringify((console.error as jest.Mock).mock.calls.map(args => args.map(String)));
+          Object.values(personal).forEach(value => expect(logged).not.toContain(value));
           task.cancel();
         });
       });
@@ -1431,7 +1559,8 @@ describe('modules', () => {
           const generator = sagas.saveMovement();
           expect(generator.next().value).toEqual(select(sagas.wizardFormValuesSelector));
           expect(generator.next(formValues).value).toEqual(select(sagas.authSelector));
-          const effect: any = generator.next({email: 'pilot@example.com'}).value;
+          expect(generator.next({email: 'pilot@example.com'}).value).toEqual(select(sagas.wizardSessionSelector));
+          const effect: any = generator.next(1).value;
           expect(effect.type).toBe('CALL');
           expect(effect.payload.fn).toBe(remote.saveMovement);
           return effect.payload.args;
@@ -1485,10 +1614,12 @@ describe('modules', () => {
 
           const auth = { email: 'pilot@example.com' };
 
-          expect(generator.next(auth).value).toMatchObject({ type: 'CALL' });
+          expect(generator.next(auth).value).toEqual(select(sagas.wizardSessionSelector));
+          expect(generator.next(1).value).toMatchObject({ type: 'CALL' });
 
           const error = new Error('save failed');
-          expect(generator.throw(error).value).toEqual(put(actions.saveMovementFailed(error)));
+          expect(generator.throw(error).value).toEqual(select(sagas.wizardSessionSelector));
+          expect(generator.next(1).value).toEqual(put(actions.saveMovementFailed(error)));
 
           expect(generator.next().done).toEqual(true);
         });

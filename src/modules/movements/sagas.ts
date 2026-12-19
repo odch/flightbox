@@ -1,7 +1,7 @@
 import {filterSpan, toOrderKey} from './pagination';
 import {buffers} from 'redux-saga';
 import {
-  actionChannel, all, call, cancelled, delay, put, race, select, take, takeEvery, takeLatest, takeLeading
+  actionChannel, all, call, cancelled, delay, fork, put, race, select, take, takeEvery, takeLatest
 } from 'redux-saga/effects'
 import * as actions from './actions';
 import * as uiActions from '../ui/movements/actions';
@@ -27,6 +27,9 @@ export const movementSelector = (state: any, key: string) => state.movements.dat
 export const lastSavedMovementSelector = (state: any) => state.movements.lastSaved;
 
 export const wizardFormValuesSelector = (state: any) => state.ui.wizard.values;
+
+// Every new wizard gets a new session number (ui/wizard/reducer.ts reset).
+export const wizardSessionSelector = (state: any) => state.ui.wizard.session;
 
 export const authSelector = (state: any) => state.auth.data;
 
@@ -761,35 +764,45 @@ export function wizardInitPatterns(): string[] {
   ];
 }
 
-export function* saveMovement() {
+export function* saveMovement(): Generator<any, void, any> {
   const values = yield select(wizardFormValuesSelector);
   const auth = yield select(authSelector);
+  const session = yield select(wizardSessionSelector);
+  let path: string | undefined;
+  let key: string | undefined;
 
-  const movement = localToFirebase(values);
-
-  const path = getPathByMovementType(movement.type);
-
-  let key = movement.key;
-  delete movement.key;
-
-  delete movement.type;
-  delete movement.associatedMovement;
-  // The payment method is the server's (chosen through the payment API,
-  // completed by the card payment trigger): an edit never sends it, so a
-  // value loaded before the trigger completed it cannot be written back.
-  // The write merges top-level fields, so the stored one stays.
-  delete movement.paymentMethod;
-
-  if (!key && auth.email) {
-    movement.createdBy = auth.email
-  }
-  if (typeof movement.createdBy === 'string') {
-    movement.createdBy_orderKey = toOrderKey(movement.createdBy, movement.negativeTimestamp as number)
-  }
-
+  // Everything that can throw is inside the try, so every save ends with
+  // SAVE_MOVEMENT_SUCCESS or SAVE_MOVEMENT_FAILED (the saving notice always
+  // ends) and no error reaches the watcher or the root saga.
   try {
-    key = yield call(remote.saveMovement, path, key, movement);
-    yield put(actions.saveMovementSuccess(key, values))
+    const movement = localToFirebase(values);
+
+    path = getPathByMovementType(movement.type);
+
+    key = movement.key;
+    delete movement.key;
+
+    delete movement.type;
+    delete movement.associatedMovement;
+    // The payment method is the server's (chosen through the payment API,
+    // completed by the card payment trigger): an edit never sends it, so a
+    // value loaded before the trigger completed it cannot be written back.
+    // The write merges top-level fields, so the stored one stays.
+    delete movement.paymentMethod;
+
+    if (!key && auth.email) {
+      movement.createdBy = auth.email
+    }
+    if (typeof movement.createdBy === 'string') {
+      movement.createdBy_orderKey = toOrderKey(movement.createdBy, movement.negativeTimestamp as number)
+    }
+
+    const savedKey: string = yield call(remote.saveMovement, path, key, movement);
+    key = savedKey;
+    // Only the wizard that started this save shows its outcome.
+    if ((yield select(wizardSessionSelector)) === session) {
+      yield put(actions.saveMovementSuccess(savedKey, values))
+    }
     // The list shows the saved movement at once (ignored while no polling
     // runs, e.g. the list is not on screen).
     yield put(actions.refreshMovements())
@@ -801,19 +814,40 @@ export function* saveMovement() {
       // in the browser console on shared/kiosk devices.
       console.error('movement path', path, 'key', key);
     }
-    yield put(actions.saveMovementFailed(e))
+    // Only the wizard that started this save shows its outcome.
+    if ((yield select(wizardSessionSelector)) === session) {
+      yield put(actions.saveMovementFailed(e))
+    }
   }
 }
 
-// Through the API a create is not idempotent and takes long enough (CORS
-// preflight, cold start) for a second click on "Speichern" to send it
-// again, so further saves are ignored while one is running. The database
-// path keeps takeEvery: there a save offline waits until the connection is
-// back, and ignoring saves meanwhile would drop them.
-export function watchSaveMovement() {
-  return remote.movementWritesViaApi()
-    ? takeLeading(actions.SAVE_MOVEMENT, saveMovement)
-    : takeEvery(actions.SAVE_MOVEMENT, saveMovement);
+// Saving goes through the app API: a create is not idempotent, and a save
+// takes a round trip to the functions (a cold start can take seconds), so
+// a second click on "Speichern" meanwhile would record the movement twice.
+// A save is ignored while a save of the same wizard is running; once that
+// one has ended, saved or failed, the next save starts normally, so a
+// failed save can be retried. A save of another wizard (one started
+// after the running save's wizard was left) starts at once: it is another
+// movement and must not be dropped.
+export function* watchSaveMovement() {
+  const requests = yield actionChannel(actions.SAVE_MOVEMENT);
+  const running = new Set<number>();
+  while (true) {
+    yield take(requests);
+    const session: number = yield select(wizardSessionSelector);
+    if (!running.has(session)) {
+      running.add(session);
+      yield fork(saveOfSession, session, running);
+    }
+  }
+}
+
+function* saveOfSession(session: number, running: Set<number>) {
+  try {
+    yield call(saveMovement);
+  } finally {
+    running.delete(session);
+  }
 }
 
 function getPathByMovementType(type: string) {
@@ -847,7 +881,7 @@ export default function* sagas() {
     takeEvery(actions.DELETE_MOVEMENT, deleteMovement),
     // The patterns are evaluated when the saga starts, never at module load.
     takeLatest(wizardInitPatterns(), initWizard),
-    watchSaveMovement(),
+    fork(watchSaveMovement),
     // One polling loop at a time; the start, the stop and a sign-out end
     // the running one.
     takeLatest(isPollingControl, pollMovements),

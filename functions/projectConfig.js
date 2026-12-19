@@ -10,14 +10,13 @@ const logger = require('firebase-functions/logger');
 // need it stay disabled. Never throws: every function loads this.
 //
 // It is used whenever it was generated for the running project, also
-// without any feature flag: centralLogin alone offers the movement API, and
+// without any feature flag: the movement API is on every project, and
 // every instance tells the pilot app its configuration (GET /app/config).
 // Each feature checks its own flag (`=== true`).
 
 const CONFIG_FILE = path.join(__dirname, 'project-config.generated.json');
 const DISABLED = Object.freeze({
   reportApiEnabled: false,
-  movementWritesViaApi: false,
   movementDetectionEnabled: false,
 });
 

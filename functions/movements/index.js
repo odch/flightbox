@@ -1,9 +1,9 @@
 'use strict';
 
-// Movement writes through the API (flag movementWritesViaApi), the
-// movements of a period, one movement and its delete, the web app's
-// movement list with its change marker and the frequent aerodromes, and,
-// where centralLogin is set, the pilot app's counterpart check. Hexagonal:
+// The web app's movement writes, the movements of a period, one
+// movement and its delete, the web app's movement list with its change
+// marker and the frequent aerodromes, and, where centralLogin is set, the
+// pilot app's counterpart check. Hexagonal:
 //   domain/       pure rules (validation, ownership, lock, merge, match,
 //                 full view, delete)
 //   application/  the use cases and their ports
@@ -14,9 +14,9 @@
 //   http/         Express routes of the app API
 //   triggers/     bump the list's change marker on every movement write
 //                 (exported by functions/index.js)
-// functions/api/index.js registers the item routes (with the list) and the
-// landing fee payment routes on every project and the rest only when one
-// of the two is set. The payment routes keep /card-payments with the Admin
+// functions/api/index.js registers all of them on every project
+// (registerMovementRoutes); the counterpart check only where centralLogin
+// is set. The payment routes keep /card-payments with the Admin
 // SDK (adapters/rtdbCardPaymentStore.js); clients cannot reach the node.
 
 const { registerMovementRoutes, registerMovementItemRoutes } = require('./http/movementRoutes');

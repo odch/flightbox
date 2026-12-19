@@ -26,7 +26,7 @@ const getHiddenFields = (values: any) => {
   return hiddenFields;
 };
 
-const mapStateToProps = (state: RootState, ownProps: any) => {
+export const mapStateToProps = (state: RootState, ownProps: any) => {
   const values = state.ui.wizard.values;
   return Object.assign({}, ownProps, {
     flightTypes: filter(getEnabledFlightTypes(values.aircraftCategory as string), values),
