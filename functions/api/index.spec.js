@@ -1,6 +1,11 @@
 /** @jest-environment node */
+// The options each loaded index.js passed to onRequest, in load order.
+const mockOnRequestOptions = [];
 jest.mock('firebase-functions/v2/https', () => ({
-  onRequest: (options, app) => app,
+  onRequest: (options, app) => {
+    mockOnRequestOptions.push(options);
+    return app;
+  },
 }));
 jest.mock('../projectConfig', () => ({
   loadProjectConfig: jest.fn(),
@@ -22,6 +27,63 @@ const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
 const { listen } = require('./http/testing/listen');
 
 const routeLayers = app => app.router.stack.filter(layer => layer.route);
+
+const fs = require('fs');
+const path = require('path');
+
+// The source files of the functions, without dependencies, coverage
+// output and specs.
+function sourceFiles(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return ['node_modules', 'coverage'].includes(entry.name) || entry.name.startsWith('.')
+        ? []
+        : sourceFiles(file);
+    }
+    return entry.name.endsWith('.js') && !entry.name.endsWith('.spec.js') ? [file] : [];
+  });
+}
+
+// The text between the parenthesis at `open` and its closing partner.
+function argumentAt(source, open) {
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === '(') depth += 1;
+    if (source[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return source.slice(open + 1, i).trim();
+    }
+  }
+  return source.slice(open + 1).trim();
+}
+
+// What in `source` may give every function a timeout above 60 s: a
+// setGlobalOptions call with a longer timeoutSeconds, or one whose options
+// cannot be read from the source (a variable, a spread, a computed
+// timeout), or setGlobalOptions under another name.
+function globalTimeoutProblems(source) {
+  const problems = [];
+  if (/setGlobalOptions\s*:/.test(source)) {
+    problems.push('renamed setGlobalOptions');
+  }
+  for (const call of source.matchAll(/setGlobalOptions\s*\(/g)) {
+    const options = argumentAt(source, call.index + call[0].length - 1);
+    if (!options.startsWith('{')) {
+      problems.push(`not an object literal: ${options}`);
+    } else if (options.includes('...')) {
+      problems.push(`not checkable: ${options}`);
+    } else if (/timeoutSeconds/.test(options)) {
+      const literal = options.match(/timeoutSeconds\s*:\s*(\d+)\s*[,}]/);
+      if (!literal) {
+        problems.push(`not checkable: ${options}`);
+      } else if (Number(literal[1]) > 60) {
+        problems.push(`timeoutSeconds ${literal[1]}`);
+      }
+    }
+  }
+  return problems;
+}
 
 // `realAdminAuth`: the routes get the real fbAdminAuth (token check with
 // getAuth, /admins/<uid> with getDatabase) instead of the pass-through mock.
@@ -84,6 +146,50 @@ const corsIndex = ({ api }) => api.router.stack.findIndex(layer => layer.name ==
 
 describe('functions', () => {
   describe('api', () => {
+    // The web app gives up on a movement save after 70 s
+    // (SAVE_TIMEOUT_MS in src/modules/movements/remoteApi.ts) and then
+    // tells the user that the function has ended and only its answer was
+    // lost. That holds only while this function stops first: the default
+    // timeout of a v2 HTTPS function is 60 s. A longer timeout, set here or
+    // for all functions with setGlobalOptions, needs a longer client
+    // deadline.
+    describe('runs at most 60 seconds, less than the web app waits for a save', () => {
+      it('sets no longer timeout of its own', () => {
+        mockOnRequestOptions.length = 0;
+        loadApi({ reportApiEnabled: false });
+
+        expect(mockOnRequestOptions).toHaveLength(1);
+        expect(mockOnRequestOptions[0]).toMatchObject({ region: 'europe-west1' });
+        const { timeoutSeconds } = mockOnRequestOptions[0];
+        if (timeoutSeconds !== undefined) {
+          expect(timeoutSeconds).toBeLessThanOrEqual(60);
+        }
+      });
+
+      it('finds global timeouts that are longer or cannot be checked', () => {
+        expect(globalTimeoutProblems('setGlobalOptions({ region: "europe-west1" });')).toEqual([]);
+        expect(globalTimeoutProblems('setGlobalOptions({ timeoutSeconds: 60 });')).toEqual([]);
+        expect(globalTimeoutProblems('v2.setGlobalOptions({ memory: "1GiB", timeoutSeconds: 120 });'))
+          .toEqual(['timeoutSeconds 120']);
+        expect(globalTimeoutProblems('setGlobalOptions(OPTIONS);')).toEqual(['not an object literal: OPTIONS']);
+        expect(globalTimeoutProblems('setGlobalOptions({ ...defaults, region: "x" });'))
+          .toEqual(['not checkable: { ...defaults, region: "x" }']);
+        expect(globalTimeoutProblems('setGlobalOptions({ timeoutSeconds: LONG });'))
+          .toEqual(['not checkable: { timeoutSeconds: LONG }']);
+        expect(globalTimeoutProblems('const { setGlobalOptions: setOptions } = require("firebase-functions/v2");'))
+          .toEqual(['renamed setGlobalOptions']);
+        expect(globalTimeoutProblems('const { onRequest } = require("firebase-functions/v2/https");')).toEqual([]);
+      });
+
+      it('is not given a longer timeout by setGlobalOptions anywhere in the functions', () => {
+        const problems = sourceFiles(path.join(__dirname, '..'))
+          .flatMap(file => globalTimeoutProblems(fs.readFileSync(file, 'utf8'))
+            .map(problem => `${path.relative(path.join(__dirname, '..'), file)}: ${problem}`));
+
+        expect(problems).toEqual([]);
+      });
+    });
+
     it('has no PPR routes for aerodromes without PPR', () => {
       const loaded = loadApi({ reportApiEnabled: false });
 
