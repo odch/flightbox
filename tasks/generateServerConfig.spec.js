@@ -224,7 +224,6 @@ describe('tasks/generateServerConfig', () => {
       reportApiEnabled: client.reportApiEnabled === true,
       memberManagement: client.memberManagement === true,
       movementDetectionEnabled: client.movementDetectionEnabled === true,
-      movementWritesViaApi: client.movementWritesViaApi === true,
       lockOnDateTime: client.lockOnDateTime === true,
       loginForm: client.loginForm,
       maskContactInformation: client.maskContactInformation === true,
@@ -377,11 +376,9 @@ describe('tasks/generateServerConfig', () => {
     });
   });
 
-  it('enables movementWritesViaApi on lsze test, lspl and the Cypress API run only', () => {
-    const enabled = ['lsze/test', 'lspl/test', 'lspl/production', 'cypress-testing-api/test'];
+  it('has no movementWritesViaApi in any generated config (the app writes through the API everywhere)', () => {
     CASES.forEach(([project, env]) => {
-      const expected = enabled.includes(`${project}/${env}`);
-      expect(buildServerConfigFor(project, env).movementWritesViaApi).toBe(expected);
+      expect(buildServerConfigFor(project, env)).not.toHaveProperty('movementWritesViaApi');
     });
   });
 
@@ -758,21 +755,6 @@ describe('tasks/generateServerConfig', () => {
       });
     });
 
-    it('disables movementWritesViaApi when it is absent', () => {
-      const conf = makeConf();
-      expect(buildServerConfig('lszt', conf, 'test').movementWritesViaApi).toBe(false);
-      expect(buildServerConfig('lszt', conf, 'production').movementWritesViaApi).toBe(false);
-    });
-
-    it('lets an environment override movementWritesViaApi', () => {
-      const conf = makeConf({ movementWritesViaApi: false }, {
-        test: { firebaseProjectId: 'flightbox-test', movementWritesViaApi: true },
-        production: { firebaseProjectId: 'flightbox-prod' }
-      });
-      expect(buildServerConfig('lszt', conf, 'test').movementWritesViaApi).toBe(true);
-      expect(buildServerConfig('lszt', conf, 'production').movementWritesViaApi).toBe(false);
-    });
-
     it('uses the client defaults for flight types and login form when they are absent', () => {
       const actual = buildServerConfig('lszt', makeConf(), 'test');
       expect(actual.enabledFlightTypes).toEqual(['private', 'instruction']);
@@ -1017,15 +999,24 @@ describe('tasks/generateServerConfig', () => {
       expectError(inTest({ issuer: centralLogin.issuer }), 'test', 'centralLogin');
     });
 
-    it('rejects non-boolean lockOnDateTime and movementWritesViaApi', () => {
+    it('rejects a non-boolean lockOnDateTime', () => {
       expectError(makeConf({ lockOnDateTime: 'true' }), 'test', 'lockOnDateTime');
-      expectError(makeConf({ movementWritesViaApi: 1 }), 'test', 'movementWritesViaApi');
+    });
+
+    // The setting no longer switches anything: a leftover fails the deploy
+    // loudly instead of letting someone believe it still does.
+    it('rejects a leftover movementWritesViaApi at the top level or in an environment', () => {
+      expectError(makeConf({ movementWritesViaApi: true }), 'test', 'movementWritesViaApi.*removed');
+      expectError(makeConf({ movementWritesViaApi: false }), 'test', 'movementWritesViaApi.*removed');
+      expectError(makeConf({ movementWritesViaApi: false }), 'production', 'movementWritesViaApi.*removed');
+      expectError(makeConf({ movementWritesViaApi: 1 }), 'test', 'movementWritesViaApi.*removed');
       const conf = makeConf({}, {
-        test: { firebaseProjectId: 'flightbox-test', movementWritesViaApi: 'yes' },
+        test: { firebaseProjectId: 'flightbox-test', movementWritesViaApi: true },
         production: { firebaseProjectId: 'flightbox-prod' }
       });
-      expectError(conf, 'test', 'movementWritesViaApi');
-      expect(buildServerConfig('lsxy', conf, 'production').movementWritesViaApi).toBe(false);
+      expectError(conf, 'test', 'movementWritesViaApi.*removed');
+      expect(() => buildServerConfig('lsxy', conf, 'production')).not.toThrow();
+      expect(buildServerConfig('lsxy', conf, 'production')).not.toHaveProperty('movementWritesViaApi');
     });
 
     it.each(['enabledFlightTypes', 'loginForm', 'lockOnDateTime'])(

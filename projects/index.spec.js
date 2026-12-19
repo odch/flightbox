@@ -55,7 +55,7 @@ describe('load', () => {
       variant: {
         extends: 'base',
         title: 'Variant',
-        environments: { test: { movementWritesViaApi: true } },
+        environments: { test: { reportApiEnabled: true } },
       },
     });
 
@@ -64,7 +64,7 @@ describe('load', () => {
       title: 'Variant',
       aerodrome: { ICAO: 'LSXX', runways: [] },
       environments: {
-        test: { firebaseProjectId: 'base-test', passkeysEnabled: true, movementWritesViaApi: true },
+        test: { firebaseProjectId: 'base-test', passkeysEnabled: true, reportApiEnabled: true },
         production: { firebaseProjectId: 'base-prod' },
       },
     });
@@ -94,13 +94,12 @@ describe('load', () => {
     expect(() => load('toDefault')).toThrow('"extends" must name another project');
   });
 
-  it('builds cypress-testing-api from cypress-testing with movement writes via the API', () => {
+  it('builds cypress-testing-api from cypress-testing with only another title', () => {
     const { environments: baseEnvs, title: baseTitle, ...base } = load('cypress-testing');
     const { environments: envs, title, ...variant } = load('cypress-testing-api');
 
     expect(variant).toEqual(base);
     expect(title).not.toEqual(baseTitle);
-    expect(envs).toEqual({ test: { ...baseEnvs.test, movementWritesViaApi: true } });
-    expect(baseEnvs.test.movementWritesViaApi).toBeUndefined();
+    expect(envs).toEqual(baseEnvs);
   });
 });

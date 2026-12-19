@@ -2128,7 +2128,7 @@ describe('functions', () => {
       const app = express();
       const brokenRepository = fakeRepository();
       brokenRepository.movements[`departure/${KEY}`] = stored('departure', policy, { createdBy: 'pilot@example.com' });
-      registerMovementRoutes(app, { movementWritesViaApi: true }, {
+      registerMovementRoutes(app, {}, {
         auth: fakeAuth, db: fakeDb, repository: brokenRepository,
       });
       const broken = await listen(app);
