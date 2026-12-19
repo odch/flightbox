@@ -352,6 +352,27 @@ first test that writes it. The invoices form is hidden on this project
 the API only. Non-admins (the static pilot, the e-mail pilot and, where its
 token is set, the guest session) get `403`, requests without a token `401`.
 
+## Operator check
+
+`cypress/integration/operator_check/operator_check_spec.js` covers the
+operator check (movement detections, README «Operator check») as far as this
+project allows. `cypress-testing` has no `movementDetectionEnabled`, so its
+deploy has neither the detection routes nor the `/movementDetections` node.
+The spec checks that the reads (`GET /api/app/movement-detections/...`) and
+the actions (`POST /api/v1/movement-detections/<date>/actions`) answer `404`
+to an admin, that the database refuses a direct read of a detection day to
+an admin and to a pilot, and that the admin page shows no "Abgleich" tab and
+asks for no detection data. It writes nothing.
+
+The UI flow itself (the day, the polling and the reload after an action, the
+pilot hints, the link candidates) cannot be tested here: the tab depends on
+`movementDetectionEnabled` in the project config, which is compiled into the
+bundle (`__CONF__`), so stubbing the API with `cy.intercept` cannot show it.
+The client sagas and remote specs (`src/modules/movementDetections`), the route
+specs (`functions/movementDetections`) and the emulator test
+(`test/rules/movementDetections.rules.js`, routes on the real database and
+the locked node) cover it.
+
 ## Cloud Functions deployment
 
 The association E2E tests (Scenarios 3–6) require the **fixed** trigger functions
