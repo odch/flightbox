@@ -78,7 +78,7 @@ describe('OperatorCheck', () => {
           adsb: {count: 3, purgedAt: 1},
           ogn: {
             count: 5,
-            coverage: {startAt: '2026-07-13T21:31:05.000Z', endAt: '2026-07-14T19:31:05.000Z', complete: true},
+            coverage: {startAt: '2026-07-13T21:31:05.000Z', endAt: '2026-07-14T19:31:05.000Z'},
           },
         },
       };

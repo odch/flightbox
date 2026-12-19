@@ -444,14 +444,22 @@ or `movement-detection-not-visible`), `404 not-found` (also on a project with th
 Never answered: the raw detections, the match's groups and movements, `computedAt`, the ingest metadata of the
 sources, the review history, phone numbers or any other field of the movements.
 
-The version is the sequence number of the day's last recompute (`match/seq`, `null` before the first); every change
-the check shows (upload of the job, operator action, movement written, purge) ends in a recompute.
+The version is the sequence number of the day's last recompute (`match/seq`, `null` before the first); every
+change the check shows (upload of the job, operator action, movement written, purge) ends in a recompute. The check
+loads the day when it opens and then asks for the version 3, 9 and 21 seconds later and every 30 seconds after,
+loading the day again only when the version changed; a hidden tab asks nothing and asks at once when shown again.
+Failures keep the day on screen and are retried after 5 s, doubling up to 5 min; a `401`, `403` or `404`, and a
+`400` (a date outside 2000-2099), show no data until the check is opened again or another date is chosen. After an
+own action the day is loaded again at once, and the row's buttons stay disabled until that day is shown. A movement
+edited or recorded from the check shows once the movement trigger has recomputed the day: usually within seconds
+(the follow-ups), at the latest with the next 30 s poll.
 
 Each answer is logged with the request id, the caller's uid, the date and counts (for a row its kind, `d`, `x`,
 `s`, `t` and so on, not its id, which can hold a registration or an aircraft address); a refusal with its reason;
 never names, e-mail addresses, registrations or tokens, and nothing on a version poll. A failed row request is
-logged with `:rowId` in place of the row id in its path, and a failed row read with the error's name only. The
-request logs of the platform keep the full URL, so they contain the row id and the registration of the pilot hints.
+logged with `:rowId` in place of the row id in its path, a failed row read with the error's name only, and the
+app's error report of a row that cannot be loaded names the HTTP status, not the path. The request logs of the
+platform keep the full URL, so they contain the row id and the registration of the pilot hints.
 
 #### API keys ####
 

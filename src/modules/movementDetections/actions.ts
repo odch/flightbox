@@ -26,6 +26,8 @@ export const RECORD_FROM_ROW = 'MOVEMENT_DETECTIONS_RECORD_FROM_ROW' as const;
 export const EDIT_FROM_ROW = 'MOVEMENT_DETECTIONS_EDIT_FROM_ROW' as const;
 export const SET_PENDING_RECORD = 'MOVEMENT_DETECTIONS_SET_PENDING_RECORD' as const;
 export const CLEAR_RETURN_TO = 'MOVEMENT_DETECTIONS_CLEAR_RETURN_TO' as const;
+export const REFRESH_DAY = 'MOVEMENT_DETECTIONS_REFRESH_DAY' as const;
+export const DAY_REFRESHED = 'MOVEMENT_DETECTIONS_DAY_REFRESHED' as const;
 
 // Pending actions and action errors are keyed by the detection ids of the
 // row the action was started on.
@@ -99,6 +101,18 @@ export function clearReturnTo() {
   return {type: CLEAR_RETURN_TO};
 }
 
+// An own change asks the polling loop for the day at once; `id` numbers
+// the request (sagas.requestRefreshId).
+export function refreshDay(id: number) {
+  return {type: REFRESH_DAY, payload: {id}};
+}
+
+// A day loaded after request `id` was issued is on screen: it answers every
+// refresh request up to `id`.
+export function dayRefreshed(id: number) {
+  return {type: DAY_REFRESHED, payload: {id}};
+}
+
 export type MovementDetectionsAction =
   | ReturnType<typeof watchDayStart>
   | ReturnType<typeof watchDayStop>
@@ -116,4 +130,6 @@ export type MovementDetectionsAction =
   | ReturnType<typeof recordFromRow>
   | ReturnType<typeof editFromRow>
   | ReturnType<typeof setPendingRecord>
-  | ReturnType<typeof clearReturnTo>;
+  | ReturnType<typeof clearReturnTo>
+  | ReturnType<typeof refreshDay>
+  | ReturnType<typeof dayRefreshed>;

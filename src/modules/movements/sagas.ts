@@ -14,8 +14,9 @@ import {loadRemote} from '../profile'
 import {toAircraftsArray} from '../profile/migration'
 import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {history} from '../../history'
-import {getIdToken, loadValue} from '../../util/firebase'
+import {getIdToken} from '../../util/firebase'
 import {setPendingRecord} from '../movementDetections/actions'
+import * as detectionsRemote from '../movementDetections/remote'
 import {AppApiError} from '../../util/appApi'
 import {createVisibilityChannel, isDocumentHidden} from '../../util/visibilityChannel'
 
@@ -229,7 +230,7 @@ const DETECTION_PREFILL_FIELDS = [
 
 // Initial values of a movement recorded from a row of the operator check.
 // The row (with its server-computed prefill) comes from the day on screen,
-// else from the database. Remembers the row, so the saved movement can be
+// else from the API. Remembers the row, so the saved movement can be
 // linked to its detections (movementDetections linkAfterSave).
 export function* getDefaultValuesFromDetection(movementType: string, date: string, rowId: string) {
   const md = yield select(movementDetectionsSelector);
@@ -239,8 +240,17 @@ export function* getDefaultValuesFromDetection(movementType: string, date: strin
     row = match && match.rows ? match.rows[rowId] : undefined;
   }
   if (!row) {
-    const snapshot = yield call(loadValue, `/movementDetections/days/${date}/match/rows/${rowId}`);
-    row = snapshot.val();
+    try {
+      row = yield call(detectionsRemote.loadRow, date, rowId);
+    } catch (e) {
+      // The wizard's backstop reports this error to Sentry: name the HTTP
+      // status only. The AppApiError's message holds the path, whose row
+      // id carries an aircraft address or a tow plane's registration.
+      if (e instanceof AppApiError) {
+        throw new Error(`Movement detection row load failed (HTTP ${e.status})`);
+      }
+      throw e;
+    }
   }
 
   if (!row || !row.prefill || row.prefill.movementType !== movementType) {
