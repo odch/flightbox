@@ -67,6 +67,12 @@ describe('modules', () => {
         expect(reducer(state, actions.watchDayStop())).toBe(state);
       });
 
+      it('REFRESH_DAY and DAY_REFRESHED change nothing (the polling and the pending rows use them)', () => {
+        const state = withDay({pendingActions: {'a,b': true}});
+        expect(reducer(state, actions.refreshDay(3))).toBe(state);
+        expect(reducer(state, actions.dayRefreshed(3))).toBe(state);
+      });
+
       it('SET_DATE sets the date and resets the day, the error and the link candidates', () => {
         const state = withDay({
           linkCandidates: {date: DATE, loading: false, data: [{type: 'arrival', key: 'k', time: '10:00', immatriculation: 'HBXYZ'}]},

@@ -1,6 +1,8 @@
-// Shapes of the RTDB node /movementDetections/days/<date> as written by the
-// functions (see the movement detection spec, section 2). RTDB stores no
-// empty objects, so every optional field and every map may be absent.
+// Shapes of the operator check as GET /app/movement-detections/... answers
+// them (functions/movementDetections/domain/dayView.js): the parts of
+// /movementDetections/days/<date> the UI reads. The database stores no
+// empty objects and the API answers none, so every optional field and
+// every map may be absent.
 
 export type DetectionSource = 'adsb' | 'ogn';
 export type DetectionKind = 'takeoff' | 'landing' | 'touch_and_go';
@@ -35,16 +37,9 @@ export interface RowReview {
 export interface SourceCoverage {
   startAt?: string;
   endAt?: string;
-  complete?: boolean;
-  scannedTraces?: number;
-  aircraft?: number;
-  flights?: number;
-  devicesDropped?: number;
 }
 
 export interface SourceMeta {
-  ingestedAt?: number;
-  schemaVersion?: number;
   count?: number;
   coverage?: SourceCoverage;
   purgedAt?: number;
@@ -140,16 +135,19 @@ export interface MatchSummary {
 
 export interface DayMatch {
   rows?: Record<string, MatchRow>;
-  groups?: Record<string, unknown>;
-  movements?: Record<string, unknown>;
   summary?: MatchSummary;
-  computedAt?: number;
 }
 
 export interface DayData {
   sources?: Partial<Record<DetectionSource, SourceMeta>>;
-  detections?: Record<string, unknown>;
   match?: DayMatch;
+}
+
+// What the movement wizard reads of a row to record it
+// (GET .../days/<date>/rows/<rowId>).
+export interface RowPrefill {
+  detectionIds: Record<string, true>;
+  prefill?: Prefill;
 }
 
 export type RowFilter = 'open' | 'in_clarification' | 'done' | 'matching' | 'all';

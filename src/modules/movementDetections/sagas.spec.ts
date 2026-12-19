@@ -1,39 +1,71 @@
-import {all, call, put, race, select, take, takeEvery, takeLatest} from 'redux-saga/effects';
-import {END, runSaga, stdChannel} from 'redux-saga';
-import {onValue} from 'firebase/database';
+import {all, call, delay, put, race, select, take, takeEvery, takeLatest} from 'redux-saga/effects';
+import {eventChannel, runSaga, stdChannel} from 'redux-saga';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import * as remote from './remote';
-import * as movementsRemote from '../movements/remote';
+import reducer, {initialState} from './reducer';
 import {SAVE_MOVEMENT_SUCCESS, saveMovementSuccess} from '../movements/actions';
+import {firebaseAuthenticationEvent} from '../auth/actions';
 import {editTargetOf, finishPathSelector, rowSelector} from './selectors';
-import firebase, {getIdToken} from '../../util/firebase';
+import {getIdToken} from '../../util/firebase';
+import {AppApiError} from '../../util/appApi';
 import {error as logError} from '../../util/log';
+import {createVisibilityChannel, isDocumentHidden} from '../../util/visibilityChannel';
 import {history} from '../../history';
-import dates from '../../util/dates';
 import {DATE, dayData, rows} from './testFixtures';
 
 jest.mock('../../util/firebase', () => ({
   __esModule: true,
-  default: jest.fn((path: string) => ({path})),
+  default: jest.fn(),
   getIdToken: jest.fn(),
 }));
 jest.mock('../../util/log', () => ({error: jest.fn()}));
-jest.mock('firebase/database', () => ({onValue: jest.fn()}));
 jest.mock('../../history', () => ({history: {push: jest.fn(), replace: jest.fn()}}));
-jest.mock('./remote');
-jest.mock('../movements/remote');
+jest.mock('../../util/visibilityChannel', () => ({
+  createVisibilityChannel: jest.fn(),
+  isDocumentHidden: jest.fn(),
+}));
+jest.mock('./remote', () => ({
+  loadDay: jest.fn(),
+  loadDayVersion: jest.fn(),
+  loadRow: jest.fn(),
+  loadPilotHints: jest.fn(),
+  loadLinkCandidates: jest.fn(),
+  isRefusal: jest.fn(),
+  isFinal: jest.fn(),
+  InvalidDateError: jest.requireActual('./remote').InvalidDateError,
+}));
+
+/**
+ * The operator check reads its day through the app API: the sagas poll
+ * GET app/movement-detections/days/<date>/version and load the day when it
+ * changed, instead of a live database listener. An own action keeps its row
+ * pending until a day loaded after the action is on screen.
+ */
 
 const URL = 'https://europe-west1-test-project.cloudfunctions.net/api/v1/movement-detections/2026-07-14/actions';
 const ID_TOKEN = 'test-token';
+const ADMIN = {uid: 'admin-uid', email: 'admin@example.com', admin: true};
 
-// A snapshot with children, like a Firebase query result.
-const querySnapshot = (children: Record<string, any>) => ({
-  val: () => children,
-  forEach: (fn: (child: any) => void) => {
-    Object.keys(children).forEach(key => fn({key, val: () => children[key]}));
-  },
-});
+const loadDay = remote.loadDay as jest.Mock;
+const loadDayVersion = remote.loadDayVersion as jest.Mock;
+
+const refusalStatuses = [401, 403, 404];
+const realIsRefusal = (e: unknown) => e instanceof AppApiError && refusalStatuses.includes(e.status);
+
+// A channel-like object for the generator steps (take(channel) needs take
+// and close).
+const fakeChannel = () => ({take: jest.fn(), put: jest.fn(), flush: jest.fn(), close: jest.fn()});
+
+const deferred = <T, >() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return {promise, resolve, reject};
+};
 
 describe('modules', () => {
   describe('movementDetections', () => {
@@ -42,6 +74,9 @@ describe('modules', () => {
         jest.clearAllMocks();
         (global as any).__FIREBASE_PROJECT_ID__ = 'test-project';
         global.fetch = jest.fn();
+        (remote.isRefusal as jest.Mock).mockImplementation(realIsRefusal);
+        (remote.isFinal as jest.Mock).mockImplementation(jest.requireActual('./remote').isFinal);
+        (isDocumentHidden as jest.Mock).mockReturnValue(false);
       });
 
       it('registers the watchers', () => {
@@ -57,6 +92,15 @@ describe('modules', () => {
         ]));
       });
 
+      it('reads the database no more: no listener and no queries in the sagas', () => {
+        const exported = sagas as any;
+        expect(exported.createDayChannel).toBeUndefined();
+        expect(exported.listenToDay).toBeUndefined();
+        expect(exported.toPilotHints).toBeUndefined();
+        expect(exported.toLinkCandidates).toBeUndefined();
+        expect(exported.MAX_PILOT_HINTS).toBeUndefined();
+      });
+
       describe('errorCode', () => {
         it('maps HTTP status codes', () => {
           expect(sagas.errorCode(400)).toBe('invalid_request');
@@ -68,145 +112,698 @@ describe('modules', () => {
         });
       });
 
+      describe('polling constants', () => {
+        it('polls every 30 s with follow-ups at 3, 6 and 12 s and backs off from 5 s to 5 min', () => {
+          expect(sagas.POLL_INTERVAL_MS).toBe(30000);
+          expect(sagas.FOLLOW_UP_DELAYS_MS).toEqual([3000, 6000, 12000]);
+          expect(sagas.RETRY_BASE_MS).toBe(5000);
+          expect(sagas.MAX_RETRY_MS).toBe(300000);
+          expect(sagas.REFRESH_WAIT_MS).toBe(35000);
+        });
+      });
+
+      describe('nextDelay', () => {
+        it.each([
+          [0, 0, 30000],
+          [0, 1, 3000],
+          [0, 2, 6000],
+          [0, 3, 12000],
+          [0, 4, 30000],
+          [0, 50, 30000],
+          [1, 0, 5000],
+          [2, 7, 10000],
+          [3, 1, 20000],
+          [4, 0, 40000],
+          [5, 0, 80000],
+          [6, 0, 160000],
+          [7, 0, 300000],
+          [8, 2, 300000],
+          [40, 0, 300000],
+        ])('waits for %i failures after %i polls %i ms', (failures, polls, expected) => {
+          expect(sagas.nextDelay(failures, polls)).toBe(expected);
+        });
+      });
+
+      describe('refresh request ids', () => {
+        it('counts the requests up; the issued id does not count', () => {
+          const first = sagas.requestRefreshId();
+          expect(sagas.issuedRefreshId()).toBe(first);
+          expect(sagas.issuedRefreshId()).toBe(first);
+          expect(sagas.requestRefreshId()).toBe(first + 1);
+          expect(sagas.issuedRefreshId()).toBe(first + 1);
+        });
+
+        it('takes a refreshed day of the id or a later one', () => {
+          const isRefreshed = sagas.isRefreshedFor(5);
+          expect(isRefreshed(actions.dayRefreshed(5))).toBe(true);
+          expect(isRefreshed(actions.dayRefreshed(6))).toBe(true);
+          expect(isRefreshed(actions.dayRefreshed(4))).toBe(false);
+          expect(isRefreshed(actions.refreshDay(5))).toBe(false);
+          expect(isRefreshed(actions.dayLoaded(null))).toBe(false);
+        });
+      });
+
+      describe('isDayStop', () => {
+        it('stops on unmount and sign-out', () => {
+          expect(sagas.isDayStop(actions.watchDayStop())).toBe(true);
+          expect(sagas.isDayStop(firebaseAuthenticationEvent(null))).toBe(true);
+          expect(sagas.isDayStop(firebaseAuthenticationEvent(undefined))).toBe(true);
+        });
+
+        it('does not stop on a sign-in or other actions', () => {
+          expect(sagas.isDayStop(firebaseAuthenticationEvent({uid: 'admin-uid'}))).toBe(false);
+          expect(sagas.isDayStop(actions.watchDayStart())).toBe(false);
+          expect(sagas.isDayStop(actions.setDate(DATE))).toBe(false);
+          expect(sagas.isDayStop(actions.dayLoaded(null))).toBe(false);
+          expect(sagas.isDayStop(actions.refreshDay(1))).toBe(false);
+        });
+      });
+
       describe('watchDay', () => {
-        it('opens no listener for non-admins', () => {
+        it('polls nothing for non-admins', () => {
           const generator = sagas.watchDay();
           expect(generator.next().value).toEqual(select(sagas.authSelector));
           expect(generator.next({uid: 'u', admin: false}).done).toBe(true);
         });
 
-        it('opens no listener without auth data', () => {
+        it('polls nothing without auth data', () => {
           const generator = sagas.watchDay();
           generator.next();
           expect(generator.next(null).done).toBe(true);
         });
 
-        it('listens to the day of an admin until stopped, then closes the channel', () => {
-          const channel = {close: jest.fn()};
+        it('polls the day of an admin until stopped', () => {
           const generator = sagas.watchDay();
           generator.next();
           expect(generator.next({uid: 'a', admin: true}).value).toEqual(select(sagas.dateSelector));
-          expect(generator.next(DATE).value).toEqual(call(sagas.createDayChannel, DATE));
-          expect(generator.next(channel).value).toEqual(race({
-            listen: call(sagas.listenToDay, channel),
-            stop: take(actions.WATCH_DAY_STOP),
+          expect(generator.next(DATE).value).toEqual(race({
+            poll: call(sagas.pollDay, DATE),
+            stop: take(sagas.isDayStop),
           }));
-          expect(channel.close).not.toHaveBeenCalled();
           expect(generator.next({stop: actions.watchDayStop()}).done).toBe(true);
-          expect(channel.close).toHaveBeenCalledTimes(1);
-        });
-
-        it('closes the channel when cancelled (new date)', () => {
-          const channel = {close: jest.fn()};
-          const generator = sagas.watchDay();
-          generator.next();
-          generator.next({uid: 'a', admin: true});
-          generator.next(DATE);
-          generator.next(channel);
-          generator.return(undefined);
-          expect(channel.close).toHaveBeenCalledTimes(1);
-        });
-
-        it('forwards the channel actions', () => {
-          const channel = {} as any;
-          const generator = sagas.listenToDay(channel);
-          expect(generator.next().value).toEqual(take(channel));
-          expect(generator.next(actions.dayLoaded(dayData)).value).toEqual(put(actions.dayLoaded(dayData)));
         });
       });
 
-      describe('createDayChannel', () => {
-        it('emits the day values and unsubscribes on close', () => {
-          const unsubscribe = jest.fn();
-          (onValue as jest.Mock).mockReturnValue(unsubscribe);
-          const channel = sagas.createDayChannel(DATE);
-
-          expect(firebase).toHaveBeenCalledWith('/movementDetections/days/2026-07-14');
-          const [ref, onData] = (onValue as jest.Mock).mock.calls[0];
-          expect(ref).toEqual({path: '/movementDetections/days/2026-07-14'});
-
-          const taken: any[] = [];
-          channel.take(action => taken.push(action));
-          onData({val: () => dayData});
-          expect(taken).toEqual([actions.dayLoaded(dayData)]);
-
-          channel.close();
-          expect(unsubscribe).toHaveBeenCalledTimes(1);
-        });
-
-        it('logs a cancelled listener and emits an empty day', () => {
-          (onValue as jest.Mock).mockReturnValue(jest.fn());
-          const channel = sagas.createDayChannel(DATE);
-          const [, , onCancel] = (onValue as jest.Mock).mock.calls[0];
-
-          const denied = new Error('permission_denied');
-          onCancel(denied);
-
-          const taken: any[] = [];
-          channel.take(action => taken.push(action));
-          channel.take(action => taken.push(action));
-          expect(taken).toEqual([actions.dayLoaded(null), END]);
-          expect(logError).toHaveBeenCalledWith('Listener for /movementDetections/days/2026-07-14 was cancelled', denied);
-        });
-      });
-
-      describe('watchDay with the saga runtime', () => {
-        let channel: ReturnType<typeof stdChannel>;
-        let dispatched: any[];
-        let state: any;
-        let task: any;
-        let unsubscribes: jest.Mock[];
+      describe('pollDay', () => {
+        let refreshes: ReturnType<typeof fakeChannel>;
+        let visibility: ReturnType<typeof fakeChannel>;
 
         beforeEach(() => {
-          unsubscribes = [];
-          (onValue as jest.Mock).mockImplementation(() => {
-            const unsubscribe = jest.fn();
-            unsubscribes.push(unsubscribe);
-            return unsubscribe;
+          refreshes = fakeChannel();
+          visibility = fakeChannel();
+        });
+
+        const waitFor = (ms: number) => race({
+          tick: delay(ms),
+          refresh: take(refreshes as any),
+          visible: take(visibility as any),
+        });
+
+        // Runs the loop to its first wait: the first load (no version call),
+        // answered with `answer` while `issued` refresh requests were issued.
+        const start = (answer: any = {version: 3, day: dayData}, issued = 0) => {
+          const generator = sagas.pollDay(DATE);
+          const channelEffect = generator.next().value as any;
+          expect(channelEffect.type).toBe('ACTION_CHANNEL');
+          expect(channelEffect.payload.pattern).toBe(actions.REFRESH_DAY);
+          // A sliding buffer of one: a burst of requests loads once.
+          const buffer = channelEffect.payload.buffer;
+          buffer.put(actions.refreshDay(1));
+          buffer.put(actions.refreshDay(2));
+          expect(buffer.take()).toEqual(actions.refreshDay(2));
+          expect(buffer.isEmpty()).toBe(true);
+
+          expect(generator.next(refreshes).value).toEqual(call(createVisibilityChannel));
+          expect(generator.next(visibility).value).toEqual(call(sagas.issuedRefreshId));
+          expect(generator.next(issued).value).toEqual(call(remote.loadDay, DATE));
+          expect(generator.next(answer).value).toEqual(put(actions.dayLoaded(answer.day)));
+          return generator;
+        };
+
+        // A visible tick: the version is asked; `version` is its answer.
+        const tickWithVersion = (generator: any, version: number | null, issued = 0) => {
+          expect(generator.next({tick: true}).value).toEqual(call(sagas.issuedRefreshId));
+          expect(generator.next(issued).value).toEqual(call(remote.loadDayVersion, DATE));
+          return generator.next(version).value;
+        };
+
+        it('loads the day at once, then asks for the version after 3, 6 and 12 s and every 30 s', () => {
+          const generator = start();
+          expect(generator.next().value).toEqual(waitFor(3000));
+          expect(tickWithVersion(generator, 3)).toEqual(waitFor(6000));
+          expect(tickWithVersion(generator, 3)).toEqual(waitFor(12000));
+          expect(tickWithVersion(generator, 3)).toEqual(waitFor(30000));
+          expect(tickWithVersion(generator, 3)).toEqual(waitFor(30000));
+          expect(loadDay).not.toHaveBeenCalled();
+          expect(logError).not.toHaveBeenCalled();
+        });
+
+        it('loads the day again when the version changed', () => {
+          const generator = start();
+          generator.next();
+          expect(tickWithVersion(generator, 4)).toEqual(call(remote.loadDay, DATE));
+          const changed = {...dayData, match: {...dayData.match, summary: {...dayData.match!.summary!, detected: 1}}};
+          expect(generator.next({version: 4, day: changed}).value).toEqual(put(actions.dayLoaded(changed)));
+          expect(generator.next().value).toEqual(waitFor(6000));
+        });
+
+        it('loads the day when the version goes from null to a number and back', () => {
+          const generator = start({version: null, day: null});
+          generator.next();
+          expect(tickWithVersion(generator, 3)).toEqual(call(remote.loadDay, DATE));
+          expect(generator.next({version: 3, day: dayData}).value).toEqual(put(actions.dayLoaded(dayData)));
+          generator.next();
+          expect(tickWithVersion(generator, null)).toEqual(call(remote.loadDay, DATE));
+          expect(generator.next({version: null, day: null}).value).toEqual(put(actions.dayLoaded(null)));
+        });
+
+        it('skips the ticks of a hidden tab without a request', () => {
+          const generator = start();
+          generator.next();
+          (isDocumentHidden as jest.Mock).mockReturnValue(true);
+          // No poll ran, so the follow-up of 3 s is still next.
+          expect(generator.next({tick: true}).value).toEqual(waitFor(3000));
+          expect(generator.next({tick: true}).value).toEqual(waitFor(3000));
+        });
+
+        it('asks for the version at once when the tab becomes visible', () => {
+          const generator = start();
+          generator.next();
+          expect(generator.next({visible: true}).value).toEqual(call(sagas.issuedRefreshId));
+          expect(generator.next(0).value).toEqual(call(remote.loadDayVersion, DATE));
+        });
+
+        it('loads the day in full on a refresh request, also hidden, and answers the request', () => {
+          const generator = start();
+          generator.next();
+          (isDocumentHidden as jest.Mock).mockReturnValue(true);
+          expect(generator.next({refresh: actions.refreshDay(4)}).value).toEqual(call(sagas.issuedRefreshId));
+          expect(generator.next(4).value).toEqual(call(remote.loadDay, DATE));
+          expect(generator.next({version: 4, day: dayData}).value).toEqual(put(actions.dayLoaded(dayData)));
+          expect(generator.next().value).toEqual(put(actions.dayRefreshed(4)));
+          expect(generator.next().value).toEqual(waitFor(6000));
+          expect(loadDayVersion).not.toHaveBeenCalled();
+        });
+
+        it('answers a refresh request only once', () => {
+          const generator = start();
+          generator.next();
+          generator.next({refresh: actions.refreshDay(4)});
+          generator.next(4);
+          generator.next({version: 4, day: dayData});
+          expect(generator.next().value).toEqual(put(actions.dayRefreshed(4)));
+          generator.next();
+          // A later load while still only request 4 was issued
+          expect(tickWithVersion(generator, 5, 4)).toEqual(call(remote.loadDay, DATE));
+          expect(generator.next({version: 5, day: dayData}).value).toEqual(put(actions.dayLoaded(dayData)));
+          expect(generator.next().value).toEqual(waitFor(12000));
+        });
+
+        it('answers a request issued before the loop with its first load', () => {
+          const generator = start({version: 3, day: dayData}, 9);
+          expect(generator.next().value).toEqual(put(actions.dayRefreshed(9)));
+          expect(generator.next().value).toEqual(waitFor(3000));
+        });
+
+        it('keeps a refresh whose load failed and loads in full again at the retry', () => {
+          const generator = start();
+          generator.next();
+          generator.next({refresh: actions.refreshDay(5)});
+          expect(generator.next(5).value).toEqual(call(remote.loadDay, DATE));
+          expect(generator.throw(new TypeError('Failed to fetch')).value).toEqual(waitFor(5000));
+          (isDocumentHidden as jest.Mock).mockReturnValue(true);
+          expect(generator.next({tick: true}).value).toEqual(call(sagas.issuedRefreshId));
+          expect(generator.next(5).value).toEqual(call(remote.loadDay, DATE));
+          expect(generator.next({version: 4, day: dayData}).value).toEqual(put(actions.dayLoaded(dayData)));
+          expect(generator.next().value).toEqual(put(actions.dayRefreshed(5)));
+          expect(loadDayVersion).not.toHaveBeenCalled();
+        });
+
+        it.each([[401], [403], [404]])('shows no data and ends on %i of the version', status => {
+          const generator = start();
+          generator.next();
+          generator.next({tick: true});
+          generator.next(0);
+          expect(generator.throw(new AppApiError('Failed', status, null)).value).toEqual(put(actions.dayLoaded(null)));
+          expect(generator.next().done).toBe(true);
+          expect(refreshes.close).toHaveBeenCalledTimes(1);
+          expect(visibility.close).toHaveBeenCalledTimes(1);
+          expect(logError).not.toHaveBeenCalled();
+        });
+
+        it.each([[401], [403], [404]])('shows no data and ends on %i of the first load', status => {
+          const generator = sagas.pollDay(DATE);
+          generator.next();
+          generator.next(refreshes);
+          generator.next(visibility);
+          generator.next(0);
+          expect(generator.throw(new AppApiError('Failed', status, 'movement-detection-not-visible')).value)
+            .toEqual(put(actions.dayLoaded(null)));
+          expect(generator.next().done).toBe(true);
+          expect(refreshes.close).toHaveBeenCalledTimes(1);
+          expect(visibility.close).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps the day on transient failures, logs once and backs off', () => {
+          const generator = sagas.pollDay(DATE);
+          generator.next();
+          generator.next(refreshes);
+          generator.next(visibility);
+          generator.next(0);
+          const delays: any[] = [];
+          const failures = [
+            new AppApiError('Failed', 500, null), new TypeError('Failed to fetch'),
+            new AppApiError('Failed', 503, null), new TypeError('Failed to fetch'),
+            new TypeError('Failed to fetch'), new TypeError('Failed to fetch'),
+            new TypeError('Failed to fetch'), new TypeError('Failed to fetch'),
+          ];
+          failures.forEach(failure => {
+            const wait = generator.throw(failure).value;
+            delays.push(wait);
+            // Still the first load: in full, no version call
+            expect(generator.next({tick: true}).value).toEqual(call(sagas.issuedRefreshId));
+            expect(generator.next(0).value).toEqual(call(remote.loadDay, DATE));
           });
-          state = {auth: {data: {uid: 'a', admin: true}}, movementDetections: {date: DATE}};
+          expect(delays).toEqual([5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000].map(waitFor));
+          expect(logError).toHaveBeenCalledTimes(1);
+          expect((logError as jest.Mock).mock.calls[0][0]).toBe('Failed to load the movement detection day');
+          expect((logError as jest.Mock).mock.calls[0][1].message).toContain('HTTP 500');
+          // A success ends the backoff: the follow-up of the first poll
+          expect(generator.next({version: 3, day: dayData}).value).toEqual(put(actions.dayLoaded(dayData)));
+          expect(generator.next().value).toEqual(waitFor(3000));
+          // A new failure streak logs again
+          generator.next({tick: true});
+          generator.next(0);
+          expect(generator.throw(new TypeError('Failed to fetch')).value).toEqual(waitFor(5000));
+          expect(logError).toHaveBeenCalledTimes(2);
+        });
+
+        it('logs the status of a failed poll, not the message of the error', () => {
+          const generator = start();
+          generator.next();
+          generator.next({tick: true});
+          generator.next(0);
+          const failure = new AppApiError(`Failed to GET app/movement-detections/days/${DATE}/version: 503`, 503, null);
+          expect(generator.throw(failure).value).toEqual(waitFor(5000));
+          expect(logError).toHaveBeenCalledTimes(1);
+          const logged = (logError as jest.Mock).mock.calls[0][1].message;
+          expect(logged).toContain('HTTP 503');
+          expect(logged).not.toContain('app/movement-detections');
+        });
+
+        it('closes both channels when cancelled', () => {
+          const generator = start();
+          generator.next();
+          generator.return(undefined);
+          expect(refreshes.close).toHaveBeenCalledTimes(1);
+          expect(visibility.close).toHaveBeenCalledTimes(1);
+        });
+      });
+
+      describe('refreshAndWait', () => {
+        it('asks the loop for the day and waits for a day loaded after the request, at most 35 s', () => {
+          const generator = sagas.refreshAndWait();
+          expect(generator.next().value).toEqual(call(sagas.requestRefreshId));
+          expect(generator.next(7).value).toEqual(put(actions.refreshDay(7)));
+          const raceEffect = generator.next().value as any;
+          expect(raceEffect.type).toBe('RACE');
+          expect(Object.keys(raceEffect.payload).sort()).toEqual(['refreshed', 'timeout']);
+          expect(raceEffect.payload.timeout).toEqual(delay(sagas.REFRESH_WAIT_MS));
+          expect(raceEffect.payload.refreshed.type).toBe('TAKE');
+          const pattern = raceEffect.payload.refreshed.payload.pattern;
+          expect(pattern(actions.dayRefreshed(7))).toBe(true);
+          expect(pattern(actions.dayRefreshed(8))).toBe(true);
+          expect(pattern(actions.dayRefreshed(6))).toBe(false);
+          expect(generator.next({refreshed: actions.dayRefreshed(7)}).done).toBe(true);
+        });
+      });
+
+      describe('the day polling with the saga runtime', () => {
+        const OTHER_DATE = '2026-07-13';
+        const PAYLOAD = {action: 'contact' as const, detectionIds: ['a', 'b']};
+        let channel: ReturnType<typeof stdChannel>;
+        let state: any;
+        let dispatched: any[];
+        let task: any;
+        let emitVisible: () => void;
+        let closeVisibility: jest.Mock;
+
+        const dispatch = (action: any) => {
+          dispatched.push(action);
+          state = {...state, movementDetections: reducer(state.movementDetections, action)};
+          channel.put(action);
+        };
+
+        const settle = async () => {
+          for (let i = 0; i < 30; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+          }
+        };
+
+        const advance = async (ms: number) => {
+          await jest.advanceTimersByTimeAsync(ms);
+          await settle();
+        };
+
+        const pending = () => state.movementDetections.pendingActions['a,b'] === true;
+        const typesSince = (type: string) => {
+          const types = dispatched.map(action => action.type);
+          return types.slice(types.indexOf(type));
+        };
+
+        const run = (auth: any = ADMIN) => {
+          state = {auth: {data: auth}, movementDetections: {...initialState(), date: DATE}};
+          task = runSaga({channel, dispatch, getState: () => state}, sagas.default);
+        };
+
+        beforeEach(() => {
+          jest.useFakeTimers();
           channel = stdChannel();
           dispatched = [];
-          task = runSaga({
-            channel,
-            getState: () => state,
-            dispatch: (action: any) => {
-              dispatched.push(action);
-              channel.put(action);
-            },
-          }, function* () {
-            yield takeLatest([actions.WATCH_DAY_START, actions.SET_DATE], sagas.watchDay);
+          closeVisibility = jest.fn();
+          (createVisibilityChannel as jest.Mock).mockImplementation(() => eventChannel(emitter => {
+            emitVisible = () => emitter(true);
+            return closeVisibility;
+          }));
+          (getIdToken as jest.Mock).mockResolvedValue(ID_TOKEN);
+          (global.fetch as jest.Mock).mockResolvedValue({ok: true, status: 200});
+          loadDay.mockResolvedValue({version: 3, day: dayData});
+          loadDayVersion.mockResolvedValue(3);
+        });
+
+        afterEach(() => {
+          task.cancel();
+          jest.useRealTimers();
+        });
+
+        it('loads the day on start, then asks for the version after 3, 9 and 21 s and every 30 s', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          expect(loadDay).toHaveBeenCalledTimes(1);
+          expect(loadDay).toHaveBeenCalledWith(DATE);
+          expect(loadDayVersion).not.toHaveBeenCalled();
+          expect(state.movementDetections.day).toEqual({loading: false, data: dayData});
+
+          await advance(2999);
+          expect(loadDayVersion).toHaveBeenCalledTimes(0);
+          await advance(1);
+          expect(loadDayVersion).toHaveBeenCalledTimes(1);
+          await advance(5999);
+          expect(loadDayVersion).toHaveBeenCalledTimes(1);
+          await advance(1);
+          expect(loadDayVersion).toHaveBeenCalledTimes(2);
+          await advance(11999);
+          expect(loadDayVersion).toHaveBeenCalledTimes(2);
+          await advance(1);
+          expect(loadDayVersion).toHaveBeenCalledTimes(3);
+          await advance(29999);
+          expect(loadDayVersion).toHaveBeenCalledTimes(3);
+          await advance(1);
+          expect(loadDayVersion).toHaveBeenCalledTimes(4);
+          await advance(30000);
+          expect(loadDayVersion).toHaveBeenCalledTimes(5);
+          expect(loadDayVersion.mock.calls.every(([date]) => date === DATE)).toBe(true);
+          expect(loadDay).toHaveBeenCalledTimes(1);
+        });
+
+        it('loads the day again when the version changed', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          const changed = {...dayData, match: {...dayData.match, summary: {...dayData.match!.summary!, detected: 1}}};
+          loadDayVersion.mockResolvedValue(4);
+          loadDay.mockResolvedValue({version: 4, day: changed});
+          await advance(3000);
+          expect(loadDay).toHaveBeenCalledTimes(2);
+          expect(state.movementDetections.day.data).toEqual(changed);
+          await advance(6000);
+          expect(loadDay).toHaveBeenCalledTimes(2);
+        });
+
+        it('loads the day at once on a refresh request, without the version', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          const id = sagas.requestRefreshId();
+          dispatch(actions.refreshDay(id));
+          await settle();
+          expect(loadDay).toHaveBeenCalledTimes(2);
+          expect(loadDayVersion).not.toHaveBeenCalled();
+          expect(dispatched).toContainEqual(actions.dayRefreshed(id));
+        });
+
+        it('asks for nothing while the tab is hidden and at once when it becomes visible', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          (isDocumentHidden as jest.Mock).mockReturnValue(true);
+          await advance(120000);
+          expect(loadDayVersion).not.toHaveBeenCalled();
+          (isDocumentHidden as jest.Mock).mockReturnValue(false);
+          emitVisible();
+          await settle();
+          expect(loadDayVersion).toHaveBeenCalledTimes(1);
+        });
+
+        it('loads the new date when the date changes and stops polling the old one', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          dispatch(actions.setDate(OTHER_DATE));
+          await settle();
+          expect(loadDay).toHaveBeenLastCalledWith(OTHER_DATE);
+          expect(closeVisibility).toHaveBeenCalledTimes(1);
+          await advance(3000);
+          expect(loadDayVersion).toHaveBeenCalledTimes(1);
+          expect(loadDayVersion).toHaveBeenCalledWith(OTHER_DATE);
+        });
+
+        it.each([
+          ['the unmount', actions.watchDayStop()],
+          ['a sign-out', firebaseAuthenticationEvent(null)],
+        ])('ends the polling on %s', async (label, stop) => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          dispatch(stop);
+          await settle();
+          expect(closeVisibility).toHaveBeenCalledTimes(1);
+          await advance(300000);
+          expect(loadDayVersion).not.toHaveBeenCalled();
+          expect(loadDay).toHaveBeenCalledTimes(1);
+        });
+
+        it('polls nothing for a non-admin', async () => {
+          run({uid: 'pilot-uid', admin: false});
+          dispatch(actions.watchDayStart());
+          await advance(120000);
+          expect(loadDay).not.toHaveBeenCalled();
+          expect(loadDayVersion).not.toHaveBeenCalled();
+        });
+
+        it('shows no data and stops when the API refuses', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          loadDayVersion.mockRejectedValue(new AppApiError('Failed', 403, 'movement-detection-not-visible'));
+          await advance(3000);
+          expect(state.movementDetections.day.data).toBeNull();
+          await advance(300000);
+          expect(loadDayVersion).toHaveBeenCalledTimes(1);
+          expect(loadDay).toHaveBeenCalledTimes(1);
+        });
+
+        // Asking again cannot help: the old listener answered no data for such
+        // a day at once.
+        it('shows no data and stops when the API finds the date invalid', async () => {
+          loadDay.mockRejectedValue(new AppApiError('Failed', 400, 'validation-failed'));
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          expect(state.movementDetections.day).toEqual({loading: false, data: null});
+          await advance(600000);
+          expect(loadDay).toHaveBeenCalledTimes(1);
+          expect(loadDayVersion).not.toHaveBeenCalled();
+        });
+
+        it('shows no data and stops for a date the client does not send', async () => {
+          loadDay.mockRejectedValue(new remote.InvalidDateError());
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          expect(state.movementDetections.day).toEqual({loading: false, data: null});
+          await advance(600000);
+          expect(loadDay).toHaveBeenCalledTimes(1);
+          expect(loadDayVersion).not.toHaveBeenCalled();
+        });
+
+        it('polls again when the check is opened again after a refusal', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          loadDayVersion.mockRejectedValueOnce(new AppApiError('Failed', 404, null));
+          await advance(3000);
+          expect(state.movementDetections.day).toEqual({loading: false, data: null});
+
+          dispatch(actions.watchDayStop());
+          dispatch(actions.watchDayStart());
+          await settle();
+          expect(loadDay).toHaveBeenCalledTimes(2);
+          expect(state.movementDetections.day).toEqual({loading: false, data: dayData});
+          await advance(3000);
+          expect(loadDayVersion).toHaveBeenCalledTimes(2);
+        });
+
+        it('keeps the day on screen when a poll fails and asks again 5 s later', async () => {
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          loadDayVersion.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+          await advance(3000);
+          expect(loadDayVersion).toHaveBeenCalledTimes(1);
+          expect(state.movementDetections.day).toEqual({loading: false, data: dayData});
+          expect(logError).toHaveBeenCalledTimes(1);
+          await advance(4999);
+          expect(loadDayVersion).toHaveBeenCalledTimes(1);
+          await advance(1);
+          expect(loadDayVersion).toHaveBeenCalledTimes(2);
+          expect(loadDay).toHaveBeenCalledTimes(1);
+          expect(state.movementDetections.day).toEqual({loading: false, data: dayData});
+          // The failure did not stop the other sagas
+          dispatch(actions.performAction(PAYLOAD));
+          await settle();
+          expect(global.fetch).toHaveBeenCalledWith(URL, expect.objectContaining({method: 'POST'}));
+        });
+
+        it('keeps the spinner when the first load fails and shows the day of the retry', async () => {
+          loadDay.mockRejectedValueOnce(new AppApiError('Failed', 500, null));
+          run();
+          dispatch(actions.watchDayStart());
+          await settle();
+          expect(state.movementDetections.day).toEqual({loading: true, data: null});
+          await advance(5000);
+          expect(loadDay).toHaveBeenCalledTimes(2);
+          expect(loadDayVersion).not.toHaveBeenCalled();
+          expect(state.movementDetections.day).toEqual({loading: false, data: dayData});
+        });
+
+        describe('the pending state of an own action', () => {
+          it('stays until the day loaded after the action is on screen', async () => {
+            run();
+            dispatch(actions.watchDayStart());
+            await settle();
+            const refreshed = deferred<any>();
+            loadDay.mockReturnValueOnce(refreshed.promise);
+
+            dispatch(actions.performAction(PAYLOAD));
+            await settle();
+            expect(global.fetch).toHaveBeenCalledWith(URL, expect.objectContaining({method: 'POST'}));
+            expect(loadDay).toHaveBeenCalledTimes(2);
+            expect(pending()).toBe(true);
+
+            refreshed.resolve({version: 4, day: dayData});
+            await settle();
+            expect(pending()).toBe(false);
+            expect(typesSince(actions.PERFORM_ACTION)).toEqual([
+              actions.PERFORM_ACTION, actions.REFRESH_DAY, actions.DAY_LOADED, actions.DAY_REFRESHED,
+              actions.ACTION_SUCCEEDED,
+            ]);
           });
-        });
 
-        afterEach(() => task.cancel());
+          it('stays through a load that was already running when the action answered', async () => {
+            run();
+            dispatch(actions.watchDayStart());
+            await settle();
+            const posted = deferred<any>();
+            const tickLoad = deferred<any>();
+            const refreshLoad = deferred<any>();
+            (global.fetch as jest.Mock).mockReturnValueOnce(posted.promise);
+            loadDayVersion.mockResolvedValue(4);
+            loadDay.mockReturnValueOnce(tickLoad.promise).mockReturnValueOnce(refreshLoad.promise);
 
-        it('subscribes on start, dispatches the values and unsubscribes on stop', () => {
-          channel.put(actions.watchDayStart());
-          expect(onValue).toHaveBeenCalledTimes(1);
+            dispatch(actions.performAction(PAYLOAD));
+            await advance(3000);
+            expect(loadDay).toHaveBeenCalledTimes(2);
+            posted.resolve({ok: true, status: 200});
+            await settle();
+            expect(pending()).toBe(true);
 
-          const [, onData] = (onValue as jest.Mock).mock.calls[0];
-          onData({val: () => dayData});
-          expect(dispatched).toEqual([actions.dayLoaded(dayData)]);
+            tickLoad.resolve({version: 4, day: dayData});
+            await settle();
+            expect(pending()).toBe(true);
+            expect(loadDay).toHaveBeenCalledTimes(3);
 
-          channel.put(actions.watchDayStop());
-          expect(unsubscribes[0]).toHaveBeenCalledTimes(1);
-        });
+            refreshLoad.resolve({version: 4, day: dayData});
+            await settle();
+            expect(pending()).toBe(false);
+            expect(typesSince(actions.PERFORM_ACTION)).toEqual([
+              actions.PERFORM_ACTION, actions.REFRESH_DAY, actions.DAY_LOADED, actions.DAY_LOADED,
+              actions.DAY_REFRESHED, actions.ACTION_SUCCEEDED,
+            ]);
+          });
 
-        it('replaces the listener when the date changes', () => {
-          channel.put(actions.watchDayStart());
-          state = {...state, movementDetections: {date: '2026-07-13'}};
-          channel.put(actions.setDate('2026-07-13'));
+          it('stays when the refresh load fails, until the retry 5 s later loads the day', async () => {
+            run();
+            dispatch(actions.watchDayStart());
+            await settle();
+            loadDay.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 
-          expect(unsubscribes[0]).toHaveBeenCalledTimes(1);
-          expect(onValue).toHaveBeenCalledTimes(2);
-          expect(firebase).toHaveBeenLastCalledWith('/movementDetections/days/2026-07-13');
-        });
+            dispatch(actions.performAction(PAYLOAD));
+            await settle();
+            expect(loadDay).toHaveBeenCalledTimes(2);
+            expect(pending()).toBe(true);
+            await advance(4999);
+            expect(pending()).toBe(true);
+            await advance(1);
+            expect(loadDay).toHaveBeenCalledTimes(3);
+            expect(loadDayVersion).not.toHaveBeenCalled();
+            expect(pending()).toBe(false);
+          });
 
-        it('does not subscribe for non-admins', () => {
-          state = {...state, auth: {data: {uid: 'u', admin: false}}};
-          channel.put(actions.watchDayStart());
-          expect(onValue).not.toHaveBeenCalled();
+          it('is cleared by the first load of the next loop when no loop ran', async () => {
+            run();
+            dispatch(actions.watchDayStart());
+            await settle();
+            dispatch(actions.watchDayStop());
+            await settle();
+
+            dispatch(actions.performAction(PAYLOAD));
+            await settle();
+            expect(pending()).toBe(true);
+            expect(loadDay).toHaveBeenCalledTimes(1);
+
+            dispatch(actions.watchDayStart());
+            await settle();
+            expect(loadDay).toHaveBeenCalledTimes(2);
+            expect(pending()).toBe(false);
+          });
+
+          it('is cleared after 35 s when no loop answers', async () => {
+            run();
+            dispatch(actions.performAction(PAYLOAD));
+            await settle();
+            expect(pending()).toBe(true);
+            await advance(34999);
+            expect(pending()).toBe(true);
+            await advance(1);
+            expect(pending()).toBe(false);
+            expect(state.movementDetections.actionError).toBeNull();
+          });
+
+          it('is cleared at once for a failed action, and the day is loaded again', async () => {
+            run();
+            dispatch(actions.watchDayStart());
+            await settle();
+            (global.fetch as jest.Mock).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+            dispatch(actions.performAction(PAYLOAD));
+            await settle();
+            expect(pending()).toBe(false);
+            expect(state.movementDetections.actionError).toEqual(expect.objectContaining({key: 'a,b', code: 'failed'}));
+            expect(loadDay).toHaveBeenCalledTimes(2);
+          });
         });
       });
 
@@ -275,19 +872,39 @@ describe('modules', () => {
       describe('performAction', () => {
         const payload = {action: 'reopen' as const, detectionIds: ['a', 'b']};
 
-        it('posts for the selected date and reports success', () => {
+        const posted = (code: string | null) => {
           const generator = sagas.performAction(actions.performAction(payload));
           expect(generator.next().value).toEqual(select(sagas.dateSelector));
           expect(generator.next(DATE).value).toEqual(call(sagas.postAction, DATE, payload));
-          expect(generator.next(null).value).toEqual(put(actions.actionSucceeded('a,b')));
+          return {generator, next: generator.next(code).value};
+        };
+
+        it('keeps the row pending until the refreshed day is on screen, then reports success', () => {
+          const {generator, next} = posted(null);
+          expect(next).toEqual(call(sagas.refreshAndWait));
+          expect(generator.next().value).toEqual(put(actions.actionSucceeded('a,b')));
           expect(generator.next().done).toBe(true);
         });
 
-        it('reports a conflict', () => {
-          const generator = sagas.performAction(actions.performAction(payload));
-          generator.next();
-          generator.next(DATE);
-          expect(generator.next('conflict').value).toEqual(put(actions.actionFailed('a,b', 'conflict')));
+        it('shows a conflict with the current day', () => {
+          const {generator, next} = posted('conflict');
+          expect(next).toEqual(call(sagas.refreshAndWait));
+          expect(generator.next().value).toEqual(put(actions.actionFailed('a,b', 'conflict')));
+          expect(generator.next().done).toBe(true);
+        });
+
+        it('shows a failure at once and asks for the day without waiting', () => {
+          const {generator, next} = posted('failed');
+          expect(next).toEqual(call(sagas.requestRefreshId));
+          expect(generator.next(12).value).toEqual(put(actions.refreshDay(12)));
+          expect(generator.next().value).toEqual(put(actions.actionFailed('a,b', 'failed')));
+          expect(generator.next().done).toBe(true);
+        });
+
+        it.each([['forbidden'], ['invalid_request']])('reports %s without a refresh', code => {
+          const {generator, next} = posted(code);
+          expect(next).toEqual(put(actions.actionFailed('a,b', code as any)));
+          expect(generator.next().done).toBe(true);
         });
 
         it('reports a network error as failed (end to end with postAction)', async () => {
@@ -298,96 +915,82 @@ describe('modules', () => {
             getState: () => ({movementDetections: {date: DATE}}),
             dispatch: (action: any) => dispatched.push(action),
           }, sagas.performAction, actions.performAction(payload)).toPromise();
-          expect(dispatched).toEqual([actions.actionFailed('a,b', 'failed')]);
+          expect(dispatched).toEqual([
+            {type: actions.REFRESH_DAY, payload: {id: expect.any(Number)}},
+            actions.actionFailed('a,b', 'failed'),
+          ]);
           expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe(URL);
         });
       });
 
-      describe('toPilotHints', () => {
-        it('merges, sorts newest first, deduplicates and keeps at most three', () => {
-          const hints = sagas.toPilotHints([
-            {dateTime: '2026-07-01T08:00:00.000Z', firstname: 'Erika', lastname: 'Muster', email: 'pilot@example.ch', phone: '+41000000000'},
-            {dateTime: '2026-07-10T08:00:00.000Z', firstname: 'Erika', lastname: 'Muster', email: 'PILOT@example.ch', phone: '+41000000000'},
-            {dateTime: '2026-07-05T08:00:00.000Z', firstname: 'Max', lastname: 'Beispiel'},
-            {dateTime: '2026-07-04T08:00:00.000Z', firstname: 'Max', lastname: 'Beispiel'},
-            {dateTime: '2026-07-03T08:00:00.000Z', firstname: 'Hans', lastname: 'Test', email: 'hans@example.ch'},
-            {dateTime: '2026-07-02T08:00:00.000Z', firstname: 'Lea', lastname: 'Probe', email: 'lea@example.ch'},
-            {dateTime: '2026-07-09T08:00:00.000Z'},
-          ]);
-          expect(hints).toEqual([
-            {firstname: 'Erika', lastname: 'Muster', email: 'PILOT@example.ch', lastDate: '2026-07-10'},
-            {firstname: 'Max', lastname: 'Beispiel', lastDate: '2026-07-05'},
-            {firstname: 'Hans', lastname: 'Test', email: 'hans@example.ch', lastDate: '2026-07-03'},
-          ]);
-          expect(JSON.stringify(hints)).not.toContain('phone');
-          expect(JSON.stringify(hints)).not.toContain('+41');
-        });
-
-        it('uses the local date', () => {
-          expect(sagas.toPilotHints([{dateTime: '2026-07-01T22:30:00.000Z', email: 'pilot@example.ch'}]))
-            .toEqual([{email: 'pilot@example.ch', lastDate: '2026-07-02'}]);
-        });
-      });
-
       describe('loadPilots', () => {
-        it('loads departures and arrivals of the registration', () => {
+        const HINTS = [
+          {firstname: 'Erika', lastname: 'Muster', email: 'erika@example.ch', lastDate: '2026-07-10'},
+          {firstname: 'Max', lastname: 'Beispiel', lastDate: '2026-07-05'},
+        ];
+
+        it('loads the pilot hints of the registration from the API', () => {
           const generator = sagas.loadPilots(actions.loadPilots('HBXYZ'));
-          expect(generator.next().value).toEqual(call(remote.loadRecentByImmatriculation, '/departures', 'HBXYZ'));
-          const departures = querySnapshot({
-            d1: {dateTime: '2026-07-01T08:00:00.000Z', firstname: 'Erika', lastname: 'Muster', email: 'pilot@example.ch', phone: '079'},
-          });
-          expect(generator.next(departures).value).toEqual(call(remote.loadRecentByImmatriculation, '/arrivals', 'HBXYZ'));
-          const arrivals = querySnapshot({
-            a1: {dateTime: '2026-07-02T08:00:00.000Z', firstname: 'Max', lastname: 'Beispiel', email: 'max@example.ch'},
-          });
-          expect(generator.next(arrivals).value).toEqual(put(actions.pilotsLoaded('HBXYZ', [
-            {firstname: 'Max', lastname: 'Beispiel', email: 'max@example.ch', lastDate: '2026-07-02'},
-            {firstname: 'Erika', lastname: 'Muster', email: 'pilot@example.ch', lastDate: '2026-07-01'},
-          ])));
+          expect(generator.next().value).toEqual(call(remote.loadPilotHints, 'HBXYZ'));
+          expect(generator.next(HINTS).value).toEqual(put(actions.pilotsLoaded('HBXYZ', HINTS)));
           expect(generator.next().done).toBe(true);
         });
 
-        it('handles empty results', () => {
+        it('passes an empty list on', () => {
           const generator = sagas.loadPilots(actions.loadPilots('HBXYZ'));
           generator.next();
-          generator.next({val: () => null});
-          expect(generator.next({val: () => null}).value).toEqual(put(actions.pilotsLoaded('HBXYZ', [])));
+          expect(generator.next([]).value).toEqual(put(actions.pilotsLoaded('HBXYZ', [])));
         });
 
-        it('reports a failure', () => {
+        it('reports and logs a failure', () => {
           const generator = sagas.loadPilots(actions.loadPilots('HBXYZ'));
           generator.next();
-          expect(generator.throw(new Error('permission_denied')).value)
+          expect(generator.throw(new AppApiError('Failed', 500, null)).value)
             .toEqual(put(actions.pilotsLoaded('HBXYZ', null)));
+          expect(logError).toHaveBeenCalledTimes(1);
+          expect((logError as jest.Mock).mock.calls[0][0]).toBe('Failed to load recent pilots');
+        });
+
+        it('logs neither the registration nor the message of the error', () => {
+          const generator = sagas.loadPilots(actions.loadPilots('HBXYZ'));
+          generator.next();
+          generator.throw(new AppApiError(
+            'Failed to GET app/movement-detections/pilot-hints?registration=HBXYZ: 500', 500, null));
+          const logged = (logError as jest.Mock).mock.calls[0][1].message;
+          expect(logged).toContain('HTTP 500');
+          expect(logged).not.toContain('HBXYZ');
+          expect(logged).not.toContain('registration');
         });
       });
 
       describe('loadLinkCandidates', () => {
-        it('loads the movements of the day (bounds swapped) and sorts them by time', () => {
+        const CANDIDATES = [
+          {type: 'arrival', key: 'arr1', time: '10:00', immatriculation: 'HBTST1', route: 'circuits', landingCount: 3},
+          {type: 'departure', key: 'dep1', time: '11:30', immatriculation: 'HBXYZ', runway: '30', route: 'W'},
+        ];
+
+        it('loads the candidates of the day from the API', () => {
           const generator = sagas.loadLinkCandidates(actions.loadLinkCandidates(DATE));
-          const start = dates.negativeTimestampEndOfDay(DATE);
-          const end = dates.negativeTimestampStartOfDay(DATE);
-          expect(start).toBeLessThan(end);
-          expect(generator.next().value).toEqual(call(movementsRemote.loadLimited, '/departures', start, null, end));
-          const departures = querySnapshot({
-            dep1: {dateTime: '2026-07-14T09:30:00.000Z', immatriculation: 'HBXYZ', runway: '30', departureRoute: 'W', negativeTimestamp: -1},
-            depAnon: {dateTime: '2026-07-14T07:00:00.000Z', anonymized: true},
-          });
-          expect(generator.next({snapshot: departures}).value)
-            .toEqual(call(movementsRemote.loadLimited, '/arrivals', start, null, end));
-          const arrivals = querySnapshot({
-            arr1: {dateTime: '2026-07-14T08:00:00.000Z', immatriculation: 'HBTST1', arrivalRoute: 'circuits', landingCount: 3},
-          });
-          expect(generator.next({snapshot: arrivals}).value).toEqual(put(actions.linkCandidatesLoaded(DATE, [
-            {type: 'arrival', key: 'arr1', time: '10:00', immatriculation: 'HBTST1', route: 'circuits', landingCount: 3},
-            {type: 'departure', key: 'dep1', time: '11:30', immatriculation: 'HBXYZ', runway: '30', route: 'W'},
-          ])));
+          expect(generator.next().value).toEqual(call(remote.loadLinkCandidates, DATE));
+          expect(generator.next(CANDIDATES).value).toEqual(put(actions.linkCandidatesLoaded(DATE, CANDIDATES as any)));
+          expect(generator.next().done).toBe(true);
         });
 
-        it('reports an empty list on failure', () => {
+        it('reports an empty list on failure and logs it', () => {
           const generator = sagas.loadLinkCandidates(actions.loadLinkCandidates(DATE));
           generator.next();
           expect(generator.throw(new Error('x')).value).toEqual(put(actions.linkCandidatesLoaded(DATE, [])));
+          expect(logError).toHaveBeenCalledTimes(1);
+        });
+
+        it('logs the status of a refusal, not the message of the error', () => {
+          const generator = sagas.loadLinkCandidates(actions.loadLinkCandidates(DATE));
+          generator.next();
+          generator.throw(new AppApiError(
+            `Failed to GET app/movement-detections/days/${DATE}/link-candidates: 403`, 403, 'admin-required'));
+          const logged = (logError as jest.Mock).mock.calls[0][1].message;
+          expect(logged).toContain('HTTP 403');
+          expect(logged).not.toContain('app/movement-detections');
         });
       });
 
@@ -447,7 +1050,7 @@ describe('modules', () => {
           detectionIds: ['adsb_icao_4b1a2c_T_29712345'],
         };
 
-        it('links the saved movement to the detections of the row', () => {
+        const linked = (code: string | null) => {
           const generator = sagas.linkAfterSave(saveMovementSuccess('-Nnew', {type: 'departure'}));
           expect(generator.next().value).toEqual(select(sagas.pendingRecordSelector));
           expect(generator.next(pending).value).toEqual(call(sagas.postAction, DATE, {
@@ -455,8 +1058,31 @@ describe('modules', () => {
             detectionIds: ['adsb_icao_4b1a2c_T_29712345'],
             movement: {type: 'departure', key: '-Nnew'},
           }));
-          expect(generator.next(null).value).toEqual(put(actions.setPendingRecord(null)));
+          return {generator, next: generator.next(code).value};
+        };
+
+        it('links the saved movement, asks for the day and clears the pending record', () => {
+          const {generator, next} = linked(null);
+          expect(next).toEqual(call(sagas.requestRefreshId));
+          expect(generator.next(3).value).toEqual(put(actions.refreshDay(3)));
+          expect(generator.next().value).toEqual(put(actions.setPendingRecord(null)));
           expect(generator.next().value).toEqual(put(actions.clearActionError()));
+          expect(generator.next().done).toBe(true);
+        });
+
+        it.each([['conflict'], ['failed']])('asks for the day and stores the error on %s', code => {
+          const {generator, next} = linked(code);
+          expect(next).toEqual(call(sagas.requestRefreshId));
+          expect(generator.next(4).value).toEqual(put(actions.refreshDay(4)));
+          expect(generator.next().value)
+            .toEqual(put(actions.actionFailed('adsb_icao_4b1a2c_T_29712345', code as any, 'linkAfterSave')));
+          expect(generator.next().done).toBe(true);
+        });
+
+        it.each([['forbidden'], ['invalid_request']])('stores the error of %s without a refresh', code => {
+          const {generator, next} = linked(code);
+          expect(next)
+            .toEqual(put(actions.actionFailed('adsb_icao_4b1a2c_T_29712345', code as any, 'linkAfterSave')));
           expect(generator.next().done).toBe(true);
         });
 
@@ -470,15 +1096,6 @@ describe('modules', () => {
           const generator = sagas.linkAfterSave(saveMovementSuccess('-Nnew', {type: 'departure'}));
           generator.next();
           expect(generator.next(null).done).toBe(true);
-        });
-
-        it('stores the error when linking fails', () => {
-          const generator = sagas.linkAfterSave(saveMovementSuccess('-Nnew', {type: 'departure'}));
-          generator.next();
-          generator.next(pending);
-          expect(generator.next('failed').value)
-            .toEqual(put(actions.actionFailed('adsb_icao_4b1a2c_T_29712345', 'failed', 'linkAfterSave')));
-          expect(generator.next().done).toBe(true);
         });
       });
 

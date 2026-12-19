@@ -12,6 +12,13 @@ describe('modules', () => {
         expect(actions.dayLoaded({sources: {}})).toEqual({type: actions.DAY_LOADED, payload: {data: {sources: {}}}});
       });
 
+      it('creates the refresh actions of the polling', () => {
+        expect(actions.REFRESH_DAY).toBe('MOVEMENT_DETECTIONS_REFRESH_DAY');
+        expect(actions.DAY_REFRESHED).toBe('MOVEMENT_DETECTIONS_DAY_REFRESHED');
+        expect(actions.refreshDay(3)).toEqual({type: actions.REFRESH_DAY, payload: {id: 3}});
+        expect(actions.dayRefreshed(3)).toEqual({type: actions.DAY_REFRESHED, payload: {id: 3}});
+      });
+
       it('creates the operator action actions', () => {
         const payload = {action: 'contact' as const, detectionIds: ['adsb_icao_4b0001_T_1'], note: 'x'};
         expect(actions.performAction(payload)).toEqual({type: actions.PERFORM_ACTION, payload});
@@ -59,7 +66,7 @@ describe('modules', () => {
           .filter(([name, value]) => /^[A-Z_]+$/.test(name) && typeof value === 'string')
           .map(([, value]) => value);
         expect(new Set(types).size).toBe(types.length);
-        expect(types.length).toBe(17);
+        expect(types.length).toBe(19);
       });
     });
   });
