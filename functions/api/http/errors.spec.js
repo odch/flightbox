@@ -9,6 +9,7 @@ const {
   ApiError,
   STATUS_BY_CODE,
   validationError,
+  internalErrorWithReason,
   sendError,
   errorHandler,
 } = require('./errors');
@@ -138,6 +139,25 @@ describe('functions', () => {
           error: { code: 'internal', message: 'Internal error' },
         });
         expect(logger.error).toHaveBeenCalled();
+      });
+
+      // The client needs to know that nothing was saved (e.g. the database
+      // rules refused a write), but never the failure's own message.
+      it('answers an internal error with a reason chosen by the server, with the generic message', () => {
+        const res = fakeRes();
+
+        sendError(req, res, internalErrorWithReason('rules-rejected'));
+
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith({
+          error: { code: 'internal', message: 'Internal error', details: { reason: 'rules-rejected' } },
+        });
+      });
+
+      it('accepts only a plain reason for an internal error', () => {
+        expect(() => internalErrorWithReason('')).toThrow(TypeError);
+        expect(() => internalErrorWithReason('Lost connection to db')).toThrow(TypeError);
+        expect(() => internalErrorWithReason({ host: 'db' })).toThrow(TypeError);
       });
 
       it('logs non-Error values as they are', () => {

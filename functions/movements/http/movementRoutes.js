@@ -8,7 +8,7 @@ const { noStore } = require('../../api/http/noStore');
 const { appAuth, requireScope, requireCentralLogin, LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
-const { ApiError, validationError } = require('../../api/http/errors');
+const { ApiError, validationError, internalErrorWithReason } = require('../../api/http/errors');
 const { jsonBody } = require('../../api/http/jsonBody');
 const { REASONS, CODES } = require('../domain');
 const { hasOwn } = require('../domain/normalize');
@@ -76,7 +76,8 @@ function toApiError(result) {
 }
 
 // The domain accepted the write, the database rules did not: the two
-// disagree, which needs fixing. The caller gets a plain internal error.
+// disagree, which needs fixing. The caller gets an internal error with
+// reason rules-rejected (nothing was written).
 function logRulesDisagreement(req, { type, key }) {
   logger.error('Movement write rejected by database rules after the domain accepted it', {
     requestId: req.requestId,
@@ -98,7 +99,8 @@ function saveHandler({ repository, policy, isCreate }) {
     } catch (error) {
       if (error instanceof RulesRejectedError) {
         logRulesDisagreement(req, { type, key });
-        throw new ApiError('internal', 'Internal error');
+        // A refused write changes nothing: the client may say so.
+        throw internalErrorWithReason('rules-rejected');
       }
       throw error;
     }
