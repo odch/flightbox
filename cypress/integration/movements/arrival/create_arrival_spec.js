@@ -60,7 +60,18 @@ describe('movements', () => {
         cy.get(`[data-cy=runway-36]`).click();
         cy.get(`[data-cy=arrivalRoute-west]`).click();
         cy.get(`[data-cy=remarks]`).type('Testankunft');
+        // The app saves every movement through the API, never into the
+        // database directly
+        cy.intercept('POST', '**/api/app/movements/arrivals').as('create');
         cy.get(`[data-cy=next-button]`).click();
+
+        let apiKey;
+        cy.wait('@create').then(({response}) => {
+          expect(response.statusCode).to.equal(201);
+          expect(response.body.key).to.be.a('string');
+          expect(response.headers['cache-control']).to.include('no-store');
+          apiKey = response.body.key;
+        });
 
         // The finish page asks the payment API first (a cold start and, for
         // an arrival without a fee, up to 3 s of waiting for a fee the
@@ -75,6 +86,7 @@ describe('movements', () => {
           expect(keys.length).to.equal(1);
 
           createdArrivalKey = keys[0];
+          expect(createdArrivalKey).to.equal(apiKey);
 
           const movement = firebaseToLocal(arrivals[createdArrivalKey]);
 

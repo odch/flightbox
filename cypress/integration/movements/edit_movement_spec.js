@@ -110,7 +110,11 @@ describe('movements', () => {
 
       // Page 5: FlightPage — update remarks
       cy.get(`[data-cy=remarks]`).clear().type('Updated remark');
+      // The edit goes through the API, never into the database directly
+      cy.intercept('PATCH', '**/api/app/movements/departures/*').as('update');
       cy.get(`[data-cy=next-button]`).click();
+
+      cy.wait('@update').its('response.statusCode').should('equal', 200);
 
       // Wait for the finish page to confirm the save completed
       cy.get(`[data-cy=finish-button]`).should('be.visible');

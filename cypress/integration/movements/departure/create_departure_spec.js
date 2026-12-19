@@ -64,7 +64,18 @@ describe('movements', () => {
         cy.get(`[data-cy=route]`).type('Säntis Churfirsten Rheintal');
         cy.get(`[data-cy=remarks]`).type('Komme erst morgen zurück');
         cy.get(`[data-cy=next-button]`).click();
+        // The app saves every movement through the API, never into the
+        // database directly
+        cy.intercept('POST', '**/api/app/movements/departures').as('create');
         cy.get(`[data-cy=commit-requirement-dialog-confirm]`).click();
+
+        let apiKey;
+        cy.wait('@create').then(({response}) => {
+          expect(response.statusCode).to.equal(201);
+          expect(response.body.key).to.be.a('string');
+          expect(response.headers['cache-control']).to.include('no-store');
+          apiKey = response.body.key;
+        });
 
         cy.get(`[data-cy=finish-button]`).click();
         cy.hash().should('eq', '#/');
@@ -76,6 +87,7 @@ describe('movements', () => {
           expect(keys.length).to.equal(1);
 
           createdDepartureKey = keys[0];
+          expect(createdDepartureKey).to.equal(apiKey);
 
           const movement = firebaseToLocal(departures[createdDepartureKey]);
 

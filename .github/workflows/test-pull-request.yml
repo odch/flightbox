@@ -30,9 +30,9 @@ jobs:
           AUTH_STATIC_CREDENTIALS: ${{ secrets.CYPRESS_AUTH_STATIC_CREDENTIALS }}
         run: bash .github/scripts/deploy-cypress-testing.sh --if-changed
       - run: npm run cy:test
-      # The movement specs again, with the app built with
-      # movementWritesViaApi (projects/cypress-testing-api.json), plus the
-      # specs of cypress/integration/movements_api
+      # The movement specs again, with the app built from
+      # projects/cypress-testing-api.json (the same configuration under
+      # another title), plus the specs of cypress/integration/movements_api
       - run: npm run cy:test:api
   build_functions:
     if: '${{ github.event.pull_request.head.repo.full_name == github.repository }}'
