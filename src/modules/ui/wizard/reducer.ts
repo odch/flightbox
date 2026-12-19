@@ -11,6 +11,8 @@ interface WizardState {
   dialogs: Record<string, boolean>;
   itemKey?: string;
   showCommitRequirementsDialog?: boolean;
+  // Counts the wizards started (reset); optional for states built in specs.
+  session?: number;
 }
 
 const INITIAL_STATE: WizardState = {
@@ -19,7 +21,8 @@ const INITIAL_STATE: WizardState = {
   committed: false,
   values: {},
   commitError: null,
-  dialogs: {}
+  dialogs: {},
+  session: 0,
 };
 
 function setInitialized(state: WizardState, action: WizardAction & { type: typeof actions.WIZARD_SET_INITIALIZED }) {
@@ -49,8 +52,10 @@ function previousPage(state: WizardState) {
   });
 }
 
-function reset() {
-  return INITIAL_STATE;
+// A new session for every wizard: a save reports its outcome only to the
+// wizard that started it (movements/sagas.ts saveMovement).
+function reset(state: WizardState) {
+  return {...INITIAL_STATE, session: (state.session || 0) + 1};
 }
 
 function showDialog(state: WizardState, action: WizardAction & { type: typeof actions.WIZARD_SHOW_DIALOG }) {

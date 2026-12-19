@@ -31,11 +31,6 @@ function initialize() {
   initializeApp(config);
 }
 
-function firebase(path) {
-  initialize();
-  return ref(getDatabase(), path || '/');
-}
-
 export function watchAuthState(callback) {
   initialize();
   onAuthStateChanged(getAuth(), callback);
@@ -122,8 +117,6 @@ export function currentUid(): string | null {
   const user = getAuth().currentUser;
   return user ? user.uid : null;
 }
-
-export default firebase;
 
 if ((window as any).Cypress) {
   (window as any).firebase = {

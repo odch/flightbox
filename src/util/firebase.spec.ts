@@ -35,7 +35,7 @@ import {
   signOut,
   setPersistence,
 } from 'firebase/auth';
-import firebaseDefault, {
+import {
   watchAuthState,
   authenticate,
   requestSignInCode,
@@ -66,36 +66,24 @@ describe('util/firebase', () => {
     (getAuth as jest.Mock).mockReturnValue(mockAuth);
   });
 
-  describe('default export (firebase function)', () => {
-    it('returns a ref when called with a path', () => {
-      const result = firebaseDefault('/test');
-      expect(ref).toHaveBeenCalledWith(mockDb, '/test');
-      expect(result).toBe(mockRef);
-    });
-
-    it('returns root ref when called without path', () => {
-      const result = (firebaseDefault as any)();
-      expect(ref).toHaveBeenCalledWith(mockDb, '/');
-      expect(result).toBe(mockRef);
-    });
-
-    it('returns root ref when null path provided', () => {
-      const result = firebaseDefault(null);
-      expect(ref).toHaveBeenCalledWith(mockDb, '/');
-      expect(result).toBe(mockRef);
-    });
-
+  describe('initialization', () => {
     it('calls initializeApp when apps list is empty', () => {
       (getApps as jest.Mock).mockReturnValue([]);
-      firebaseDefault('/test');
+      watchAuthState(jest.fn());
       expect(initializeApp).toHaveBeenCalled();
     });
 
     it('does not call initializeApp when already initialized', () => {
       (getApps as jest.Mock).mockReturnValue([{}]);
-      firebaseDefault('/test');
+      watchAuthState(jest.fn());
       expect(initializeApp).not.toHaveBeenCalled();
     });
+  });
+
+  // The database reference helper was the direct write path of the
+  // movements; the app now saves them through the API.
+  it('has no default export', () => {
+    expect((firebaseModule as any).default).toBeUndefined();
   });
 
   describe('watchAuthState', () => {

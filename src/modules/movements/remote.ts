@@ -1,5 +1,4 @@
-import firebase, {getIdToken} from '../../util/firebase';
-import {child, update, push} from 'firebase/database';
+import {getIdToken} from '../../util/firebase';
 import {appApiRequest, AppApiError} from '../../util/appApi';
 import {firebaseToLocal} from '../../util/movements'
 import {saveMovementViaApi} from './remoteApi'
@@ -72,29 +71,11 @@ export async function deleteMovementByKey(movementType: string, key: string): Pr
   await appApiRequest('DELETE', path, await getIdToken());
 }
 
-// Per-aerodrome flag (projects/<name>.json, see projects/Configuration.md).
-// __CONF__ is not defined in unit tests unless a spec sets it.
-export function movementWritesViaApi(): boolean {
-  return typeof __CONF__ !== 'undefined' && __CONF__ !== null && __CONF__.movementWritesViaApi === true;
-}
-
+// Creating and editing a movement go through the app API on every project
+// (POST/PATCH app/movements/<type>[/<key>], see remoteApi.ts). The functions
+// write as the signed-in user, so the database rules still apply.
 export function saveMovement(path: string, key: string | null | undefined, movement: Record<string, unknown>): Promise<string> {
-  if (movementWritesViaApi()) {
-    return saveMovementViaApi(path, key, movement);
-  }
-  return new Promise(async (resolve, reject) => {
-    try {
-      if (key) {
-        await update(child(firebase(path), key), movement);
-        resolve(key);
-      } else {
-        const newRef = await push(firebase(path), movement);
-        resolve(newRef.key as string);
-      }
-    } catch (error) {
-      reject(error);
-    }
-  });
+  return saveMovementViaApi(path, key, movement);
 }
 
 // The movement list goes through the app API on every project (GET
