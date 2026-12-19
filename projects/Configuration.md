@@ -821,13 +821,15 @@ but unrecorded movements in the "Abgleich" tab of the admin area. With the flag 
   matching of a day when a movement of that day is created, changed or deleted,
 - the daily cleanup `scheduledCleanupMovementDetections` (03:45 Zurich time),
 
-and the database rules get the admin-readable node `/movementDetections`. Requires `movementDetection`. Disabled by
-default. With the flag off nothing of the above exists: no functions, no routes, no rules node, no admin tab.
+and the database rules get the node `/movementDetections`, locked for clients (indexes for the functions only).
+Requires `movementDetection`. Disabled by default. With the flag off nothing of the above exists: no functions, no
+routes, no rules node, no admin tab.
 
 The "Abgleich" tab and the node are not for every admin: only admins whose login has
-`/logins/<uid>/movementDetectionVisible` set to `true` see the tab, and the rules let only them read the node. Set it
-by hand in the Firebase console of the database (`<uid>` is the user's UID in Authentication); remove it to hide the
-tab again. The app reads it through `GET /api/users/me/session`. Other admins notice nothing of the feature.
+`/logins/<uid>/movementDetectionVisible` set to `true` see the tab, and the API serves the operator check and its
+actions only to them (they must also be admins in `/admins`). Set it by hand in the Firebase console of the database
+(`<uid>` is the user's UID in Authentication); remove it to hide the tab again. The app reads it through
+`GET /api/users/me/session`. Other admins notice nothing of the feature.
 
 Set it, together with `movementDetection`, at the top level for test and production, or in `environments.test` to
 try it on test first. Currently enabled on LSZE and LSZT (top level: test and production; LSZT from its circuit,

@@ -34,13 +34,7 @@ function lszeTestOnly() {
 const EXPECTED_NODE = {
   '.read': false,
   '.write': false,
-  days: {
-    $date: {
-      '.read': "auth !== null && root.child('admins/' + auth.uid).val() === true"
-        + " && root.child('logins/' + auth.uid + '/movementDetectionVisible').val() === true",
-      detections: { '.indexOn': ['source'] }
-    }
-  },
+  days: { $date: { detections: { '.indexOn': ['source'] } } },
   aircraftAddresses: { '.indexOn': ['at'] }
 };
 
@@ -104,6 +98,29 @@ describe('tasks', () => {
         expect(actual.rules).not.toHaveProperty('movementDetections');
         expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, conf)));
       }
+    });
+
+    // The operator check reads the detections through the app API
+    // (functions/movementDetections): no rule below the node may grant a
+    // client a read or a write, whatever is nested.
+    it.each(DETECTION_TARGETS)('%s: grants clients no read of the movement detections anywhere', target => {
+      const [project, env] = target.split('/');
+      const node = load().buildRules(projects.load(project), { env, project }).rules.movementDetections;
+      const grants = [];
+      const walk = (value, at) => Object.entries(value).forEach(([key, child]) => {
+        if (key === '.read' || key === '.write' || key === '.validate') {
+          grants.push([`${at}/${key}`, child]);
+        } else if (child && typeof child === 'object' && !Array.isArray(child)) {
+          walk(child, `${at}/${key}`);
+        }
+      });
+      walk(node, 'movementDetections');
+      expect(grants).toEqual([
+        ['movementDetections/.read', false],
+        ['movementDetections/.write', false],
+      ]);
+      expect(JSON.stringify(node)).not.toContain('auth');
+      expect(JSON.stringify(node)).not.toContain('movementDetectionVisible');
     });
 
     // The hash of the detection job's service token (/serviceTokens) is for

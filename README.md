@@ -454,10 +454,11 @@ own action the day is loaded again at once, and the row's buttons stay disabled 
 edited or recorded from the check shows once the movement trigger has recomputed the day: usually within seconds
 (the follow-ups), at the latest with the next 30 s poll.
 
-Each answer is logged with the request id, the caller's uid, the date and counts (for a row its kind, `d`, `x`,
-`s`, `t` and so on, not its id, which can hold a registration or an aircraft address); a refusal with its reason;
-never names, e-mail addresses, registrations or tokens, and nothing on a version poll. A failed row request is
-logged with `:rowId` in place of the row id in its path, a failed row read with the error's name only, and the
+The node `/movementDetections` is locked for clients on every project; the functions read and write it with the
+Admin SDK. Each answer is logged with the request id, the caller's uid, the date and counts (for a row its kind,
+`d`, `x`, `s`, `t` and so on, not its id, which can hold a registration or an aircraft address); a refusal with its
+reason; never names, e-mail addresses, registrations or tokens, and nothing on a version poll. A failed row request
+is logged with `:rowId` in place of the row id in its path, a failed row read with the error's name only, and the
 app's error report of a row that cannot be loaded names the HTTP status, not the path. The request logs of the
 platform keep the full URL, so they contain the row id and the registration of the pilot hints.
 
