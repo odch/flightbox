@@ -208,21 +208,14 @@ function process(rules, config) {
 
 // Movement detection (projects/<name>.json `movementDetectionEnabled`): the
 // node is only added when the flag is on for the env being built, so every
-// other project/env renders byte-identical rules. Detections are written by
-// the Cloud Functions only (admin SDK); admins read a day.
-// Only admins whose login has movementDetectionVisible (set by hand in the
-// database console) read the operator check; the other admins don't see it.
-const CAN_SEE_MOVEMENT_DETECTIONS = "root.child('logins/' + auth.uid + '/movementDetectionVisible').val() === true";
-
+// other project/env renders byte-identical rules. The Cloud Functions write
+// and read it with the admin SDK; clients reach the operator check through
+// the app API only (functions/movementDetections), so the node has no read
+// rule. The indexes serve the functions' queries.
 const MOVEMENT_DETECTION_RULES = {
   ".read": false,
   ".write": false,
-  "days": {
-    "$date": {
-      ".read": "auth !== null && " + IS_ADMIN + " && " + CAN_SEE_MOVEMENT_DETECTIONS,
-      "detections": { ".indexOn": ["source"] }
-    }
-  },
+  "days": { "$date": { "detections": { ".indexOn": ["source"] } } },
   "aircraftAddresses": { ".indexOn": ["at"] }
 };
 
