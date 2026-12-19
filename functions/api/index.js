@@ -198,6 +198,7 @@ if (projectConfig.movementDetectionEnabled === true) {
   require('./movementDetections').registerMovementDetectionRoutes(api, projectConfig, {
     ingestAuth: serviceTokenOrAdminAuth('/serviceTokens/movementDetection', 'movement-detection'),
     adminAuth: fbAdminAuth,
+    actionGate: operatorCheck.requireOperatorCheckForActions(),
   })
   operatorCheck.registerOperatorCheckRoutes(api, projectConfig)
 }

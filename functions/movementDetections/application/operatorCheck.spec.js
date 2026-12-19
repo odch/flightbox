@@ -2,7 +2,7 @@
 'use strict';
 
 const {
-  readDay, readDayVersion, readRow, listPilotHints, listLinkCandidates,
+  readDay, readDayVersion, readRow, listPilotHints, listLinkCandidates, authorizeOperatorAction,
 } = require('./operatorCheck');
 const { dayWindowOf } = require('../domain/linkCandidates');
 
@@ -265,6 +265,39 @@ describe('functions', () => {
           ['loadMovementsOfDay', 'departure', { startAt: '2026-03-28T23:00:00.000Z', endAt: '2026-03-29T21:59:59.999Z' }],
           ['loadMovementsOfDay', 'arrival', { startAt: '2026-03-28T23:00:00.000Z', endAt: '2026-03-29T21:59:59.999Z' }],
         ]);
+      });
+    });
+
+    describe('authorizeOperatorAction', () => {
+      it('lets an admin with the flag act after one flag read of its uid', async () => {
+        const p = ports();
+        expect(await authorizeOperatorAction({ actor: actor() }, { operatorFlags: p.operatorFlags })).toEqual({ ok: true });
+        expect(p.calls).toEqual([['loadVisibleFlag', 'admin-uid']]);
+      });
+
+      it.each([
+        ['a non-admin', actor({ uid: 'pilot-uid', isAdmin: false }), 'admin-required'],
+        ['a caller of the central login', actor({ uid: 'login:acc-1', scopes: [] }), 'admin-required'],
+        ['the guest', actor({ uid: 'guest', isGuest: true }), 'shared-session'],
+        ['the kiosk', actor({ uid: 'kiosk', isKiosk: true }), 'shared-session'],
+      ])('refuses %s without a flag read', async (label, caller, reason) => {
+        const p = ports();
+        expect(await authorizeOperatorAction({ actor: caller }, { operatorFlags: p.operatorFlags }))
+          .toEqual({ ok: false, code: 'permission-denied', reason });
+        expect(p.calls).toEqual([]);
+      });
+
+      it.each([[false], [null], ['true']])('refuses an admin whose flag is %p', async flag => {
+        const p = ports({ flag });
+        expect(await authorizeOperatorAction({ actor: actor() }, { operatorFlags: p.operatorFlags }))
+          .toEqual({ ok: false, code: 'permission-denied', reason: 'movement-detection-not-visible' });
+      });
+
+      it('passes a failing flag read on', async () => {
+        const p = ports();
+        p.operatorFlags.loadVisibleFlag.mockRejectedValue(new Error('database unavailable'));
+        await expect(authorizeOperatorAction({ actor: actor() }, { operatorFlags: p.operatorFlags }))
+          .rejects.toThrow('database unavailable');
       });
     });
   });

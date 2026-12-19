@@ -6,21 +6,30 @@ const { getDetectionConfig } = require('../movementDetections/config');
 const { IngestValidationError, parseIngestRequest, ingestDay } = require('../movementDetections/ingest');
 const { ActionError, parseActionRequest, applyAction } = require('../movementDetections/actions');
 const { byOf } = require('../movementDetections/model');
+const { noStore } = require('./http/noStore');
 
 // Movement detection API (registered only when the tenant enables
 // movementDetectionEnabled, see api/index.js):
 // - PUT  <path>/<date>/<adsb|ogn>: upload of the GitHub job (service token,
 //   see api/serviceTokenAuth.js) or an admin;
-// - POST <path>/<date>/actions: operator actions of the admins.
+// - POST <path>/<date>/actions: operator actions of the admins with the
+//   operator check (movementDetectionVisible), checked by `actionGate`
+//   (functions/movementDetections/http/actionGate.js) after `adminAuth`.
+//   Every answer of it, the refusals of both included, is not cacheable.
 const INGEST_PATHS = ['/v1/movement-detections/:date/:source', '/api/v1/movement-detections/:date/:source'];
 const ACTION_PATHS = ['/v1/movement-detections/:date/actions', '/api/v1/movement-detections/:date/actions'];
 
 const notFound = res => res.status(404).send({ error: 'not_found' });
 
-function registerMovementDetectionRoutes(app, projectConfig, { ingestAuth, adminAuth, db = getDatabase, now = Date.now }) {
+function registerMovementDetectionRoutes(app, projectConfig, {
+  ingestAuth, adminAuth, actionGate, db = getDatabase, now = Date.now,
+}) {
+  if (typeof actionGate !== 'function') {
+    throw new TypeError('actionGate is required');
+  }
   // The action path is registered first: /:date/actions must not be read as
   // a source named "actions" (PUT and POST differ anyway).
-  app.post(ACTION_PATHS, adminAuth, async (req, res) => {
+  app.post(ACTION_PATHS, noStore, adminAuth, actionGate, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!getDetectionConfig(projectConfig)) {
       return notFound(res);

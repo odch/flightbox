@@ -813,7 +813,7 @@ from the Open Glider Network) are compared with the movements recorded in Flight
 but unrecorded movements in the "Abgleich" tab of the admin area. With the flag on, the Cloud Functions get
 - `PUT /api/v1/movement-detections/<date>/<adsb|ogn>` (upload of the detection job with its service token, or an
   admin),
-- `POST /api/v1/movement-detections/<date>/actions` (operator actions, admins only),
+- `POST /api/v1/movement-detections/<date>/actions` (operator actions, admins with `movementDetectionVisible`),
 - the reads of the operator check `GET /api/app/movement-detections/days/<date>`, `.../days/<date>/version`,
   `.../days/<date>/rows/<rowId>`, `.../days/<date>/link-candidates` and `/api/app/movement-detections/pilot-hints`
   (see README, «Operator check»),
@@ -1011,7 +1011,8 @@ other branches cannot read its secrets. Then per project/env with the flag (curr
    with `firebase database:set /serviceTokens/movementDetection --data '{"sha256":"<hex>"}' --project <firebase
    project>`. To rotate the token, change the secret and the hash; until both are changed, the uploads fail with
    401.
-3. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections.
+3. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections, and
+   check that each of them is an admin (`/admins/<uid>`).
 4. Start the workflow once by hand ("Run workflow", source `both`) and check the "Abgleich" tab.
 
 **Teardown** (turning the flag off again), in this order:

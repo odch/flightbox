@@ -1,8 +1,8 @@
 'use strict';
 
 // Use cases of the operator check ("Abgleich"): the day, its version, one
-// row's prefill, pilot hints and link candidates. Every one asks the same
-// gate, in this order:
+// row's prefill, pilot hints and link candidates, plus the gate of the
+// operator actions. Every one asks the same gate, in this order:
 //   1. `enabled` false (no `movementDetection` block) -> not-found, for
 //      whoever asks (without it nothing of the operator check exists);
 //   2. the actor (domain/operatorAccess.js) -> permission-denied, without
@@ -104,6 +104,13 @@ async function listLinkCandidates({ actor, date }, ports) {
   return { ok: true, value: { date, candidates: candidatesOfDay({ departures, arrivals, date }) } };
 }
 
+// The gate of POST .../actions: the same rule as the reads. No `enabled`
+// check: the action route answers its own not_found after the gate.
+async function authorizeOperatorAction({ actor }, { operatorFlags }) {
+  const refusal = await refusalOf(actor, operatorFlags);
+  return refusal || { ok: true };
+}
+
 module.exports = {
-  readDay, readDayVersion, readRow, listPilotHints, listLinkCandidates,
+  readDay, readDayVersion, readRow, listPilotHints, listLinkCandidates, authorizeOperatorAction,
 };
