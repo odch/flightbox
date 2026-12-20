@@ -181,19 +181,7 @@ function listQueryOf(req) {
 function listHandler({ repository, policy }) {
   return asyncRoute(async (req, res) => {
     const query = listQueryOf(req);
-    let result;
-    try {
-      result = await listMovements({ repository, policy: policy(), actor: req.actor, ...query });
-    } catch (error) {
-      if (error instanceof RulesRejectedError) {
-        logger.error('Movement list rejected by database rules after the API allowed it', {
-          requestId: req.requestId,
-          uid: req.actor.uid,
-        });
-        throw new ApiError('internal', 'Internal error');
-      }
-      throw error;
-    }
+    const result = await listMovements({ repository, policy: policy(), actor: req.actor, ...query });
     if (result.ok === false) {
       // The only refusal of the use case: guest and kiosk.
       throw new ApiError('permission-denied', DELETE_MESSAGES[REASONS.SHARED_SESSION],

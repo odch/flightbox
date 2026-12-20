@@ -726,14 +726,24 @@ describe('functions', () => {
         expect((await list({ from: FROM, to: TO }, null)).status).toBe(401);
       });
 
-      it('answers 500 and logs when the database rules deny what the API allowed', async () => {
-        repository.listMovements.mockRejectedValue(new RulesRejectedError('departures', 'read'));
+      // The server reads the list (Admin SDK): the database rules deny it
+      // nothing, so a failing read is an internal error like any other.
+      // The read's error here carries no address, so the last check only
+      // shows that the handler and the use case add none of their own to
+      // the log; that the owner query's error loses the address is the
+      // adapter's (rtdbMovementRepository.spec.js).
+      it('answers 500 without details when a list read fails, adding no address to the log', async () => {
+        repository.listMovements.mockRejectedValue(new Error('database down'));
 
         const response = await list({ from: FROM, to: TO });
 
         expect(response.status).toBe(500);
-        expect(logger.error).toHaveBeenCalledWith(
-          'Movement list rejected by database rules after the API allowed it', expect.objectContaining({ uid: 'pilot-uid' }));
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+        expect(logger.error).toHaveBeenCalledWith('API request failed', expect.objectContaining({
+          requestId: response.headers.get('x-request-id'),
+        }));
+        expect(JSON.stringify(logger.error.mock.calls)).not.toContain('pilot@example.com');
       });
 
       it.each(['guest', 'kiosk'])('refuses %s on the period list', async uid => {
