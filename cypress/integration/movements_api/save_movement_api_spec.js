@@ -4,10 +4,19 @@
 const CREATE_DEPARTURE = '**/api/app/movements/departures';
 const UPDATE_DEPARTURE = '**/api/app/movements/departures/*';
 
-const readDepartures = () =>
-  cy.window().then(win =>
-    win.firebase.getRef('/departures').once('value').then(snapshot => snapshot.val() || {})
-  );
+// The keys of the stored departures, through the list API (all times; the
+// static login foo lists every movement here)
+const storedDepartureKeys = () =>
+  cy.listStoredMovements('departure').then(departures => departures.map(departure => departure.key));
+
+// Whether the static login's list holds the departure in the span of
+// exactly `ms` (from=to=ms). Its list asks the database for the movements
+// by negativeTimestamp between -to and -from, so the row is there only if
+// the stored negativeTimestamp is -ms.
+const listedAt = (key, ms) =>
+  cy.window().then({timeout: 20000}, win =>
+    win.firebase.apiRequest('GET', `app/movements/list?from=${ms}&to=${ms}`)
+      .then(answer => (answer.movements || []).some(movement => movement.type === 'departure' && movement.key === key)));
 
 // After "next" on the departure/arrival page the wizard checks the location
 // asynchronously; confirm the dialog if it shows up.
@@ -91,20 +100,21 @@ describe('movements_api', () => {
       });
       cy.get('[data-cy=finish-button]').should('be.visible');
 
-      cy.get('@key').then(key => readDepartures().then(departures => {
-        expect(Object.keys(departures)).to.deep.equal([key]);
-        const stored = departures[key];
-        expect(stored.remarks).to.equal('Created via API');
-        // Set by the server, derived from dateTime
-        expect(stored.negativeTimestamp).to.equal(-Date.parse(stored.dateTime));
-        // The static Cypress login has no e-mail, so the movement may be
-        // ownerless; the order key exists exactly when createdBy does.
-        if (stored.createdBy) {
-          expect(stored.createdBy_orderKey.startsWith(`${stored.createdBy}_`)).to.equal(true);
-        } else {
-          expect(stored).not.to.have.property('createdBy_orderKey');
-        }
-      }));
+      cy.get('@key').then(key => {
+        storedDepartureKeys().should('deep.equal', [key]);
+        cy.readMovement('departure', key).then(stored => {
+          expect(stored, 'the stored departure').to.be.an('object');
+          expect(stored.remarks).to.equal('Created via API');
+          // Set by the server, derived from dateTime: the database finds the
+          // departure by negativeTimestamp at exactly its dateTime
+          listedAt(key, Date.parse(stored.dateTime)).should('equal', true);
+          // The static Cypress login has no e-mail, so the movement is
+          // ownerless. The API never delivers the order key (internal to the
+          // database's queries); that it exists exactly when createdBy does
+          // is covered by functions/movements/domain/prepareWrite.spec.js.
+          expect(stored).not.to.have.property('createdBy');
+        });
+      });
 
       // Edit it from the movement list as admin, like edit_movement_spec
       cy.logout();
@@ -133,9 +143,10 @@ describe('movements_api', () => {
       cy.wait('@update').its('response.statusCode').should('equal', 200);
       cy.get('[data-cy=finish-button]').should('be.visible');
 
-      cy.get('@key').then(key => readDepartures().then(departures => {
-        expect(departures[key].remarks).to.equal('Edited via API');
-      }));
+      cy.get('@key').then(key => cy.readMovement('departure', key)).then(stored => {
+        expect(stored, 'the stored departure').to.be.an('object');
+        expect(stored.remarks).to.equal('Edited via API');
+      });
     });
 
     it('shows the validation error of the API and stores nothing', () => {
@@ -157,9 +168,7 @@ describe('movements_api', () => {
       cy.contains('Validation failed: runway').should('be.visible');
       cy.get('[data-cy=finish-button]').should('not.exist');
 
-      readDepartures().then(departures => {
-        expect(departures).to.deep.equal({});
-      });
+      storedDepartureKeys().should('deep.equal', []);
     });
 
     it('saves a new departure only once on a double click', () => {
@@ -183,9 +192,7 @@ describe('movements_api', () => {
       cy.wait(2000);
       cy.get('@create.all').should('have.length', 1);
 
-      readDepartures().then(departures => {
-        expect(Object.keys(departures)).to.have.length(1);
-      });
+      storedDepartureKeys().should('have.length', 1);
     });
 
     it('keeps the entries when the connection drops while saving, and saves them on the next try', () => {

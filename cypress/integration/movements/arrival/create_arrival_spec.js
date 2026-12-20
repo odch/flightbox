@@ -23,9 +23,7 @@ describe('movements', () => {
 
       after(() => {
         if (createdArrivalKey) {
-          cy.window().then(win => {
-            win.firebase.getRef(`/arrivals/${createdArrivalKey}`).remove();
-          });
+          cy.removeMovement('arrival', createdArrivalKey);
         }
 
         cy.logout();
@@ -79,16 +77,19 @@ describe('movements', () => {
         cy.get(`[data-cy=finish-button]`, {timeout: 20000}).click();
         cy.hash().should('eq', '#/');
 
-        cy.window().then(win => win.firebase.getRef('/arrivals').once('value').then(snapshot => {
-          const arrivals = snapshot.val();
-
-          const keys = Object.keys(arrivals);
+        // Exactly one arrival is stored (the global before() removed all
+        // others): the one the API created. Listed and read through the API.
+        cy.listStoredMovements('arrival').then(arrivals => {
+          const keys = arrivals.map(movement => movement.key);
           expect(keys.length).to.equal(1);
 
           createdArrivalKey = keys[0];
           expect(createdArrivalKey).to.equal(apiKey);
+        });
 
-          const movement = firebaseToLocal(arrivals[createdArrivalKey]);
+        cy.then(() => cy.readMovement('arrival', createdArrivalKey)).then(stored => {
+          expect(stored, 'the stored arrival').to.be.an('object');
+          const movement = firebaseToLocal(stored);
 
           expectLastOfMonth(movement.date);
           expectMinutes(movement.time, [1, 16, 31, 46]);
@@ -107,7 +108,7 @@ describe('movements', () => {
           expect(movement.email).to.equal('max@example.com');
           expect(movement.remarks).to.equal('Testankunft');
           expect(movement.runway).to.equal('36');
-        }));
+        });
       });
     });
   });

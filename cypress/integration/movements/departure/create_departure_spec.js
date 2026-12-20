@@ -23,9 +23,7 @@ describe('movements', () => {
 
       after(() => {
         if (createdDepartureKey) {
-          cy.window().then(win => {
-            win.firebase.getRef(`/departures/${createdDepartureKey}`).remove();
-          });
+          cy.removeMovement('departure', createdDepartureKey);
         }
 
         cy.logout();
@@ -80,16 +78,19 @@ describe('movements', () => {
         cy.get(`[data-cy=finish-button]`).click();
         cy.hash().should('eq', '#/');
 
-        cy.window().then(win => win.firebase.getRef('/departures').once('value').then(snapshot => {
-          const departures = snapshot.val();
-
-          const keys = Object.keys(departures);
+        // Exactly one departure is stored (the global before() removed all
+        // others): the one the API created. Listed and read through the API.
+        cy.listStoredMovements('departure').then(departures => {
+          const keys = departures.map(movement => movement.key);
           expect(keys.length).to.equal(1);
 
           createdDepartureKey = keys[0];
           expect(createdDepartureKey).to.equal(apiKey);
+        });
 
-          const movement = firebaseToLocal(departures[createdDepartureKey]);
+        cy.then(() => cy.readMovement('departure', createdDepartureKey)).then(stored => {
+          expect(stored, 'the stored departure').to.be.an('object');
+          const movement = firebaseToLocal(stored);
 
           // we selected the last day of the month
           expectLastOfMonth(movement.date);
@@ -114,7 +115,7 @@ describe('movements', () => {
           expect(movement.remarks).to.equal('Komme erst morgen zurück');
           expect(movement.route).to.equal('Säntis Churfirsten Rheintal');
           expect(movement.runway).to.equal('36');
-        }));
+        });
       });
     });
   });

@@ -1,4 +1,4 @@
-// Tests write movements directly to Firebase (not via UI) to isolate trigger behavior.
+// Tests write movements through the app API (not via UI) to isolate trigger behavior.
 // Cloud Function triggers are async, so cy.waitForAssociation polls the movement list
 // API until settled (the associations are locked for direct reads).
 // See cypress/CYPRESS_TESTING_SETUP.md for required persistent DB data.
@@ -16,7 +16,7 @@ describe('associated movements', () => {
   const dt = (offsetMinutes) => {
     const d = new Date(`${base}T00:00:00Z`);
     d.setMinutes(d.getMinutes() + offsetMinutes);
-    return d.toISOString(); // YYYY-MM-DDTHH:mm:ss.mmmZ — matches Firebase rules
+    return d.toISOString(); // YYYY-MM-DDTHH:mm:ss.mmmZ, as the API requires
   };
 
   // Returns HH:mm in Europe/Zurich — a substring of the "HH:mm Uhr" the app renders.
@@ -27,7 +27,6 @@ describe('associated movements', () => {
     return {
       immatriculation,
       dateTime,
-      negativeTimestamp: -new Date(dateTime).getTime(),
       departureRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -47,7 +46,6 @@ describe('associated movements', () => {
     return {
       immatriculation,
       dateTime,
-      negativeTimestamp: -new Date(dateTime).getTime(),
       arrivalRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -62,9 +60,13 @@ describe('associated movements', () => {
     };
   };
 
-  // Helpers — all return Cypress chains
-  const pushRef = (path, data) =>
-    cy.window().then(win => win.firebase.getRef(path).push(data));
+  // Helpers — all return Cypress chains. The path names the list of the
+  // movement ('/departures' or '/arrivals'); the server derives
+  // negativeTimestamp and the owner.
+  const typeOf = path => (path === '/departures' ? 'departure' : 'arrival');
+
+  // Creates the movement through the app API; yields {key}
+  const pushRef = (path, data) => cy.createMovement(typeOf(path), data);
 
   // Writes a movement and waits until its trigger has set its association
   // ("none" too), so the trigger of the next movement sees it. Each trigger
@@ -73,14 +75,18 @@ describe('associated movements', () => {
   // wrote after its trigger would overwrite the association with "none".
   const pushSettled = (path, data) =>
     pushRef(path, data).then(ref =>
-      cy.waitForAssociation(path === '/departures' ? 'departure' : 'arrival', ref.key, 'any').then(() => ref)
+      cy.waitForAssociation(typeOf(path), ref.key, 'any').then(() => ref)
     );
 
-  const removeRef = (path) =>
-    cy.window().then(win => win.firebase.getRef(path).remove());
+  // Deletes a movement in a test: it must be deleted (204)
+  const removeRef = (path, key) => cy.deleteMovement(typeOf(path), key);
+
+  // Cleanup: also when the test deleted it already (404)
+  const cleanUp = (path, key) => cy.removeMovement(typeOf(path), key);
 
   // Each scenario has its own before/after to guarantee a clean auth state.
-  // cy.loginAdmin() is used for direct DB writes (full access).
+  // cy.loginAdmin() writes and deletes the movements through the API (on
+  // this project with shared access any login could).
   const setupAuth = () => {
     cy.visit('#/');
     cy.loginAdmin();
@@ -165,11 +171,11 @@ describe('associated movements', () => {
 
     afterEach(() => {
       if (departureKey) {
-        removeRef(`/departures/${departureKey}`);
+        cleanUp('/departures', departureKey);
         departureKey = null;
       }
       if (arrivalKey) {
-        removeRef(`/arrivals/${arrivalKey}`);
+        cleanUp('/arrivals', arrivalKey);
         arrivalKey = null;
       }
       cy.wait(3000); // give onDelete Cloud Functions time to clean up /movementAssociations
@@ -244,11 +250,11 @@ describe('associated movements', () => {
 
     afterEach(() => {
       if (departureKey) {
-        removeRef(`/departures/${departureKey}`);
+        cleanUp('/departures', departureKey);
         departureKey = null;
       }
       if (arrivalKey) {
-        removeRef(`/arrivals/${arrivalKey}`);
+        cleanUp('/arrivals', arrivalKey);
         arrivalKey = null;
       }
       cy.wait(3000); // give onDelete Cloud Functions time to clean up /movementAssociations
@@ -284,7 +290,7 @@ describe('associated movements', () => {
       );
 
       // Delete the departure
-      cy.then(() => removeRef(`/departures/${departureKey}`));
+      cy.then(() => removeRef('/departures', departureKey));
 
       // Arrival association should reset to {type: 'none'}
       cy.then(() =>
@@ -309,11 +315,11 @@ describe('associated movements', () => {
 
     afterEach(() => {
       if (departureKey) {
-        removeRef(`/departures/${departureKey}`);
+        cleanUp('/departures', departureKey);
         departureKey = null;
       }
       if (arrivalKey) {
-        removeRef(`/arrivals/${arrivalKey}`);
+        cleanUp('/arrivals', arrivalKey);
         arrivalKey = null;
       }
       cy.wait(3000); // give onDelete Cloud Functions time to clean up /movementAssociations
@@ -349,7 +355,7 @@ describe('associated movements', () => {
       );
 
       // Delete the arrival
-      cy.then(() => removeRef(`/arrivals/${arrivalKey}`));
+      cy.then(() => removeRef('/arrivals', arrivalKey));
 
       // Departure association should reset to {type: 'none'}
       cy.then(() =>
@@ -374,11 +380,11 @@ describe('associated movements', () => {
 
     afterEach(() => {
       if (departureKey) {
-        removeRef(`/departures/${departureKey}`);
+        cleanUp('/departures', departureKey);
         departureKey = null;
       }
       if (arrivalKey) {
-        removeRef(`/arrivals/${arrivalKey}`);
+        cleanUp('/arrivals', arrivalKey);
         arrivalKey = null;
       }
       cy.wait(3000); // give onDelete Cloud Functions time to clean up /movementAssociations
@@ -461,11 +467,11 @@ describe('associated movements', () => {
 
     afterEach(() => {
       if (departureKey) {
-        removeRef(`/departures/${departureKey}`);
+        cleanUp('/departures', departureKey);
         departureKey = null;
       }
       if (arrivalKey) {
-        removeRef(`/arrivals/${arrivalKey}`);
+        cleanUp('/arrivals', arrivalKey);
         arrivalKey = null;
       }
       cy.wait(3000); // give onDelete Cloud Functions time to clean up /movementAssociations
@@ -566,15 +572,15 @@ describe('associated movements', () => {
 
     afterEach(() => {
       if (depBKey) {
-        removeRef(`/departures/${depBKey}`);
+        cleanUp('/departures', depBKey);
         depBKey = null;
       }
       if (arrAKey) {
-        removeRef(`/arrivals/${arrAKey}`);
+        cleanUp('/arrivals', arrAKey);
         arrAKey = null;
       }
       if (depDKey) {
-        removeRef(`/departures/${depDKey}`);
+        cleanUp('/departures', depDKey);
         depDKey = null;
       }
       cy.wait(3000); // give onDelete Cloud Functions time to clean up /movementAssociations
