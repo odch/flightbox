@@ -82,7 +82,9 @@ from what runs there (`.github/scripts/deploy-cypress-testing.sh --if-changed`):
   fail until they take the change over (e.g. `resetMovementsTestData` clearing
   the lock date). Once the rules that lock `/logins` and `/profiles` are
   deployed, the runs of branches that still read them (e.g. `admin_spec.js`)
-  fail.
+  fail. The specs and support files themselves no longer read or write the
+  database (see «Movement test data through the API»); only the refusal
+  checks send it requests, which the rules must refuse.
 
 The workflow «Deploy (cypress-testing)» (`.github/workflows/deploy-cypress-testing.yml`)
 deploys a chosen branch by hand («Run workflow»), e.g. for a local Cypress run.
@@ -150,6 +152,38 @@ its change marker and the associations come through the API as well
 specs clean up through
 the API (`DELETE app/movements/<type>/<key>`, a `404` when the test deleted
 the movement already).
+
+### Refusal checks against the database
+
+Where a spec shows that the rules lock a node (e.g. `/settings/...`,
+`/messages`, `/status`, `/card-payments`, `/profiles`, `/logins`,
+`/movementAssociations`, `paymentMethod` of an arrival), it sends the request
+to the REST API of the Realtime Database itself, with the ID token of the
+signed-in user (`?auth=<ID token>`), as a client that went around the app
+API would: `cy.expectDatabaseRefusal(method, path, body)` and
+`cy.databaseRequest(method, path, body)` in `cypress/support/commands.js`.
+`GET` reads, `PUT`/`PATCH`/`POST`/`DELETE` write like the SDK's `set`,
+`update`, `push` and `remove`. The rules refuse with `401` and the error
+`Permission denied` (a broken token gets `401` with another error, so the
+check tells them apart); where a write was checked, the spec reads the data
+back through the API to show that nothing changed.
+
+* The database URL comes from the project config
+  (`environments.test.firebaseDatabaseUrl` of `projects/cypress-testing.json`;
+  `cypress-testing-api` extends it and uses the same database), handed to the
+  specs as `Cypress.expose('databaseUrl')` by `cypress.config.js`.
+* The ID token comes from `win.firebase.getIdToken()`, exposed in
+  `src/util/firebase.ts` while Cypress runs. `cy.request` does not log these
+  requests (their URL carries the token); a line with method, path and status
+  is logged instead. When such a request fails at the network level (DNS,
+  TLS, timeout), Cypress prints the full URL in the error; a `fail` handler
+  in `cypress/support/e2e.js` replaces every token in a failure's message
+  and stack by `<token>` (`cypress/support/redactTokens.js`) before Cypress
+  reports it. The token would otherwise be the short-lived (1 h) ID token
+  of a static test login on `cypress-testing`; the REST API of the
+  database accepts ID tokens only as `auth=` in the URL, not in a header.
+* Each path segment is URL-encoded, so a key goes to the database as it is
+  (e.g. `foo@example%2Ecom` in `profile_spec.js`).
 
 Each test starts on a blank page (Cypress test isolation, `testIsolation` is
 on by default), so the new and changed specs sign in again in `beforeEach`
@@ -223,16 +257,54 @@ Keep everything else out of `/aerodromes`:
   would fill in all European aerodromes, `LSZR` among them.
 
 The spec writes its movements with the aircraft `HBENR` (external, no
-settings entry) and removes them afterwards.
+settings entry) through the app API, reads them back there (`GET
+app/movements/<type>/<key>`, polled until the trigger has written), changes
+their location with `PATCH` and deletes them afterwards.
+
+## Movement test data through the API
+
+No spec and no support file seeds, reads back or removes movements in
+`/departures` and `/arrivals` directly; only the refusal checks (see above)
+send requests there, which the rules must refuse. The commands of `cypress/support/commands.js` go through the app API
+as the signed-in user:
+
+| Command | Request |
+|---|---|
+| `cy.createMovement(type, movement)` | `POST app/movements/<type>s`, yields `{key}` |
+| `cy.updateMovement(type, key, changes)` | `PATCH app/movements/<type>s/<key>` |
+| `cy.readMovement(type, key)` | `GET app/movements/<type>s/<key>` (the full movement: access is shared here), `null` for `404` |
+| `cy.waitForMovement(type, key, settled, what)` | the same `GET`, polled until `settled(movement)` |
+| `cy.listStoredMovements(type)` | `GET app/movements/list?from=0` (all times), the rows of the type; fails when the answer is cut off |
+| `cy.deleteMovement(type, key)` | `DELETE app/movements/<type>s/<key>`, must answer `204` |
+| `cy.removeMovement(type, key)` | the same for cleanups, `404` accepted |
+| `cy.resetMovementsTestData()` | clears the lock date, then lists and deletes every movement (as admin) |
+
+`type` is `departure` or `arrival`. The API checks what the app's wizard
+requires (runway `36`, flight type `private` for `Flugzeug`, the routes of
+this project), and the server sets `negativeTimestamp`, `createdBy` and its
+order key: the static logins `admin` and `foo` have no e-mail, so their
+movements have no owner, as before. The API never delivers
+`negativeTimestamp` and `createdBy_orderKey`;
+`save_movement_api_spec.js` shows the derived `negativeTimestamp` by finding
+the movement in the list of exactly its `dateTime` (the list asks the
+database by `negativeTimestamp`).
+
+Deleting through the API has limits the direct `remove()` did not have: a
+movement in the locked period (`409`, the reset clears the lock date first)
+and an anonymized one (`409`) are not deleted, and the list leaves out
+stored rows it cannot read (logged by the function as skipped). The reset
+fails with the keys of any movement it could not delete; remove such
+leftovers by hand (below).
 
 ## Test isolation
 
-The association spec (`associated_movements_spec.js`) writes directly to Firebase
-instead of using the UI, to isolate trigger behavior from form validation.
+The association spec (`associated_movements_spec.js`) writes its movements
+through the app API instead of using the UI, to isolate trigger behavior from
+form validation.
 
 Each test:
-- Writes to `/departures` and/or `/arrivals`
-- Cleans up in `afterEach`: removes movements from `/departures` and `/arrivals`
+- Creates departures and/or arrivals (`cy.createMovement`)
+- Cleans up in `afterEach` (`cy.removeMovement`)
 
 `/movementAssociations` is locked for clients (`.read` and `.write` false), so only the
 Cloud Functions (admin SDK) read and write there. Movement deletions trigger `onDelete`
@@ -252,8 +324,10 @@ direct reads of `/movementAssociations` and `/movementChanges` are refused and t
 e-mail login sees only its own rows while a static login sees them with masked contact data.
 
 **Important:** The existing `create_departure_spec.js` asserts exactly 1 departure exists.
-The association spec uses `afterEach` cleanup to avoid leaving data that interferes.
-If a test run is interrupted, clean up manually:
+The association spec uses `afterEach` cleanup to avoid leaving data that interferes, and
+the global `before()` of `cypress/support/e2e.js` resets the movements before each spec
+(`cy.resetMovementsTestData()`). If that reset fails on a movement the API does not
+delete (see above), clean up manually:
 
 ```bash
 # Via Firebase CLI (use --instance for the EU database)
@@ -327,12 +401,10 @@ the admin export tab, whose data comes from the admin routes of the API
 (`GET /api/reports/...`, README «Admin reports»): the airstat CSV and the
 twelve months of the yearly summary come ready from the server, the other
 files are built in the browser. The routes exist in every
-deploy; no extra config is needed. The spec seeds its movements of last
-month directly in `/departures` and `/arrivals` (as the association spec
-does) and removes them again as admin after its last test, so they do not
-pile up in the shared project; once clients can no longer write those nodes,
-the seeding and the removal have to move to the test-only seeding of the
-movements.
+deploy; no extra config is needed. The spec creates its movements of last
+month through the app API (as the association spec does) and deletes them
+again as admin after its last test, so they do not pile up in the shared
+project.
 
 It checks the requests (Bearer token, query, no personal data without the
 internal columns), the answers (for the airstat CSV `no-store` and
