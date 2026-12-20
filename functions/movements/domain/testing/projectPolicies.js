@@ -2,11 +2,12 @@
 
 // Test helper (specs and test/rules only, never required by deployed code):
 // the movement policy and the database-rules config of real projects, both
-// built from projects/<name>.json the way the deploy builds them.
+// built from projects/<name>.json the way the deploy builds them. Since PR
+// I3c the rules lock every client out and differ only in the indexes of
+// the movement detections, so a variant is one movement policy.
 
 const projects = require('../../../../projects');
 const { buildServerConfig } = require('../../../../tasks/generateServerConfig');
-const { buildRules } = require('../../../../tasks/processFirebaseRules');
 const { buildMovementPolicy } = require('../policy');
 const { DEPLOYED_PROJECTS } = require('./deployedProjects');
 
@@ -20,12 +21,12 @@ const NAMED_VARIANTS = Object.freeze({
   'lsze-lockOnDateTime': { project: 'lsze', env: 'test', overrides: { lockOnDateTime: true } },
 });
 
-// The variants most specs and the read/list parity runs take.
+// The variants most specs and the list runs of test/rules take.
 const VARIANT_NAMES = Object.freeze(Object.keys(NAMED_VARIANTS));
 
 function buildVariant(name, { project, env, overrides }) {
-  // gulpfile.js builds the rules from projects.load() (top level only); the
-  // functions config is the env-merged view of the same file.
+  // gulpfile.js builds the rules from projects.load(); the functions config
+  // is the env-merged view of the same file.
   const rulesConfig = { ...projects.load(project), ...overrides };
   const serverConfig = buildServerConfig(project, rulesConfig, env);
   const result = {
@@ -59,22 +60,18 @@ function stableStringify(value) {
   return JSON.stringify(value);
 }
 
-// The built rules of the movement nodes (all a movement write meets) and
-// the whole movement policy of a variant. Two variants with the same
-// signature decide every movement write alike, on both sides.
-function variantSignature({ project, env, rulesConfig, policy }) {
-  const { rules } = buildRules(rulesConfig, { env, project });
-  return stableStringify({
-    rules: { departures: rules.departures, arrivals: rules.arrivals },
-    policy,
-  });
+// The whole movement policy of a variant: two variants with the same
+// signature decide every movement read and write alike (the domain is the
+// only gate; the rules decide nothing).
+function variantSignature({ policy }) {
+  return stableStringify({ policy });
 }
 
 const deployedName = (project, env) => (env === 'test' ? project : `${project}-${env}`);
 
-// Every distinct (rules, policy) pair the deploy builds (deployedProjects.js),
-// named after the first project/env that has it; a pair equal to a named
-// variant maps to that one. The named variants come first, so the
+// Every distinct policy the deploy builds (deployedProjects.js), named after
+// the first project/env that has it; one equal to a named variant maps to
+// that one. The named variants come first, so the
 // lsze-lockOnDateTime variant stays even where a project has the same.
 function buildDeployedVariants() {
   const definitions = { ...NAMED_VARIANTS };
@@ -106,9 +103,8 @@ const deployedVariants = () => {
 };
 
 /**
- * The variants the write parity runs take: one per distinct (built
- * movement rules, movement policy) pair of the deployed projects, plus the
- * named ones.
+ * The variants the case runs of test/rules take: one per distinct movement
+ * policy of the deployed projects, plus the named ones.
  */
 function deployedVariantNames() {
   return Object.freeze(Object.keys(deployedVariants().definitions));

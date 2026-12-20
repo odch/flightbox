@@ -28,7 +28,6 @@ const { ref, get } = require('firebase/database');
 const projects = require('../../projects');
 const { buildRules } = require('../../tasks/processFirebaseRules');
 const { buildServerConfigFor } = require('../../tasks/generateServerConfig');
-const { sanitizeForEmulator } = require('./emulatorRules');
 
 const fromFunctions = name => require(require.resolve(name, { paths: [path.join(__dirname, '../../functions')] }));
 
@@ -50,11 +49,9 @@ async function expectRefused(label, promise) {
   await check(label, () => assertFails(promise));
 }
 
-// The built rules of a project env, as JSON for the emulator.
+// The built rules of a project env.
 function rulesOf(project, env) {
-  const rules = buildRules(projects.load(project), { env, project });
-  sanitizeForEmulator(rules);
-  return rules;
+  return buildRules(projects.load(project), { env, project });
 }
 
 // --- The routes end to end -------------------------------------------------

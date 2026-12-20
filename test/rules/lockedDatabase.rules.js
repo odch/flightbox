@@ -44,7 +44,6 @@ const { getDatabase } = fromFunctions('firebase-admin/database');
 
 const projects = require('../../projects');
 const { buildRules } = require('../../tasks/processFirebaseRules');
-const { sanitizeForEmulator } = require('./emulatorRules');
 const {
   deployedVariantNames, loadVariant, variantOfDeployed,
 } = require('../../functions/movements/domain/testing/projectPolicies');
@@ -349,12 +348,10 @@ async function main() {
     if (unlisted.length > 0) {
       fail(`${name}: nodes of the rules the probes do not know: ${unlisted.join(', ')}`);
     }
-    const emulatorRules = JSON.parse(JSON.stringify(rules));
-    sanitizeForEmulator(emulatorRules);
     const projectId = `demo-locked-${index}`;
     const env = await initializeTestEnvironment({
       projectId,
-      database: { rules: JSON.stringify(emulatorRules) },
+      database: { rules: JSON.stringify(rules) },
     });
     try {
       await seed(env, policy);

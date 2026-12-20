@@ -1,6 +1,7 @@
 // Source of truth for aircraft category data.
-// Imported by aircraftCategories.ts (TS/webpack build) and
-// processFirebaseRules.js (gulp build, which cannot load .ts files).
+// Imported by aircraftCategories.ts (TS/webpack build) and by
+// tasks/generateServerConfig.js (gulp/deploy, plain JavaScript), which
+// passes the names to the functions' config.
 // Note: keep in sync with the map in `functions/aircraftCategories.js`
 module.exports = [
   {name: 'Flugzeug', flightTypeAircraftType: 'aircraft'},

@@ -21,9 +21,11 @@ const ENVS = ['test', 'production'];
 
 const ICAO_RE = /^[A-Z0-9]{4}$/;
 
-// The database rules (tasks/processFirebaseRules.js, gulpfile.js) are built
-// from the top-level project config only. The movement domain in functions/
-// mirrors those rules, so these fields must not differ per environment.
+// Who may read and write which movement (functions/movements/domain) is
+// decided by these fields, one value per project for every environment.
+// Until PR I3c the database rules read them from the top level only; the
+// restriction is kept as it was (no project sets them per environment),
+// lifting it is a decision of its own.
 const TOP_LEVEL_ONLY = ['enabledFlightTypes', 'loginForm', 'lockOnDateTime'];
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -56,7 +58,7 @@ function mergeEnvironment(project, conf, env) {
   TOP_LEVEL_ONLY.forEach(key => {
     if (hasOwn(environments[env], key)) {
       throw configError(project, env, `environments.${env}.${key}`,
-        'is not supported: the database rules read it from the top level only');
+        'is not supported: set it at the top level of the project, for every environment');
     }
   });
   return { ...rest, ...environments[env] };
@@ -94,9 +96,9 @@ function buildRunways(project, env, runways) {
 }
 
 // Departure/arrival routes: the name (what the movements store and the
-// rules check) and the label (display text, for the pilot app). Same order
+// movement API checks) and the label (display text, for the pilot app). Same order
 // as the client reads them; an empty list is allowed (only 'circuits'
-// remains, see processFirebaseRules.js processRoute).
+// remains, see validateMovement.js).
 function buildRoutes(project, env, routes, field) {
   if (!Array.isArray(routes)) {
     throw configError(project, env, field, 'must be an array');
@@ -120,7 +122,7 @@ function buildRoutes(project, env, routes, field) {
 // projects.load() merges projects/default.json, so the default only applies
 // to a conf passed in directly; it is the client's default either way. In
 // the configured order, which the pilot app shows (GET /app/config): the
-// rules and the movement domain treat the list as a set, and the web app
+// movement domain treats the list as a set, and the web app
 // shows its own order (src/util/flightTypes.ts).
 function buildFlightTypes(project, env, merged) {
   const flightTypes = hasOwn(merged, 'enabledFlightTypes')
@@ -190,34 +192,33 @@ function buildAerodrome(project, env, aerodrome, field = 'aerodrome') {
     runways: buildRunways(project, env, aerodrome.runways),
     departureRoutes: buildRoutes(project, env, aerodrome.departureRoutes, `${field}.departureRoutes`),
     arrivalRoutes: buildRoutes(project, env, aerodrome.arrivalRoutes, `${field}.arrivalRoutes`),
-    // Not in the database rules: the app's wizard asks for no runway for
-    // helicopters, and the movement API checks the same (checkAppRules.js).
+    // The app's wizard asks for no runway for helicopters, and the movement
+    // API checks the same (checkAppRules.js).
     noRunwayIfHelicopter
   };
 }
 
-// What the movement rules read from the aerodrome: ICAO (circuits), runway
-// and route names (as sets, order does not matter to the rules).
-const movementRuleView = aerodrome => JSON.stringify({
+// What the movement API checks of the aerodrome: ICAO (circuits), runway
+// and route names (as sets, order does not matter to the checks).
+const movementCheckView = aerodrome => JSON.stringify({
   ICAO: aerodrome.ICAO,
   runways: aerodrome.runways.map(({ name }) => name).sort(),
   departureRoutes: aerodrome.departureRoutes.map(({ name }) => name).sort(),
   arrivalRoutes: aerodrome.arrivalRoutes.map(({ name }) => name).sort()
 });
 
-// The database rules are built from the top-level aerodrome only. The
-// movement API runs on every project: an environment-level aerodrome must
-// not change what the movement rules read, or the API would
-// accept runways or routes the rules reject (and the other way round).
-function assertMovementAerodromeMatchesRules(project, env, conf, aerodrome) {
+// An environment-level aerodrome must not change what the movement API
+// checks: until PR I3c the database rules read it from the top level only,
+// and the restriction is kept as it was (see TOP_LEVEL_ONLY).
+function assertMovementAerodromeIsTopLevel(project, env, conf, aerodrome) {
   if (!hasOwn(conf.environments[env], 'aerodrome')) {
     return;
   }
   const topLevel = buildAerodrome(project, env, conf.aerodrome);
-  if (movementRuleView(topLevel) !== movementRuleView(aerodrome)) {
+  if (movementCheckView(topLevel) !== movementCheckView(aerodrome)) {
     throw configError(project, env, `environments.${env}.aerodrome`,
-      'must not change ICAO, runway or route names: the movement API checks them '
-      + 'like the database rules, which read them from the top level only');
+      'must not change ICAO, runway or route names: the movement API checks them, '
+      + 'set them at the top level of the project, for every environment');
   }
 }
 
@@ -842,7 +843,7 @@ function buildServerConfig(project, conf, env) {
   const centralSignIn = buildCentralSignIn(project, env, merged);
   // Validated only: the functions do not need it.
   buildCentralLoginOnly(project, env, merged);
-  assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
+  assertMovementAerodromeIsTopLevel(project, env, conf, { ICAO, ...aerodromeRest });
 
   const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
   const movementDetection = buildMovementDetection(project, env, merged);
@@ -870,7 +871,8 @@ function buildServerConfig(project, conf, env) {
     // (as the app's list did).
     maskContactInformation: readFlag(project, env, merged, 'maskContactInformation'),
     enabledFlightTypes: buildFlightTypes(project, env, merged),
-    // Not per project: the list the database rules accept (aircraftCategory).
+    // Not per project: the categories the movement API accepts
+    // (aircraftCategory).
     aircraftCategories: aircraftCategoriesData.map(category => category.name),
     aerodrome,
     // What the arrival wizard offers for paying the landing fee.

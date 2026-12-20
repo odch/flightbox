@@ -104,8 +104,7 @@ const anyNumber = number();
 const oneOf = listOf => (value, { policy }) =>
   (listOf(policy).includes(value) ? null : REASONS.NOT_ALLOWED);
 
-// 'circuits' is always allowed for a movement from/to this aerodrome itself
-// (processFirebaseRules.js processRoute).
+// 'circuits' is always allowed for a movement from/to this aerodrome itself.
 const route = listOf => (value, { movement, policy }) => {
   if (listOf(policy).includes(value)) {
     return null;
