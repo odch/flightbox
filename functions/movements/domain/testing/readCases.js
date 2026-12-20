@@ -7,19 +7,16 @@
 //            (fullView.js mayReadInFull with readAccess.js), true or false;
 //  - delete: the decision of decideDelete.js, {ok: true} or
 //            {ok: false, code, reason}.
-// The same table feeds test/rules/movementReadDeleteParity.rules.js, which
-// asserts that the built database rules decide the same today (a read: the
-// item read rule, and something is stored; a delete: the write rule),
-// except for the deletes marked `tightening: true`, which the API refuses
-// while the rules accept them: guest and kiosk on shared access,
-// anonymized movements and a dateTime in the locked period with a more
-// recent negativeTimestamp.
+// Since PR I3c the database rules lock every client out, so this table is
+// the definition of who reads and deletes which movement; the read cases
+// run in readCases.spec.js, the deletes in decideDelete.spec.js.
 //
 // Case: {name, type, op ('read'|'delete'), actor, existing, settings,
-//        expected, tightening?}
+//        expected}
 //
-// The expectations are written from the access matrix of the database
-// rules, not computed by the domain.
+// The expectations are written out (from the access matrix the database
+// rules enforced until PR I3c, tightened where the API refuses more), not
+// computed by the domain.
 
 const { emailKey } = require('../../../settings/domain/emailKey');
 const {
@@ -188,7 +185,7 @@ function readCases(type, policy) {
 function deleteOthersExpectation(name, personal) {
   if (SHARED_SESSIONS.includes(name)) {
     // No UI offers them a delete; the rules allow it on shared access.
-    return { expected: SHARED_SESSION, tightening: !personal };
+    return { expected: SHARED_SESSION };
   }
   if (!personal || ADMINS.includes(name)) {
     return { expected: OK };
@@ -201,11 +198,11 @@ function deleteOthersExpectation(name, personal) {
 // DELETE of an anonymized movement (unlocked; createdBy removed).
 function deleteAnonymizedExpectation(name, personal) {
   if (SHARED_SESSIONS.includes(name)) {
-    return { expected: SHARED_SESSION, tightening: !personal };
+    return { expected: SHARED_SESSION };
   }
   if (!personal || ADMINS.includes(name)) {
-    // The app shows it locked; the rules would allow the delete.
-    return { expected: LOCKED, tightening: true };
+    // The app shows it locked.
+    return { expected: LOCKED };
   }
   return { expected: SEES_ALL.includes(name) ? NOT_OWNER : NOT_FOUND };
 }
@@ -248,7 +245,6 @@ function deleteCases(type, policy) {
     actor: ACTORS.pilot,
     existing: anonymizedMovement(type, policy, ACTORS.pilot.email),
     expected: personal ? NOT_FOUND : LOCKED,
-    tightening: !personal,
   });
 
   // The lock, numeric or (lsze-lockOnDateTime) ISO: for everybody, admins
@@ -307,14 +303,14 @@ function deleteCases(type, policy) {
     createdBy: ACTORS.pilot.email, dateTime: BEFORE_LOCK, negativeTimestamp: -Date.parse(DATE_TIME),
   });
   add('delete of a tampered backdated movement', {
-    actor: ACTORS.pilot, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED, tightening: true,
+    actor: ACTORS.pilot, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED,
   });
   // With lockDateIso the ISO lock of lockOnDateTime refuses it already.
   add('delete of a tampered backdated movement with lockDateIso', {
-    actor: ACTORS.pilot, existing: tampered(), settings: LOCK_SETTINGS, expected: LOCKED, tightening: !policy.lockOnDateTime,
+    actor: ACTORS.pilot, existing: tampered(), settings: LOCK_SETTINGS, expected: LOCKED,
   });
   add('admin delete of a tampered backdated movement', {
-    actor: ACTORS.admin, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED, tightening: true,
+    actor: ACTORS.admin, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED,
   });
 
   if (type === 'arrival') {

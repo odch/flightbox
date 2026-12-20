@@ -1,27 +1,24 @@
 /**
- * Emulator parity test: the movement list of the app API
+ * Emulator run: the movement list of the app API
  * (GET /app/movements/list, functions/movements: listScope.js,
- * listMovementWindow.js) vs. the built database rules.
+ * listMovementWindow.js) with the real adapters (rtdbMovementList,
+ * rtdbMovementRepository, rtdbMovementChangeMarker; Admin SDK) on the
+ * emulator, for every actor of the read cases.
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
- * The list reads with the Admin SDK, so the rules do not decide what it
- * gives; this checks that it never gives more than the rules let the same
- * login read. For every project policy (lsze, lszt, lspv, lsze with
- * lockOnDateTime) and every actor of
- * functions/movements/domain/testing/readCases.js:
+ * The list reads with the Admin SDK and the database rules lock every
+ * client out (PR I3c), so the domain alone decides what it gives. For
+ * every project policy (lsze, lszt, lspv, lsze with lockOnDateTime) and
+ * every actor of functions/movements/domain/testing/readCases.js:
  *  - the scope of the list (all, own, none, or refused for guest and kiosk)
- *    is written out as a table, and the rules let the actor make the query
- *    the scope stands for (all: an unbounded query; own: the query of the
- *    own order keys), and refuse the unbounded one on personal access
- *    where the scope is not all;
- *  - every row the list gives is readable by the actor through the item
- *    rule, a row in the full view only where the domain lets the actor
- *    read it in full, and no row of another creator in the own scope;
- *  - every key of an associated movement the list gives is readable by the
- *    actor through the item rule.
- * On shared access the rules let guest and kiosk read every movement; the
- * list refuses them (a deliberate tightening).
+ *    is written out as a table;
+ *  - the list gives exactly the rows of that scope, newest first, with the
+ *    version of the change marker;
+ *  - a row in the full view only where the domain lets the actor read it
+ *    in full, and no row of another creator in the own scope;
+ *  - the key of an associated movement only where the domain lets the
+ *    actor read that movement in full.
  */
 'use strict';
 
@@ -29,13 +26,9 @@ const assert = require('assert');
 const path = require('path');
 const {
   initializeTestEnvironment,
-  assertSucceeds,
-  assertFails,
 } = require('@firebase/rules-unit-testing');
 const { setLogLevel } = require('firebase/app');
-const {
-  ref, set, get, query, orderByChild, startAt, endAt, limitToFirst,
-} = require('firebase/database');
+const { ref, set } = require('firebase/database');
 
 const fromFunctions = name => require(require.resolve(name, { paths: [path.join(__dirname, '../../functions')] }));
 const { initializeApp, deleteApp } = fromFunctions('firebase-admin/app');
@@ -55,11 +48,9 @@ const { createRtdbMovementRepository } = require('../../functions/movements/adap
 const { createRtdbMovementList } = require('../../functions/movements/adapters/rtdbMovementList');
 const { createRtdbMovementChangeMarker } = require('../../functions/movements/adapters/rtdbMovementChangeMarker');
 
-// Denied reads are expected; keep the SDK from logging each one.
 setLogLevel('error');
 
 const PATHS = { departure: 'departures', arrival: 'arrivals' };
-const SENTINEL = '\uf8ff';
 const REFUSED = 'refused';
 const { ALL, OWN, NONE } = LIST_SCOPES;
 
@@ -161,15 +152,6 @@ function seedOf(policy) {
   return seeded;
 }
 
-// The token claims the actor has: e-mail and its verification only where
-// the actor has an address (guest, kiosk and phone logins have none).
-function contextFor(env, actor) {
-  const claims = typeof actor.email === 'string' && actor.email !== ''
-    ? { email: actor.email, email_verified: actor.emailVerified === true }
-    : {};
-  return env.authenticatedContext(actor.uid, claims);
-}
-
 let failures = 0;
 async function check(label, test) {
   try {
@@ -181,10 +163,6 @@ async function check(label, test) {
   }
 }
 
-const unboundedQuery = (db, type) => query(ref(db, PATHS[type]), orderByChild('negativeTimestamp'), limitToFirst(100));
-const ownQuery = (db, type, email) => query(ref(db, PATHS[type]), orderByChild('createdBy_orderKey'),
-  startAt(`${email}_`), endAt(`${email}_${SENTINEL}`), limitToFirst(100));
-
 const isPersonal = policy => policy.personalAccess === true;
 
 function effectiveScope(actor, policy) {
@@ -195,24 +173,17 @@ function effectiveScope(actor, policy) {
   return listScopeOf(actor, policy, factsFor(actor), { loginAdmin: factsFor(actor).admin });
 }
 
-async function readableByItemRule(db, type, key) {
-  try {
-    const snapshot = await get(ref(db, `${PATHS[type]}/${key}`));
-    return snapshot.val() !== null;
-  } catch (e) {
-    return false;
-  }
-}
-
 async function runVariant(variantName) {
-  const { project, rulesConfig, policy, listViewPolicy } = loadVariant(variantName);
+  const {
+    project, env: projectEnv, rulesConfig, policy, listViewPolicy,
+  } = loadVariant(variantName);
   const access = isPersonal(policy) ? 'personal' : 'shared';
-  const projectId = `demo-list-parity-${variantName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
-  console.log(`${variantName} (rules of ${project}, ${access} access)`);
+  const projectId = `demo-list-cases-${variantName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
+  console.log(`${variantName} (${project}, ${access} access)`);
 
   const env = await initializeTestEnvironment({
     projectId,
-    database: { rules: emulatorRulesFor(rulesConfig) },
+    database: { rules: emulatorRulesFor(rulesConfig, { env: projectEnv, project }) },
   });
   const seeded = seedOf(policy);
   await env.clearDatabase();
@@ -246,37 +217,11 @@ async function runVariant(variantName) {
   };
 
   for (const [name, actor] of Object.entries(ACTORS)) {
-    const db = contextFor(env, actor).database();
     const scope = effectiveScope(actor, policy);
     const reader = readAccess(actor, policy, factsFor(actor));
 
     await check(`${name}: the scope is ${EXPECTED_SCOPES[access][name]}`, async () => {
       assert.strictEqual(scope, EXPECTED_SCOPES[access][name]);
-    });
-
-    await check(`${name}: the rules allow the query the scope stands for`, async () => {
-      for (const type of Object.keys(PATHS)) {
-        if (scope === ALL) {
-          await assertSucceeds(get(unboundedQuery(db, type)));
-        } else if (scope === OWN) {
-          await assertSucceeds(get(ownQuery(db, type, actor.email)));
-          if (isPersonal(policy)) {
-            await assertFails(get(unboundedQuery(db, type)));
-          }
-        } else if (isPersonal(policy)) {
-          // None, or refused (guest and kiosk): no address to query by.
-          await assertFails(get(unboundedQuery(db, type)));
-          if (typeof actor.email === 'string' && actor.email !== '' && actor.emailVerified !== true) {
-            // An unverified address may be another pilot's: the rules
-            // refuse the query of its order keys as well.
-            await assertFails(get(ownQuery(db, type, actor.email)));
-          }
-        } else if (scope === REFUSED) {
-          // Shared access: the rules let guest and kiosk read all, the list
-          // refuses them.
-          await assertSucceeds(get(unboundedQuery(db, type)));
-        }
-      }
     });
 
     const result = await listMovementWindow(deps, { actor, query: { mode: 'page', limit: 100, beforeMs: null } });
@@ -297,12 +242,6 @@ async function runVariant(variantName) {
         .sort((a, b) => Date.parse(b[2]) - Date.parse(a[2]))
         .map(([type, key]) => `${type}/${key}`);
       assert.deepStrictEqual(result.movements.map(row => `${row.type}/${row.key}`), expected);
-    });
-
-    await check(`${name}: every listed row is readable through the item rule`, async () => {
-      for (const row of result.movements) {
-        assert.ok(await readableByItemRule(db, row.type, row.key), `${row.type}/${row.key}`);
-      }
     });
 
     await check(`${name}: a row in the full view only where the domain allows the full read`, async () => {
@@ -326,11 +265,12 @@ async function runVariant(variantName) {
       }
     });
 
-    await check(`${name}: every key of an associated movement is readable through the item rule`, async () => {
+    await check(`${name}: the key of an associated movement only where the domain allows the full read`, async () => {
       for (const row of result.movements) {
         const partner = row.associatedMovement;
         if (partner && typeof partner.key === 'string') {
-          assert.ok(await readableByItemRule(db, partner.type, partner.key), `${partner.type}/${partner.key}`);
+          const partnerStored = seeded[PATHS[partner.type]][partner.key];
+          assert.ok(mayReadInFull(actor, reader, partnerStored), `${partner.type}/${partner.key}`);
         }
       }
     });
@@ -345,10 +285,10 @@ async function runVariant(variantName) {
     await runVariant(variantName);
   }
   if (failures > 0) {
-    console.error(`\n${failures} case(s) where the movement list gives more than the database rules allow`);
+    console.error(`\n${failures} case(s) where the movement list gives other than the domain allows`);
     process.exit(1);
   }
-  console.log('\nThe movement list of the API and the database rules agree on every actor');
+  console.log('\nThe movement list of the API gives every actor what the domain allows');
   process.exit(0);
 })().catch((e) => {
   console.error(e);

@@ -371,8 +371,9 @@ so their specs live in `movements/`, not `movements_api/`. That a user cannot
 delete another pilot's movement (`404`) cannot be shown here: this project has
 shared access (`loginForm` is not `email`), where every signed-in user may
 delete every unlocked movement. The unit tests on `lsze`
-(`functions/movements/http/movementRoutes.spec.js`) and the rules parity test
-(`test/rules/movementReadDeleteParity.rules.js`) cover it.
+(`functions/movements/http/movementRoutes.spec.js`) and the delete cases of
+the movement domain (`functions/movements/domain/testing/readCases.js`)
+cover it.
 
 ### Landing fee payment through the API
 

@@ -4,9 +4,9 @@ const { deployedVariantNames, loadVariant } = require('./testing/projectPolicies
 const { buildCases } = require('./testing/movementCases');
 const { decide } = require('./testing/decide');
 
-// The case table shared with the emulator parity run
-// (test/rules/movementDomainParity.rules.js), for the policy of every
-// deployed project (deduplicated) and lsze with the ISO lock.
+// The case table (testing/movementCases.js), also run through the API on
+// the emulator (test/rules/movementApiWriteCases.rules.js), for the policy
+// of every deployed project (deduplicated) and lsze with the ISO lock.
 describe('movement domain', () => {
   describe.each(deployedVariantNames())('cases for %s', variantName => {
     const { policy } = loadVariant(variantName);

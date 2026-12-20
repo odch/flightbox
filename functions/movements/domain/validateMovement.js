@@ -338,9 +338,16 @@ function validateMovement(type, movement, policy, context = {}) {
     .filter(field => isPresent(movement, field))
     .sort()
     .flatMap(field => checkField(schema, field, args));
+  // A removal is not checked like a field, but its key is sent to the
+  // database all the same (as null in the update).
+  const removalKeyErrors = written
+    .filter(field => !isPresent(movement, field) && !isValidKey(field))
+    .sort()
+    .map(field => ({ field, reason: REASONS.INVALID_KEY }));
   return [
     ...missingRequired(schema, movement),
     ...fieldErrors,
+    ...removalKeyErrors,
     ...paymentMethodRemoval(schema, movement, written, context),
   ];
 }

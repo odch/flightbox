@@ -570,11 +570,11 @@ them. Movements of others come
 without personal data, only their operational fields (`functions/movements/domain/readView.js`: aircraft, time,
 location, route, runway, counts, fees, payment method and status; not the pilot's name, e-mail, phone, member
 number, remarks, route description, customs form or invoice recipient). The server reads the movements (Admin SDK,
-whoever created them) and the use cases decide exactly what the read rules let the caller read in the app
-(`functions/movements/application/listMovements.js`, checked against the built rules of every deployed project in
-`test/rules/movementApiReadParity.rules.js`): all for admins and the logins with read access (and everyone where
-access is shared), else only the movements whose `createdBy` is exactly the caller's address (letter case counts,
-as in the rules; where logins are personal only a verified address owns movements). The own list is queried by the
+whoever created them) and the use cases decide exactly what the caller may read
+(`functions/movements/application/listMovements.js`; the cases of `functions/movements/application/testing/apiReadCases.js`
+run against every deployed project in `test/rules/movementApiReadCases.rules.js`): all for admins and the logins with read access (and everyone where
+access is shared), else only the movements whose `createdBy` is exactly the caller's address (letter case counts;
+where logins are personal only a verified address owns movements). The own list is queried by the
 caller's order keys, and each row of it is checked, as other addresses can begin with the caller's.
 One movement by its key (`GET /api/app/movements/<departures|arrivals>/<key>`, scope `movements:read`) follows the
 same rules: `{movement}` as the list would give it, `404` when there is none by that key or the caller may not

@@ -68,6 +68,15 @@ describe('movement domain', () => {
       it('does not validate removed fields', () => {
         expect(validateMovement('departure', departure(), policy, { writtenFields: ['remarks', 'foo'] })).toEqual([]);
       });
+
+      // The Admin SDK writer refuses such a key (rtdbMovementRepository.js
+      // assertWritable); the domain must not let it through, also as a
+      // removal, where no field check runs.
+      it.each(['a/b', 'paymentMethod/status', '$a', 'a.b', '', 'tab\there', '__proto__', 'x'.repeat(769)])(
+        'rejects the removal of the key %j, which is no database key', key => {
+          expect(validateMovement('arrival', arrival(), policy, { writtenFields: ['remarks', key] }))
+            .toEqual([{ field: key, reason: REASONS.INVALID_KEY }]);
+        });
     });
 
     it.each([

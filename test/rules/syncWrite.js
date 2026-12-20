@@ -2,10 +2,10 @@
 
 // A REST write to the emulator, as its owner, that blocks the calling
 // thread until the database took it: the request runs in a worker thread
-// while the caller waits on a shared buffer (Atomics.wait). The parity
-// runs use it inside a transaction's update function, which is
-// synchronous, to change the stored movement after an attempt was decided
-// and before the Admin SDK sends it (movementApiWriteParity.rules.js).
+// while the caller waits on a shared buffer (Atomics.wait). The write
+// cases (movementApiWriteCases.rules.js) use it inside a transaction's
+// update function, which is synchronous, to change the stored movement
+// after an attempt was decided and before the Admin SDK sends it.
 
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
@@ -16,12 +16,12 @@ const WAIT_MS = 60000;
 
 if (!isMainThread && workerData && workerData.syncWrite === true) {
   // Required here only: the worker's own module instance.
-  const { request, OWNER } = require('./emulatorWrites');
+  const { request } = require('./emulatorWrites');
   const signal = new Int32Array(workerData.buffer);
   parentPort.on('message', async ({ namespace, method, path, body }) => {
     let status = DONE;
     try {
-      await request(namespace, method, path, body, OWNER);
+      await request(namespace, method, path, body);
     } catch (e) {
       status = FAILED;
       process.stderr.write(`syncWrite: ${e.message}\n`);

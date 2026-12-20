@@ -5,9 +5,8 @@
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
  * The API reads the movements with the Admin SDK and decides itself what
- * the caller gets, as the rules decide for the web client
- * (movementApiReadParity.rules.js checks that for every reader and
- * project). This checks, with the real RTDB adapter:
+ * the caller gets (movementApiReadCases.rules.js checks the read cases
+ * for every reader and project). This checks, with the real RTDB adapter:
  *  - pilots get their own movements, also with a token of the central login;
  *  - admins and the logins with read access (a verified e-mail on the list
  *    of /settings/readAccess) get all, those of others without personal

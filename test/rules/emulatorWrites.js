@@ -1,23 +1,11 @@
 'use strict';
 
-// Movement write cases against the database emulator through its REST API,
-// for the runs that need many namespaces at once (movementRulesMutation.js,
-// movementFuzzParity.rules.js, movementApiWriteParity.rules.js). A write
-// goes as the actor the way a client SDK presents it
-// (auth_variable_override of authOverride.js, as the movement API sent it
-// until PR I3b-3): a create as PUT of the prepared movement, an update as
-// PATCH of the prepared patch, a delete as DELETE. Seeding goes as the
-// emulator's owner, past the rules.
-
-const { ADMIN_SEED } = require('../../functions/movements/domain/testing/movementCases');
-// The `auth` the rules see for an actor, as a client SDK presents it (a
-// module without imports, as the root jest run, test:app, has no
+// REST access to the database emulator as its owner, past the rules: the
+// emulator runs of test/rules seed and change the data the Admin SDK
+// adapters under test read and write (movementApiWriteCases.rules.js,
+// movementApiReadCases.rules.js, syncWrite.js). No module of its own
+// beyond Node's (the root jest run, test:app, has no
 // functions/node_modules).
-const { authOverrideFor } = require('./authOverride');
-
-const PATHS = { departure: 'departures', arrival: 'arrivals' };
-
-const OWNER = Symbol('owner');
 
 function emulatorHost() {
   const host = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
@@ -27,16 +15,11 @@ function emulatorHost() {
   return host;
 }
 
-function urlFor(namespace, path, actor) {
+function urlFor(namespace, path) {
   const query = new URLSearchParams({ ns: namespace });
-  if (actor !== OWNER && actor !== null) {
-    query.set('auth_variable_override', JSON.stringify(authOverrideFor(actor)));
-  }
   const segments = path.split('/').map(encodeURIComponent).join('/');
   return `http://${emulatorHost()}/${segments}.json?${query}`;
 }
-
-class RulesDenied extends Error {}
 
 // How long a request may wait for the emulator. A request it never answers
 // (seen once in CI, after a run of 503 answers) fails with that message
@@ -60,23 +43,15 @@ async function emulatorFetch(url, options, what, timeoutMs = REQUEST_TIMEOUT_MS)
 }
 
 /**
- * One REST request. actor: OWNER (past the rules), null (signed out) or an
- * actor of movementCases.js. Resolves when the database took it, rejects
- * with RulesDenied when the rules refused it.
+ * One REST request as the emulator's owner (past the rules). Resolves when
+ * the database took it, rejects otherwise.
  */
-async function request(namespace, method, path, body, actor = OWNER, { timeoutMs } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (actor !== null) {
-    headers.Authorization = 'Bearer owner';
-  }
-  const { status, text } = await emulatorFetch(urlFor(namespace, path, actor), {
+async function request(namespace, method, path, body, { timeoutMs } = {}) {
+  const { status, text } = await emulatorFetch(urlFor(namespace, path), {
     method,
-    headers,
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
     body: body === undefined ? undefined : JSON.stringify(body),
   }, `${method} ${path} in ${namespace}`, timeoutMs);
-  if (status === 401 && /permission denied/i.test(text)) {
-    throw new RulesDenied(`${method} ${path} denied`);
-  }
   if (status !== 200) {
     throw new Error(`${method} ${path} in ${namespace} failed: ${status} ${text.slice(0, 300)}`);
   }
@@ -140,59 +115,6 @@ function settingsOf(testCase) {
   return Object.keys(settings).length > 0 ? settings : null;
 }
 
-function writeOf(testCase, decision) {
-  switch (testCase.op) {
-    case 'create':
-      return ['PUT', decision.prepared.movement];
-    case 'update':
-      return ['PATCH', decision.prepared.patch];
-    case 'delete':
-      return ['DELETE', undefined];
-    default:
-      throw new Error(`Unknown op ${testCase.op}`);
-  }
-}
-
-/**
- * A runner for one namespace: `reset(rules)` loads the rules and empties
- * the database (admins seeded); `run(testCase, decision, key)` writes the
- * case at its own key and resolves with whether the rules accepted it.
- * Runs one case at a time (the settings are shared within the namespace).
- */
-function namespaceRunner(namespace) {
-  let currentSettings;
-  return {
-    namespace,
-    async reset(rulesObject) {
-      await loadRules(namespace, rulesObject);
-      await request(namespace, 'PUT', '', { admins: ADMIN_SEED });
-      currentSettings = null;
-    },
-    async run(testCase, decision, key) {
-      const settings = settingsOf(testCase);
-      const settingsText = JSON.stringify(settings);
-      if (settingsText !== JSON.stringify(currentSettings)) {
-        await request(namespace, 'PUT', 'settings', settings);
-        currentSettings = settings;
-      }
-      const path = `${PATHS[testCase.type]}/${key}`;
-      if (testCase.existing) {
-        await request(namespace, 'PUT', path, testCase.existing);
-      }
-      const [method, body] = writeOf(testCase, decision);
-      try {
-        await request(namespace, method, path, body, testCase.actor);
-        return true;
-      } catch (e) {
-        if (e instanceof RulesDenied) {
-          return false;
-        }
-        throw e;
-      }
-    },
-  };
-}
-
 /**
  * The namespaces of a run's lanes, `<prefix>-0` ... `<prefix>-<count - 1>`.
  * Every variant reuses them (reset() loads its rules and replaces the
@@ -218,5 +140,5 @@ async function inPool(items, limit, worker) {
 }
 
 module.exports = {
-  namespaceRunner, inPool, laneNamespaces, request, loadRules, rulesPause, settingsOf, OWNER, RulesDenied,
+  inPool, laneNamespaces, request, loadRules, rulesPause, settingsOf,
 };

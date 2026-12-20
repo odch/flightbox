@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 // Every emulator script of test/rules (*.rules.js) runs in npm run
-// test:rules: a parity script left out of the chain would pin nothing.
+// test:rules: a script left out of the chain would pin nothing.
 
 const ROOT = path.join(__dirname, '..', '..');
 const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -17,11 +17,11 @@ describe('test/rules emulator scripts', () => {
     expect(scripts['test:rules']).toContain(`node test/rules/${name}`);
   });
 
-  it('runs the parity of the central login\'s movement reads', () => {
-    expect(scripts['test:rules']).toContain('node test/rules/movementApiReadParity.rules.js');
+  it('runs the read cases of the central login\'s movement reads on the real adapter', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/movementApiReadCases.rules.js');
   });
 
-  it('runs the parity of the API\'s movement writes with the Admin SDK', () => {
-    expect(scripts['test:rules']).toContain('node test/rules/movementApiWriteParity.rules.js');
+  it('runs the write cases of the API\'s movement writes with the Admin SDK', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/movementApiWriteCases.rules.js');
   });
 });

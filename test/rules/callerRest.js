@@ -4,8 +4,7 @@
 // caller (auth_variable_override of authOverride.js's `auth`), for the
 // emulator probes of test/rules that ask what the rules let a client do:
 // e.g. that a client cannot read /movementAssociations or write
-// /card-payments, and, in movementApiWriteParity.rules.js, the rules'
-// verdict on a movement write as the caller. Until PR I3b-3 the movement
+// /card-payments. Until PR I3b-3 the movement
 // API itself wrote as the caller this way
 // (functions/movements/adapters/databaseRest.js); since then it writes with
 // the Admin SDK and only these probes ask the rules.
