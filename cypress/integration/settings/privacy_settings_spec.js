@@ -59,14 +59,8 @@ describe('settings', () => {
     });
 
     it('refuses direct database access to the settings', () => {
-      cy.window().then(win =>
-        win.firebase.getRef('/settings/movementRetentionDays').once('value').then(
-          () => {
-            throw new Error('The database allowed reading /settings/movementRetentionDays');
-          },
-          e => expect(e.message).to.match(/permission/i)
-        )
-      );
+      // A read of the database's REST API with the admin's ID token
+      cy.expectDatabaseRefusal('GET', '/settings/movementRetentionDays');
     });
 
     it('lets only admins read the retention', () => {

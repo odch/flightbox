@@ -196,44 +196,34 @@ describe('user', () => {
       });
     });
 
+    // Requests to the database's REST API with foo's ID token (GET reads,
+    // PATCH merges like the SDK's update(), DELETE removes); each key is
+    // sent as it is, the % of the e-mail key included.
     it('refuses direct database access to profiles, logins, passkeys and read access', () => {
       ['/profiles/foo', '/logins/foo', '/webauthnCredentials/foo', '/settings/readAccess/foo@example%2Ecom']
         .forEach(path => {
-          cy.window().then(win =>
-            win.firebase.getRef(path).once('value').then(
-              () => {
-                throw new Error(`The database allowed reading ${path}`);
-              },
-              e => expect(e.message).to.match(/permission/i)
-            )
-          );
+          cy.expectDatabaseRefusal('GET', path);
         });
 
-      cy.window().then(win =>
-        win.firebase.getRef('/profiles/foo').update({ language: 'en' }).then(
-          () => {
-            throw new Error('The database allowed writing /profiles/foo');
-          },
-          e => expect(e.message).to.match(/permission/i)
-        )
-      );
+      cy.expectDatabaseRefusal('PATCH', '/profiles/foo', { language: 'en' });
 
       // Writes that would give foo rights: each is refused; should one go
       // through, it is removed again before the test fails
-      // (the bridge of src/util/firebase.ts has update, no set)
       [
         ['/logins/foo', 'admin', true],
         ['/settings/readAccess', 'foo@example%2Ecom', true],
         ['/webauthnCredentials/foo', 'Y3lwcmVzcw', { publicKey: 'eA', counter: 0, createdAt: 1 }],
       ].forEach(([parent, key, value]) => {
-        cy.window().then(win =>
-          win.firebase.getRef(parent).update({ [key]: value }).then(
-            () => win.firebase.getRef(`${parent}/${key}`).remove().then(() => {
+        cy.databaseRequest('PATCH', parent, { [key]: value }).then(response => {
+          if (response.status === 200) {
+            cy.databaseRequest('DELETE', `${parent}/${key}`).then(() => {
               throw new Error(`The database allowed writing ${parent}/${key}`);
-            }),
-            e => expect(e.message).to.match(/permission/i)
-          )
-        );
+            });
+            return;
+          }
+          expect(response.status, `PATCH ${parent}`).to.equal(401);
+          expect(response.body && response.body.error, `PATCH ${parent}`).to.match(/permission denied/i);
+        });
       });
     });
 

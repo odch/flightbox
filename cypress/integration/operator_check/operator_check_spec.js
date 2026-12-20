@@ -27,14 +27,9 @@ describe('operator check', () => {
         e => expect(e.status, `${method} ${path}`).to.equal(status)
       ));
 
+  // A read of the database's REST API with the user's ID token
   const expectDayRefused = () =>
-    cy.window().then(win =>
-      win.firebase.getRef(`/movementDetections/days/${yesterday()}`).once('value').then(
-        () => {
-          throw new Error('The database allowed reading the detection day');
-        },
-        e => expect(e.message).to.match(/permission/i)
-      ));
+    cy.expectDatabaseRefusal('GET', `/movementDetections/days/${yesterday()}`);
 
   beforeEach(() => {
     cy.visit('#/');
