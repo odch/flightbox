@@ -5,11 +5,10 @@
 // 36/18, shared access,
 // paymentMethods ["cash"] (the invoices form is hidden there, so its data
 // is checked through the API alone), no member management.
-// The movements are seeded directly in /departures and /arrivals (an admin
-// may still write those nodes, but not their paymentMethod: the cash
-// payment is recorded through the payment API) and removed again after
-// the last test; once clients can no longer write them, the seeding and
-// the removal must move to the test-only seeding of the movements.
+// The movements are seeded through the app API (POST
+// app/movements/<type>; no client writes their paymentMethod: the cash
+// payment is recorded through the payment API) and deleted again through
+// the API after the last test.
 const AUTH_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/auth';
 const API_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/api';
 
@@ -60,7 +59,8 @@ const expectAirstatCsv = (response, fileName) => {
 
 // On the 15th of last month (runner local time, well inside the Zurich month)
 const at = (hours, minutes) => new Date(YEAR, MONTH - 1, 15, hours, minutes, 0, 0);
-const stamp = date => ({dateTime: date.toISOString(), negativeTimestamp: -date.getTime()});
+// The server derives negativeTimestamp from dateTime
+const stamp = date => ({dateTime: date.toISOString()});
 const REPORT_PILOT = {firstname: 'Report', lastname: 'Reportpilot', email: 'report-pilot@example.com'};
 const aircraft = immatriculation => ({
   immatriculation, aircraftType: 'DR40', mtow: 1000, aircraftCategory: 'Flugzeug',
@@ -119,13 +119,11 @@ describe('reports', () => {
     const created = [];
     let guestToken = null;
 
-    const seed = (list, name, movement) => {
-      cy.window().then(win =>
-        win.firebase.getRef(`/${list}`).push(movement).then(ref => {
-          keys[name] = ref.key;
-          created.push(`/${list}/${ref.key}`);
-        })
-      );
+    const seed = (type, name, movement) => {
+      cy.createMovement(type, movement).then(ref => {
+        keys[name] = ref.key;
+        created.push({type, key: ref.key});
+      });
     };
 
     before(() => {
@@ -137,9 +135,9 @@ describe('reports', () => {
           guestToken = token || null;
         })
       );
-      seed('departures', 'departure', departure);
-      seed('arrivals', 'arrival', arrival);
-      seed('arrivals', 'cashArrival', cashArrival);
+      seed('departure', 'departure', departure);
+      seed('arrival', 'arrival', arrival);
+      seed('arrival', 'cashArrival', cashArrival);
       // The lock date is cleared before every spec (support/e2e.js), so
       // last month's arrival may still be paid.
       cy.window().then(win =>
@@ -155,9 +153,7 @@ describe('reports', () => {
     // or show up in the movement list and other specs
     after(() => {
       signInAsAdmin();
-      cy.window().then(win =>
-        Promise.all(created.map(path => win.firebase.getRef(path).remove()))
-      );
+      created.forEach(({type, key}) => cy.removeMovement(type, key));
       cy.window().then(win =>
         win.firebase.apiRequest('GET', `reports/landings/arrivals?${MONTH_QUERY}`).then(({arrivals}) => {
           const listed = arrivals.map(entry => entry.key);

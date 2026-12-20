@@ -8,7 +8,6 @@ describe('movements', () => {
     const departure = {
       immatriculation: 'HBKOF',
       dateTime,
-      negativeTimestamp: -now.getTime(),
       departureRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -25,11 +24,10 @@ describe('movements', () => {
     before(() => {
       cy.visit('#/');
       cy.loginAdmin();
-      cy.window().then(win =>
-        win.firebase.getRef('/departures').push(departure).then(ref => {
-          departureKey = ref.key;
-        })
-      );
+      // Seeded through the app API, as the app saves a movement
+      cy.createMovement('departure', departure).then(ref => {
+        departureKey = ref.key;
+      });
     });
 
     after(() => {

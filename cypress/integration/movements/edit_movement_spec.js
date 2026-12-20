@@ -9,7 +9,6 @@ describe('movements', () => {
     const departure = {
       immatriculation: 'HBKOF',
       dateTime,
-      negativeTimestamp: -now.getTime(),
       departureRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -29,7 +28,6 @@ describe('movements', () => {
     const arrival = {
       immatriculation: 'HBKOP',
       dateTime,
-      negativeTimestamp: -now.getTime(),
       arrivalRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -54,18 +52,13 @@ describe('movements', () => {
 
     before(() => {
       signInAsAdmin();
-      // Seeded directly in the database (an admin may still write
-      // /departures and /arrivals there)
-      cy.window().then(win =>
-        win.firebase.getRef('/departures').push(departure).then(ref => {
-          departureKey = ref.key;
-        })
-      );
-      cy.window().then(win =>
-        win.firebase.getRef('/arrivals').push(arrival).then(ref => {
-          arrivalKey = ref.key;
-        })
-      );
+      // Seeded through the app API, as the app saves a movement
+      cy.createMovement('departure', departure).then(ref => {
+        departureKey = ref.key;
+      });
+      cy.createMovement('arrival', arrival).then(ref => {
+        arrivalKey = ref.key;
+      });
     });
 
     beforeEach(signInAsAdmin);
