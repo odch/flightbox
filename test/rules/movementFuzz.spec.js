@@ -6,7 +6,7 @@
 const {
   createRandom, seedOf, fuzzCases, accessFuzzCases, GENERATED_ACTORS, describe: describeValue, caseSource,
 } = require('./movementFuzz');
-const { settingsOf, inPool } = require('./emulatorWrites');
+const { settingsOf, inPool, loadRules, rulesPause } = require('./emulatorWrites');
 const { loadVariant } = require('../../functions/movements/domain/testing/projectPolicies');
 const {
   ACTORS, IMPOSTORS, ADMIN_SEED, LOCK_DATE, LOCK_DATE_ISO,
@@ -163,6 +163,98 @@ describe('emulatorWrites', () => {
     expect(settingsOf({ settings: {} })).toBeNull();
     expect(settingsOf({ settings: { lockDate: 1, lockDateIso: 'x' }, customsBaseUrl: 'https://c/' }))
       .toEqual({ lockDate: 1, lockDateIso: 'x', customsDeclarationApp: { baseUrl: 'https://c/' } });
+  });
+
+  describe('loadRules', () => {
+    const realFetch = global.fetch;
+    const realHost = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
+    const answers = statuses => {
+      const calls = [];
+      global.fetch = jest.fn(async (url, options) => {
+        calls.push([url, options.method]);
+        const status = statuses[Math.min(calls.length, statuses.length) - 1];
+        return { status, text: async () => `status ${status}` };
+      });
+      return calls;
+    };
+    let retries;
+    let quiet;
+    beforeEach(() => {
+      process.env.FIREBASE_DATABASE_EMULATOR_HOST = '127.0.0.1:1';
+      retries = [];
+      quiet = { pause: () => 0, onRetry: (...retry) => retries.push(retry) };
+    });
+    afterEach(() => {
+      global.fetch = realFetch;
+      if (realHost === undefined) {
+        delete process.env.FIREBASE_DATABASE_EMULATOR_HOST;
+      } else {
+        process.env.FIREBASE_DATABASE_EMULATOR_HOST = realHost;
+      }
+    });
+
+    it('puts the rules into the namespace', async () => {
+      const calls = answers([200]);
+      await loadRules('ns-1', { rules: {} }, quiet);
+      expect(calls).toEqual([['http://127.0.0.1:1/.settings/rules.json?ns=ns-1', 'PUT']]);
+    });
+
+    it('tries a new namespace again while the emulator answers 404', async () => {
+      const calls = answers([404, 404, 200]);
+      await loadRules('ns-1', { rules: {} }, quiet);
+      expect(calls).toHaveLength(3);
+      expect(retries).toEqual([['ns-1', 404, 1], ['ns-1', 404, 2]]);
+    });
+
+    it('tries again while the emulator answers 503 (instance inactive)', async () => {
+      const calls = answers([503, 404, 503, 200]);
+      await loadRules('ns-1', { rules: {} }, quiet);
+      expect(calls).toHaveLength(4);
+    });
+
+    it('gives up after eight 503 answers', async () => {
+      const calls = answers([503]);
+      await expect(loadRules('ns-1', { rules: {} }, quiet))
+        .rejects.toThrow('Loading rules into ns-1 failed: 503 status 503');
+      expect(calls).toHaveLength(8);
+      expect(retries).toHaveLength(7);
+    });
+
+    it('gives up after eight 404 answers', async () => {
+      const calls = answers([404]);
+      await expect(loadRules('ns-1', { rules: {} }, quiet))
+        .rejects.toThrow('Loading rules into ns-1 failed: 404 status 404');
+      expect(calls).toHaveLength(8);
+    });
+
+    it('waits longer after each answer, at most 5 s, about 16 s in all', async () => {
+      answers([503]);
+      const pauses = [];
+      await expect(loadRules('ns-1', { rules: {} }, {
+        onRetry: () => {},
+        pause: attempt => {
+          const ms = rulesPause(attempt);
+          pauses.push(ms);
+          return 0;
+        },
+      })).rejects.toThrow('503');
+      expect(pauses).toEqual([200, 400, 800, 1600, 3200, 5000, 5000]);
+    });
+
+    it('fails at once on any other answer, e.g. rules the emulator refuses', async () => {
+      const calls = answers([400, 200]);
+      await expect(loadRules('ns-1', { rules: {} }, quiet))
+        .rejects.toThrow('Loading rules into ns-1 failed: 400 status 400');
+      expect(calls).toHaveLength(1);
+      expect(retries).toEqual([]);
+    });
+
+    it('fails at once on another server error', async () => {
+      const calls = answers([500, 200]);
+      await expect(loadRules('ns-1', { rules: {} }, quiet))
+        .rejects.toThrow('Loading rules into ns-1 failed: 500 status 500');
+      expect(calls).toHaveLength(1);
+    });
   });
 
   it('runs a pool with at most the limit at once, results in order', async () => {
