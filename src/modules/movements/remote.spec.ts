@@ -4,17 +4,8 @@ jest.mock('../../util/appApi', () => ({
   ...jest.requireActual('../../util/appApi'),
   appApiRequest: jest.fn(),
 }));
-jest.mock('firebase/database', () => ({
-  get: jest.fn(),
-  child: jest.fn(),
-  onValue: jest.fn(),
-  remove: jest.fn(),
-  update: jest.fn(),
-  push: jest.fn(),
-}));
 
 import {getIdToken} from '../../util/firebase';
-import {get, child, onValue, remove, update, push} from 'firebase/database';
 import {appApiRequest, AppApiError} from '../../util/appApi';
 import {
   loadMovementByKey, deleteMovementByKey, isMovementNotFound, saveMovement,
@@ -24,21 +15,8 @@ import * as remote from './remote';
 
 describe('modules', () => {
   describe('movements/remote', () => {
-    let childRef;
-    let mockSnapshot;
-
     beforeEach(() => {
       jest.clearAllMocks();
-
-      childRef = {};
-      mockSnapshot = {val: () => ({})};
-
-      (child as jest.Mock).mockReturnValue(childRef);
-      (get as jest.Mock).mockResolvedValue(mockSnapshot);
-      (remove as jest.Mock).mockResolvedValue(undefined);
-      (update as jest.Mock).mockResolvedValue(undefined);
-      (push as jest.Mock).mockResolvedValue({key: 'new-key'});
-      (onValue as jest.Mock).mockReturnValue(jest.fn());
     });
 
     describe('the old database accesses', () => {
@@ -86,8 +64,6 @@ describe('modules', () => {
           createdBy: 'pilot@example.com',
           anonymized: true,
         });
-        expect(get).not.toHaveBeenCalled();
-        expect(child).not.toHaveBeenCalled();
       });
 
       it('gets an arrival on the arrivals path', async () => {
@@ -192,7 +168,6 @@ describe('modules', () => {
 
         expect(request).toHaveBeenCalledTimes(1);
         expect(request).toHaveBeenCalledWith('DELETE', 'app/movements/arrivals/k1', 'token');
-        expect(remove).not.toHaveBeenCalled();
       });
 
       it('deletes a departure on the departures path', async () => {
@@ -278,8 +253,6 @@ describe('modules', () => {
             },
             body: movement,
           });
-          expect(push).not.toHaveBeenCalled();
-          expect(update).not.toHaveBeenCalled();
         });
 
         it('updates a movement with PATCH on its key', async () => {
@@ -291,7 +264,6 @@ describe('modules', () => {
           expect(request.url).toBe(`${API}/arrivals/arr-key`);
           expect(request.method).toBe('PATCH');
           expect(request.body).toEqual({remarks: null});
-          expect(update).not.toHaveBeenCalled();
         });
 
         it('patches a nested field as given', async () => {
@@ -337,7 +309,6 @@ describe('modules', () => {
 
           expect(error).toBeInstanceOf(Error);
           expect(error).toMatchObject({status: 0, code: 'unavailable', reason: 'network-error'});
-          expect(update).not.toHaveBeenCalled();
         });
 
         it.each([
@@ -355,17 +326,14 @@ describe('modules', () => {
 
           expect(fetchMock).toHaveBeenCalledTimes(2);
           expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'PATCH']);
-          expect(push).not.toHaveBeenCalled();
-          expect(update).not.toHaveBeenCalled();
-          expect(child).not.toHaveBeenCalled();
         });
 
         it('has no switch for direct database writes any more', () => {
           expect((remote as any).movementWritesViaApi).toBeUndefined();
         });
 
-        // The module mocks above cannot tell whether the source still holds
-        // a direct write path, so read it.
+        // Whether the source still holds a direct write path shows in the
+        // source itself (test/noDatabaseSdk.spec.js checks every module).
         it('does not import the database SDK or read the former switch', () => {
           const source: string = jest.requireActual('fs').readFileSync(
             jest.requireActual('path').join(__dirname, 'remote.ts'), 'utf8');
@@ -425,8 +393,6 @@ describe('modules', () => {
 
         expect(request).toHaveBeenCalledTimes(1);
         expect(request).toHaveBeenCalledWith('GET', path, 'token', undefined, {timeoutMs: 30000});
-        expect(get).not.toHaveBeenCalled();
-        expect(onValue).not.toHaveBeenCalled();
       });
 
       it('maps the rows to the local form and the associations to the state\'s maps', async () => {

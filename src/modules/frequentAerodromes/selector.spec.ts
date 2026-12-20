@@ -1,12 +1,6 @@
 import {selectFrequentAerodromes} from './index';
 
 jest.mock('../movements/remote');
-jest.mock('firebase/database', () => ({
-  onChildAdded: jest.fn(() => jest.fn()),
-  onChildChanged: jest.fn(() => jest.fn()),
-  onChildRemoved: jest.fn(() => jest.fn()),
-}));
-
 const mv = (location: string, createdBy: string) => ({location, createdBy});
 
 const state = (overrides: any = {}) => ({

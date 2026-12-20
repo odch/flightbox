@@ -24,8 +24,6 @@ const globals = {
   __CONF__: projects.packinize(mergedConf),
   __THEME__: JSON.stringify(projectConf.theme),
   __FIREBASE_PROJECT_ID__: JSON.stringify(env.firebaseProjectId),
-  __FIREBASE_DATABASE_NAME__: JSON.stringify(env.firebaseDatabaseName),
-  __FIREBASE_DATABASE_URL__: JSON.stringify(env.firebaseDatabaseUrl),
   __FIREBASE_API_KEY__: JSON.stringify(env.firebaseApiKey),
   __LANDING_FEES_STRATEGY__: JSON.stringify(projectConf.aerodrome.landingFeesStrategy),
   __LANDING_FEES__: JSON.stringify(projectConf.aerodrome.landingFees),

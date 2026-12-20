@@ -16,11 +16,6 @@ jest.mock('../profile/remote');
 jest.mock('../../util/firebase', () => ({getIdToken: jest.fn(), currentUid: jest.fn()}));
 jest.mock('../movementDetections/remote', () => ({loadRow: jest.fn()}));
 jest.mock('../../util/log', () => ({error: jest.fn()}));
-jest.mock('firebase/database', () => ({
-  onChildAdded: jest.fn(() => jest.fn()),
-  onChildChanged: jest.fn(() => jest.fn()),
-  onChildRemoved: jest.fn(() => jest.fn()),
-}));
 
 const DATE = '2026-07-14';
 const ROW_ID = 'd_adsb_icao_4b1a2c_T_29712345';

@@ -18,11 +18,6 @@ const {toOrderKey: serverToOrderKey} = require('../../../functions/movements/dom
 const {loadVariant} = require('../../../functions/movements/domain/testing/projectPolicies');
 
 jest.mock('./remote');
-jest.mock('firebase/database', () => ({
-  onChildAdded: jest.fn(() => jest.fn()),
-  onChildChanged: jest.fn(() => jest.fn()),
-  onChildRemoved: jest.fn(() => jest.fn()),
-}));
 
 const {policy} = loadVariant('lsze');
 
