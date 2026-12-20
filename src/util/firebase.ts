@@ -7,14 +7,6 @@ import {
   setPersistence,
   browserSessionPersistence,
 } from 'firebase/auth';
-import {
-  getDatabase,
-  ref,
-  get,
-  push,
-  remove,
-  update,
-} from 'firebase/database';
 import { changeSettingList, loadSettingList, loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
 import { appApiRequest } from './appApi';
 
@@ -23,9 +15,10 @@ function initialize() {
     return;
   }
 
+  // Only Firebase Authentication is used: every read and write goes
+  // through the app API, so the app needs no database URL.
   const config = {
     apiKey: __FIREBASE_API_KEY__,
-    databaseURL: __FIREBASE_DATABASE_URL__ || `https://${__FIREBASE_DATABASE_NAME__ || __FIREBASE_PROJECT_ID__}.firebaseio.com`
   };
 
   initializeApp(config);
@@ -122,16 +115,6 @@ if ((window as any).Cypress) {
   (window as any).firebase = {
     authenticate,
     unauth,
-    getRef: (path) => {
-      initialize();
-      const dbRef = ref(getDatabase(), path || '/');
-      return {
-        once: () => get(dbRef),
-        remove: () => remove(dbRef),
-        push: (data) => push(dbRef, data),
-        update: (data) => update(dbRef, data),
-      };
-    },
     // The settings are locked in the database: Cypress reads and changes
     // them through the API, as the signed-in user (e.g. 'lock-date').
     loadSetting: async (name) => loadSettingValue(name, await getIdToken()),

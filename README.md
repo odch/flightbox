@@ -79,10 +79,10 @@ Prerequisites: Firebase Tools must be installed (`npm install -g firebase-tools@
 
 **Code**:
 
-In project conf JSON file, set the following properties:
-
-- `environments.(test|production).firebaseDatabaseName`
-- `environments.(test|production).firebaseDatabaseUrl`
+The web app does not access the database itself: every read and write
+goes through the app API of the functions. Only the Cypress specs read
+`environments.test.firebaseDatabaseUrl` of the project conf JSON file,
+for the requests the database rules must refuse.
 
 **Functions**:
 

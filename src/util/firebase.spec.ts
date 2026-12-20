@@ -1,19 +1,9 @@
 global.__FIREBASE_API_KEY__ = 'test-api-key';
-global.__FIREBASE_DATABASE_URL__ = 'https://test-db.firebaseio.com';
-global.__FIREBASE_DATABASE_NAME__ = 'test-db';
 global.__FIREBASE_PROJECT_ID__ = 'test-project';
 
 jest.mock('firebase/app', () => ({
   initializeApp: jest.fn(),
   getApps: jest.fn(() => []),
-}));
-
-jest.mock('firebase/database', () => ({
-  getDatabase: jest.fn(),
-  ref: jest.fn(),
-  get: jest.fn(),
-  push: jest.fn(),
-  remove: jest.fn(),
 }));
 
 jest.mock('firebase/auth', () => ({
@@ -27,7 +17,6 @@ jest.mock('firebase/auth', () => ({
 }));
 
 import { initializeApp, getApps } from 'firebase/app';
-import { getDatabase, ref } from 'firebase/database';
 import {
   getAuth,
   onAuthStateChanged,
@@ -48,21 +37,15 @@ import {
 import * as firebaseModule from './firebase';
 
 describe('util/firebase', () => {
-  let mockDb;
-  let mockRef;
   let mockAuth;
 
   beforeEach(() => {
-    mockDb = { _type: 'db' };
-    mockRef = { _type: 'ref' };
     mockAuth = {
       currentUser: { getIdToken: jest.fn() },
     };
 
     jest.clearAllMocks();
     (getApps as jest.Mock).mockReturnValue([]);
-    (getDatabase as jest.Mock).mockReturnValue(mockDb);
-    (ref as jest.Mock).mockReturnValue(mockRef);
     (getAuth as jest.Mock).mockReturnValue(mockAuth);
   });
 
@@ -77,6 +60,72 @@ describe('util/firebase', () => {
       (getApps as jest.Mock).mockReturnValue([{}]);
       watchAuthState(jest.fn());
       expect(initializeApp).not.toHaveBeenCalled();
+    });
+
+    // Firebase Auth needs the API key only: the client reaches its data
+    // through the app API and knows no database URL.
+    it('passes initializeApp the API key and no database URL', () => {
+      watchAuthState(jest.fn());
+
+      expect(initializeApp).toHaveBeenCalledTimes(1);
+      expect(initializeApp).toHaveBeenCalledWith({ apiKey: 'test-api-key' });
+      expect((initializeApp as jest.Mock).mock.calls[0][0]).not.toHaveProperty('databaseURL');
+    });
+  });
+
+  // The Cypress specs reach the app through window.firebase: they sign in
+  // and out, and go through the app API for their data. No database
+  // reference is handed out (getRef is gone).
+  describe('Cypress bridge', () => {
+    const BRIDGE = [
+      'apiRequest',
+      'authenticate',
+      'changeSettingList',
+      'getIdToken',
+      'loadSetting',
+      'loadSettingList',
+      'saveSetting',
+      'unauth',
+    ];
+
+    const loadFreshModule = () => {
+      jest.isolateModules(() => {
+        require('./firebase');
+      });
+    };
+
+    afterEach(() => {
+      delete (window as any).Cypress;
+      delete (window as any).firebase;
+    });
+
+    it('has exactly the sign-in and app API members under Cypress', () => {
+      (window as any).Cypress = {};
+      delete (window as any).firebase;
+
+      loadFreshModule();
+
+      const bridge = (window as any).firebase;
+      expect(Object.keys(bridge).sort()).toEqual(BRIDGE);
+      BRIDGE.forEach(name => expect(typeof bridge[name]).toBe('function'));
+    });
+
+    it('hands out no database reference', () => {
+      (window as any).Cypress = {};
+      delete (window as any).firebase;
+
+      loadFreshModule();
+
+      expect((window as any).firebase.getRef).toBeUndefined();
+    });
+
+    it('is not set up outside Cypress', () => {
+      delete (window as any).Cypress;
+      delete (window as any).firebase;
+
+      loadFreshModule();
+
+      expect((window as any).firebase).toBeUndefined();
     });
   });
 
