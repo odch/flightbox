@@ -1,4 +1,3 @@
-const through = require('gulp-through');
 const aircraftCategoriesData = require('../src/util/aircraftCategoriesData');
 const { EMAIL_KEY_REPLACEMENTS } = require('../functions/settings/domain/emailKey');
 
@@ -244,13 +243,22 @@ function injectMovementDetectionRules(obj, conf, env, opts = {}) {
   return obj;
 }
 
-const stream = through('processFirebaseRules', function(file, config, opts = {}) {
+function transform(file, config, opts = {}) {
   const obj = JSON.parse(String(file.contents));
   process(obj, config);
   injectMovementDetectionRules(obj, config, resolveEnv(opts), opts);
   const result = JSON.stringify(obj);
   file.contents = new Buffer(result);
-});
+}
+
+// The gulp plugin. gulp-through is loaded on first use only: the functions
+// tests build the rules with buildRules and run where only functions/
+// dependencies are installed (CI job build_functions).
+let plugin = null;
+function stream(...args) {
+  plugin = plugin || require('gulp-through')('processFirebaseRules', transform);
+  return plugin(...args);
+}
 
 // Build the processed rules object for a given project config, reading the
 // template from disk. Exposed so the rules can be unit-tested in-memory for any
