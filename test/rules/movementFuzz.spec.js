@@ -6,7 +6,7 @@
 const {
   createRandom, seedOf, fuzzCases, accessFuzzCases, GENERATED_ACTORS, describe: describeValue, caseSource,
 } = require('./movementFuzz');
-const { settingsOf, inPool, loadRules, rulesPause } = require('./emulatorWrites');
+const { settingsOf, inPool, loadRules, rulesPause, request, laneNamespaces } = require('./emulatorWrites');
 const { loadVariant } = require('../../functions/movements/domain/testing/projectPolicies');
 const {
   ACTORS, IMPOSTORS, ADMIN_SEED, LOCK_DATE, LOCK_DATE_ISO,
@@ -255,6 +255,44 @@ describe('emulatorWrites', () => {
         .rejects.toThrow('Loading rules into ns-1 failed: 500 status 500');
       expect(calls).toHaveLength(1);
     });
+  });
+
+  describe('an emulator that does not answer', () => {
+    const realFetch = global.fetch;
+    const realHost = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
+    let calls;
+    beforeEach(() => {
+      process.env.FIREBASE_DATABASE_EMULATOR_HOST = '127.0.0.1:1';
+      calls = 0;
+      // Answers only when the request is aborted, with the abort reason.
+      global.fetch = jest.fn((url, options) => new Promise((resolve, reject) => {
+        calls++;
+        options.signal.addEventListener('abort', () => reject(options.signal.reason));
+      }));
+    });
+    afterEach(() => {
+      global.fetch = realFetch;
+      if (realHost === undefined) {
+        delete process.env.FIREBASE_DATABASE_EMULATOR_HOST;
+      } else {
+        process.env.FIREBASE_DATABASE_EMULATOR_HOST = realHost;
+      }
+    });
+
+    it('fails a rules load after the timeout, without trying again', async () => {
+      await expect(loadRules('ns-1', { rules: {} }, { pause: () => 0, onRetry: () => {}, timeoutMs: 20 }))
+        .rejects.toThrow('Loading rules into ns-1: no answer from the emulator within 0.02 s');
+      expect(calls).toBe(1);
+    });
+
+    it('fails a write after the timeout', async () => {
+      await expect(request('ns-1', 'PUT', 'departures/a', { a: 1 }, undefined, { timeoutMs: 20 }))
+        .rejects.toThrow('PUT departures/a in ns-1: no answer from the emulator within 0.02 s');
+    });
+  });
+
+  it('gives the runs a fixed set of lane namespaces, the same for every variant', () => {
+    expect(laneNamespaces('mut', 3)).toEqual(['mut-0', 'mut-1', 'mut-2']);
   });
 
   it('runs a pool with at most the limit at once, results in order', async () => {
