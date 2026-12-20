@@ -556,11 +556,11 @@ they are signed in to the login: disable their Firebase user (or their login acc
 Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`,
 `email_verified`) and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to
 list) and `profile:read` (needed for the pilot's profile); a route answers `403` (`insufficient-scope`) to a token
-without the scope it needs, so a token with `profile:read` alone reaches no movement route. The
-caller is the pilot with that address: the movement domain and the database rules (`auth.token.email`, through
-`auth_variable_override`) check ownership exactly as for a pilot signed in to the app with the same address, so the
-pilot sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are
-never admins, guests or kiosks.
+without the scope it needs, so a token with `profile:read` alone reaches no movement route. The caller is the pilot
+with that address: for writes the movement domain and the database rules (`auth.token.email`, through
+`auth_variable_override`), for reads the movement API itself check ownership exactly as for a pilot signed in to the
+app with the same address, so the pilot sees and edits the same movements either way. The uid is
+`login:<account id>`; for writes such callers are never admins, guests or kiosks.
 
 Listing (`GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival]`, at most 31 days and 200 movements
 per type, `truncated` when there are more): the caller gets what the app shows them. Pilots get their own movements;
@@ -569,10 +569,16 @@ with read access (a verified e-mail on the list of `/settings/readAccess`, see Â
 them. Movements of others come
 without personal data, only their operational fields (`functions/movements/domain/readView.js`: aircraft, time,
 location, route, runway, counts, fees, payment method and status; not the pilot's name, e-mail, phone, member
-number, remarks, route description, customs form or invoice recipient). The API reads as the caller
-(`auth_variable_override`; for an admin as their app user), so the read rules apply as in the app.
+number, remarks, route description, customs form or invoice recipient). The server reads the movements (Admin SDK,
+whoever created them) and the use cases decide exactly what the read rules let the caller read in the app
+(`functions/movements/application/listMovements.js`, checked against the built rules of every deployed project in
+`test/rules/movementApiReadParity.rules.js`): all for admins and the logins with read access (and everyone where
+access is shared), else only the movements whose `createdBy` is exactly the caller's address (letter case counts,
+as in the rules; where logins are personal only a verified address owns movements). The own list is queried by the
+caller's order keys, and each row of it is checked, as other addresses can begin with the caller's.
 One movement by its key (`GET /api/app/movements/<departures|arrivals>/<key>`, scope `movements:read`) follows the
-same rules: `{movement}` as the list would give it, `404` when the caller may read none by that key.
+same rules: `{movement}` as the list would give it, `404` when there is none by that key or the caller may not
+read it: the same answer for both.
 
 Each movement has `homeBase`: whether its aircraft is a club or home-base aircraft of the aerodrome
 (`/settings/aircrafts/club`, `/homeBase`, which any signed-in user may read in the app; read once per list with
@@ -593,11 +599,12 @@ associated movement lies in time (left out when a time is unknown or both are th
 with the next arrival for circuits and for an aircraft based at the aerodrome (its flight), but a visiting aircraft's
 departure with the arrival before it and that arrival with the departure after it (its stay at the aerodrome, not a
 flight): clients that show flights take a departure's associated arrival as its flight's only when it lies `after`.
-The associations are read as the caller, per type one query of the key range of the listed movements (the few it
-does not return one by one). For a pilot, an associated movement not in the list itself is checked with one read of
-its `createdBy`, as the caller (at most 10 reads at once); a read the rules deny or that fails counts as not
-readable. The time of an associated movement not in the list is read by the server (its `negativeTimestamp`, at most
-10 reads at once), also for another pilot's: only `position` reaches the caller.
+The associations are read by the server (the node is locked for clients), per type one query of the key range of the
+listed movements (the few it does not return one by one). For a pilot, an associated movement not in the list
+itself is checked with one read of its `createdBy` by the server (at most 10 reads at once): its key is given only
+where that is exactly the caller's address; a read that fails counts as not readable. The time of an associated
+movement not in the list is read by the server (its `negativeTimestamp`, at most 10 reads at once), also for another
+pilot's: only `position` reaches the caller.
 
 Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`; on
 every project): the server decides what the caller may
