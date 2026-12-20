@@ -22,6 +22,7 @@ const projects = require('../../../projects');
 const RULES_SCRIPTS = [
   'movementDomainParity.rules.js',
   'movementRulesMutation.js',
+  'movementFuzzParity.rules.js',
 ].map(name => path.join(__dirname, '../../../test/rules', name));
 
 const ownSignature = (project, env) => {

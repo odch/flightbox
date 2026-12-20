@@ -1,8 +1,7 @@
 'use strict';
 
-// No imports: the rules harness in test/rules loads this from the root
-// jest run, where the functions' packages (firebase-admin) are not
-// installed.
+// No imports: test/rules/emulatorWrites.js loads this from the root jest
+// run, where the functions' packages (firebase-admin) are not installed.
 
 /**
  * The `auth` the database rules see for the caller, as the client SDK would
