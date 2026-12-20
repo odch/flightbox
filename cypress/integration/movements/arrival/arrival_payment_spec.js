@@ -20,7 +20,6 @@ const CANCEL = '**/api/app/movements/arrivals/*/payment/*/cancel';
 const UNKNOWN_ID = '-Ncypress00000000001';
 const CARD_ID = '-Ncypress00000000002';
 const CHECKOUT_ID = '-Ncypress00000000003';
-const PERMISSION_DENIED = /permission[_ ]denied/i;
 
 const apiStatus = (win, method, path) =>
   win.firebase.apiRequest(method, path).then(() => 200, e => e.status);
@@ -28,8 +27,6 @@ const apiRefusal = (win, method, path, body) =>
   win.firebase.apiRequest(method, path, body).then(
     () => ({ status: 200, reason: null }),
     e => ({ status: e.status, reason: e.reason }));
-// What the database answers a direct access: 'allowed' or its refusal
-const databaseAnswer = promise => promise.then(() => 'allowed', e => e.code || e.message);
 
 // Each test starts on a blank page (Cypress test isolation)
 const signIn = () => {
@@ -148,14 +145,15 @@ describe('movements', () => {
         .should(answer => expect([200, 409]).to.include(answer.status));
       storedPaymentMethod(key).should('deep.equal', { method: 'cash' });
 
-      const methodRef = win => win.firebase.getRef(`/arrivals/${key}/paymentMethod`);
+      // Direct writes to the database (its REST API with foo's ID token):
+      // PATCH merges like the SDK's update(), DELETE removes
       const directWrites = [
-        win => methodRef(win).update({ status: 'completed' }),
-        win => methodRef(win).remove(),
-        win => win.firebase.getRef(`/arrivals/${key}`).update({ paymentMethod: { method: 'invoice', invoiceRecipientName: 'X' } }),
+        ['PATCH', `/arrivals/${key}/paymentMethod`, { status: 'completed' }],
+        ['DELETE', `/arrivals/${key}/paymentMethod`],
+        ['PATCH', `/arrivals/${key}`, { paymentMethod: { method: 'invoice', invoiceRecipientName: 'X' } }],
       ];
-      directWrites.forEach(write => {
-        cy.window().then(win => databaseAnswer(write(win))).should('match', PERMISSION_DENIED);
+      directWrites.forEach(([method, path, body]) => {
+        cy.expectDatabaseRefusal(method, path, body);
         storedPaymentMethod(key).should('deep.equal', { method: 'cash' });
       });
 
@@ -199,20 +197,18 @@ describe('movements', () => {
     });
 
     it('refuses direct reads and writes of /card-payments', () => {
-      const attempts = [
-        win => win.firebase.getRef('/card-payments').once('value'),
-        win => win.firebase.getRef('/card-payments').push({ amount: 3000, currency: 'CHF', arrivalReference: key, status: 'pending' }),
-        win => win.firebase.getRef(`/card-payments/${UNKNOWN_ID}`).update({ status: 'cancelled' }),
+      // The database's REST API with the user's ID token: GET reads, POST
+      // pushes, PATCH merges like the SDK's update()
+      const attempts = () => [
+        ['GET', '/card-payments'],
+        ['POST', '/card-payments', { amount: 3000, currency: 'CHF', arrivalReference: key, status: 'pending' }],
+        ['PATCH', `/card-payments/${UNKNOWN_ID}`, { status: 'cancelled' }],
       ];
-      attempts.forEach(attempt => {
-        cy.window().then(win => databaseAnswer(attempt(win))).should('match', PERMISSION_DENIED);
-      });
+      attempts().forEach(([method, path, body]) => cy.expectDatabaseRefusal(method, path, body));
 
       cy.logout();
       cy.loginAdmin();
-      attempts.forEach(attempt => {
-        cy.window().then(win => databaseAnswer(attempt(win))).should('match', PERMISSION_DENIED);
-      });
+      attempts().forEach(([method, path, body]) => cy.expectDatabaseRefusal(method, path, body));
     });
 
     // An unknown id and another user's id get the same answer by design;
