@@ -388,8 +388,9 @@ below it (e.g. `Movement is locked`, or `Validation failed: runway`). Difference
   that it is unknown whether the movement was saved and asks to check the list before saving again. Guest and
   kiosk cannot open the list, so they are asked to save again instead; a duplicate this may cause is removed by
   the aerodrome staff (creates have no idempotency key yet). An edit can safely be saved again, and the app
-  says so. When the database rules refuse a write the checks accepted (`500`, reason `rules-rejected`), nothing
-  was written and the app says that the data could not be saved.
+  says so. The app still takes a `500` with reason `rules-rejected` (the database rules refused a write the
+  checks accepted, which the API answered while it wrote as the caller) for not saved; since the API writes with
+  the Admin SDK it no longer answers it.
 * A "Wird gespeichert ..." notice is shown while saving, further clicks on "Speichern" are ignored, and the
   wizard cannot be left until the save has ended (the back button and links do nothing; the browser asks before
   a reload).
@@ -557,9 +558,8 @@ Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mai
 `email_verified`) and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to
 list) and `profile:read` (needed for the pilot's profile); a route answers `403` (`insufficient-scope`) to a token
 without the scope it needs, so a token with `profile:read` alone reaches no movement route. The caller is the pilot
-with that address: for writes the movement domain and the database rules (`auth.token.email`, through
-`auth_variable_override`), for reads the movement API itself check ownership exactly as for a pilot signed in to the
-app with the same address, so the pilot sees and edits the same movements either way. The uid is
+with that address: for writes and reads the movement API itself checks ownership exactly as for a pilot signed in to
+the app with the same address, so the pilot sees and edits the same movements either way. The uid is
 `login:<account id>`; for writes such callers are never admins, guests or kiosks.
 
 Listing (`GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival]`, at most 31 days and 200 movements

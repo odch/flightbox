@@ -10,14 +10,26 @@ const {
 
 // Use case: create or update (merge) a movement on behalf of an actor.
 //
-// Repository port (functions/movements/adapters/rtdbMovementRepository.js):
-//   findMovement(type, key)                 -> stored movement | null
-//   loadWriteSettings()                     -> {lockDate, lockDateIso, customsBaseUrl}
-//   createMovement(type, movement, actor)   -> new key
-//   updateMovement(type, key, patch, actor) -> void
-// The write methods write as the actor; they reject with a
-// RulesRejectedError (adapters/databaseRest.js) when the database rules deny
-// what the domain accepted.
+// Repository port (functions/movements/adapters/rtdbMovementRepository.js,
+// Admin SDK; the database rules are not asked, the domain is the gate):
+//   loadWriteSettings() -> {lockDate, lockDateIso, customsBaseUrl}
+//   createMovement(type, movement) -> new key
+//     pushes exactly `movement` under a new key.
+//   updateMovementIf(type, key, decide) -> the decision on the last value
+//     a transaction on the movement saw. decide(stored) runs on every value
+//     the transaction sees (null: nothing, also first while nothing is
+//     cached) and returns {ok: true, patch} or a refusal; the transaction
+//     writes the value it saw merged with the patch like RTDB update()
+//     (null removes a field) or, on a refusal, nothing. It never creates a
+//     movement and rejects when an allowed update was not written.
+// An update is decided inside the transaction. A write and a not-found
+// are decided on the value the server confirms (the write is committed
+// only over that value): existence, owner, lock, stored payment method
+// and required fields are those of the movement at the commit. Another
+// refusal may be decided on the value this instance has cached or is
+// about to write (the SDK aborts it locally); it writes nothing. The
+// settings (lock date, customs link) and the actor's admin flag
+// (appAuth) are read before the transaction.
 
 const OUTCOMES = Object.freeze({
   NOT_FOUND: 'not-found',
@@ -42,24 +54,10 @@ function decide({ errors, access }) {
   return null;
 }
 
-/**
- * type:  'departure' | 'arrival';
- * key:   the movement to update, or null to create one;
- * input: the client's fields (a plain object), merged like RTDB update().
- * Resolves with {ok: true, key, created} or {ok: false, code, reason?,
- * validationErrors?}, code being 'not-found', 'invalid-argument',
- * 'permission-denied' or 'failed-precondition'.
- */
-async function saveMovement({ repository, policy, actor, type, key = null, input }) {
-  const isCreate = key === null;
-  const [existing, settings] = await Promise.all([
-    isCreate ? null : repository.findMovement(type, key),
-    repository.loadWriteSettings(),
-  ]);
-  if (!isCreate && existing === null) {
-    return reject(OUTCOMES.NOT_FOUND, { reason: OUTCOMES.NOT_FOUND });
-  }
-
+// The domain's decision on writing `input` over `existing` (null: create):
+// {ok: true, prepared} or a refusal.
+function decideWrite({ type, actor, existing, input, policy, settings }) {
+  const isCreate = existing === null;
   const prepared = prepareWrite({ type, actor, existing, input });
   const errors = [
     ...validateMovement(type, prepared.movement, policy, {
@@ -72,16 +70,43 @@ async function saveMovement({ repository, policy, actor, type, key = null, input
     ...checkAppRules(prepared.movement, policy, { writtenFields: prepared.writtenFields, isCreate }),
   ];
   const access = checkWriteAccess({ actor, existing, next: prepared.movement, policy, settings });
-  const rejection = decide({ errors, access });
-  if (rejection) {
-    return rejection;
-  }
+  return decide({ errors, access }) || { ok: true, prepared };
+}
 
-  if (isCreate) {
-    const newKey = await repository.createMovement(type, prepared.movement, actor);
+// The decision of an update on the value the transaction sees: not-found
+// on nothing (a deleted movement is never re-created), else the domain's,
+// with the patch to write over that value.
+const decideUpdate = ({ type, actor, input, policy, settings }) => (stored) => {
+  if (stored === null) {
+    return reject(OUTCOMES.NOT_FOUND, { reason: OUTCOMES.NOT_FOUND });
+  }
+  const decision = decideWrite({ type, actor, existing: stored, input, policy, settings });
+  return decision.ok ? { ok: true, patch: decision.prepared.patch } : decision;
+};
+
+/**
+ * type:  'departure' | 'arrival';
+ * key:   the movement to update, or null to create one;
+ * input: the client's fields (a plain object), merged like RTDB update().
+ * Resolves with {ok: true, key, created} or {ok: false, code, reason?,
+ * validationErrors?}, code being 'not-found', 'invalid-argument',
+ * 'permission-denied' or 'failed-precondition'.
+ */
+async function saveMovement({ repository, policy, actor, type, key = null, input }) {
+  const settings = await repository.loadWriteSettings();
+  if (key === null) {
+    const decision = decideWrite({ type, actor, existing: null, input, policy, settings });
+    if (!decision.ok) {
+      return decision;
+    }
+    const newKey = await repository.createMovement(type, decision.prepared.movement);
     return { ok: true, key: newKey, created: true };
   }
-  await repository.updateMovement(type, key, prepared.patch, actor);
+  const decision = await repository.updateMovementIf(
+    type, key, decideUpdate({ type, actor, input, policy, settings }));
+  if (!decision.ok) {
+    return decision;
+  }
   return { ok: true, key, created: false };
 }
 

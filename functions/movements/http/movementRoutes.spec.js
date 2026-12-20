@@ -12,7 +12,7 @@ const { registerMovementRoutes, registerMovementItemRoutes, MOVEMENT_PATHS } = r
 const movementsModule = require('../index');
 const { LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { CENTRAL_LOGIN_UID_PREFIX } = require('../domain/fullView');
-const { RulesRejectedError } = require('../adapters/databaseRest');
+const { movementWriteStore } = require('../application/testing/movementWriteStore');
 const { listen } = require('../../api/http/testing/listen');
 const { loadVariant } = require('../domain/testing/projectPolicies');
 const {
@@ -58,16 +58,17 @@ function fakeDb() {
 }
 
 // In-memory repository: `movements` maps "<type>/<key>" to the movement.
+// The movement writes as the Admin SDK adapter makes them
+// (application/testing/movementWriteStore.js: `updates` holds the patches
+// written, `created` the movements pushed).
 function fakeRepository({ movements = {}, settings = {} } = {}) {
   return {
-    movements,
+    ...movementWriteStore({ movements, keys: ['new-key'] }),
     findMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
     readMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
     loadWriteSettings: jest.fn(async () => ({
       lockDate: null, lockDateIso: null, customsBaseUrl: null, ...settings,
     })),
-    createMovement: jest.fn(async () => 'new-key'),
-    updateMovement: jest.fn(async () => undefined),
     loadReaderFacts: jest.fn(async actor => ({
       appUid: actor.uid, admin: actor.isAdmin === true, onReadAccessList: actor.uid === 'other-uid',
     })),
@@ -199,7 +200,7 @@ describe('functions', () => {
           createdBy: 'pilot@example.com',
           negativeTimestamp: NEGATIVE_TIMESTAMP,
           createdBy_orderKey: toOrderKey('pilot@example.com', NEGATIVE_TIMESTAMP),
-        }, actor('pilot-uid'));
+        });
         expect(repository.findMovement).not.toHaveBeenCalled();
       });
 
@@ -208,7 +209,7 @@ describe('functions', () => {
 
         expect(response.status).toBe(201);
         expect(repository.createMovement).toHaveBeenCalledWith(
-          'arrival', expect.objectContaining({ createdBy: 'pilot@example.com' }), actor('pilot-uid'));
+          'arrival', expect.objectContaining({ createdBy: 'pilot@example.com' }));
       });
 
       it('ignores client values of server-owned fields', async () => {
@@ -230,10 +231,10 @@ describe('functions', () => {
         const response = await send('POST', '/api/app/movements/departures', { uid, body: departureInput(policy) });
 
         expect(response.status).toBe(201);
-        const [, movement, writer] = repository.createMovement.mock.calls[0];
+        expect(repository.createMovement.mock.calls[0]).toHaveLength(2);
+        const [, movement] = repository.createMovement.mock.calls[0];
         expect(movement).not.toHaveProperty('createdBy');
         expect(movement).not.toHaveProperty('createdBy_orderKey');
-        expect(writer).toEqual(actor(uid));
       });
 
       it('answers 400 with the validation errors', async () => {
@@ -433,13 +434,15 @@ describe('functions', () => {
 
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({ key: KEY });
-        expect(repository.findMovement).toHaveBeenCalledWith('departure', KEY);
-        expect(repository.updateMovement).toHaveBeenCalledWith('departure', KEY, {
+        expect(repository.updateMovementIf).toHaveBeenCalledWith('departure', KEY, expect.any(Function));
+        expect(repository.updates).toEqual([['departure', KEY, {
           remarks: 'new',
           phone: null,
           negativeTimestamp: NEGATIVE_TIMESTAMP,
           createdBy_orderKey: toOrderKey('pilot@example.com', NEGATIVE_TIMESTAMP),
-        }, actor('pilot-uid'));
+        }]]);
+        expect(repository.movements[`departure/${KEY}`]).not.toHaveProperty('phone');
+        expect(repository.movements[`departure/${KEY}`].remarks).toBe('new');
       });
 
       it('derives negativeTimestamp from a changed dateTime', async () => {
@@ -447,7 +450,7 @@ describe('functions', () => {
         const dateTime = '2026-07-01T08:00:00.000Z';
 
         expect((await send('PATCH', `/app/movements/departures/${KEY}`, { body: { dateTime } })).status).toBe(200);
-        expect(repository.updateMovement.mock.calls[0][2]).toEqual({
+        expect(repository.updates[0][2]).toEqual({
           dateTime,
           negativeTimestamp: -Date.parse(dateTime),
           createdBy_orderKey: toOrderKey('pilot@example.com', -Date.parse(dateTime)),
@@ -464,7 +467,7 @@ describe('functions', () => {
         expect((await response.json()).error.details.validationErrors).toEqual([
           { field: 'paymentMethod', reason: 'not-allowed' },
         ]);
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('refuses marking the own payment completed', async () => {
@@ -478,7 +481,7 @@ describe('functions', () => {
         expect((await response.json()).error.details.validationErrors).toEqual([
           { field: 'paymentMethod', reason: 'not-allowed' },
         ]);
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('rewrites the stored payment method unchanged next to another field', async () => {
@@ -488,7 +491,7 @@ describe('functions', () => {
         const response = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, { body: { remarks: 'x', paymentMethod } });
 
         expect(response.status).toBe(200);
-        expect(repository.updateMovement).toHaveBeenCalledWith('arrival', KEY, expect.objectContaining({ remarks: 'x' }), actor('pilot-uid'));
+        expect(repository.updates).toEqual([['arrival', KEY, expect.objectContaining({ remarks: 'x' })]]);
       });
 
       it('rejects an unknown payment method', async () => {
@@ -502,7 +505,7 @@ describe('functions', () => {
         expect((await response.json()).error.details.validationErrors).toEqual([
           { field: 'paymentMethod.method', reason: 'not-allowed' },
         ]);
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('answers 403 for another pilot\'s movement', async () => {
@@ -513,7 +516,7 @@ describe('functions', () => {
           403,
           { code: 'permission-denied', message: 'Not allowed to write this movement', details: { reason: 'not-owner' } }
         );
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('answers 403 rather than the validation errors of another pilot\'s movement', async () => {
@@ -549,9 +552,9 @@ describe('functions', () => {
         });
 
         expect(response.status).toBe(200);
-        const [, , patch, writer] = repository.updateMovement.mock.calls[0];
+        const [[, , patch]] = repository.updates;
         expect(patch.createdBy_orderKey).toBe(toOrderKey('other@example.com', NEGATIVE_TIMESTAMP));
-        expect(writer).toEqual(actor('admin-uid', true));
+        expect(repository.movements[`departure/${KEY}`].createdBy).toBe('other@example.com');
       });
 
       it.each(['guest', 'kiosk'])('lets the %s session edit ownerless movements only', async uid => {
@@ -562,10 +565,10 @@ describe('functions', () => {
         const owned = await send('PATCH', '/api/app/movements/departures/owned', { uid, body: { remarks: 'x' } });
 
         expect(ownerless.status).toBe(200);
-        expect(repository.updateMovement).toHaveBeenCalledWith(
-          'departure', KEY, { remarks: 'x', negativeTimestamp: NEGATIVE_TIMESTAMP, createdBy_orderKey: null }, actor(uid));
         expect(owned.status).toBe(403);
-        expect(repository.updateMovement).toHaveBeenCalledTimes(1);
+        expect(repository.updates).toEqual([
+          ['departure', KEY, { remarks: 'x', negativeTimestamp: NEGATIVE_TIMESTAMP, createdBy_orderKey: null }],
+        ]);
       });
 
       it('answers 404 for an unknown key', async () => {
@@ -574,7 +577,7 @@ describe('functions', () => {
           404,
           { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } }
         );
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('does not look up a key outside the push-key characters', async () => {
@@ -584,6 +587,7 @@ describe('functions', () => {
           code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' },
         });
         expect(repository.findMovement).not.toHaveBeenCalled();
+        expect(repository.updateMovementIf).not.toHaveBeenCalled();
       });
 
       it('answers 404 for an unknown movement type', async () => {
@@ -599,7 +603,12 @@ describe('functions', () => {
         const response = await send('PATCH', `/api/app/movements/arrivals/${KEY}`, { body: { remarks: 'x' } });
 
         expect(response.status).toBe(404);
-        expect(repository.findMovement).toHaveBeenCalledWith('arrival', KEY);
+        // Read early or only in the transaction: whatever looks the key up
+        // looks among the arrivals.
+        const lookups = [...repository.findMovement.mock.calls, ...repository.updateMovementIf.mock.calls];
+        expect(lookups.length).toBeGreaterThan(0);
+        lookups.forEach(([type, key]) => expect([type, key]).toEqual(['arrival', KEY]));
+        expect(repository.updates).toEqual([]);
       });
 
       it('answers 401 without a token', async () => {
@@ -607,6 +616,7 @@ describe('functions', () => {
 
         expect(response.status).toBe(401);
         expect(repository.findMovement).not.toHaveBeenCalled();
+        expect(repository.updateMovementIf).not.toHaveBeenCalled();
       });
     });
 
@@ -1316,35 +1326,54 @@ describe('functions', () => {
         });
         expect(update.status).toBe(404);
         expect(repository.createMovement).not.toHaveBeenCalled();
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
     });
 
     describe('failures', () => {
-      // Nothing was written (a refused REST write changes nothing), so the
-      // client may tell the user that the movement was certainly not saved.
-      it('answers 500 with reason rules-rejected and logs the disagreement when the rules reject an accepted write', async () => {
-        repository.createMovement.mockRejectedValue(new RulesRejectedError('departures'));
+      // The API writes as the server (Admin SDK): the database rules are
+      // no longer asked, so no write fails as a rules denial any more. A
+      // failing write is a plain internal error (no reason), even one whose
+      // error looks like the REST client's former RulesRejectedError.
+      it('answers a failing create with a plain 500, never with reason rules-rejected', async () => {
+        const failure = new Error('Database rules rejected the write of departures');
+        failure.name = 'RulesRejectedError';
+        repository.createMovement.mockRejectedValue(failure);
 
         const response = await send('POST', '/api/app/movements/departures', { body: departureInput(policy) });
 
-        await expectError(response, 500, {
-          code: 'internal', message: 'Internal error', details: { reason: 'rules-rejected' },
-        });
-        expect(logger.error).toHaveBeenCalledWith(
-          'Movement write rejected by database rules after the domain accepted it',
-          expect.objectContaining({
-            requestId: response.headers.get('x-request-id'),
-            type: 'departure',
-            key: null,
-            uid: 'pilot-uid',
-          })
+        await expectError(response, 500, { code: 'internal', message: 'Internal error' });
+        expect(logger.error).toHaveBeenCalledWith('API request failed', expect.anything());
+        expect(logger.error).not.toHaveBeenCalledWith(
+          'Movement write rejected by database rules after the domain accepted it', expect.anything());
+      });
+
+      it('answers a failing update transaction with a plain 500', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+        repository.updateMovementIf.mockRejectedValue(new Error('Movement update was not committed'));
+
+        const response = await send('PATCH', `/api/app/movements/departures/${KEY}`, { body: { remarks: 'x' } });
+
+        await expectError(response, 500, { code: 'internal', message: 'Internal error' });
+        expect(logger.error).toHaveBeenCalledWith('API request failed', expect.anything());
+      });
+
+      it('answers 404 when the movement is gone by the time of the transaction, and re-creates nothing', async () => {
+        storeDeparture(KEY, { createdBy: 'pilot@example.com' });
+        const gone = jest.fn(async (type, key, decide) => decide(null));
+        repository.updateMovementIf.mockImplementation(gone);
+
+        await expectError(
+          await send('PATCH', `/api/app/movements/departures/${KEY}`, { body: { remarks: 'x' } }),
+          404,
+          { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } }
         );
+        expect(repository.createMovement).not.toHaveBeenCalled();
       });
 
       it('answers 500 when the repository fails', async () => {
         storeDeparture(KEY, { createdBy: 'pilot@example.com' });
-        repository.updateMovement.mockRejectedValue(new Error('socket hang up'));
+        repository.updateMovementIf.mockRejectedValue(new Error('socket hang up'));
 
         const response = await send('PATCH', `/api/app/movements/departures/${KEY}`, { body: { remarks: 'x' } });
 
@@ -1525,25 +1554,19 @@ describe('functions', () => {
         expect(loggedText()).not.toContain('x'.repeat(300));
       });
 
-      it('logs the known fields of a write the database rules refused, never made-up keys', async () => {
-        repository.createMovement.mockRejectedValue(new RulesRejectedError('departures'));
+      it('logs a failing write without the movement\'s values or made-up keys', async () => {
         const odd = 'y'.repeat(300) + '<odd>';
         const input = departureInput(policy, PERSONAL);
         const body = { ...input, [odd]: null };
+        storeDeparture(KEY, { createdBy: 'pilot@example.com', ...PERSONAL });
+        repository.createMovement.mockRejectedValue(new Error('write failed'));
+        repository.updateMovementIf.mockRejectedValue(new Error('transaction failed'));
 
-        const response = await send('POST', '/api/app/movements/departures', { body });
+        const created = await send('POST', '/api/app/movements/departures', { body });
+        const updated = await send('PATCH', `/api/app/movements/departures/${KEY}`, { body: { ...PERSONAL, [odd]: null } });
 
-        await expectError(response, 500, {
-          code: 'internal', message: 'Internal error', details: { reason: 'rules-rejected' },
-        });
-        expect(logger.error).toHaveBeenCalledWith('Movement write rejected by database rules after the domain accepted it', {
-          requestId: response.headers.get('x-request-id'),
-          type: 'departure',
-          key: null,
-          uid: 'pilot-uid',
-          fields: Object.keys(input),
-          unknownFieldCount: 1,
-        });
+        await expectError(created, 500, { code: 'internal', message: 'Internal error' });
+        await expectError(updated, 500, { code: 'internal', message: 'Internal error' });
         expect(loggedText()).not.toContain('<odd>');
         Object.values(PERSONAL).forEach(value => expect(loggedText()).not.toContain(value));
       });
@@ -1683,7 +1706,7 @@ describe('functions', () => {
           createdBy: 'pilot@example.com',
           negativeTimestamp: NEGATIVE_TIMESTAMP,
           createdBy_orderKey: toOrderKey('pilot@example.com', NEGATIVE_TIMESTAMP),
-        }, loginActorOf());
+        });
       });
 
       it('updates the pilot\'s own movement, also one recorded in the app', async () => {
@@ -1692,8 +1715,7 @@ describe('functions', () => {
         const response = await sendWith(login, 'PATCH', `/api/app/movements/arrivals/${KEY}`, loginToken(), { landingCount: 2 });
 
         expect(response.status).toBe(200);
-        expect(repository.updateMovement).toHaveBeenCalledWith(
-          'arrival', KEY, expect.objectContaining({ landingCount: 2 }), loginActorOf());
+        expect(repository.updates).toEqual([['arrival', KEY, expect.objectContaining({ landingCount: 2 })]]);
       });
 
       it('answers 403 for a movement of another pilot', async () => {
@@ -1702,7 +1724,7 @@ describe('functions', () => {
         const response = await sendWith(login, 'PATCH', `/api/app/movements/arrivals/${KEY}`, loginToken(), { landingCount: 2 });
 
         expect(response.status).toBe(403);
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('answers 401 for a token of another instance or without the scope', async () => {

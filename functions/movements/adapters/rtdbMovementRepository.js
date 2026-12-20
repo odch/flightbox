@@ -1,10 +1,9 @@
 'use strict';
 
 const { getDatabase } = require('firebase-admin/database');
-const { createDatabaseRestClient } = require('./databaseRest');
-const { authOverrideFor } = require('./authOverride');
 const { toOrderKey } = require('../domain/orderKey');
 const { refId } = require('../domain/associatedMovementView');
+const { setOwn } = require('../domain/normalize');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
 const { hasReadAccess } = require('../../settings/adapters/rtdbReadAccessStore');
 // The app's Firebase user of a verified e-mail, or null
@@ -31,9 +30,12 @@ const { expectedFeeTotalGross, isFeeStrategy } = require('../../fees/serverFees'
 // and the payment method an arrival's payer chooses
 // (recordPaymentMethodIf) use the Admin SDK as well (domain/decideDelete.js,
 // domain/arrivalPayment.js). Paths are fixed (PATHS), keys re-validated.
-// Writes of movements (createMovement, updateMovement) go through the REST
-// API as the caller (auth_variable_override), so the database rules apply
-// to them exactly as they apply to the web client's requests.
+// So do the writes of movements (application/saveMovement.js): a new
+// movement is pushed exactly as the domain prepared it (createMovement),
+// an edit is a transaction on the movement node whose update function
+// lets the use case decide again on the value the transaction sees and
+// writes exactly the patch decided for it (updateMovementIf). The
+// database rules are not asked for any of them: the domain is the gate.
 
 const PATHS = Object.freeze({ departure: 'departures', arrival: 'arrivals' });
 
@@ -156,16 +158,100 @@ function withoutOwner(error, owner) {
 // timestamp (newest first), the order of the queries below.
 const byNewest = (a, b) => (a[1].negativeTimestamp ?? 0) - (b[1].negativeTimestamp ?? 0);
 
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Field names a movement write may hold: RTDB keys (not empty, at most 768
+// UTF-8 bytes, none of . # $ / [ ] and no ASCII control characters), as
+// domain/validateMovement.js checks them.
+const INVALID_FIELD_CHARS = /[.#$[\]/\u0000-\u001f\u007f]/;
+const MAX_FIELD_BYTES = 768;
+const isFieldName = field => field !== '' && !INVALID_FIELD_CHARS.test(field)
+  && Buffer.byteLength(field, 'utf8') <= MAX_FIELD_BYTES;
+
+// Whether `value` may be written as it is: strings, booleans, finite
+// numbers, null and objects (arrays) of them whose every key is a field
+// name (isFieldName). So nothing is written outside
+// the movement node and nothing is taken for a priority (.priority), a
+// value (.value) or a server value (.sv). Throws a TypeError naming no
+// value.
+function assertWritable(value) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return;
+  }
+  if (typeof value !== 'object') {
+    throw new TypeError('A movement holds a value the database does not store');
+  }
+  Object.keys(value).forEach(field => {
+    if (!isFieldName(field)) {
+      throw new TypeError('A movement holds an invalid field name');
+    }
+    assertWritable(value[field]);
+  });
+}
+
+// RTDB update() of the top-level fields of `patch` over `stored`.
+function mergePatch(stored, patch) {
+  const merged = { ...stored };
+  Object.keys(patch).forEach(field => {
+    if (patch[field] === null) {
+      delete merged[field];
+    } else {
+      setOwn(merged, field, patch[field]);
+    }
+  });
+  return merged;
+}
+
+// One run of updateMovementIf's update function on `current`: the decision
+// on it, the transaction's result (null on nothing: a no-op the server
+// checks, the update runs again with the stored value if there is one;
+// undefined aborts; else the merged movement), whether that result is a
+// write and the error that aborted it. Never throws.
+function updateAttempt(current, decide) {
+  const abort = (decision, failure) => ({ decision, result: undefined, written: false, failure });
+  let decision;
+  try {
+    decision = decide(current);
+  } catch (error) {
+    return abort(null, error);
+  }
+  if (decision === null || typeof decision !== 'object') {
+    return abort(null, new TypeError('A movement update decision is an object'));
+  }
+  if (current === null) {
+    return { decision, result: null, written: false, failure: null };
+  }
+  if (decision.ok !== true) {
+    return abort(decision, null);
+  }
+  try {
+    if (!isPlainObject(current) || !isPlainObject(decision.patch)) {
+      throw new TypeError('A movement update needs a stored movement and a patch object');
+    }
+    assertWritable(decision.patch);
+    const merged = mergePatch(current, decision.patch);
+    if (Object.keys(merged).length === 0) {
+      throw new TypeError('A movement update never removes the movement');
+    }
+    return { decision, result: merged, written: true, failure: null };
+  } catch (error) {
+    return abort(decision, error);
+  }
+}
+
 /**
- * db:   () => Admin SDK database (reads, deletes, payment methods);
- * rest: client of databaseRest.js (movement writes as the caller).
+ * db:   () => Admin SDK database (every read and write);
+ * auth: () => Admin SDK auth (the central login's app user).
  */
 // Loaded on first use: firebase-admin/auth is only needed to list movements
 // for callers of the central login.
 const defaultAuth = () => require('firebase-admin/auth').getAuth();
 
 function createRtdbMovementRepository({
-  db = getDatabase, auth = defaultAuth, rest = createDatabaseRestClient(),
+  db = getDatabase, auth = defaultAuth,
 } = {}) {
   return {
     /**
@@ -474,20 +560,58 @@ function createRtdbMovementRepository({
       return { lockDate, lockDateIso, customsBaseUrl };
     },
 
-    // push() of the movement as the actor; resolves with the new key.
-    async createMovement(type, movement, actor) {
-      const answer = await rest.write('POST', pathOf(type), movement, authOverrideFor(actor));
-      if (!answer || typeof answer.name !== 'string') {
-        throw new Error('Database answered a push without the new key');
+    /**
+     * Pushes exactly `movement` (what the domain prepared) under a new key
+     * of `type`'s node with the Admin SDK and resolves with the key. Throws
+     * a TypeError, before any reference, for an unknown type and for a
+     * movement that is no non-empty object or holds a value the database
+     * would not store as given (assertWritable).
+     */
+    async createMovement(type, movement) {
+      const path = pathOf(type);
+      if (!isPlainObject(movement) || Object.keys(movement).length === 0) {
+        throw new TypeError('A movement is a non-empty object');
       }
-      return answer.name;
+      assertWritable(movement);
+      const ref = db().ref(path).push();
+      await ref.set(movement);
+      return ref.key;
     },
 
-    // update() of the patch (null removes a field) as the actor.
-    async updateMovement(type, key, patch, actor) {
-      await rest.write('PATCH', `${pathOf(type)}/${key}`, patch, authOverrideFor(actor));
+    /**
+     * Updates the movement `type`/`key` in a transaction iff decide(stored)
+     * allows it, with the Admin SDK (the domain is the gate). decide gets
+     * every value the transaction sees and returns {ok: true, patch} or a
+     * refusal; on {ok: true} the transaction writes the value it saw merged
+     * with the patch as RTDB update() would (a field of the patch replaces
+     * the stored one, null removes it; no other field changes), on a
+     * refusal it aborts. Never creates a movement: on nothing (null) it
+     * writes nothing, whatever the decision says. Resolves with the
+     * decision on the last value the transaction saw; rejects when an
+     * allowed update was not written ('Movement update was not committed',
+     * without data), and with the error of decide or of the patch check,
+     * which abort the attempt (the SDK does not catch an exception of an
+     * update run again on a server answer). Null first and applyLocally
+     * false as in deleteMovementIf. Throws a TypeError for an invalid key
+     * or an unknown type, before any reference.
+     */
+    async updateMovementIf(type, key, decide) {
+      assertMovementKey(key);
+      const path = `${pathOf(type)}/${key}`;
+      let attempt = null;
+      const { committed } = await db().ref(path).transaction(current => {
+        attempt = updateAttempt(current, decide);
+        return attempt.result;
+      }, undefined, false);
+      if (attempt.failure) {
+        throw attempt.failure;
+      }
+      if (attempt.decision.ok === true && !(attempt.written && committed)) {
+        throw new Error('Movement update was not committed');
+      }
+      return attempt.decision;
     },
   };
 }
 
-module.exports = { createRtdbMovementRepository, authOverrideFor };
+module.exports = { createRtdbMovementRepository };

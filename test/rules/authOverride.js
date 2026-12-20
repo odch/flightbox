@@ -6,9 +6,9 @@
 // How the database rules see a caller: the `auth` a client SDK presents,
 // sent as auth_variable_override by the emulator probes of test/rules
 // (emulatorWrites.js, callerRest.js), which ask what the rules let a
-// client do. The same as functions/movements/adapters/authOverride.js,
-// with which the movement API writes movements as the caller; kept here
-// so the probes do not depend on the API's adapters.
+// client do. Until PR I3b-3 the movement API presented its callers so
+// (functions/movements/adapters/authOverride.js); since then it reads and
+// writes movements with the Admin SDK, and only these probes use it.
 
 /**
  * The `auth` the database rules see for the caller, as the client SDK would

@@ -20,6 +20,7 @@ const { buildMovementPolicy } = require('../domain/policy');
 const { buildServerConfigFor } = require('../../../tasks/generateServerConfig');
 const { getAirstatType } = require('../../reports/airstat/tables');
 const { DEPLOYED_PROJECTS } = require('../domain/testing/deployedProjects');
+const { movementWriteStore } = require('../application/testing/movementWriteStore');
 const {
   departureInput, arrivalInput, stored, LOCK_DATE, LOCK_DATE_ISO, BEFORE_LOCK,
 } = require('../domain/testing/movementCases');
@@ -65,14 +66,15 @@ function fakeDb() {
   };
 }
 
-// In-memory repository: `movements` maps "<type>/<key>" to the movement.
+// In-memory repository: `movements` maps "<type>/<key>" to the movement;
+// the writes as the Admin SDK adapter makes them
+// (application/testing/movementWriteStore.js: `updates` holds the patches
+// written).
 function fakeRepository({ movements = {}, settings = {} } = {}) {
   return {
-    movements,
+    ...movementWriteStore({ movements, keys: ['new-key'] }),
     findMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
     loadWriteSettings: jest.fn(async () => ({ lockDate: null, lockDateIso: null, customsBaseUrl: null, ...settings })),
-    createMovement: jest.fn(async () => 'new-key'),
-    updateMovement: jest.fn(async () => undefined),
     loadReaderFacts: jest.fn(async actor => ({
       appUid: actor.uid, admin: actor.isAdmin === true, onReadAccessList: actor.uid === 'other-uid',
     })),
@@ -166,7 +168,7 @@ describe('functions', () => {
         expect(edited.status).toBe(200);
         expect(await edited.json()).toEqual({ key: KEY });
         expect(repository.createMovement).toHaveBeenCalledWith('departure',
-          expect.objectContaining({ createdBy: 'pilot@example.com' }), expect.objectContaining({ uid: 'pilot-uid' }));
+          expect.objectContaining({ createdBy: 'pilot@example.com' }));
       });
 
       it('lets an admin edit another pilot\'s movement and keeps its owner', async () => {
@@ -175,10 +177,10 @@ describe('functions', () => {
         const response = await edit('admin-uid', KEY, departure({ remarks: 'checked' }));
 
         expect(response.status).toBe(200);
-        const [, key, patch, writer] = repository.updateMovement.mock.calls[0];
+        const [[, key, patch]] = repository.updates;
         expect(key).toBe(KEY);
         expect(patch).not.toHaveProperty('createdBy');
-        expect(writer).toEqual(expect.objectContaining({ uid: 'admin-uid', isAdmin: true }));
+        expect(repository.movements[`departure/${KEY}`].createdBy).toBe('other@example.com');
       });
 
       it('refuses another pilot\'s movement to a login with read access', async () => {
@@ -189,10 +191,10 @@ describe('functions', () => {
         if (personal) {
           expect(response.status).toBe(403);
           expect(await response.json()).toEqual(notOwner);
-          expect(repository.updateMovement).not.toHaveBeenCalled();
+          expect(repository.updates).toEqual([]);
         } else {
           expect(response.status).toBe(200);
-          expect(repository.updateMovement).toHaveBeenCalledTimes(1);
+          expect(repository.updates).toHaveLength(1);
         }
       });
 
@@ -224,10 +226,10 @@ describe('functions', () => {
         if (personal) {
           expect(owned.status).toBe(403);
           expect(await owned.json()).toEqual(notOwner);
-          expect(repository.updateMovement).toHaveBeenCalledTimes(1);
+          expect(repository.updates).toHaveLength(1);
         } else {
           expect(owned.status).toBe(200);
-          expect(repository.updateMovement).toHaveBeenCalledTimes(2);
+          expect(repository.updates).toHaveLength(2);
         }
       });
 
@@ -244,7 +246,7 @@ describe('functions', () => {
         expect(await bad.json()).toEqual(unauthenticated('Invalid or expired ID token'));
         expect(await revoked.json()).toEqual(unauthenticated('Invalid or expired ID token'));
         expect(repository.createMovement).not.toHaveBeenCalled();
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       (config.centralLogin ? it.skip : it)(
@@ -282,9 +284,9 @@ describe('functions', () => {
         expect(await created.json()).toEqual({ key: 'new-key' });
         expect(await edited.json()).toEqual({ key: KEY });
         expect(repository.createMovement).toHaveBeenCalledWith('arrival',
-          expect.objectContaining({ createdBy: 'pilot@example.com' }), expect.objectContaining({ uid: 'pilot-uid' }));
-        expect(repository.updateMovement).toHaveBeenCalledWith('arrival', KEY,
-          expect.not.objectContaining({ paymentMethod: expect.anything() }), expect.objectContaining({ uid: 'pilot-uid' }));
+          expect.objectContaining({ createdBy: 'pilot@example.com' }));
+        expect(repository.updates).toEqual([['arrival', KEY,
+          expect.not.objectContaining({ paymentMethod: expect.anything() })]]);
       });
 
       it('records an admin\'s own movement under the admin\'s e-mail address', async () => {
@@ -316,7 +318,7 @@ describe('functions', () => {
         const [, movement] = repository.createMovement.mock.calls[0];
         expect(movement).not.toHaveProperty('createdBy');
         expect(movement).not.toHaveProperty('createdBy_orderKey');
-        const [, , patch] = repository.updateMovement.mock.calls[0];
+        const [[, , patch]] = repository.updates;
         expect(patch).not.toHaveProperty('createdBy');
       });
 
@@ -329,7 +331,7 @@ describe('functions', () => {
             error: { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } },
           });
         }
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
         expect(repository.createMovement).not.toHaveBeenCalled();
       });
 
@@ -378,7 +380,7 @@ describe('functions', () => {
             expect((await withoutScope.json()).error.details).toEqual({ reason: 'insufficient-scope' });
             expect(repository.createMovement).toHaveBeenCalledTimes(1);
             expect(repository.createMovement).toHaveBeenCalledWith('departure',
-              expect.objectContaining({ createdBy: 'pilot@example.com' }), expect.objectContaining({ uid: 'login:pilot-sub' }));
+              expect.objectContaining({ createdBy: 'pilot@example.com' }));
           } finally {
             await Promise.all([writer.close(), reader.close()]);
           }
@@ -402,7 +404,7 @@ describe('functions', () => {
           expect(await edited.json()).toEqual(locked);
         }
         expect(repository.createMovement).not.toHaveBeenCalled();
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('sends Cache-Control: no-store on saved and refused writes', async () => {

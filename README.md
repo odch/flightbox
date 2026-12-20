@@ -554,8 +554,14 @@ the app's wizard requires (`functions/movements/domain/checkAppRules.js`): a run
 `negativeTimestamp`, `createdBy` and `createdBy_orderKey` are set by the server, values sent for them are
 ignored. `paymentMethod` is the server's: a write that sets, changes or removes it is refused (`400`,
 `{field: 'paymentMethod', reason: 'not-allowed'}`), an unchanged rewrite is accepted; the method is chosen
-through [Paying the landing fee](#paying-the-landing-fee). The function writes as the caller, so the database
-rules apply to the write as well. Errors are JSON,
+through [Paying the landing fee](#paying-the-landing-fee). The function writes with the Admin SDK: these checks
+decide, the database rules are not asked. A new movement is stored exactly as checked. An edit is a transaction
+on the movement: it is written only as decided on the movement as the database holds it at that moment, and
+only the fields of the body (with the server-set ones) change; deleted meanwhile, it answers `404` and is not
+re-created; given another owner or moved into the locked period meanwhile, `403` or `409`. A refusal other than
+`404` may be decided on the movement as the function instance has it cached or is about to write it, which
+may be outdated; it writes nothing. The lock date, the customs link and the caller's admin flag are read
+before the transaction, so a change of them in the meantime does not stop that one write. Errors are JSON,
 `{"error": {"code", "message", "details"}}`, with an `X-Request-Id` header:
 
 * `400 invalid-argument`: `details.validationErrors` lists `{field, reason}`, or `details.reason` is
@@ -566,9 +572,7 @@ rules apply to the write as well. Errors are JSON,
   rules; guest and kiosk only those without owner, admins all);
 * `404 not-found`: unknown `<type>` or key;
 * `409 failed-precondition`: the movement is in a locked period;
-* `500 internal` with `details.reason` `rules-rejected`: the database rules refused a write the checks
-  accepted; nothing was written (the app says so instead of "unknown whether saved");
-* `500 internal`: anything else.
+* `500 internal`: anything else (no `details`).
 
 Every answer has `Cache-Control: no-store`; each saved or refused write is logged with its request ID, the
 caller's uid, the type, the key and the refused fields, never values. The app gives up after 70 s and, offline,

@@ -20,4 +20,8 @@ describe('test/rules emulator scripts', () => {
   it('runs the parity of the central login\'s movement reads', () => {
     expect(scripts['test:rules']).toContain('node test/rules/movementApiReadParity.rules.js');
   });
+
+  it('runs the parity of the API\'s movement writes with the Admin SDK', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/movementApiWriteParity.rules.js');
+  });
 });

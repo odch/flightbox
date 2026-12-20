@@ -84,7 +84,7 @@ function fakeRepository({ settings = {} } = {}) {
       movements[`arrival/${key}`] = { ...current, paymentMethod: decision.paymentMethod };
       return { ...decision, arrival: movements[`arrival/${key}`] };
     }),
-    updateMovement: jest.fn(async () => undefined),
+    updateMovementIf: jest.fn(async () => { throw new Error('no movement update expected'); }),
   };
 }
 
@@ -427,7 +427,7 @@ describe('functions', () => {
         expect(await response.json()).toEqual({ method: 'cash' });
         expect(repository.movements[`arrival/${KEY}`].paymentMethod).toEqual({ method: 'cash' });
         expect(cardPayments.create).not.toHaveBeenCalled();
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updateMovementIf).not.toHaveBeenCalled();
       });
 
       it('records an invoice and answers the recipient', async () => {

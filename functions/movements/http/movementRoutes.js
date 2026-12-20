@@ -8,7 +8,7 @@ const { noStore } = require('../../api/http/noStore');
 const { appAuth, requireScope, requireCentralLogin, LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
-const { ApiError, validationError, internalErrorWithReason } = require('../../api/http/errors');
+const { ApiError, validationError } = require('../../api/http/errors');
 const { jsonBody } = require('../../api/http/jsonBody');
 const { REASONS, CODES } = require('../domain');
 const { movementFieldNames } = require('../domain/validateMovement');
@@ -23,7 +23,6 @@ const { checkCounterpart } = require('../application/checkCounterpart');
 const { createRtdbMovementRepository } = require('../adapters/rtdbMovementRepository');
 const { createRtdbCounterpartLimiter } = require('../adapters/rtdbCounterpartLimiter');
 const { createRtdbCardPaymentStore } = require('../adapters/rtdbCardPaymentStore');
-const { RulesRejectedError } = require('../adapters/databaseRest');
 const { registerMovementListRoutes } = require('./movementListRoutes');
 const { registerArrivalPaymentRoutes } = require('./arrivalPaymentRoutes');
 const { lazyPolicy, movementKeyOf, inputOf, BODY_LIMIT_BYTES } = require('./routeSupport');
@@ -88,19 +87,6 @@ function loggedFields(type, names) {
   return { fields, unknownFieldCount: names.length - fields.length };
 }
 
-// The domain accepted the write, the database rules did not: the two
-// disagree, which needs fixing. The caller gets an internal error with
-// reason rules-rejected (nothing was written).
-function logRulesDisagreement(req, { type, key }) {
-  logger.error('Movement write rejected by database rules after the domain accepted it', {
-    requestId: req.requestId,
-    type,
-    key,
-    uid: req.actor.uid,
-    ...loggedFields(type, Object.keys(req.body)),
-  });
-}
-
 // A refused write, with the refused fields and their reasons (never values).
 function logRefusedWrite(req, { type, key }, result) {
   const errors = result.code === OUTCOMES.INVALID ? result.validationErrors : [];
@@ -123,17 +109,9 @@ function saveHandler({ repository, policy, isCreate }) {
     const type = movementTypeOf(req);
     const key = isCreate ? null : movementKeyOf(req);
     const input = inputOf(req);
-    let result;
-    try {
-      result = await saveMovement({ repository, policy: policy(), actor: req.actor, type, key, input });
-    } catch (error) {
-      if (error instanceof RulesRejectedError) {
-        logRulesDisagreement(req, { type, key });
-        // A refused write changes nothing: the client may say so.
-        throw internalErrorWithReason('rules-rejected');
-      }
-      throw error;
-    }
+    // A failing write is a generic internal error (api/http/errors.js
+    // logs it without the request's values).
+    const result = await saveMovement({ repository, policy: policy(), actor: req.actor, type, key, input });
     if (!result.ok) {
       logRefusedWrite(req, { type, key }, result);
       throw toApiError(result);

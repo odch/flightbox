@@ -3,15 +3,20 @@
 const { saveMovement } = require('./saveMovement');
 const { loadVariant } = require('../domain/testing/projectPolicies');
 const { ACTORS, departureInput, arrivalInput, stored } = require('../domain/testing/movementCases');
+const { prepareWrite } = require('../domain/prepareWrite');
+const { movementWriteStore } = require('./testing/movementWriteStore');
 
 const LOCKED = { lockDate: Date.parse('2026-12-01T00:00:00.000Z'), lockDateIso: null, customsBaseUrl: null };
 
+// The repository port of saveMovement: the reads, and the writes as the
+// Admin SDK adapter makes them (testing/movementWriteStore.js). `existing`
+// is stored as departure/k1 and arrival/k1.
 function repositoryWith({ existing = null, settings = {} } = {}) {
+  const movements = existing ? { 'departure/k1': existing, 'arrival/k1': existing } : {};
   return {
+    ...movementWriteStore({ movements }),
     findMovement: jest.fn(async () => existing),
     loadWriteSettings: jest.fn(async () => ({ lockDate: null, lockDateIso: null, customsBaseUrl: null, ...settings })),
-    createMovement: jest.fn(async () => '-Nnew'),
-    updateMovement: jest.fn(async () => undefined),
   };
 }
 
@@ -28,19 +33,46 @@ describe('functions', () => {
       expect(repository.findMovement).not.toHaveBeenCalled();
     });
 
+    it('creates exactly the movement the domain prepared, with no actor for the write', async () => {
+      const repository = repositoryWith();
+      const input = { ...departureInput(policy), createdBy: 'x@example.com', negativeTimestamp: -1, createdBy_orderKey: 'forged' };
+
+      await save(repository, { input });
+      const { movement } = prepareWrite({ type: 'departure', actor: ACTORS.pilot, existing: null, input });
+      expect(repository.createMovement.mock.calls).toEqual([['departure', movement]]);
+      expect(repository.movements['departure/-Nnew'].createdBy).toBe(ACTORS.pilot.email);
+      expect(repository.updateMovementIf).not.toHaveBeenCalled();
+    });
+
     it('updates with the patch and keeps the key', async () => {
       const repository = repositoryWith({ existing: stored('departure', policy, { createdBy: ACTORS.pilot.email }) });
 
       expect(await save(repository, { key: 'k1', input: { remarks: 'x' } })).toEqual({ ok: true, key: 'k1', created: false });
-      expect(repository.updateMovement).toHaveBeenCalledWith(
-        'departure', 'k1', expect.objectContaining({ remarks: 'x' }), ACTORS.pilot);
+      expect(repository.updateMovementIf).toHaveBeenCalledTimes(1);
+      expect(repository.updateMovementIf).toHaveBeenCalledWith('departure', 'k1', expect.any(Function));
+      expect(repository.updates).toEqual([['departure', 'k1', expect.objectContaining({ remarks: 'x' })]]);
+      expect(repository.createMovement).not.toHaveBeenCalled();
+    });
+
+    it('writes exactly the patch the domain prepared on the stored movement', async () => {
+      const existing = stored('departure', policy, { createdBy: ACTORS.pilot.email });
+      const repository = repositoryWith({ existing });
+      const input = { remarks: 'x', phone: null, createdBy: 'x@example.com', createdBy_orderKey: 'forged', negativeTimestamp: -1 };
+
+      await save(repository, { key: 'k1', input });
+      const { patch, movement } = prepareWrite({ type: 'departure', actor: ACTORS.pilot, existing, input });
+      expect(repository.updates).toEqual([['departure', 'k1', patch]]);
+      expect(patch).not.toHaveProperty('createdBy');
+      expect(repository.movements['departure/k1']).toEqual(movement);
     });
 
     it('reports a missing movement', async () => {
       const repository = repositoryWith();
 
       expect(await save(repository, { key: 'k1', input: {} })).toEqual({ ok: false, code: 'not-found', reason: 'not-found' });
-      expect(repository.updateMovement).not.toHaveBeenCalled();
+      expect(repository.updates).toEqual([]);
+      expect(repository.createMovement).not.toHaveBeenCalled();
+      expect(repository.movements).toEqual({});
     });
 
     it('prefers validation errors over the lock', async () => {
@@ -103,10 +135,18 @@ describe('functions', () => {
 
     it('passes write failures on', async () => {
       const repository = repositoryWith();
-      const failure = new Error('rules');
+      const failure = new Error('write failed');
       repository.createMovement.mockRejectedValue(failure);
 
       await expect(save(repository, { input: departureInput(policy) })).rejects.toBe(failure);
+    });
+
+    it('passes a failing update transaction on', async () => {
+      const repository = repositoryWith({ existing: stored('departure', policy, { createdBy: ACTORS.pilot.email }) });
+      const failure = new Error('transaction failed');
+      repository.updateMovementIf.mockRejectedValue(failure);
+
+      await expect(save(repository, { key: 'k1', input: { remarks: 'x' } })).rejects.toBe(failure);
     });
 
     describe('the payment method of an arrival is the server\'s', () => {
@@ -127,7 +167,7 @@ describe('functions', () => {
         expect(await saveArrival(repository, { key: 'k1', input: { paymentMethod: { method: 'checkout', status: 'completed' } } }))
           .toEqual(NOT_ALLOWED);
         expect(await saveArrival(repository, { key: 'k1', input: { paymentMethod: null } })).toEqual(NOT_ALLOWED);
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updates).toEqual([]);
       });
 
       it('accepts the stored payment method rewritten unchanged next to another field', async () => {
