@@ -43,7 +43,8 @@ const { registerMovementRoutes } = require('../../functions/movements');
 const { listMovements } = require('../../functions/movements/application/listMovements');
 const { loginActor } = require('../../functions/api/http/appAuth');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
-const { RulesRejectedError, createDatabaseRestClient } = require('../../functions/movements/adapters/databaseRest');
+// The rules' verdict for a client: REST as the caller (callerRest.js).
+const { RulesRejectedError, createCallerRestClient } = require('./callerRest');
 const { listen } = require('../../functions/api/http/testing/listen');
 
 const NAMESPACE = 'demo-movement-api';
@@ -167,11 +168,7 @@ async function main() {
     },
   });
 
-  const repository = createRtdbMovementRepository({
-    db: () => db,
-    auth: fakeAuth,
-    rest: createDatabaseRestClient({ app: () => app }),
-  });
+  const repository = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
   const api = express();
   registerMovementRoutes(api, serverConfig, { auth: fakeAuth, db: () => db, repository });
   const server = await listen(api);
@@ -227,7 +224,7 @@ async function main() {
   });
 
   await check('the rules deny all to a listed address that is not verified, and to the guest session', async () => {
-    const rest = createDatabaseRestClient({ app: () => app });
+    const rest = createCallerRestClient({ namespace: NAMESPACE });
     const all = { orderBy: 'negativeTimestamp', startAt: -Date.parse(TO), endAt: -Date.parse(FROM) };
     await rejectedByRules(rest.read('departures', all,
       { uid: 'unverified-uid', token: { email: 'unverified@example.com', email_verified: false } }));
@@ -242,7 +239,7 @@ async function main() {
   });
 
   await check('the rules deny an unbounded query to a pilot', async () => {
-    const rest = createDatabaseRestClient({ app: () => app });
+    const rest = createCallerRestClient({ namespace: NAMESPACE });
     await rejectedByRules(rest.read('departures', { orderBy: 'negativeTimestamp', startAt: -Date.parse(TO), endAt: -Date.parse(FROM) },
       { uid: 'login:sub-1', token: { email: 'pilot@example.com' } }));
   });
@@ -295,13 +292,13 @@ async function main() {
   });
 
   await check('the server reads the times of associated movements, whoever created them', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
     const times = await repo.findMovementTimes([{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'gone' }]);
     assert.deepStrictEqual([...times], [['arrival/otherArr', Date.parse('2026-11-21T09:00:00.000Z')]]);
   });
 
   await check('the server reads the owners of associated movements; the rules deny a pilot another\'s', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
     // With the Admin SDK, whoever created them; the API names only the
     // pilot's own (checked on the lists above).
     const owners = await repo.findMovementOwners(
@@ -310,18 +307,18 @@ async function main() {
       ['arrival/otherArr', 'other@example.com'],
       ['departure/pilotOld', 'pilot@example.com'],
     ]));
-    const rest = createDatabaseRestClient({ app: () => app });
+    const rest = createCallerRestClient({ namespace: NAMESPACE });
     await rejectedByRules(rest.read('arrivals/otherArr/createdBy', null,
       { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } }));
   });
 
   await check('the rules refuse the associations to a pilot (the server reads them)', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
     // The server reads them with the Admin SDK, without the caller.
     const associations = await repo.loadMovementAssociations(
       [{ type: 'departure', key: 'otherDep' }, { type: 'departure', key: 'pilotOld' }]);
     assert.deepStrictEqual([...associations.keys()], ['departure/otherDep', 'departure/pilotOld']);
-    const rest = createDatabaseRestClient({ app: () => app });
+    const rest = createCallerRestClient({ namespace: NAMESPACE });
     const pilot = { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } };
     await rejectedByRules(rest.read('movementAssociations/departures',
       { orderBy: '$key', startAt: 'otherDep', endAt: 'pilotOld', limitToFirst: 10 }, pilot));
@@ -329,7 +326,7 @@ async function main() {
   });
 
   await check('the rules deny a pilot the index of another pilot', async () => {
-    const rest = createDatabaseRestClient({ app: () => app });
+    const rest = createCallerRestClient({ namespace: NAMESPACE });
     await rejectedByRules(rest.read('departures', {
       orderBy: 'createdBy_orderKey',
       startAt: toOrderKey('other@example.com', -Date.parse(TO)),
