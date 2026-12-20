@@ -2,6 +2,7 @@
 
 const { getDatabase } = require('firebase-admin/database');
 const { createDatabaseRestClient, RulesRejectedError } = require('./databaseRest');
+const { authOverrideFor } = require('./authOverride');
 const { toOrderKey } = require('../domain/orderKey');
 const { refId } = require('../domain/associatedMovementView');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
@@ -35,19 +36,6 @@ function pathOf(type) {
     throw new TypeError(`Unknown movement type: ${JSON.stringify(type)}`);
   }
   return PATHS[type];
-}
-
-/**
- * The `auth` the database rules see for the caller, as the client SDK would
- * present it: the uid (admins are recognised by /admins/<uid>, guest and
- * kiosk by their fixed uids) and the token's e-mail, if any, with whether
- * it is verified (the read access list counts only verified addresses).
- */
-function authOverrideFor(actor) {
-  const token = typeof actor.email === 'string' && actor.email !== ''
-    ? { email: actor.email, email_verified: actor.emailVerified === true }
-    : {};
-  return { uid: actor.uid, token };
 }
 
 async function readValue(db, path) {

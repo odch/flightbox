@@ -22,21 +22,9 @@ const PILOT_AUTH = { uid: 'pilot-uid', token: { email: 'pilot@example.com', emai
 
 describe('functions', () => {
   describe('movements/adapters/rtdbMovementRepository', () => {
-    describe('authOverrideFor', () => {
-      it.each([
-        ['a pilot', PILOT, PILOT_AUTH],
-        ['an admin', { uid: 'admin-uid', email: 'admin@example.com', emailVerified: true, isAdmin: true },
-          { uid: 'admin-uid', token: { email: 'admin@example.com', email_verified: true } }],
-        ['a user with an unverified e-mail', { uid: 'u', email: 'u@example.com', emailVerified: false },
-          { uid: 'u', token: { email: 'u@example.com', email_verified: false } }],
-        ['a user without the flag', { uid: 'u', email: 'u@example.com' },
-          { uid: 'u', token: { email: 'u@example.com', email_verified: false } }],
-        ['the guest session', { uid: 'guest', email: null, isGuest: true }, { uid: 'guest', token: {} }],
-        ['the kiosk session', { uid: 'kiosk', email: null, isKiosk: true }, { uid: 'kiosk', token: {} }],
-        ['a user with an empty e-mail', { uid: 'u', email: '' }, { uid: 'u', token: {} }],
-      ])('presents %s as the client SDK would', (_, actor, override) => {
-        expect(authOverrideFor(actor)).toEqual(override);
-      });
+    // The table of cases is in authOverride.spec.js.
+    it('presents the caller to the rules with authOverride.js', () => {
+      expect(authOverrideFor).toBe(require('./authOverride').authOverrideFor);
     });
 
     describe('reads', () => {
