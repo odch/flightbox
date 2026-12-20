@@ -14,6 +14,7 @@ const {
   main,
   buildCentralSignIn,
   buildCentralLoginOnly,
+  buildFirebaseAuth,
   CENTRAL_SIGN_IN_PATH
 } = require('./generateServerConfig');
 
@@ -50,6 +51,21 @@ function unpackinize(value) {
 // The client's view: load the real webpack.config.js for the project/env and
 // read the __CONF__ definition it hands to DefinePlugin.
 function loadClientConf(project, env) {
+  return loadWebpackClientConf(project, env, () => {});
+}
+
+// The same for a synthetic project: webpack.config.js loads `conf` (with
+// the defaults, as projects.load does) as the project's file.
+function loadClientConfOf(project, conf, env) {
+  return loadWebpackClientConf(project, env, () => {
+    jest.doMock('../projects', () => {
+      const actual = jest.requireActual('../projects');
+      return { ...actual, load: () => ({ ...defaultConf, ...conf }) };
+    });
+  });
+}
+
+function loadWebpackClientConf(project, env, mockProjects) {
   const saved = {
     npm_config_project: process.env.npm_config_project,
     ENV: process.env.ENV
@@ -59,11 +75,13 @@ function loadClientConf(project, env) {
   try {
     let webpackConfig;
     jest.isolateModules(() => {
+      mockProjects();
       webpackConfig = require('../webpack.config.js');
     });
     const definePlugin = webpackConfig.plugins.find(plugin => plugin.definitions && plugin.definitions.__CONF__);
     return unpackinize(definePlugin.definitions.__CONF__);
   } finally {
+    jest.dontMock('../projects');
     Object.keys(saved).forEach(key => {
       if (saved[key] === undefined) {
         delete process.env[key];
@@ -248,6 +266,8 @@ describe('tasks/generateServerConfig', () => {
       appUrl: client.appUrl || `https://${client.firebaseProjectId}.web.app`,
       departureCommitRequirements: objectToArray(client.departureCommitRequirements)
         .map(({ de, en }) => (en === undefined ? { de } : { de, en })),
+      // Absent means on; always a boolean for the functions.
+      firebaseAuth: client.firebaseAuth !== false,
       ...wizardFeeTables(project),
       ...(client.centralLogin ? { centralLogin: centralLoginOf(client.centralLogin) } : {}),
       ...(client.centralLogin && client.centralLogin.webClientId ? {
@@ -726,6 +746,242 @@ describe('tasks/generateServerConfig', () => {
           const expected = `${project}/${env}` === 'lspl/test';
           expect(buildCentralLoginOnly(project, env, mergeEnvironment(project, projects.load(project), env)))
             .toBe(expected);
+        });
+      });
+    });
+
+    // Instances that run without Firebase Authentication (it runs globally,
+    // not in Europe): only the central login signs pilots in there. The
+    // switch only exists for now; nothing but the validation and the built
+    // configs reads it yet.
+    describe('Firebase Authentication (firebaseAuth)', () => {
+      const centralLogin = {
+        issuer: 'https://login.example.ch',
+        jwksUri: 'https://login.example.ch/oidc/jwks',
+        audience: 'flightbox-lsxy-test',
+        webClientId: 'flightbox-web-lsxy-test'
+      };
+      // What the central login alone needs (see centralLoginOnly above).
+      const CENTRAL_ONLY = { centralLogin, centralLoginOnly: true, passkeysEnabled: false };
+      const withTest = (test, overrides = {}) => makeConf({ loginForm: 'email', ...overrides }, {
+        test: { firebaseProjectId: 'flightbox-test', ...test },
+        production: { firebaseProjectId: 'flightbox-prod' }
+      });
+      const merged = (conf, env) => mergeEnvironment('lsxy', conf, env);
+      const NOT_BOOLEAN = ['false', 'true', '', 0, 1, null, {}, [], { enabled: false }];
+
+      describe('on', () => {
+        it('is on when absent', () => {
+          expect(buildServerConfig('lsxy', makeConf(), 'test').firebaseAuth).toBe(true);
+          expect(buildServerConfig('lsxy', withTest(CENTRAL_ONLY), 'test').firebaseAuth).toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(makeConf(), 'test'))).toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(withTest(CENTRAL_ONLY), 'test'))).toBe(true);
+        });
+
+        it('is on when true, with or without the central login alone', () => {
+          expect(buildServerConfig('lsxy', withTest({ firebaseAuth: true }), 'test').firebaseAuth).toBe(true);
+          expect(buildServerConfig('lsxy', makeConf({ firebaseAuth: true }), 'test').firebaseAuth).toBe(true);
+          expect(buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: true }), 'test').firebaseAuth)
+            .toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(withTest({ firebaseAuth: true }), 'test'))).toBe(true);
+        });
+
+        it('is the same config as without the switch when true', () => {
+          expect(buildServerConfig('lsxy', makeConf({ firebaseAuth: true }), 'test'))
+            .toStrictEqual(buildServerConfig('lsxy', makeConf(), 'test'));
+          expect(buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: true }), 'test'))
+            .toStrictEqual(buildServerConfig('lsxy', withTest(CENTRAL_ONLY), 'test'));
+        });
+      });
+
+      describe('off', () => {
+        it('is off with false where the login page offers the central login alone', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false });
+          expect(buildServerConfig('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toBe(false);
+          // Per environment: production keeps Firebase Authentication.
+          expect(buildServerConfig('lsxy', conf, 'production').firebaseAuth).toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'production', merged(conf, 'production'))).toBe(true);
+        });
+
+        it('changes nothing else in the built config', () => {
+          const on = buildServerConfig('lsxy', withTest(CENTRAL_ONLY), 'test');
+          const off = buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: false }), 'test');
+          expect(off).toStrictEqual({ ...on, firebaseAuth: false });
+          expect(Object.keys(off)).toEqual(Object.keys(on));
+        });
+
+        it('takes the top-level value where an environment does not override it', () => {
+          const conf = makeConf({ loginForm: 'email', firebaseAuth: false }, {
+            test: { firebaseProjectId: 'flightbox-test', ...CENTRAL_ONLY },
+            production: { firebaseProjectId: 'flightbox-prod', firebaseAuth: true }
+          });
+          expect(buildServerConfig('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(buildServerConfig('lsxy', conf, 'production').firebaseAuth).toBe(true);
+        });
+
+        // Guests and kiosks, the PPR requests without login, member numbers,
+        // the report API, the customs self-declaration and the privacy
+        // settings do not need Firebase Authentication as such: the
+        // instance's own sessions take its place (later steps).
+        it('allows the features the instance sessions will carry', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false }, {
+            memberManagement: true,
+            reportApiEnabled: true,
+            privacySettings: true,
+            profileEnabled: true,
+            ppr: true,
+            appUrl: 'https://lsxy.flightbox.aero',
+            customsSelfDeclarationEnabled: true,
+            maskContactInformation: true,
+            paymentMethods: [
+              { name: 'checkout', authCondition: 'notKiosk' },
+              { name: 'card_external', authCondition: 'kiosk' },
+              'cash'
+            ]
+          });
+          const actual = buildServerConfig('lsxy', conf, 'test');
+          expect(actual.firebaseAuth).toBe(false);
+          expect(actual.memberManagement).toBe(true);
+          expect(actual.reportApiEnabled).toBe(true);
+          expect(buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: false }, { profileEnabled: false }),
+            'test').firebaseAuth).toBe(false);
+        });
+
+        it('does not mutate its input', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false });
+          const copy = JSON.parse(JSON.stringify(conf));
+          buildServerConfig('lsxy', conf, 'test');
+          buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'));
+          expect(conf).toEqual(copy);
+        });
+      });
+
+      describe('refused', () => {
+        // Without the central login alone, the login page offers the e-mail
+        // code, passkeys or username/password of this instance, which sign
+        // in with Firebase Authentication.
+        it('needs the central login alone', () => {
+          const error = /"lsxy".*"test".*firebaseAuth.*centralLoginOnly/;
+          [
+            withTest({ firebaseAuth: false }),
+            withTest({ centralLogin, passkeysEnabled: false, firebaseAuth: false }),
+            withTest({ centralLogin, passkeysEnabled: false, centralLoginOnly: false, firebaseAuth: false }),
+            makeConf({ firebaseAuth: false })
+          ].forEach(conf => {
+            expect(() => buildServerConfig('lsxy', conf, 'test')).toThrow(error);
+            expect(() => buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toThrow(error);
+          });
+        });
+
+        it('fails for the environment that lacks the central login alone', () => {
+          const conf = makeConf({ loginForm: 'email', firebaseAuth: false }, {
+            test: { firebaseProjectId: 'flightbox-test', ...CENTRAL_ONLY },
+            production: { firebaseProjectId: 'flightbox-prod' }
+          });
+          expect(buildServerConfig('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(() => buildServerConfig('lsxy', conf, 'production'))
+            .toThrow(/"lsxy".*"production".*firebaseAuth.*centralLoginOnly/);
+        });
+
+        // The requirements of the central login alone hold here too, also
+        // when the validator of the switch is called on its own (the build).
+        it('needs what the central login alone needs', () => {
+          const { webClientId, ...withoutClient } = centralLogin;
+          const cases = [
+            [withTest({ ...CENTRAL_ONLY, passkeysEnabled: true, firebaseAuth: false }), /passkeysEnabled/],
+            [withTest({ ...CENTRAL_ONLY, centralLogin: withoutClient, firebaseAuth: false }), /webClientId/],
+            [withTest({ ...CENTRAL_ONLY, firebaseAuth: false }, { loginForm: 'usernamePassword' }), /loginForm "email"/],
+            [withTest({ ...CENTRAL_ONLY, centralLoginOnly: 'yes', firebaseAuth: false }), /centralLoginOnly.*must be a boolean/]
+          ];
+          cases.forEach(([conf, error]) => {
+            expect(() => buildServerConfig('lsxy', conf, 'test')).toThrow(error);
+            expect(() => buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toThrow(error);
+          });
+        });
+
+        it('must be a boolean', () => {
+          NOT_BOOLEAN.forEach(value => {
+            const error = /"lsxy".*"test".*firebaseAuth.*must be a boolean/;
+            [withTest({ firebaseAuth: value }), withTest({ ...CENTRAL_ONLY, firebaseAuth: value })].forEach(conf => {
+              expect(() => buildServerConfig('lsxy', conf, 'test')).toThrow(error);
+              expect(() => buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toThrow(error);
+            });
+          });
+          expect(() => buildServerConfig('lsxy', makeConf({ firebaseAuth: 'false' }), 'production'))
+            .toThrow(/"lsxy".*"production".*firebaseAuth.*must be a boolean/);
+        });
+      });
+
+      describe('the projects', () => {
+        // Not set in any project yet: every instance keeps Firebase
+        // Authentication until the functions and the app can run without.
+        it('is on for every project and environment', () => {
+          CASES.forEach(([project, env]) => {
+            expect([project, env, buildServerConfigFor(project, env).firebaseAuth]).toEqual([project, env, true]);
+            expect([project, env, buildFirebaseAuth(project, env, mergeEnvironment(project, projects.load(project), env))])
+              .toEqual([project, env, true]);
+          });
+        });
+
+        it('is not set in any project file', () => {
+          PROJECT_NAMES.forEach(project => {
+            const conf = projects.load(project);
+            expect([project, Object.prototype.hasOwnProperty.call(conf, 'firebaseAuth')]).toEqual([project, false]);
+            Object.keys(conf.environments).forEach(env => {
+              expect([project, env, Object.prototype.hasOwnProperty.call(conf.environments[env], 'firebaseAuth')])
+                .toEqual([project, env, false]);
+            });
+          });
+          expect(Object.prototype.hasOwnProperty.call(defaultConf, 'firebaseAuth')).toBe(false);
+        });
+
+        it('is written by the deploy task as a boolean', () => {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-config-'));
+          try {
+            const out = path.join(dir, 'config.json');
+            CASES.forEach(([project, env]) => {
+              expect(main([project, env, out])).toBe(0);
+              expect([project, env, JSON.parse(fs.readFileSync(out, 'utf8')).firebaseAuth]).toEqual([project, env, true]);
+            });
+          } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+          }
+        });
+      });
+
+      // The app gets the switch in __CONF__ (webpack.config.js), always as a
+      // boolean; a value the functions refuse fails the build as well.
+      describe('the web app build (webpack.config.js)', () => {
+        const buildFails = (conf, env) => () => loadClientConfOf('lsxy', conf, env);
+
+        it('builds without the switch and hands true to the app', () => {
+          const client = loadClientConfOf('lsxy', withTest(CENTRAL_ONLY), 'test');
+          expect(client.firebaseAuth).toBe(true);
+          expect(loadClientConfOf('lsxy', makeConf(), 'production').firebaseAuth).toBe(true);
+        });
+
+        it('hands false to the app with the central login alone', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false });
+          expect(loadClientConfOf('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(loadClientConfOf('lsxy', conf, 'production').firebaseAuth).toBe(true);
+        });
+
+        it('fails for false without the central login alone', () => {
+          expect(buildFails(withTest({ firebaseAuth: false }), 'test')).toThrow(/firebaseAuth.*centralLoginOnly/);
+          const topLevel = makeConf({ loginForm: 'email', firebaseAuth: false }, {
+            test: { firebaseProjectId: 'flightbox-test', ...CENTRAL_ONLY },
+            production: { firebaseProjectId: 'flightbox-prod' }
+          });
+          expect(loadClientConfOf('lsxy', topLevel, 'test').firebaseAuth).toBe(false);
+          expect(buildFails(topLevel, 'production')).toThrow(/firebaseAuth.*centralLoginOnly/);
+        });
+
+        it('fails for a value that is not a boolean', () => {
+          NOT_BOOLEAN.forEach(value => {
+            expect(buildFails(withTest({ ...CENTRAL_ONLY, firebaseAuth: value }), 'test'))
+              .toThrow(/firebaseAuth.*must be a boolean/);
+          });
         });
       });
     });
