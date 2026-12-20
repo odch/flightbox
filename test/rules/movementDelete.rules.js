@@ -103,7 +103,7 @@ function recordingDecide(allow) {
 function newRepository() {
   const app = newApp();
   const db = getDatabase(app);
-  return { app, db, repository: createRtdbMovementRepository({ db: () => db, rest: {} }) };
+  return { app, db, repository: createRtdbMovementRepository({ db: () => db }) };
 }
 
 // A refused delete with a read of the movement on the same app started

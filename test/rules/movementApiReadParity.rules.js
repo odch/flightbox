@@ -210,17 +210,7 @@ async function runVariant(variantName) {
     projectId: NAMESPACE, databaseURL: `https://${NAMESPACE}.firebaseio.com`, credential,
   }, `api-read-parity-${variantName}`);
   const adminDb = getDatabase(app);
-  let restReads = 0;
-  const noRest = {
-    read: async () => {
-      restReads++;
-      throw new Error('read through the REST API as the caller');
-    },
-    write: async () => {
-      throw new Error('the reads write nothing');
-    },
-  };
-  const repository = createRtdbMovementRepository({ db: () => adminDb, auth: fakeAuth, rest: noRest });
+  const repository = createRtdbMovementRepository({ db: () => adminDb, auth: fakeAuth });
 
   for (const reader of apiReaders(policy)) {
     const { name, actor, scope, central } = reader;
@@ -239,9 +229,6 @@ async function runVariant(variantName) {
     await checkSingle({ ...context, label });
   }
 
-  await check(`${variantName}: nothing read through the REST API`, async () => {
-    assert.strictEqual(restReads, 0);
-  });
   await deleteApp(app);
   const failed = failures - before;
   console.log(`${variantName} (rules of ${project}, ${projectEnv}, ${accessOf(policy)} access): ${failed === 0 ? 'all readers agree' : `${failed} failure(s)`}`);

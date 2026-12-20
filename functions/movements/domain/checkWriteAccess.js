@@ -38,9 +38,9 @@ const isOwnedBy = (movement, email) => hasOwner(movement) && ownValue(movement, 
 // carry an address it never proved, e.g. one registered with a password
 // through the public API key, or the shared guest account after its session
 // set one; such an address owns nothing. Only a non-empty string is an
-// address (as prepareWrite and authOverrideFor take it): the rules see no
-// e-mail otherwise, so a verified flag next to '' owns nothing either, not
-// even a movement stored with an empty createdBy.
+// address (as prepareWrite takes it, and as the rules see the client's
+// token: no e-mail otherwise), so a verified flag next to '' owns nothing
+// either, not even a movement stored with an empty createdBy.
 const isAddress = email => typeof email === 'string' && email !== '';
 
 const ownerEmailOf = actor =>

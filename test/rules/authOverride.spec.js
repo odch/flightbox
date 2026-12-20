@@ -37,4 +37,27 @@ describe('test/rules/authOverride', () => {
     expect(source).not.toMatch(/\brequire\s*\(/);
     expect(source).not.toMatch(/^\s*import\b/m);
   });
+
+  // The movement API writes and reads with the Admin SDK: no deployed code
+  // presents a caller to the rules any more.
+  it('is used by no deployed code of functions/', () => {
+    const root = path.join(__dirname, '..', '..', 'functions');
+    const offenders = [];
+    const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).forEach(entry => {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!['node_modules', 'testing'].includes(entry.name)) {
+          walk(file);
+        }
+      } else if (entry.name.endsWith('.js') && !entry.name.endsWith('.spec.js')) {
+        const source = fs.readFileSync(file, 'utf8');
+        if (/auth_variable_override|authOverrideFor|require\([^)]*databaseRest[^)]*\)/.test(source)) {
+          offenders.push(path.relative(root, file));
+        }
+      }
+    });
+    walk(root);
+
+    expect(offenders).toEqual([]);
+  });
 });

@@ -924,7 +924,7 @@ describe('functions', () => {
             }),
           }),
         };
-        const adapter = createRtdbMovementRepository({ db: () => database, rest: {}, auth: () => ({}) });
+        const adapter = createRtdbMovementRepository({ db: () => database, auth: () => ({}) });
         repository.loadPaymentFacts = jest.fn(adapter.loadPaymentFacts);
       };
       // The shared guest account after a session set an address on it,
