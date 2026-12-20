@@ -150,7 +150,7 @@ describe('functions', () => {
 
     // The app chose its query by the UI's admin flag (/logins/<uid>/admin)
     // or read access, and the own query for every other login with an
-    // address; the list keeps that, within what the rules allow.
+    // address; the list keeps that, within what the caller may read.
     describe('the admin flag of the UI', () => {
       const adminFacts = { appUid: pilot.uid, admin: true, onReadAccessList: false };
       const plainFacts = { appUid: pilot.uid, admin: false, onReadAccessList: false };

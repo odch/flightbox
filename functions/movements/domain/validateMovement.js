@@ -3,15 +3,16 @@
 const { REASONS } = require('./reasons');
 const { isPlainObject, hasOwn, ownValue, normalizeValue } = require('./normalize');
 
-// Mirrors the `.validate` rules of `departures/$id` and `arrivals/$id` in
-// firebase-rules-template.json, as processed per project by
-// tasks/processFirebaseRules.js. Like the database it validates:
+// What a valid movement is. It began as a copy of the `.validate` rules of
+// `departures/$id` and `arrivals/$id`, which checked the clients' writes
+// until PR I3c; since then the API is the only writer and this is the
+// check. Like those rules it validates:
 //  - the required children on the whole resulting movement, on every write;
 //  - each written field (and the $other whitelist) only when it is written:
 //    the database does not re-validate stored siblings an update leaves
 //    untouched, so a legacy value elsewhere in the movement does not block
 //    e.g. a change of the remarks.
-// Removed fields (null) are not validated, as in the database, except the
+// Removed fields (null) are not validated, except the
 // payment method of an arrival, which no client may remove.
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -28,15 +29,15 @@ const CIRCUITS = 'circuits';
 const AIRCRAFT_DATA_SOURCES = Object.freeze(['manual', 'registry']);
 
 // Realtime Database keys: non-empty, at most 768 UTF-8 bytes, none of
-// . $ # [ ] / and no ASCII control characters. The SDKs refuse such keys
-// before the rules run; the Admin SDK writer must not get them either.
+// . $ # [ ] / and no ASCII control characters. The client SDKs refuse such
+// keys; the Admin SDK writer must not get them either.
 const INVALID_KEY_CHARS = /[.$#[\]/\u0000-\u001f\u007f]/;
 const MAX_KEY_BYTES = 768;
 
-// Deliberately stricter than the rules, which accept this key where extra
-// children are allowed (inside paymentMethod; at the top level $other
-// rejects it): no client sends it, and stored it would let any reader that
-// copies keys with `object[key] = value` replace that object's prototype.
+// Refused also where extra children are allowed (inside paymentMethod; at
+// the top level only the listed fields are): no client sends it, and
+// stored it would let any reader that copies keys with
+// `object[key] = value` replace that object's prototype.
 const PROTO_KEY = '__proto__';
 
 // Pure JS (no Buffer/TextEncoder) so it runs unchanged in every runtime.
@@ -119,7 +120,7 @@ const route = listOf => (value, { movement, policy }) => {
 };
 
 // A carriage voucher answer is only required with passengers; without
-// passengers the rule accepts any value.
+// passengers any value is accepted.
 const carriageVoucher = (value, { movement }) =>
   (ownValue(movement, 'passengerCount') === 0 || value === 'yes' || value === 'no' ? null : REASONS.NOT_ALLOWED);
 
@@ -145,7 +146,7 @@ const SERVER_PAYMENT_FIELDS = Object.freeze(['method', 'status', 'invoiceRecipie
 const storedPaymentMethodOf = context => normalizeValue(ownValue(context.existing || {}, 'paymentMethod'));
 
 // Whether a payment method written over the stored one leaves the server's
-// fields as they are (other children are not compared, as in the rules).
+// fields as they are (other children are not compared).
 function samePaymentMethod(before, after) {
   const stored = normalizeValue(before);
   const written = normalizeValue(after);
@@ -162,7 +163,7 @@ function samePaymentMethod(before, after) {
 // Those three are the server's (the payment API, which records the method,
 // and updateArrivalPaymentStatus, which completes a card payment): a client
 // may only rewrite them unchanged, e.g. an edit form sending the whole
-// arrival back. Mirrors the rules of arrivals/$id/paymentMethod. Without a
+// arrival back. Without a
 // stored movement in the context (a create, or a caller that did not pass
 // it) nothing counts as stored, so setting one is refused.
 const paymentMethod = (value, { context }) => {
@@ -278,9 +279,8 @@ function schemaFor(type) {
 }
 
 /**
- * The fields a movement of `type` may store, as the database rules list
- * them (the schema mirrors the template's children). Throws a TypeError for
- * an unknown type.
+ * The fields a movement of `type` may store (the schema's). Throws a
+ * TypeError for an unknown type.
  */
 function movementFieldNames(type) {
   return Object.freeze(Object.keys(schemaFor(type).fields));

@@ -182,7 +182,7 @@ const notFound = () => new ApiError('not-found', MESSAGES[OUTCOMES.NOT_FOUND], {
 // GET /app/movements/<type>/<key>: {movement}, or 404 when the caller may
 // read none by that key. Tokens of the central login get it as the list
 // would give it (application/getMovement.js), Firebase ID tokens in full
-// where the database rules let them read it (application/getFullMovement.js).
+// where they may read it (application/getFullMovement.js).
 function getHandler({ repository, policy }) {
   return asyncRoute(async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -237,7 +237,7 @@ function deleteHandler({ repository, policy }) {
 /**
  * Registers what the web app needs on every project: GET
  * /app/movements/:type/:key (one movement; Firebase ID tokens get it in
- * full where the database rules let them read it today, tokens of the
+ * full where they may read it, tokens of the
  * central login get the view of getMovement.js) and DELETE
  * /app/movements/:type/:key (Firebase ID tokens only), also under /api.
  * GET answers 200 {movement} or 404 not-found; DELETE answers 204, 403

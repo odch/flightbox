@@ -66,7 +66,7 @@ function decideWrite({ type, actor, existing, input, policy, settings }) {
       // The payment method is compared with the stored one (null: create).
       existing,
     }),
-    // What the app's wizard requires beyond the database rules.
+    // What the app's wizard requires beyond validateMovement.js.
     ...checkAppRules(prepared.movement, policy, { writtenFields: prepared.writtenFields, isCreate }),
   ];
   const access = checkWriteAccess({ actor, existing, next: prepared.movement, policy, settings });

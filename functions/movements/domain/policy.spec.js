@@ -32,7 +32,7 @@ const withAerodrome = overrides => withConfig({ aerodrome: { ...CONFIG.aerodrome
 
 describe('movement domain', () => {
   describe('buildMovementPolicy', () => {
-    it('takes the names the database rules accept from the config', () => {
+    it('takes the names the movement API accepts from the config', () => {
       expect(buildMovementPolicy(CONFIG)).toEqual({
         icao: 'LSZE',
         runways: ['12', '30'],

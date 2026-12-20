@@ -118,7 +118,7 @@ describe('functions', () => {
     });
 
     // Where logins are personal an unverified address owns nothing (it may
-    // be another pilot's), and the database rules refuse its own query.
+    // be another pilot's).
     it('gives a listed address that is not verified nothing, without reading', async () => {
       const repository = repositoryWith({ listed: true });
 

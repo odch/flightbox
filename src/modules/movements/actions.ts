@@ -130,10 +130,10 @@ export function movementByKeyUnavailable(key: string) {
 }
 
 // Marks a by-key movement as readable-only-by-others: it exists and is
-// associated, but the read rules deny it (e.g. an associated return flight
-// recorded by another pilot on a shared aircraft). The associated-movement
-// view shows a "recorded by another person" note rather than offering to
-// create a duplicate.
+// associated, but the API's read access denies it (e.g. an associated
+// return flight recorded by another pilot on a shared aircraft). The
+// associated-movement view shows a "recorded by another person" note
+// rather than offering to create a duplicate.
 export function movementByKeyForbidden(key: string) {
   return {
     type: MOVEMENT_BY_KEY_FORBIDDEN,

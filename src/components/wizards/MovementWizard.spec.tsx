@@ -624,7 +624,6 @@ describe('MovementWizard', () => {
         const cases: Array<[Record<string, unknown>, string | undefined]> = [
           [{ message: 'Network error', status: 0, code: 'unavailable', reason: 'network' }, 'dep1'],
           [{ message: 'Offline', status: 0, code: 'unavailable', reason: 'offline', sent: false }, undefined],
-          [{ message: 'Internal error', status: 500, code: 'internal', reason: 'rules-rejected' }, undefined],
           [{ message: 'Not allowed', status: 403, code: 'permission-denied', reason: null }, undefined],
         ];
 
@@ -682,13 +681,6 @@ describe('MovementWizard', () => {
       it('with the generic text for any other failure', () => {
         expect(hintFor({ message: 'Save failed' }))
           .toBe('Die Daten konnten nicht gespeichert werden.');
-      });
-
-      // A write the database rules refused changes nothing.
-      it('as not saved when the database rules refused the write', () => {
-        expect(hintFor({
-          message: 'Internal error', status: 500, code: 'internal', reason: 'rules-rejected',
-        })).toBe('Die Daten konnten nicht gespeichert werden.');
       });
     });
 

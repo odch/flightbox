@@ -84,7 +84,7 @@ const fbAuthExcludingShared = async (req, res, next) => {
 
 // Admins, and the logins with read access (/settings/readAccess, kept by the
 // admins), e.g. to list all PPR requests without answering them. As the
-// database rules' HAS_READ_ACCESS: the list counts only for a verified
+// movement domain's hasReadAccess: the list counts only for a verified
 // address, and never for the shared guest and kiosk sessions, whose address
 // may be anybody's.
 const fbAdminOrReadAccessAuth = async (req, res, next) => {

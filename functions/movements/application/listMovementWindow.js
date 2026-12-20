@@ -15,8 +15,9 @@ const { associatedRefOf, associatedMovementView, refId } = require('../domain/as
 // Use case: the web app's movement list (GET /app/movements/list), a page
 // of the newest movements of both types together or a span of time, for a
 // Firebase user. Which rows (domain/listScope.js) and which fields of them
-// (domain/listView.js) mirror what the app showed until now, never more
-// than the database rules let the caller read.
+// (domain/listView.js) mirror what the app showed when it read the
+// database itself, never more than the caller may read
+// (domain/fullView.js, readView.js).
 //
 // Ports:
 //   changeMarker.read()              -> version (number), read before any

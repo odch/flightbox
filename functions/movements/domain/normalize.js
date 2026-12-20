@@ -22,7 +22,7 @@ function setOwn(object, key, value) {
 
 // Brings a JSON value into the shape the Realtime Database stores: null and
 // empty objects mean "no value", arrays become index-keyed objects. Movement
-// checks run on this shape so they see what the database rules would see
+// checks run on this shape so they see what the database would store
 // (e.g. `paymentMethod: {}` removes the payment method, it is not an empty
 // one). Returns null for "no value".
 function normalizeValue(value) {

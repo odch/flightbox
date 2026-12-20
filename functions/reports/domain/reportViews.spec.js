@@ -10,7 +10,7 @@ const {
   invoiceArrivalView,
 } = reportViews;
 
-// An arrival with every field the database rules allow, a payment method
+// An arrival with every field it stores, a payment method
 // with what the card payment and the server add to it
 const STORED_ARRIVAL = Object.freeze({
   aircraftCategory: 'Flugzeug',

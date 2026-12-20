@@ -1,5 +1,5 @@
 // Upper bound of an e-mail address (RFC 5321 path length); also enforced by
-// the database rules.
+// the API (functions/movements/domain/validateMovement.js).
 export const MAX_EMAIL_LENGTH = 254;
 
 // Deliberately permissive: one @, something before it, a dot in the domain

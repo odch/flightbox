@@ -22,8 +22,8 @@ const FEE_FIELDS = [
 ];
 
 // No check of the invoice recipient here: only the payment API records a
-// payment method (the database rules and the movement API refuse it to
-// every client), and it bills only recipients listed for the payer's own
+// payment method (the movement API refuses it to every client, which
+// cannot write the database at all), and it bills only recipients listed for the payer's own
 // proven address, who may be an admin paying a pilot's arrival. A check
 // against the arrival's author would strip such a recipient after the API
 // confirmed it, and nobody would be billed.

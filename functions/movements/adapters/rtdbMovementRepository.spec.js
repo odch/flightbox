@@ -414,7 +414,7 @@ describe('functions', () => {
           expect(db.ref.mock.calls.map(([refPath]) => refPath)).toEqual([nodePath]);
         });
 
-        it('needs no actor: the server writes, nobody is presented to the rules', async () => {
+        it('needs no actor: the server writes with the Admin SDK', async () => {
           const { db, stored } = pushDb({ key: '-Nother' });
           const repository = createRtdbMovementRepository({ db: () => db });
 

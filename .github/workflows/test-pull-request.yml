@@ -45,12 +45,13 @@ jobs:
       - run: cd functions && npm ci
       - run: cd functions && npm test
   # The database rules tests (npm run test:rules) on the Realtime Database
-  # emulator. The parity tests pin the rules against the movement domain
-  # the API decides with (the single read and delete of the web app, and
-  # the locks of /departures and /arrivals later), so a change to the
-  # domain, the rules template, the rules build or a project config must
-  # not break them unnoticed. On every PR: the rules are built from all of
-  # these, a path filter would miss one sooner or later.
+  # emulator. They check that the built rules of every deployed project
+  # lock the database for clients and hold the indexes the functions'
+  # queries need, and run the movement API's use cases on the real
+  # database, so a change to the domain, the rules template, the rules
+  # build or a project config must not break them unnoticed. On every PR:
+  # the rules are built from all of these, a path filter would miss one
+  # sooner or later.
   test_rules:
     if: '${{ github.event.pull_request.head.repo.full_name == github.repository }}'
     runs-on: ubuntu-latest

@@ -24,7 +24,7 @@ const LOCKED = deny(CODES.FAILED_PRECONDITION, REASONS.MOVEMENT_LOCKED);
 const isSharedSession = actor =>
   actor.isGuest === true || actor.isKiosk === true || actor.uid === 'guest' || actor.uid === 'kiosk';
 
-// The numeric lock of the rules (and checkWriteAccess) tests the stored
+// The numeric lock (checkWriteAccess) tests the stored
 // negativeTimestamp, which the client sets: a backdated dateTime with a
 // recent negativeTimestamp passes it. The app locks by the movement's date
 // (src/util/movements.ts isLocked) and offers no delete for it, so the

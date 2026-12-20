@@ -1,7 +1,7 @@
 // Parity: the payloads the client's saveMovement saga writes must pass the
 // server-side movement domain (functions/movements/domain) unchanged, so
 // saving through the API on every project does not reject anything the
-// database rules accept. The server derives createdBy, negativeTimestamp and
+// app saves. The server derives createdBy, negativeTimestamp and
 // createdBy_orderKey itself; they must come out as the client computes them.
 import {select} from 'redux-saga/effects';
 import * as sagas from './sagas';
@@ -58,7 +58,7 @@ function serverDecision({path, movement: input}, actor, existing = null, project
   return {
     prepared,
     errors: validateMovement(type, prepared.movement, projectPolicy, {writtenFields: prepared.writtenFields, existing}),
-    // What the app's wizard requires beyond the rules; the API checks it too.
+    // What the app's wizard requires beyond the domain; the API checks it too.
     appErrors: checkAppRules(prepared.movement, projectPolicy, {writtenFields: prepared.writtenFields, isCreate: !existing}),
     access: checkWriteAccess({actor, existing, next: prepared.movement, policy: projectPolicy, settings: {}}),
   };

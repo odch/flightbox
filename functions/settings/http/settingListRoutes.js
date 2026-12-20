@@ -62,7 +62,8 @@ function listRoute(field, useCase, paramsOf = () => ({}), logMessage = null, log
 }
 
 // Who may call a route: admins, or every signed-in user (guest and kiosk
-// sessions included), as the database rules allowed before
+// sessions included), as the database rules allowed before the lists
+// moved to the API
 const ACCESS = Object.freeze({ ADMINS: 'admins', SIGNED_IN: 'signed-in' });
 
 const aircraftLogFields = ({ list, registration }) => ({ list, registration });

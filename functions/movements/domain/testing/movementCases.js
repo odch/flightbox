@@ -711,8 +711,8 @@ function lockCases(type, policy) {
     { settings: numericOnly, op: 'update', existing: consistent(BEFORE_LOCK), input: { dateTime: DATE_TIME } }, locked());
   add('update moving a movement into the lock while lockDateIso is absent',
     { settings: numericOnly, op: 'update', existing: consistent(DATE_TIME), input: { dateTime: BEFORE_LOCK } }, locked());
-  // Nothing stored: the domain reports it, the rules refuse the empty write
-  // (in a lock period no branch of the lock applies to it).
+  // Nothing stored: the domain reports it (the former rules refused the
+  // empty write in a lock period).
   add('delete of a movement that does not exist',
     { op: 'delete', existing: null }, denied(CODES.FAILED_PRECONDITION, REASONS.NOT_FOUND));
   return cases;
@@ -757,7 +757,7 @@ function rulesProbeCases(type, policy) {
       invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('dropping the invoice recipient', invoice, { method: 'invoice' },
       invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
-    // Stored values the rules would no longer take, rewritten unchanged.
+    // Stored values the domain would no longer take, rewritten unchanged.
     update('rewriting a stored unknown payment method unchanged', { method: 'bitcoin' }, { method: 'bitcoin' },
       invalid(['paymentMethod.method', REASONS.NOT_ALLOWED]));
     const longRecipient = { method: 'invoice', invoiceRecipientName: 'x'.repeat(201) };

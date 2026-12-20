@@ -90,12 +90,12 @@ describe('functions', () => {
   });
 });
 
-// Once the database rules no longer filter the read (I3b-2: readMovement
-// reads with the Admin SDK, whoever created the movement), the use case is
-// the only gate: a reader gets a movement exactly where the rules let it
-// read the movement while the API read as the caller (or less: guest and
-// kiosk, whose sessions are shared, get none, as on the list), and the same
-// answer for one it may not read as for none at all.
+// The use case is the only gate (readMovement reads with the Admin SDK,
+// whoever created the movement; the database rules lock every client out):
+// a reader gets a movement exactly where the read table of
+// testing/apiReadCases.js says it may read it (guest and kiosk, whose
+// sessions are shared, get none, as on the list), and the same answer for
+// one it may not read as for none at all.
 describe('functions', () => {
   describe('movements/application/getMovement with a repository that reads everything', () => {
     const {

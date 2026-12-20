@@ -73,7 +73,8 @@ export async function deleteMovementByKey(movementType: string, key: string): Pr
 
 // Creating and editing a movement go through the app API on every project
 // (POST/PATCH app/movements/<type>[/<key>], see remoteApi.ts). The functions
-// write as the signed-in user, so the database rules still apply.
+// check the write and store it with the Admin SDK; the database rules lock
+// the database for every client.
 export function saveMovement(path: string, key: string | null | undefined, movement: Record<string, unknown>): Promise<string> {
   return saveMovementViaApi(path, key, movement);
 }

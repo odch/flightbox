@@ -275,10 +275,9 @@ and in the functions' generated configs (`reportApiEnabled`, `memberManagement`,
 fees and `privacySettings` are
 always read from the top level.
 
-`enabledFlightTypes`, `loginForm` and `lockOnDateTime` must be set at the top level: the database rules are
-built from the top level only, and the functions apply the same movement rules, so the functions deploy fails
-when an environment sets one of them. For the same reason (the movement API runs on
-every project), an environment-level `aerodrome` may not change the `ICAO`, the runway names or the departure and arrival route
+`enabledFlightTypes`, `loginForm` and `lockOnDateTime` must be set at the top level: the movement API checks
+them with one value per project, for every environment, so the functions deploy fails when an environment
+sets one of them. For the same reason (the movement API runs on every project), an environment-level `aerodrome` may not change the `ICAO`, the runway names or the departure and arrival route
 names of the top-level one.
 
 ### `theme`
@@ -364,14 +363,14 @@ Example: `true`
 
 Not a property: on every project the app saves every movement (creating and editing departures and arrivals, and
 the customs form link) through the API of the Cloud Functions (README, «Movement writes»). The functions check
-each write with the same rules as the database (required fields, formats, runways, routes, flight types,
-ownership, movement lock) and derive `negativeTimestamp`, `createdBy` and `createdBy_orderKey` themselves. On top
-of the database rules they check what the app's wizard requires (`functions/movements/domain/checkAppRules.js`),
+each write (`functions/movements/domain`: required fields, formats, runways, routes, flight types, ownership,
+movement lock) and derive `negativeTimestamp`, `createdBy` and `createdBy_orderKey` themselves. On top of
+these they check what the app's wizard requires (`functions/movements/domain/checkAppRules.js`),
 so that other API clients (the Open Digital MCP hub) cannot record movements the app would not: a runway, except
 for helicopters where `aerodrome.noRunwayIfHelicopter` is set, and a flight type that exists for the aircraft
 category (e.g. `glider_*` only for gliders; reason `not-for-aircraft-category`). A new movement is checked as a
 whole; a change only in what it writes, so movements stored before without a runway can still be changed. They
-write as the signed-in user, so the database rules still apply to every write.
+write with the Admin SDK: these checks decide, as the database rules lock the database for every client.
 
 In the app (`src/modules/movements/remoteApi.ts`), the writes go to
 `https://europe-west1-<firebaseProjectId>.cloudfunctions.net/api/app/movements/...` with the user's ID token,
@@ -388,9 +387,7 @@ below it (e.g. `Movement is locked`, or `Validation failed: runway`). Difference
   that it is unknown whether the movement was saved and asks to check the list before saving again. Guest and
   kiosk cannot open the list, so they are asked to save again instead; a duplicate this may cause is removed by
   the aerodrome staff (creates have no idempotency key yet). An edit can safely be saved again, and the app
-  says so. The app still takes a `500` with reason `rules-rejected` (the database rules refused a write the
-  checks accepted, which the API answered while it wrote as the caller) for not saved; since the API writes with
-  the Admin SDK it no longer answers it.
+  says so.
 * A "Wird gespeichert ..." notice is shown while saving, further clicks on "Speichern" are ignored, and the
   wizard cannot be left until the save has ended (the back button and links do nothing; the browser asks before
   a reload).
@@ -409,8 +406,13 @@ below it (e.g. `Movement is locked`, or `Validation failed: runway`). Difference
 (`.github/workflows/firebase-hosting-dev.yml` and `firebase-hosting-prod.yml`) deploy the functions first, then
 build and deploy hosting and the rules, in the same job. A deploy whose functions config fails (e.g. a
 `firebaseProjectId` mismatch) stops before hosting. Functions without a valid generated configuration answer
-`500` to every save. Tabs and kiosks left open with the previous app keep writing to the database directly until
-they reload, which works as long as the rules allow it.
+`500` to every save. The database rules lock the whole database for clients (`firebase-rules-template.json`:
+`.read` and `.write` `false` at the root, below it only indexes: those of the functions' queries and three kept
+from before, `/aircrafts` on `type`, `/aerodromes` on `name`, `/messages` on `negativeTimestamp`). Only an app
+that still reads or writes the database directly fails then: one loaded before the app went through the API for
+everything (PR I3a) and not reloaded since. The app reloads itself at local midnight (`src/app.tsx`), and its
+service worker takes a new version at once (`skipWaiting`), so after one night no open tab or kiosk runs such an
+app any more.
 
 The database triggers (fees, payment status, associated movements, lock date) run as before.
 
@@ -463,7 +465,7 @@ Firebase may end its sessions as for any change of address. If the address canno
 (`401` here, like a wrong code with an e-mail code).
 
 While the guest or kiosk user carries an address (the one its sessions set, or the placeholder after a release), the
-database rules and the movement API take that address as the owner of the movements these sessions record: every
+movement API takes that address as the owner of the movements these sessions record: every
 guest (or kiosk) session can list, read, change and delete them, with the names, phones and e-mail addresses in
 them. Movements recorded under a parked address belong to its owner after the release. So after the warning
 `Moved an address off a shared session` (it names the uid, `guest` or `kiosk`), delete that user in Authentication
@@ -593,7 +595,7 @@ Each movement has `associatedMovement`, a view of what Flightbox stores for it i
 departure or the reverse), filtered by whether the caller may read that movement
 (`functions/movements/domain/associatedMovementView.js`): absent while not determined (nothing or something
 malformed stored); `{"type": "none"}` when there is none; `{"type", "key"}` as stored when the associated
-movement is readable by the rules above (the caller's own, or any for admins and the logins with read access);
+movement is readable by the caller as above (the caller's own, or any for admins and the logins with read access);
 `{"type"}` without the key when it is another pilot's. Both with `"position"`: `"before"` or `"after"`, where the
 associated movement lies in time (left out when a time is unknown or both are the same). Flightbox pairs a departure
 with the next arrival for circuits and for an aircraft based at the aerodrome (its flight), but a visiting aircraft's
@@ -616,7 +618,7 @@ payment only when a fee is due and the aircraft is not a club or home-base aircr
 verified address. `GET`
 answers `{due, amount, currency, options, state}` (`state`: `open`, also for a terminal payment not completed,
 `pending`, `paid`, `arranged`). `POST {method, invoiceRecipientName?}` records the method on the arrival in a
-transaction with the Admin SDK (ownership as the write rules: the owner, admins, guest and kiosk for arrivals
+transaction with the Admin SDK (ownership as for the movement writes: the owner, admins, guest and kiosk for arrivals
 without owner, everyone where access is shared; the movement lock). For `card` and `checkout` the server then
 writes the `/card-payments` entry itself with the Admin SDK (amount = the arrival's `feeTotalGross` in cents). The
 terminal (`card`, kiosk sessions) answers `{method, paymentId}` at once; the web app polls

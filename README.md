@@ -30,6 +30,16 @@ Then open [http://0.0.0.0:8080/webpack-dev-server/](http://0.0.0.0:8080/webpack-
 $ npm test
 ```
 
+The database rules (`firebase-rules-template.json`, built by
+`tasks/processFirebaseRules.js`) lock the whole database for clients:
+`.read` and `.write` are `false` at the root, and below it there are only
+indexes (`.indexOn`): those of the functions' queries
+(`functions/testing/databaseQueries.js` lists them) and three kept from
+before that no query uses today (`/aircrafts` on `type`, `/aerodromes` on
+`name`, `/messages` on `negativeTimestamp`). The app and every
+other client go through the API of the functions, which reads and writes
+with the Admin SDK.
+
 The database rules tests run on the Realtime Database emulator (they need
 Java and the Firebase CLI); the PR workflow runs them on every pull request:
 
@@ -112,10 +122,10 @@ In the https://github.com/odch/flightbox-stripe repository, set the following Gi
 - `FIREBASE_RTDB_URL`
 
 The service and `updateArrivalPaymentStatus` write `/card-payments` and the arrivals with the Admin SDK, so the
-rules that close `/card-payments` to clients do not affect them.
+rules, which lock the database for clients, do not affect them.
 
 Deploy the cloud functions first, then the app and its rules: the app reads data through the API that the
-functions serve, and the rules lock the database nodes the previous app read. The deploy workflows do the same
+functions serve, and the rules lock the whole database for clients. The deploy workflows do the same
 (`needs: build_and_deploy_functions`).
 
 ##### Deploy app
@@ -513,7 +523,7 @@ Errors are JSON with an `error` message.
 * `POST /api/customs/prepopulated-forms` (user, not guest or kiosk) with
   `{"movementType": "departure" | "arrival", "movementKey": "<key>"}`: builds the customs form from the stored
   movement and posts it to the customs app; returns the customs app's answer. Only the movement's owner
-  (`createdBy` equal to the token's verified e-mail address, as the database rules) or an admin (`/admins/<uid>`) may;
+  (`createdBy` equal to the token's verified e-mail address) or an admin (`/admins/<uid>`) may;
   where access is shared (`loginForm` other than `email`) every user may, as for the movement itself. `400` for
   an invalid body, `404` for an unknown movement, a key that is no movement key, and another pilot's movement (the
   same answer, so a key tells nothing), `503` when no customs app is set up, `500` when it fails, its settings are
@@ -546,8 +556,8 @@ a JSON object with the movement's fields, as the app stores them in the database
 * `PATCH /api/app/movements/<type>/<key>` (user): updates it like a Realtime Database `update()`: each field of the
   body replaces the stored one, `null` removes it, other fields stay. `200 {"key": "<key>"}`.
 
-The checks are those of the database rules (fields, runways, routes, flight types, ownership, movement lock;
-a `customsFormUrl` must start with `settings/customsDeclarationApp/baseUrl`). On top of them the API checks what
+The checks (`functions/movements/domain`): fields, runways, routes, flight types, ownership, movement lock;
+a `customsFormUrl` must start with `settings/customsDeclarationApp/baseUrl`. On top of them the API checks what
 the app's wizard requires (`functions/movements/domain/checkAppRules.js`): a runway, except for helicopters where
 `aerodrome.noRunwayIfHelicopter` is set, and a flight type offered for the aircraft category (reason
 `not-for-aircraft-category`).
@@ -555,7 +565,7 @@ the app's wizard requires (`functions/movements/domain/checkAppRules.js`): a run
 ignored. `paymentMethod` is the server's: a write that sets, changes or removes it is refused (`400`,
 `{field: 'paymentMethod', reason: 'not-allowed'}`), an unchanged rewrite is accepted; the method is chosen
 through [Paying the landing fee](#paying-the-landing-fee). The function writes with the Admin SDK: these checks
-decide, the database rules are not asked. A new movement is stored exactly as checked. An edit is a transaction
+decide; the database rules lock the movements for clients. A new movement is stored exactly as checked. An edit is a transaction
 on the movement: it is written only as decided on the movement as the database holds it at that moment, and
 only the fields of the body (with the server-set ones) change; deleted meanwhile, it answers `404` and is not
 re-created; given another owner or moved into the locked period meanwhile, `403` or `409`. A refusal other than
@@ -568,8 +578,8 @@ before the transaction, so a change of them in the meantime does not stop that o
   `invalid-body` / `malformed-body`;
 * `401 unauthenticated`: no valid ID token;
 * `403 permission-denied`: the movement belongs to someone else (only on projects with `loginForm` `email`:
-  pilots write their own movements, `createdBy` equal to the token's verified e-mail address as in the database
-  rules; guest and kiosk only those without owner, admins all);
+  pilots write their own movements, `createdBy` equal to the token's verified e-mail address;
+  guest and kiosk only those without owner, admins all);
 * `404 not-found`: unknown `<type>` or key;
 * `409 failed-precondition`: the movement is in a locked period;
 * `500 internal`: anything else (no `details`).
@@ -587,11 +597,11 @@ never from the rows of the [movement list](#movement-list-of-the-app) (those of 
 movement key (`-`, `0-9`, `A-Z`, `a-z`, `_`, at most 128 characters). Both answer `Cache-Control: no-store`; no body
 is read. Errors are JSON as for the [movement writes](#movement-writes), with an `X-Request-Id` header.
 
-`GET /api/app/movements/<type>/<key>` (user): `200 {"movement": {...}}`, the movement in full, for whoever the
-database rules let read it: the owner (`createdBy` equal to the token's verified e-mail address, exact case), admins
+`GET /api/app/movements/<type>/<key>` (user): `200 {"movement": {...}}`, the movement in full, for whoever may
+read it: the owner (`createdBy` equal to the token's verified e-mail address, exact case), admins
 (`/admins/<uid>`) and the logins with [read access](#read-access) (verified address, not guest or kiosk); where
 access is shared (`loginForm` other than `email`) every user, guest and kiosk included. `movement` has `type`,
-`key` and the stored fields the database rules allow (as stored; absent and `null` fields left out), plus
+`key` and the stored fields of a movement (`FULL_VIEW_FIELDS` in `functions/movements/domain/fullView.js`; as stored; absent and `null` fields left out), plus
 `anonymized` once the movement is anonymised; never `negativeTimestamp`, `createdBy_orderKey` or any other stored
 field. `404 not-found` (reason `not-found`) when there is none the caller may read: the same answer for another
 pilot's movement, for none and for a key that is no movement key. With an access token of the central login
@@ -600,7 +610,7 @@ pilot's movement, for none and for a key that is no movement key. With an access
 `DELETE /api/app/movements/<type>/<key>` (user, Firebase ID token only): removes the movement, `204` without a
 body. The decision is made on the stored movement in a transaction (`functions/movements/domain/decideDelete.js`):
 the owner, admins and, where access is shared, every user may delete a movement, unless it is in the locked period
-(`/settings/lockDate`, also for admins; by its stored `negativeTimestamp` as the database rules, and by its
+(`/settings/lockDate`, also for admins; by its stored `negativeTimestamp`, and by its
 `dateTime`) or anonymised. Paid arrivals can be deleted as before. Errors:
 
 * `401 unauthenticated`: no valid ID token, also an access token of the central login;
@@ -847,9 +857,9 @@ from it (on every project; tokens of the central login only where `centralLogin`
 
 `GET /api/app/movements/<type>/<key>` (`departures` or `arrivals`, scope `movements:read`): one of these movements
 by its key, `{movement}`. With an access token of the central login the movement is given as the list would give
-it (`functions/movements/application/getMovement.js`; read by the server, which gives exactly what the database
-rules let the caller read); `404 not-found` when there is none the caller may read, the same answer for another
-pilot's movement as for none. The web app's Firebase ID tokens get it in full where the database rules let them
+it (`functions/movements/application/getMovement.js`; read by the server, which gives exactly what the caller
+may read); `404 not-found` when there is none the caller may read, the same answer for another
+pilot's movement as for none. The web app's Firebase ID tokens get it in full where they may
 read it, see [One movement and its delete](#one-movement-and-its-delete).
 The pilot app opens a flight's page by the key of its movement and learns from it when the flight was.
 
@@ -876,7 +886,7 @@ the caller (`login:<account id>`), type, registration, location, period and answ
 e-mail address.
 
 Why only yes or no: to find counterparts recorded by others, Flightbox reads all movements of the period with the
-server's rights, while the database rules show a pilot only their own. So the answer must tell nothing about other
+server's rights, while a pilot may read only their own. So the answer must tell nothing about other
 pilots' movements: no key, time, name or count. The narrow window, the limit and the log keep it a pairing aid and
 not a way to search the movements. Tokens of the central login for this instance are issued only to the pilot app's
 server, which asks only with the values of a movement Flightbox listed as the pilot's own.
@@ -908,8 +918,8 @@ passkeys: `403 permission-denied` with the reason `shared-session`, and nothing 
   `hintsDismissable` unless `false` there. Without a record the defaults above apply. When the app cannot load the
   flags (an error, or no answer within 15 seconds), it uses these defaults too, but the kiosk without `links`: a
   failed request must not show the kiosk's menu with its sign-out.
-* `admin` is the flag of the user interface (the admin area in the menu). The rights of the API and the database
-  rules come from `/admins/<uid>`; set both for an admin.
+* `admin` is the flag of the user interface (the admin area in the menu). The rights of the API come from
+  `/admins/<uid>`; set both for an admin.
 * `readAccess`: whether the login has [read access](#read-access): only where logins are personal (`loginForm`
   `email`), for a verified address of a login other than guest and kiosk. The address is that of the token, never
   one of the request.
@@ -1015,14 +1025,14 @@ also see all PPR requests, without answering them («Alle PPR-Anfragen» on the 
 codes (`functions/settings/domain/emailKey.js`). The database rules lock the node for clients: admins change it
 here.
 
-The database rules (`CAN_SEE_ALL_MOVEMENTS` in `tasks/processFirebaseRules.js`), the app and the movement API
+The app and the movement API
 (`GET /api/app/movements`, and the movement list `GET /api/app/movements/list`) check the list live against the address of the login. It counts only for a verified
 address (`email_verified`; a sign-in with an e-mail code verifies it, so an older account counts after its next
 such sign-in), never for the shared guest and kiosk sessions. The app learns it from `GET /api/users/me/session`
 (`readAccess`), at sign-in or reload; clients cannot read the list or an entry. The former flag
 `/logins/<uid>/allMovements` no longer counts.
 
-On the movements of others the app offers no change, as the rules (`MOVEMENT_OWNERSHIP`) refuse them
+On the movements of others the app offers no change, as the API refuses them (`functions/movements/domain/checkWriteAccess.js`)
 (`mayChangeMovement` in `src/util/movements.ts`): no edit, delete or customs action, no recording of the associated
 movement, and the form opens them read-only.
 
@@ -1046,7 +1056,7 @@ Both changes may be repeated. Errors as for the [help text](#help-text): `400 in
 #### Settings with one value ####
 
 The settings below are stored under `/settings`, which the database rules lock for clients: the app reads and
-changes them here. The database rules still read `/settings/lockDate` for the movement lock.
+changes them here. The movement API reads `/settings/lockDate` for the movement lock.
 
 | Name | Node | Read by | Value |
 |------|------|---------|-------|

@@ -57,7 +57,7 @@ function isTokenRejection(error) {
   );
 }
 
-// Same check as the database rules: /admins/<uid> === true.
+// An admin: /admins/<uid> === true.
 async function isAdmin(db, uid) {
   if (!uid || INVALID_KEY_CHARS.test(uid)) {
     return false;
