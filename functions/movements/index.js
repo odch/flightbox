@@ -7,8 +7,9 @@
 //   domain/       pure rules (validation, ownership, lock, merge, match,
 //                 full view, delete)
 //   application/  the use cases and their ports
-//   adapters/     Realtime Database repository (writes as the caller, the
-//                 server's reads and deletes with the Admin SDK), the
+//   adapters/     Realtime Database repository (movement writes as the
+//                 caller, every read and the deletes with the Admin
+//                 SDK; the use cases decide what reaches the caller), the
 //                 list's queries and change marker (Admin SDK) and the
 //                 counterpart check's rate limiter
 //   http/         Express routes of the app API

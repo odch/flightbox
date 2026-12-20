@@ -49,8 +49,7 @@ describe('functions', () => {
         ['departure', 'd1', true, 'Hans'],
       ]);
       expect(repository.listMovements).toHaveBeenCalledWith(
-        'departure', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 },
-        { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+        'departure', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 });
     });
 
     it('asks for all movements for a reader who may see them, others without personal data', async () => {
@@ -64,15 +63,14 @@ describe('functions', () => {
 
       const { movements } = await list(repository, { types: ['arrival'] });
 
-      expect(repository.listMovements).toHaveBeenCalledWith(
-        'arrival', expect.objectContaining({ owner: null }), { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
+      expect(repository.listMovements).toHaveBeenCalledWith('arrival', expect.objectContaining({ owner: null }));
       expect(movements).toEqual([
         { type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', immatriculation: 'HBKOF', homeBase: false, landingFeePayable: true },
         expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' }),
       ]);
     });
 
-    it('asks for all movements for a login with read access, as itself', async () => {
+    it('asks for all movements for a login with read access', async () => {
       const repository = repositoryWith({
         listed: true,
         arrivals: [['a1', { ...at('2026-11-20T09:15:00.000Z'), createdBy: 'other@example.com', firstname: 'Erika' }]],
@@ -80,8 +78,7 @@ describe('functions', () => {
 
       const { movements } = await list(repository, { types: ['arrival'] });
 
-      expect(repository.listMovements).toHaveBeenCalledWith(
-        'arrival', expect.objectContaining({ owner: null }), { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+      expect(repository.listMovements).toHaveBeenCalledWith('arrival', expect.objectContaining({ owner: null }));
       expect(movements).toEqual([{ type: 'arrival', key: 'a1', own: false, dateTime: '2026-11-20T09:15:00.000Z', homeBase: false, landingFeePayable: true }]);
     });
 
@@ -98,8 +95,7 @@ describe('functions', () => {
         const { movements } = await list(repository, { types: ['arrival'], mine: true });
 
         expect(repository.listMovements).toHaveBeenCalledWith(
-          'arrival', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 },
-          { uid: 'reader', email: 'pilot@example.com', emailVerified: true });
+          'arrival', { fromMs: FROM, toMs: TO, owner: 'pilot@example.com', limit: 201 });
         expect(movements).toEqual([expect.objectContaining({ key: 'a2', own: true, firstname: 'Hans' })]);
       });
 
@@ -109,7 +105,7 @@ describe('functions', () => {
         await list(repository, { types: ['departure'], mine: true });
 
         expect(repository.listMovements).toHaveBeenCalledWith(
-          'departure', expect.objectContaining({ owner: 'pilot@example.com' }), expect.anything());
+          'departure', expect.objectContaining({ owner: 'pilot@example.com' }));
       });
 
       it('gives a reader without e-mail nothing', async () => {
@@ -148,8 +144,7 @@ describe('functions', () => {
       await list(repository, { policy: shared, actor: { ...PILOT, emailVerified: false }, types: ['arrival'], mine: true });
 
       expect(repository.listMovements).toHaveBeenCalledWith(
-        'arrival', expect.objectContaining({ owner: 'pilot@example.com' }),
-        expect.objectContaining({ email: 'pilot@example.com', emailVerified: false }));
+        'arrival', expect.objectContaining({ owner: 'pilot@example.com' }));
     });
 
     it('drops what the query should not have returned (defence in depth)', async () => {
@@ -205,7 +200,6 @@ describe('functions', () => {
     describe('associatedMovement', () => {
       const own = iso => ({ ...at(iso), createdBy: 'pilot@example.com' });
       const associated = movements => movements.map(m => [m.key, m.associatedMovement]);
-      const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
 
       it('loads the stored associations of the listed movements once, read by the server', async () => {
         const repository = repositoryWith({
@@ -286,7 +280,7 @@ describe('functions', () => {
           [{ type: 'arrival', key: 'a-before' }, { type: 'arrival', key: 'a-after' }, { type: 'arrival', key: 'a-gone' }]);
       });
 
-      it('reads the others once each, as the caller, and names only the own', async () => {
+      it('reads the owners of the others once each, and names only the own', async () => {
         const repository = repositoryWith({
           departures: [
             ['d1', own('2026-11-20T08:00:00.000Z')],
@@ -313,8 +307,7 @@ describe('functions', () => {
         ]);
         expect(repository.findMovementOwners).toHaveBeenCalledTimes(1);
         expect(repository.findMovementOwners).toHaveBeenCalledWith(
-          [{ type: 'arrival', key: 'a-out' }, { type: 'arrival', key: 'a-other' }, { type: 'arrival', key: 'a-denied' }],
-          CALLER);
+          [{ type: 'arrival', key: 'a-out' }, { type: 'arrival', key: 'a-other' }, { type: 'arrival', key: 'a-denied' }]);
       });
 
       it('names every associated movement to a reader who may see all, without owner reads', async () => {
@@ -386,6 +379,149 @@ describe('functions', () => {
 
         expect(Object.keys(result).sort()).toEqual(['movements', 'truncated']);
         expect(result.movements.map(m => m.key)).toEqual(['d1']);
+      });
+    });
+  });
+});
+
+// Once the database rules no longer filter these reads (I3b-2: the
+// repository reads with the Admin SDK, everything it is asked for), the
+// use case is the only gate: it gives each reader exactly what the rules
+// let it read while the API read as the caller, never more.
+describe('functions', () => {
+  describe('movements/application/listMovements with a repository that reads everything', () => {
+    const {
+      ALL, OWN, NONE, REFUSED, FROM: PERIOD_FROM, TO: PERIOD_TO, PILOT, PILOT_UPPER, PREFIX, ROWS,
+      ASSOCIATIONS, PATHS, API_SCOPES, apiReaders, expectedListKeys, createdByOf, everythingRepository, accessOf,
+    } = require('./testing/apiReadCases');
+    const { ACTORS: READERS } = require('../domain/testing/readCases');
+    const { toOrderKey } = require('../domain/orderKey');
+    const POLICIES = [loadVariant('lsze').policy, loadVariant('lspv').policy];
+    const keysOf = movements => movements.map(m => `${m.type}/${m.key}`).sort();
+    const callsOf = (calls, method) => calls.filter(([name]) => name === method).map(([, ...args]) => args);
+
+    it('has a scope for every reader of the read cases, on both accesses', () => {
+      expect(Object.keys(API_SCOPES.personal).sort()).toEqual(Object.keys(READERS).sort());
+      expect(Object.keys(API_SCOPES.shared).sort()).toEqual(Object.keys(READERS).sort());
+      expect(POLICIES.map(accessOf)).toEqual(['personal', 'shared']);
+    });
+
+    it('stores a row of a prefix-sharing address inside the pilot\'s own range', () => {
+      const [, , dateTime] = ROWS.find(([, key]) => key === 'prefixArr');
+      const orderKey = toOrderKey(PREFIX, -Date.parse(dateTime));
+
+      expect(orderKey > toOrderKey(PILOT, -PERIOD_TO)).toBe(true);
+      expect(orderKey < toOrderKey(PILOT, -PERIOD_FROM)).toBe(true);
+      expect(PREFIX).not.toBe(PILOT);
+    });
+
+    POLICIES.forEach(access => {
+      apiReaders(access).forEach(({ name, actor, facts, scope }) => {
+        [false, true].forEach(mine => {
+          const expectedScope = scope[mine ? 1 : 0];
+          const seesAll = scope[0] === ALL;
+
+          it(`${accessOf(access)} access, ${name}${mine ? ', mine' : ''}: ${expectedScope}`, async () => {
+            const { repository, calls } = everythingRepository(access, facts);
+
+            const result = await listMovements({
+              repository, policy: access, actor, fromMs: PERIOD_FROM, toMs: PERIOD_TO, mine,
+            });
+
+            if (expectedScope === REFUSED) {
+              expect(result).toEqual({ ok: false, code: 'permission-denied', reason: 'shared-session' });
+              expect(calls).toEqual([]);
+              return;
+            }
+            if (expectedScope === NONE) {
+              expect(result).toEqual({ movements: [], truncated: false });
+              expect(callsOf(calls, 'listMovements')).toEqual([]);
+              return;
+            }
+            expect(keysOf(result.movements)).toEqual(expectedListKeys(expectedScope, actor.email));
+            // The key of an associated movement: to a reader who may see
+            // all, else only where it was created with exactly the
+            // caller's address.
+            result.movements.forEach(movement => {
+              const partner = movement.associatedMovement;
+              if (!partner || partner.type === 'none') {
+                return;
+              }
+              const stored = ASSOCIATIONS[PATHS[movement.type]][movement.key];
+              const readable = seesAll || createdByOf(stored.type, stored.key) === actor.email;
+              expect([movement.key, partner.key]).toEqual([movement.key, readable ? stored.key : undefined]);
+            });
+            // One query per type: by the caller's address in the own scope,
+            // and no caller to read as.
+            const owner = expectedScope === OWN ? actor.email : null;
+            expect(callsOf(calls, 'listMovements').sort()).toEqual([
+              ['arrival', { fromMs: PERIOD_FROM, toMs: PERIOD_TO, owner, limit: 201 }],
+              ['departure', { fromMs: PERIOD_FROM, toMs: PERIOD_TO, owner, limit: 201 }],
+            ]);
+            callsOf(calls, 'findMovementOwners').forEach(args => expect(args).toHaveLength(1));
+          });
+        });
+      });
+    });
+
+    describe('the own scope', () => {
+      const personal = POLICIES[0];
+      const PILOT_READER = apiReaders(personal).find(reader => reader.name === 'pilot');
+      const list = (actor, facts, props = {}) => {
+        const { repository, calls } = everythingRepository(personal, facts);
+        return listMovements({
+          repository, policy: personal, actor, fromMs: PERIOD_FROM, toMs: PERIOD_TO, ...props,
+        }).then(result => ({ result, calls }));
+      };
+
+      it('drops a row of a prefix-sharing address that the owner query returns', async () => {
+        const { result } = await list(PILOT_READER.actor, PILOT_READER.facts);
+
+        expect(keysOf(result.movements)).not.toContain('arrival/prefixArr');
+        expect(JSON.stringify(result.movements)).not.toContain(PREFIX);
+      });
+
+      it('drops a row whose createdBy differs from the address in letter case only', async () => {
+        const { result } = await list(PILOT_READER.actor, PILOT_READER.facts);
+
+        expect(keysOf(result.movements)).toEqual(['arrival/pArr', 'arrival/pArr2', 'departure/pDep']);
+        expect(JSON.stringify(result.movements)).not.toContain(PILOT_UPPER);
+      });
+
+      it('gives the capitalised address only what it created itself', async () => {
+        const upper = apiReaders(personal).find(reader => reader.name === 'pilotOtherCase');
+
+        const { result } = await list(upper.actor, upper.facts);
+
+        expect(keysOf(result.movements)).toEqual(['departure/upperDep']);
+      });
+
+      it('gives an admin with mine only the rows created with exactly the address', async () => {
+        const admin = apiReaders(personal).find(reader => reader.name === 'admin');
+
+        const { result } = await list({ ...admin.actor, email: 'ADMIN@example.com' }, admin.facts, { mine: true });
+
+        expect(result.movements).toEqual([]);
+      });
+
+      it('never names a case variant\'s or a prefix-sharing address\'s associated movement to a pilot', async () => {
+        const { result, calls } = await list(PILOT_READER.actor, PILOT_READER.facts);
+
+        const partners = Object.fromEntries(result.movements.map(m => [m.key, m.associatedMovement]));
+        expect(partners.pDep).toEqual({ type: 'arrival', position: 'after' });
+        expect(partners.pArr).toEqual({ type: 'departure', position: 'after' });
+        // Its own outside the period, with its key
+        expect(partners.pArr2).toEqual({ type: 'departure', key: 'pOld', position: 'before' });
+        // The owners are read without a caller
+        callsOf(calls, 'findMovementOwners').forEach(args => expect(args).toHaveLength(1));
+      });
+
+      it('gives nothing to an address that is not verified, without reading', async () => {
+        const { result, calls } = await list({ ...PILOT_READER.actor, emailVerified: false }, PILOT_READER.facts);
+
+        expect(result).toEqual({ movements: [], truncated: false });
+        expect(callsOf(calls, 'listMovements')).toEqual([]);
+        expect(callsOf(calls, 'findMovementOwners')).toEqual([]);
       });
     });
   });

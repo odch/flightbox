@@ -639,7 +639,7 @@ describe('functions', () => {
         expect(repository.listMovements).toHaveBeenCalledTimes(1);
         expect(repository.listMovements).toHaveBeenCalledWith('departure', {
           fromMs: Date.parse(FROM), toMs: Date.parse(TO), owner: 'pilot@example.com', limit: 201,
-        }, { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+        });
       });
 
       it('lists all movements of the period to a login with read access', async () => {
@@ -652,9 +652,7 @@ describe('functions', () => {
           { type: 'departure', key: 'k1', own: false, dateTime: '2026-11-20T09:00:00.000Z', homeBase: false },
         ]);
         expect(repository.loadReaderFacts).toHaveBeenCalledWith(actor('other-uid'));
-        expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: null }), {
-          uid: 'other-uid', email: 'other@example.com', emailVerified: true,
-        });
+        expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: null }));
       });
 
       it('lists only the own movements to a login with read access with mine=true', async () => {
@@ -663,9 +661,7 @@ describe('functions', () => {
         const response = await list({ from: FROM, to: TO, type: 'departure', mine: 'true' }, 'other-uid');
 
         expect(response.status).toBe(200);
-        expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: 'other@example.com' }), {
-          uid: 'other-uid', email: 'other@example.com', emailVerified: true,
-        });
+        expect(repository.listMovements).toHaveBeenCalledWith('departure', expect.objectContaining({ owner: 'other@example.com' }));
       });
 
       it('gives a pilot the associated movement, its key only when it is their own', async () => {
@@ -690,8 +686,7 @@ describe('functions', () => {
         expect(movements[3]).not.toHaveProperty('associatedMovement');
         expect(JSON.stringify(movements)).not.toContain('a-other');
         expect(repository.findMovementOwners).toHaveBeenCalledWith(
-          [{ type: 'arrival', key: 'a-own' }, { type: 'arrival', key: 'a-other' }],
-          { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+          [{ type: 'arrival', key: 'a-own' }, { type: 'arrival', key: 'a-other' }]);
         // The server reads the associations itself, not as the caller.
         expect(repository.loadMovementAssociations).toHaveBeenCalledTimes(1);
         expect(repository.loadMovementAssociations.mock.calls[0]).toEqual([
@@ -1784,7 +1779,7 @@ describe('functions', () => {
           associations = new Map();
         });
 
-        it('gives the pilot their own movement as GET /app/movements lists it, read as the caller', async () => {
+        it('gives the pilot their own movement as GET /app/movements lists it', async () => {
           storeDeparture(KEY, { createdBy: 'pilot@example.com', firstname: 'Hans' });
           associations = new Map([[`departure/${KEY}`, { key: 'a-own', type: 'arrival' }]]);
           repository.findMovementOwners.mockResolvedValue(new Map([['arrival/a-own', 'pilot@example.com']]));
@@ -1799,8 +1794,7 @@ describe('functions', () => {
             associatedMovement: { type: 'arrival', key: 'a-own' },
           });
           expect(movement).not.toHaveProperty('negativeTimestamp');
-          expect(repository.readMovement).toHaveBeenCalledWith(
-            'departure', KEY, { uid: `login:${SUB}`, email: 'pilot@example.com', emailVerified: true });
+          expect(repository.readMovement).toHaveBeenCalledWith('departure', KEY);
           expect(repository.findMovement).not.toHaveBeenCalled();
         });
 
@@ -1828,6 +1822,18 @@ describe('functions', () => {
             error: { code: 'not-found', message: 'Movement not found', details: { reason: 'not-found' } },
           });
           expect(repository.findMovement).not.toHaveBeenCalled();
+        });
+
+        // The repository reads the movement whoever created it (Admin SDK):
+        // the use case decides, by the exact address, as the rules did.
+        it('answers 404 alike for a movement of the address in other letter case and for none', async () => {
+          storeArrival(KEY, { createdBy: 'PILOT@example.com', firstname: 'Hans' });
+
+          const variant = await getOne(`/api/app/movements/arrivals/${KEY}`);
+          const none = await getOne('/api/app/movements/arrivals/-Nnone');
+
+          expect([variant.status, none.status]).toEqual([404, 404]);
+          expect(await variant.json()).toEqual(await none.json());
         });
 
         it('gives Firebase ID tokens the full view on the same app', async () => {

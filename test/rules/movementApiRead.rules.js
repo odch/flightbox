@@ -4,8 +4,9 @@
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
- * The API reads as the caller (REST API with auth_variable_override), so the
- * rules decide as for the web client. This checks, with the real RTDB adapter:
+ * The API reads the movements with the Admin SDK and decides itself what
+ * the caller gets, as the rules decide for the web client. This checks,
+ * with the real RTDB adapter:
  *  - pilots get their own movements, also with a token of the central login;
  *  - admins and the logins with read access (a verified e-mail on the list
  *    of /settings/readAccess) get all, those of others without personal
@@ -13,12 +14,11 @@
  *    user of the same verified e-mail; a listed address that is not
  *    verified, or the former allMovements flag, give no more than the own;
  *  - queries the API would never make for a pilot (unbounded, another
- *    pilot's index), sent straight through the adapter, are denied by the
- *    rules;
+ *    pilot's index), sent as the pilot, are denied by the rules;
  *  - the associated movement (from /movementAssociations, read by the
  *    server with the Admin SDK: the rules refuse that node to every
  *    client) comes with its key to a pilot only when it is their own (also
- *    outside the period; its owner read as the pilot), otherwise with its
+ *    outside the period; its owner read by the server), otherwise with its
  *    type only; admins get every key; 'none' as stored, nothing while not
  *    determined; with whether it lies before or after (its time read by
  *    the server, for anyone's).
@@ -187,7 +187,7 @@ async function main() {
   const keys = movements => movements.map(m => m.key);
   const login = (sub, email) => loginActor({ sub, email, scopes: ['movements:read'] });
 
-  console.log('movement API lists (rules of lsze, as the caller)');
+  console.log('movement API lists (rules of lsze)');
 
   await check('a pilot gets the own movements of the period, with all fields', async () => {
     const movements = await get('pilot-uid');
@@ -299,12 +299,16 @@ async function main() {
     assert.deepStrictEqual([...times], [['arrival/otherArr', Date.parse('2026-11-21T09:00:00.000Z')]]);
   });
 
-  await check('the rules deny a pilot the owner of another pilot\'s movement', async () => {
+  await check('the server reads the owners of associated movements; the rules deny a pilot another\'s', async () => {
     const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    // With the Admin SDK, whoever created them; the API names only the
+    // pilot's own (checked on the lists above).
     const owners = await repo.findMovementOwners(
-      [{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'pilotOld' }],
-      { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true });
-    assert.deepStrictEqual([...owners], [['departure/pilotOld', 'pilot@example.com']]);
+      [{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'pilotOld' }]);
+    assert.deepStrictEqual(new Map(owners), new Map([
+      ['arrival/otherArr', 'other@example.com'],
+      ['departure/pilotOld', 'pilot@example.com'],
+    ]));
     const rest = createDatabaseRestClient({ app: () => app });
     await rejectedByRules(rest.read('arrivals/otherArr/createdBy', null,
       { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } }));

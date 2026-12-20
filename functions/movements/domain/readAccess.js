@@ -1,5 +1,7 @@
 'use strict';
 
+const { isPlainObject, ownValue } = require('./normalize');
+
 // Which movements a caller may list (GET /app/movements), as in the app:
 // where access is shared (policy.personalAccess false) everyone sees all;
 // otherwise admins and the logins with read access (the client's
@@ -15,8 +17,8 @@
 /**
  * Pure. facts: {appUid: string|null, admin: boolean,
  * onReadAccessList: boolean}. Returns {all, uid}: whether the caller may
- * list all movements, and the uid to read as (for an admin the app user's,
- * so the database rules see the same uid as for the app).
+ * list all movements, and the uid the database rules see for the caller
+ * in the app (for an admin the app user's).
  */
 function readAccess(actor, policy, facts) {
   if (!policy.personalAccess) {
@@ -42,4 +44,34 @@ function hasReadAccess(actor, facts) {
     && actor.isKiosk !== true;
 }
 
-module.exports = { readAccess, hasReadAccess };
+/**
+ * Pure. Whether the caller can own movements, so that its own ones may be
+ * read: a non-empty address, and where logins are personal a proven one
+ * (actor.emailVerified, the rules' email_verified: an unverified address
+ * may be another pilot's). Where access is shared every login may read
+ * every movement, so the own scope there only narrows what is given and
+ * needs no proof. Guest and kiosk are refused by the use cases before.
+ */
+function ownsMovements(actor, policy) {
+  return typeof actor.email === 'string'
+    && actor.email !== ''
+    && (!policy.personalAccess || actor.emailVerified === true);
+}
+
+/**
+ * Pure. Whether `movement` was created with exactly the address `email`,
+ * as the rules' item read compares it (data.createdBy ===
+ * auth.token.email: letter case counts, and an address that only begins
+ * with the caller's is another). What gives a caller who may not see all
+ * a movement, a listed row or the key of an associated movement. Only a
+ * stored (own) createdBy counts, as in the web app's gate (fullView.js),
+ * never one inherited through the prototype chain.
+ */
+function isCreatedBy(movement, email) {
+  return typeof email === 'string'
+    && email !== ''
+    && isPlainObject(movement)
+    && ownValue(movement, 'createdBy') === email;
+}
+
+module.exports = { readAccess, hasReadAccess, ownsMovements, isCreatedBy };
