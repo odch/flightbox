@@ -141,5 +141,8 @@ if ((window as any).Cypress) {
     changeSettingList: async (method, path, field) => changeSettingList(method, path, field, await getIdToken()),
     // Any other request to the app API, e.g. ('GET', 'messages')
     apiRequest: async (method, path, body) => appApiRequest(method, path, await getIdToken(), body),
+    // The ID token of the signed-in user, for the specs' requests to the
+    // database's REST API that the rules must refuse
+    getIdToken: () => getIdToken(),
   };
 }
