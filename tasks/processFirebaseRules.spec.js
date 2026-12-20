@@ -36,11 +36,10 @@ const EXPECTED_NODE = {
   aircraftAddresses: { '.indexOn': ['at'] }
 };
 
-// The rules without any movement detection handling.
-function plainRules(rulesModule, conf) {
-  const obj = JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'));
-  rulesModule.process(obj, conf);
-  return obj;
+// The rules without the movement detections: the template as it is (the
+// build changes nothing else).
+function plainRules() {
+  return JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'));
 }
 
 // Runs the template through the gulp stream like gulpfile.js does.
@@ -91,10 +90,10 @@ describe('tasks', () => {
         const keys = Object.keys(actual.rules);
         expect(keys[keys.length - 1]).toBe('movementDetections');
         const { movementDetections, ...rest } = actual.rules;
-        expect({ rules: rest }).toEqual(plainRules(rules, conf));
+        expect({ rules: rest }).toEqual(plainRules());
       } else {
         expect(actual.rules).not.toHaveProperty('movementDetections');
-        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, conf)));
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules()));
       }
     });
 
@@ -171,7 +170,7 @@ describe('tasks', () => {
         process.env.ENV = 'production';
         const actual = await runStream(rules, lszeTestOnly());
         expect(actual.rules).not.toHaveProperty('movementDetections');
-        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, lszeTestOnly())));
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules()));
       });
 
       it('adds the node for lsze production with ENV=production (npm run build:prod)', async () => {
@@ -186,7 +185,7 @@ describe('tasks', () => {
         const rules = load();
         process.env.npm_config_project = project;
         const actual = await runStream(rules, projects.load(project));
-        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, projects.load(project))));
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules()));
       });
     });
   });

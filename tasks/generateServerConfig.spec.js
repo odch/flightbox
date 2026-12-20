@@ -266,25 +266,24 @@ describe('tasks/generateServerConfig', () => {
     expect(actual).toStrictEqual(expected);
   });
 
-  // The movement domain (functions/movements/domain) mirrors the database
-  // rules, which tasks/processFirebaseRules.js builds from the top-level
-  // project config (gulpfile.js buildFirebaseRules): both must see the same
-  // values.
-  it.each(CASES)('%s / %s matches the config the database rules are built from', (project, env) => {
-    const rulesConf = projects.load(project);
+  // The settings that decide who may read and write which movement are one
+  // per project (TOP_LEVEL_ONLY in generateServerConfig.js): the config of
+  // every env has the top-level values.
+  it.each(CASES)('%s / %s has the top-level movement settings of the project', (project, env) => {
+    const topLevelConf = projects.load(project);
     const actual = buildServerConfigFor(project, env);
 
-    expect(actual.loginForm).toBe(rulesConf.loginForm);
-    expect(actual.lockOnDateTime).toBe(rulesConf.lockOnDateTime === true);
-    // Same set; the order is the client's (objectToArray), the rules ignore it.
-    expect([...actual.enabledFlightTypes].sort()).toEqual([...rulesConf.enabledFlightTypes].sort());
-    expect(actual.aerodrome.ICAO).toBe(rulesConf.aerodrome.ICAO);
+    expect(actual.loginForm).toBe(topLevelConf.loginForm);
+    expect(actual.lockOnDateTime).toBe(topLevelConf.lockOnDateTime === true);
+    // Same set; the order is the client's (objectToArray), the domain ignores it.
+    expect([...actual.enabledFlightTypes].sort()).toEqual([...topLevelConf.enabledFlightTypes].sort());
+    expect(actual.aerodrome.ICAO).toBe(topLevelConf.aerodrome.ICAO);
     expect(actual.aerodrome.runways.map(({ name }) => name).sort())
-      .toEqual(rulesConf.aerodrome.runways.map(({ name }) => name).sort());
+      .toEqual(topLevelConf.aerodrome.runways.map(({ name }) => name).sort());
     expect(actual.aerodrome.departureRoutes.map(({ name }) => name).sort())
-      .toEqual(rulesConf.aerodrome.departureRoutes.map(({ name }) => name).sort());
+      .toEqual(topLevelConf.aerodrome.departureRoutes.map(({ name }) => name).sort());
     expect(actual.aerodrome.arrivalRoutes.map(({ name }) => name).sort())
-      .toEqual(rulesConf.aerodrome.arrivalRoutes.map(({ name }) => name).sort());
+      .toEqual(topLevelConf.aerodrome.arrivalRoutes.map(({ name }) => name).sort());
   });
 
   // cypress-testing-api only builds the Cypress run of the movement specs
@@ -549,8 +548,8 @@ describe('tasks/generateServerConfig', () => {
     });
 
     // The environment's aerodrome keeps ICAO, runway and route names (the
-    // movement API checks them like the database rules, which read the top
-    // level only); everything else comes from it as a whole.
+    // movement API checks them, one set per project); everything else comes
+    // from it as a whole.
     it('replaces the whole aerodrome when an environment defines one', () => {
       const conf = makeConf({}, {
         test: {
@@ -774,7 +773,7 @@ describe('tasks/generateServerConfig', () => {
       expect(actual.lockOnDateTime).toBe(true);
     });
 
-    it('emits the aircraft category names the database rules accept', () => {
+    it('emits the aircraft category names the movement API accepts', () => {
       expect(buildServerConfig('lszt', makeConf(), 'test').aircraftCategories)
         .toEqual(aircraftCategoriesData.map(({ name }) => name));
     });
@@ -1020,7 +1019,7 @@ describe('tasks/generateServerConfig', () => {
     });
 
     it.each(['enabledFlightTypes', 'loginForm', 'lockOnDateTime'])(
-      'rejects %s set per environment (the database rules read the top level)',
+      'rejects %s set per environment (one value per project)',
       key => {
         const values = { enabledFlightTypes: ['private'], loginForm: 'email', lockOnDateTime: true };
         const conf = makeConf({}, {
@@ -1044,7 +1043,7 @@ describe('tasks/generateServerConfig', () => {
         ['an additional runway', { runways: [...RUNWAYS, { name: '18', type: 'A' }] }],
         ['a departure route name', { departureRoutes: [{ name: 'west', label: 'West' }] }],
         ['the arrival routes', { arrivalRoutes: [] }]
-      ])('rejects one that changes %s (the database rules read the top level)', (label, overrides) => {
+      ])('rejects one that changes %s (one set per project)', (label, overrides) => {
         const conf = withTestAerodrome(makeAerodrome(overrides));
         expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
         expect(() => buildServerConfig('lsxy', conf, 'production')).not.toThrow();
@@ -1062,7 +1061,7 @@ describe('tasks/generateServerConfig', () => {
         expect(() => buildServerConfig('lsxy', conf, 'production')).not.toThrow();
       });
 
-      it('accepts one that changes only what the movement rules do not read', () => {
+      it('accepts one that changes only what the movement API does not check', () => {
         const conf = withTestAerodrome(makeAerodrome({
           name: 'Lommis Test',
           runways: [{ name: '24', type: 'A' }, { name: '06', type: 'A' }],
