@@ -61,14 +61,46 @@ async function request(namespace, method, path, body, actor = OWNER) {
   }
 }
 
-async function loadRules(namespace, rulesObject) {
-  const response = await fetch(`http://${emulatorHost()}/.settings/rules.json?ns=${namespace}`, {
-    method: 'PUT',
-    headers: { Authorization: 'Bearer owner' },
-    body: JSON.stringify(rulesObject),
-  });
-  if (response.status !== 200) {
-    throw new Error(`Loading rules into ${namespace} failed: ${response.status} ${await response.text()}`);
+const RULES_ATTEMPTS = 8;
+
+// Answers to a rules PUT that say the namespace is not ready yet, not
+// that the rules are wrong.
+const RULES_NOT_READY = new Set([
+  404, // a new namespace, while many are created at once
+  503, // "Firebase database instance is inactive", also on a reload
+]);
+
+// 0.2, 0.4, 0.8, 1.6, 3.2, then 5 s: about 16 s in all.
+const rulesPause = attempt => Math.min(200 * 2 ** (attempt - 1), 5000);
+
+function reportRetry(namespace, status, attempt) {
+  process.stderr.write(`Loading rules into ${namespace}: ${status}, attempt ${attempt} of ${RULES_ATTEMPTS}\n`);
+}
+
+/**
+ * Loads rules into a namespace. While a run uses many namespaces at once,
+ * the emulator now and then answers a rules PUT with 404 (the first PUT of
+ * a new namespace) or 503 (instance inactive, also on a later reload);
+ * such a PUT is tried again, with growing pauses, at most RULES_ATTEMPTS
+ * times in all, each retry reported on stderr. Any other answer fails at
+ * once.
+ */
+async function loadRules(namespace, rulesObject, { pause = rulesPause, onRetry = reportRetry } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const response = await fetch(`http://${emulatorHost()}/.settings/rules.json?ns=${namespace}`, {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer owner' },
+      body: JSON.stringify(rulesObject),
+    });
+    if (response.status === 200) {
+      return;
+    }
+    const text = await response.text();
+    if (!RULES_NOT_READY.has(response.status) || attempt >= RULES_ATTEMPTS) {
+      throw new Error(`Loading rules into ${namespace} failed: ${response.status} ${text}`);
+    }
+    onRetry(namespace, response.status, attempt);
+    await new Promise(resolve => setTimeout(resolve, pause(attempt)));
   }
 }
 
@@ -155,4 +187,6 @@ async function inPool(items, limit, worker) {
   return results;
 }
 
-module.exports = { namespaceRunner, inPool, request, loadRules, settingsOf, OWNER, RulesDenied };
+module.exports = {
+  namespaceRunner, inPool, request, loadRules, rulesPause, settingsOf, OWNER, RulesDenied,
+};
