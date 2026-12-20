@@ -843,9 +843,10 @@ from it (on every project; tokens of the central login only where `centralLogin`
 
 `GET /api/app/movements/<type>/<key>` (`departures` or `arrivals`, scope `movements:read`): one of these movements
 by its key, `{movement}`. With an access token of the central login the movement is given as the list would give
-it (`functions/movements/application/getMovement.js`), read as the caller; `404 not-found` when there is none the
-caller may read, the same answer for another pilot's movement as for none. The web app's Firebase ID tokens get it
-in full where the database rules let them read it, see [One movement and its delete](#one-movement-and-its-delete).
+it (`functions/movements/application/getMovement.js`; read by the server, which gives exactly what the database
+rules let the caller read); `404 not-found` when there is none the caller may read, the same answer for another
+pilot's movement as for none. The web app's Firebase ID tokens get it in full where the database rules let them
+read it, see [One movement and its delete](#one-movement-and-its-delete).
 The pilot app opens a flight's page by the key of its movement and learns from it when the flight was.
 
 `GET /api/app/movements/counterpart?type=<departure|arrival>&immatriculation=<registration>&location=<ICAO>&from=<ISO>&to=<ISO>`
