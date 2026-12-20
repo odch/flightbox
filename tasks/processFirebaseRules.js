@@ -209,11 +209,10 @@ function process(rules, config) {
 // node is only added when the flag is on for the env being built, so every
 // other project/env renders byte-identical rules. The Cloud Functions write
 // and read it with the admin SDK; clients reach the operator check through
-// the app API only (functions/movementDetections), so the node has no read
-// rule. The indexes serve the functions' queries.
+// the app API only (functions/movementDetections), and the root locks the
+// node for them like every other. Only the indexes of the functions'
+// queries are added.
 const MOVEMENT_DETECTION_RULES = {
-  ".read": false,
-  ".write": false,
   "days": { "$date": { "detections": { ".indexOn": ["source"] } } },
   "aircraftAddresses": { ".indexOn": ["at"] }
 };

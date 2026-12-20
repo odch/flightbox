@@ -1,22 +1,18 @@
 /**
- * Emulator test: the movement detection node is locked for every client,
- * and the operator check reads it through the app API only
- * (GET /app/movement-detections/..., functions/movementDetections).
+ * Emulator test: the operator check reads the movement detections through
+ * the app API only (GET /app/movement-detections/...,
+ * functions/movementDetections), on the built rules of lsze test (which
+ * lock every client out of every node, /movementDetections, /logins and
+ * /serviceTokens included: lockedDatabase.rules.js).
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
- * Checks:
- *  - part 1, the locks, against the built rules of lsze test (the node is
- *    there) and lszm test (no node): admins with and without
- *    movementDetectionVisible, a disabled admin, a pilot, a login with read
- *    access, the guest and kiosk sessions and unauthenticated callers read
- *    and write nothing below /movementDetections; no client sets
- *    movementDetectionVisible or touches the service token hash;
- *  - part 2, the routes end to end on the emulator with the real adapters
- *    (the Admin SDK) and only ID token verification faked: whitelisted day
- *    and row answers, the version, pilot hints of the newest movements,
- *    link candidates of a 23-hour day, the refusals, and that a refused
- *    caller makes the server read no detection or movement data.
+ * Checks the routes end to end on the emulator with the real adapters (the
+ * Admin SDK) and only ID token verification faked: whitelisted day and row
+ * answers, the version, pilot hints of the newest movements, link
+ * candidates of a 23-hour day, the refusals, that the admin the routes
+ * answer is refused a direct read, and that a refused caller makes the
+ * server read no detection or movement data.
  */
 'use strict';
 
@@ -27,7 +23,7 @@ const {
   assertFails,
 } = require('@firebase/rules-unit-testing');
 const { setLogLevel } = require('firebase/app');
-const { ref, set, get, update } = require('firebase/database');
+const { ref, get } = require('firebase/database');
 
 const projects = require('../../projects');
 const { buildRules } = require('../../tasks/processFirebaseRules');
@@ -36,7 +32,7 @@ const { sanitizeForEmulator } = require('./emulatorRules');
 
 const fromFunctions = name => require(require.resolve(name, { paths: [path.join(__dirname, '../../functions')] }));
 
-// Denied reads and writes are expected; keep the SDK from logging each one.
+// A denied read is expected; keep the SDK from logging it.
 setLogLevel('error');
 
 let failures = 0;
@@ -61,107 +57,7 @@ function rulesOf(project, env) {
   return rules;
 }
 
-// --- Part 1: the locks -----------------------------------------------------
-
-const DATE = '2026-07-14';
-const DAY = `movementDetections/days/${DATE}`;
-const DETECTION_ID = 'adsb_icao_4b0001_T_29733840';
-
-const READ_PATHS = [
-  'movementDetections',
-  'movementDetections/days',
-  DAY,
-  `${DAY}/sources`,
-  `${DAY}/detections`,
-  `${DAY}/match`,
-  `${DAY}/match/seq`,
-  `${DAY}/match/rows/d_x`,
-  'movementDetections/aircraftAddresses',
-  'movementDetections/ognDays',
-  'movementDetections/recomputeSeq',
-];
-const WRITES = [
-  [`${DAY}/match/summary/detected`, 2],
-  [`${DAY}/detections/${DETECTION_ID}/review/status`, 'done'],
-  ['movementDetections/aircraftAddresses/icao_4b0002', { registration: 'HBTST2', at: 2 }],
-  ['movementDetections/recomputeSeq', 8],
-];
-
-async function seedLocks(db) {
-  await set(ref(db, 'admins'), { 'admin-uid': true, 'noflag-uid': true, 'stale-uid': false, guest: true });
-  await set(ref(db, 'logins'), {
-    'admin-uid': { movementDetectionVisible: true },
-    'stale-uid': { movementDetectionVisible: true },
-    'pilot-uid': { movementDetectionVisible: true },
-    guest: { movementDetectionVisible: true },
-    'noflag-uid': { admin: true },
-  });
-  await set(ref(db, 'settings/readAccess'), { 'reader@example%2Ecom': true });
-  await set(ref(db, DAY), {
-    sources: { adsb: { ingestedAt: 1, schemaVersion: 1, count: 1 } },
-    detections: { [DETECTION_ID]: { source: 'adsb', kind: 'takeoff', registration: 'HBXYZ' } },
-    match: {
-      seq: 3,
-      summary: { detected: 1 },
-      rows: { d_x: { kind: 'missing', status: 'open', prefill: { movementType: 'departure', immatriculation: 'HBXYZ' } } },
-    },
-  });
-  await set(ref(db, 'movementDetections/aircraftAddresses/icao_4b0001'), { registration: 'HBXYZ', at: 1 });
-  await set(ref(db, `movementDetections/ognDays/${DATE}`), true);
-  await set(ref(db, 'movementDetections/recomputeSeq'), 7);
-  await set(ref(db, 'serviceTokens/movementDetection'), { sha256: '0'.repeat(64) });
-}
-
-async function testLocks(project, withNode) {
-  console.log(`the movement detections are locked for clients (${project} test)`);
-  const rules = rulesOf(project, 'test');
-  await check(`${project} test ${withNode ? 'has' : 'has no'} movementDetections node`, async () => {
-    assert.strictEqual(Boolean(rules.rules.movementDetections), withNode);
-  });
-  const env = await initializeTestEnvironment({
-    projectId: `demo-detection-locks-${project}`,
-    database: { rules: JSON.stringify(rules) },
-  });
-  await env.withSecurityRulesDisabled(ctx => seedLocks(ctx.database()));
-
-  const verified = (uid, email) => env.authenticatedContext(uid, { email, email_verified: true }).database();
-  const contexts = {
-    'admin with the flag': verified('admin-uid', 'admin@example.com'),
-    'admin without the flag': verified('noflag-uid', 'noflag@example.com'),
-    'disabled admin with the flag': verified('stale-uid', 'stale@example.com'),
-    'pilot with the flag': verified('pilot-uid', 'pilot@example.com'),
-    'login with read access': verified('reader-uid', 'reader@example.com'),
-    'guest listed in /admins with the flag': env.authenticatedContext('guest').database(),
-    kiosk: env.authenticatedContext('kiosk').database(),
-    unauthenticated: env.unauthenticatedContext().database(),
-  };
-
-  for (const [name, db] of Object.entries(contexts)) {
-    for (const nodePath of READ_PATHS) {
-      await expectRefused(`${name} cannot read ${nodePath}`, get(ref(db, nodePath)));
-    }
-    for (const [nodePath, value] of WRITES) {
-      await expectRefused(`${name} cannot write ${nodePath}`, set(ref(db, nodePath), value));
-    }
-    await expectRefused(`${name} cannot update movementDetections`, update(ref(db, 'movementDetections'), { x: 1 }));
-  }
-
-  await expectRefused('admin cannot set movementDetectionVisible',
-    set(ref(contexts['admin without the flag'], 'logins/noflag-uid/movementDetectionVisible'), true));
-
-  // The hash of the job's service token is written by the workflow with the
-  // admin credentials and read by the functions only.
-  for (const name of ['admin with the flag', 'pilot with the flag', 'unauthenticated']) {
-    const db = contexts[name];
-    await expectRefused(`${name} cannot read the token hash`, get(ref(db, 'serviceTokens/movementDetection')));
-    await expectRefused(`${name} cannot write the token hash`,
-      set(ref(db, 'serviceTokens/movementDetection'), { sha256: '1'.repeat(64) }));
-  }
-
-  await env.cleanup();
-}
-
-// --- Part 2: the routes end to end -----------------------------------------
+// --- The routes end to end -------------------------------------------------
 
 // The day summer time starts: 23 hours, from 2026-03-28T23:00:00.000Z to
 // 2026-03-29T21:59:59.999Z.
@@ -456,15 +352,13 @@ async function testRoutes() {
 }
 
 (async () => {
-  await testLocks('lsze', true);
-  await testLocks('lszm', false);
   await check('the routes run end to end', testRoutes);
 
   if (failures > 0) {
     console.error(`\n${failures} movement detection assertion(s) failed`);
     process.exit(1);
   }
-  console.log('\nAll movement detection rule and route assertions passed');
+  console.log('\nAll movement detection route assertions passed');
 })().catch((e) => {
   console.error(e);
   process.exit(1);

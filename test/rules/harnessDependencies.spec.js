@@ -81,8 +81,10 @@ describe('test/rules harness dependencies', () => {
     expect(relative).toEqual(expect.arrayContaining([
       'test/rules/emulatorWrites.spec.js',
       'test/rules/emulatorWrites.js',
-      'test/rules/authOverride.js',
-      'test/rules/callerRest.js',
+      'test/rules/lockedRules.spec.js',
+      'tasks/processFirebaseRules.js',
+      'tasks/generateServerConfig.js',
+      'functions/api/http/centralLoginConfig.js',
     ]));
   });
 
