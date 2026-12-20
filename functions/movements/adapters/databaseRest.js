@@ -176,6 +176,9 @@ function createDatabaseRestClient({
    * GET of `path` as the caller, with a query (`orderBy`, `startAt`,
    * `endAt`, `limitToFirst`; values are JSON-encoded as the REST API
    * expects). Resolves with the parsed value (null when there is none).
+   * The deployed functions read with the Admin SDK; this serves the
+   * emulator checks of test/rules, which ask what the rules let a client
+   * read.
    */
   async function read(path, query, authOverride) {
     assertAuthOverride(authOverride);

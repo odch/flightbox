@@ -237,6 +237,36 @@ describe('functions', () => {
         expect(failed).toBeInstanceOf(DatabaseRestError);
         expect(failed.status).toBe(500);
       });
+
+      it('reports network failures and timeouts as DatabaseRestError, without the token', async () => {
+        const { client } = setup({
+          answer: () => {
+            throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+          },
+        });
+
+        const error = await client.read('arrivals', null, PILOT).catch(e => e);
+
+        expect(error).toBeInstanceOf(DatabaseRestError);
+        expect(error.message).toBe('Database GET arrivals failed: TimeoutError: The operation was aborted due to timeout');
+        expect(error.message).not.toContain('access-1');
+      });
+    });
+
+    describe('without a fetch given', () => {
+      const realFetch = global.fetch;
+      afterEach(() => {
+        global.fetch = realFetch;
+      });
+
+      it('sends with the global fetch', async () => {
+        global.fetch = jest.fn(async () => response(200, null));
+        const client = createDatabaseRestClient({ app: () => fakeApp(), env: {} });
+
+        expect(await client.read('arrivals/a1', null, PILOT)).toBeNull();
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(new URL(global.fetch.mock.calls[0][0]).pathname).toBe('/arrivals/a1.json');
+      });
     });
   });
 });
