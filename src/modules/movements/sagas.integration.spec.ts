@@ -92,7 +92,7 @@ describe('modules', () => {
 
       // The kiosk happy path: the arrival was just recorded, so its values are
       // still in the store and the departure form comes up prefilled — without
-      // a read that the movement rules would reject anyway.
+      // a read that the movement API would refuse anyway.
       //
       // This also pins the reducer -> selector -> saga seam, because the cached
       // movement here is the reducer's own output rather than a fixture: if
@@ -134,7 +134,7 @@ describe('modules', () => {
       });
 
       // The reported bug. Without a cached movement the read is attempted and
-      // the rules reject it; the wizard must still initialize on plain defaults.
+      // the API refuses it; the wizard must still initialize on plain defaults.
       // Both assertions matter: dispatching WIZARD_INITIALIZED is what keeps the
       // pilot off the endless spinner, and not pushing '/' is what keeps them on
       // the form instead of bounced to the start page.

@@ -111,8 +111,8 @@ describe('movement domain', () => {
         ]);
       });
 
-      // Stricter than the rules, which accept extra children here: no client
-      // sends the key, and stored it would be a prototype for some readers.
+      // Refused although extra children are allowed here: no client sends
+      // the key, and stored it would be a prototype for some readers.
       it('rejects the key inside paymentMethod even with a method', () => {
         const paymentMethod = withOwnProto({ x: 1 }, { method: 'cash' });
         expect(validateMovement('arrival', arrival({ paymentMethod }), policy))

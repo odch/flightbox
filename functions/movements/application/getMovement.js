@@ -12,9 +12,9 @@ const { viewsOf } = require('./listMovements');
 // key of its movement and learns from it when the flight was. The web
 // app's read (Firebase ID tokens) is getFullMovement.js.
 //
-// The movement is read by the server (Admin SDK), whoever created it; the
-// database rules filter nothing, so this use case alone decides, exactly
-// as the rules' item read decided while the API read as the caller: any
+// The movement is read by the server (Admin SDK), whoever created it, so
+// this use case alone decides (as the rules' item read decided until the
+// API read with the Admin SDK, PR I3b-2): any
 // movement for a caller who may see all (domain/readAccess.js), else only
 // one created with exactly the caller's address (isCreatedBy), and only
 // for a caller who can own movements (ownsMovements: where logins are

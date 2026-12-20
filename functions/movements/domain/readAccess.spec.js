@@ -87,7 +87,7 @@ describe('movement domain', () => {
       expect(isCreatedBy({ createdBy: 'pilot@example.com' }, 'pilot@example.com')).toBe(true);
     });
 
-    it('counts letter case, as the rules compare the address', () => {
+    it('counts letter case of the address', () => {
       expect(isCreatedBy({ createdBy: 'PILOT@example.com' }, 'pilot@example.com')).toBe(false);
       expect(isCreatedBy({ createdBy: 'pilot@example.com' }, 'Pilot@Example.com')).toBe(false);
     });

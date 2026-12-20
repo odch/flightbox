@@ -66,9 +66,7 @@ export function saveFailureOf(error: unknown, {isUpdate}: {isUpdate: boolean}): 
     return isUpdate && code === 'not-found' ? failureOf('not-found') : failureOf('failed');
   }
   if (status >= 500) {
-    // The database rules refused the write after the API accepted it; a
-    // refused write changes nothing, so the movement was not saved.
-    return reason === 'rules-rejected' ? failureOf('failed') : afterSending;
+    return afterSending;
   }
   return failureOf('failed');
 }

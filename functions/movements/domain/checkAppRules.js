@@ -8,7 +8,7 @@ const { hasOwn } = require('./normalize');
 // depending on it from here costs nothing (pure data, no packages).
 const { FLIGHT_TYPES, getAirstatType, isHelicopter } = require('../../reports/airstat/tables');
 
-// What the app's wizard requires beyond the database rules, checked for
+// What the app's wizard requires beyond validateMovement.js, checked for
 // writes through the API so that other clients (e.g. the Open Digital MCP
 // hub) cannot record movements the app would not:
 //  - a runway (src/components/wizards/validate.tsx), except for helicopters
@@ -18,7 +18,7 @@ const { FLIGHT_TYPES, getAirstatType, isHelicopter } = require('../../reports/ai
 //    (getEnabledFlightTypes in src/util/flightTypes.ts: the category's
 //    aircraft type has an airstat code for it).
 //
-// Deliberately not in the database rules: movements stored before may lack a
+// Deliberately not in validateMovement.js: movements stored before may lack a
 // runway or have a flight type of another category. So a create checks the
 // whole movement; an update only what it writes (the runway when runway or
 // aircraftCategory is written, the flight type when flightType or

@@ -1141,8 +1141,7 @@ describe('functions', () => {
             });
         });
 
-        // The database rules let such logins run the reports' queries; the
-        // routes do not.
+        // Read access to the movements does not open the reports.
         it('refuses the reports to a login with read access', async () => {
           const seed = {
             admins: { a1: true },

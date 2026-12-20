@@ -91,13 +91,6 @@ describe('modules', () => {
           .toEqual([{kind: 'unknown-outcome', fields: []}, {kind: 'retry', fields: []}]));
     });
 
-    // The database rules refused the write after the API accepted it: a
-    // refused write changes nothing, so the movement was certainly not saved.
-    it('reports a server error with reason rules-rejected as failed', () => {
-      expect(both(failure({status: 500, code: 'internal', reason: 'rules-rejected'})))
-        .toEqual([{kind: 'failed', fields: []}, {kind: 'failed', fields: []}]);
-    });
-
     it('reports anything else as failed', () => {
       [
         null,

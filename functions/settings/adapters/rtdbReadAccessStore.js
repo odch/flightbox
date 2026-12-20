@@ -12,8 +12,7 @@ const READ_ACCESS_PATH = '/settings/readAccess';
 const entryPath = email => `${READ_ACCESS_PATH}/${emailKey(email)}`;
 
 /**
- * Whether the address is on the list, as the database rules check it (the
- * entry of its key is true). For the checks of the functions, e.g. the
+ * Whether the address is on the list (the entry of its key is true). For the checks of the functions, e.g. the
  * movement API; the caller makes sure the address is verified.
  */
 async function hasReadAccess(database, email) {

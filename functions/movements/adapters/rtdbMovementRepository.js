@@ -14,8 +14,8 @@ const { expectedFeeTotalGross, isFeeStrategy } = require('../../fees/serverFees'
 // Realtime Database implementation of the movement repository port (see
 // functions/movements/application/saveMovement.js).
 //
-// Every read uses the Admin SDK, as the server: the database rules filter
-// none of them. Reads for the server's own checks never reach the caller
+// Every read uses the Admin SDK, as the server: the database rules lock
+// every client out and bind none of these. Reads for the server's own checks never reach the caller
 // (of the counterpart check's read only a yes or no does, of
 // findMovementTimes only whether a movement lies before or after
 // another). For the reads whose data does reach the caller the domain and
@@ -23,10 +23,9 @@ const { expectedFeeTotalGross, isFeeStrategy } = require('../../fees/serverFees'
 // movement (findMovement; domain/fullView.js), the central login's
 // movement lists, single movements and the owners of associated movements
 // (listMovements, readMovement, findMovementOwners;
-// application/listMovements.js, application/getMovement.js, as the rules
-// decided while these read as the caller), the associations of listed
-// movements (loadMovementAssociations; /movementAssociations is locked for
-// clients; domain/associatedMovementView.js). Deletes (deleteMovementIf)
+// application/listMovements.js, application/getMovement.js), the
+// associations of listed movements (loadMovementAssociations;
+// domain/associatedMovementView.js). Deletes (deleteMovementIf)
 // and the payment method an arrival's payer chooses
 // (recordPaymentMethodIf) use the Admin SDK as well (domain/decideDelete.js,
 // domain/arrivalPayment.js). Paths are fixed (PATHS), keys re-validated.
@@ -34,8 +33,8 @@ const { expectedFeeTotalGross, isFeeStrategy } = require('../../fees/serverFees'
 // movement is pushed exactly as the domain prepared it (createMovement),
 // an edit is a transaction on the movement node whose update function
 // lets the use case decide again on the value the transaction sees and
-// writes exactly the patch decided for it (updateMovementIf). The
-// database rules are not asked for any of them: the domain is the gate.
+// writes exactly the patch decided for it (updateMovementIf). The domain
+// is the gate for all of them.
 
 const PATHS = Object.freeze({ departure: 'departures', arrival: 'arrivals' });
 
@@ -311,7 +310,7 @@ function createRtdbMovementRepository({
      * e-mail, or null. admin: that user's /admins/<uid> entry.
      * onReadAccessList: whether the actor's e-mail is on the list of the
      * logins with read access (/settings/readAccess); whether it counts is
-     * the domain's decision. Both as the rules' CAN_SEE_ALL_MOVEMENTS.
+     * the domain's decision (domain/readAccess.js).
      */
     async loadReaderFacts(actor) {
       const database = db();
@@ -527,7 +526,7 @@ function createRtdbMovementRepository({
 
     // Records the payment method of an arrival in a transaction iff
     // decide(stored) allows it, with the Admin SDK (the domain is the gate;
-    // the rules let no client change paymentMethod). Only paymentMethod
+    // no client writes the database). Only paymentMethod
     // changes, every other field stays as the attempt found it. Resolves with
     // the decision on the last value the transaction saw, and when it was
     // recorded also with the committed arrival. Null first and applyLocally

@@ -34,8 +34,8 @@ export const wizardSessionSelector = (state: any) => state.ui.wizard.session;
 export const authSelector = (state: any) => state.auth.data;
 
 // Admins and the logins with read access (readAccess of GET
-// /users/me/session, auth/sagas.ts loadSessionFlags); the database rules'
-// CAN_SEE_ALL_MOVEMENTS.
+// /users/me/session, auth/sagas.ts loadSessionFlags), as the movement API
+// decides it (functions/movements/domain/readAccess.js).
 export const canSeeAllMovements = (auth: any) => !!(auth && (auth.admin || auth.readAccess));
 
 // Personal access (loginForm email): pilots see their own movements only.

@@ -115,7 +115,7 @@ exports.verifyWebauthnAuthentication = onRequest({ region: 'europe-west1' }, (re
       // The account's own address, never the one typed for the challenge:
       // for an address without an account the challenge has no uid, and the
       // passkey, found by its owner index, belongs to another account. The
-      // e-mail claim decides what the database rules let the session see.
+      // e-mail claim decides what the API lets the session see.
       const account = await loadAccount(uid);
       const email = (account && account.email) || null;
 

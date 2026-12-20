@@ -2,11 +2,11 @@
 
 // The tenant policy for movement writes, built from the functions config
 // (functions/project-config.generated.json, see tasks/generateServerConfig.js).
-// It carries exactly what tasks/processFirebaseRules.js bakes into the
-// database rules of the project: the allowed runways, routes, flight types and
-// aircraft categories, the aerodrome ICAO (for 'circuits'), whether movements
-// are owner-scoped (loginForm 'email') and which movement lock applies.
-// Beyond the rules, for the app-level checks of the API (checkAppRules.js):
+// It carries what the movement checks of the project read: the allowed
+// runways, routes, flight types and aircraft categories, the aerodrome ICAO
+// (for 'circuits'), whether movements are owner-scoped (loginForm 'email')
+// and which movement lock applies. For the app-level checks of the API
+// (checkAppRules.js):
 // whether helicopters record no runway (aerodrome.noRunwayIfHelicopter); for
 // paying the landing fee (paymentOptions.js): the payment methods and
 // homebasePayment. Configs generated before these fields offer none.
@@ -63,7 +63,7 @@ function buildMovementPolicy(config) {
     flightTypes: strings(config.enabledFlightTypes, 'enabledFlightTypes'),
     aircraftCategories: strings(config.aircraftCategories, 'aircraftCategories'),
     // Personal access: pilots write only their own movements, guest/kiosk only
-    // ownerless ones (processFirebaseRules.js processMovementOwnership).
+    // ownerless ones (checkWriteAccess.js).
     personalAccess: config.loginForm === 'email',
     lockOnDateTime: config.lockOnDateTime,
     noRunwayIfHelicopter: aerodrome.noRunwayIfHelicopter === true,

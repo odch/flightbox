@@ -55,11 +55,10 @@ const { CODES, REASONS } = require('../domain/reasons');
 // Guest and kiosk get nothing (403 shared-session), as on the web app's
 // list: their sessions are shared, so nobody's movements are theirs to list.
 //
-// Exactly what the database rules let the caller read while the API read
-// as the caller (domain/readAccess.js): all (readAccess, the rules'
-// CAN_SEE_ALL_MOVEMENTS), or own, a movement created with exactly the
-// caller's address (isCreatedBy; letter case counts, as in the rules'
-// item read), and only by a caller who can own movements (ownsMovements:
+// What the caller may read (domain/readAccess.js; as the database rules
+// decided while the API read as the caller, until PR I3b-2): all
+// (readAccess), or own, a movement created with exactly the caller's
+// address (isCreatedBy; letter case counts), and only by a caller who can own movements (ownsMovements:
 // where logins are personal a verified address). Each row of the owner
 // query is checked: its range holds the order keys of other addresses
 // that begin with the caller's too. The key of an associated movement
@@ -182,7 +181,7 @@ async function associatedTimes(repository, listed, associations) {
 // the list are known; who created the others the server reads, one small
 // read each (the repository bounds how many run at once), whoever created
 // them. Only a movement created with exactly the caller's address is kept
-// (the rules' item read); the others stay unknown, which the domain takes
+// (isCreatedBy); the others stay unknown, which the domain takes
 // as not readable.
 async function associatedOwners(repository, listed, associations, actor) {
   const owners = new Map();

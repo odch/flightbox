@@ -7,7 +7,7 @@
 // - CDT/CDM are in Zurich time (the browser used its own time zone).
 // - A movement the report cannot render fails the whole report with an
 //   AirstatDataError listing every such movement, and so does a dateTime
-//   outside the form the database rules allow.
+//   outside the form a movement may store (movements/domain/validateMovement.js).
 // - Movements at the same minute are ordered by registration in de-CH, not
 //   in the browser's locale (see movements.js).
 

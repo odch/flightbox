@@ -3,10 +3,11 @@
 // shared access (loginForm usernamePassword, see CYPRESS_TESTING_SETUP.md):
 // every signed-in user may delete any unlocked movement there, so the
 // refusal of a foreign user (404) is covered by the unit tests on lsze
-// (functions/movements/http/movementRoutes.spec.js) and the rules parity
-// test; here: the API path, 404 for what is gone or of another type, the
-// refusal of a guest (403 shared-session) and the lock (409, shown in the
-// dialog).
+// (functions/movements/http/movementRoutes.spec.js) and the domain's
+// delete cases (functions/movements/domain/testing/readCases.js,
+// decideDelete.spec.js); here: the API path, 404 for what is gone or of
+// another type, the refusal of a guest (403 shared-session) and the lock
+// (409, shown in the dialog).
 const AUTH_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/auth';
 const API_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/api';
 const DELETE_DEPARTURE = '**/api/app/movements/departures/*';

@@ -21,7 +21,7 @@ const GUEST = { uid: 'guest', email: null, isAdmin: false };
 const GUEST_WITH_EMAIL = { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false };
 const ADMIN = { uid: 'admin-uid', email: null, isAdmin: true };
 // A verified flag next to an empty address, or next to a value that is no
-// string: no address at all (the rules see no e-mail, authOverrideFor).
+// string: no address at all.
 const VERIFIED_EMPTY = { uid: 'empty-uid', email: '', emailVerified: true, isAdmin: false };
 const VERIFIED_NUMBER = { uid: 'number-uid', email: 5, emailVerified: true, isAdmin: false };
 

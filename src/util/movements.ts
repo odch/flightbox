@@ -72,8 +72,8 @@ export interface MovementChanger {
 
 /**
  * Whether the signed-in user may change (edit, delete) an existing movement,
- * as the database rules decide it (MOVEMENT_OWNERSHIP in
- * tasks/processFirebaseRules.js). Where logins are personal (loginForm
+ * as the movement API decides it (checkWriteAccess.js and decideDelete.js in
+ * functions/movements/domain). Where logins are personal (loginForm
  * 'email'): admins every movement, pilots those created with their e-mail
  * (createdBy), the guest and kiosk sessions those without a creator (to edit
  * only; they have no movement list to delete from). So the logins with read

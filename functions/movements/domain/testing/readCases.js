@@ -78,8 +78,8 @@ function factsFor(actor) {
   };
 }
 
-// Personal access: who reads every movement (the rules' CAN_SEE_ALL_MOVEMENTS:
-// /admins/<uid> === true, or a verified address on the read access list).
+// Personal access: who reads every movement (/admins/<uid> === true, or a
+// verified address on the read access list).
 const SEES_ALL = Object.freeze(['admin', 'adminWithoutEmail', 'reader']);
 // /admins/<uid> === true: may delete what they see (unless locked).
 const ADMINS = Object.freeze(['admin', 'adminWithoutEmail']);
@@ -184,7 +184,8 @@ function readCases(type, policy) {
 // DELETE of another's or an ownerless movement (unlocked).
 function deleteOthersExpectation(name, personal) {
   if (SHARED_SESSIONS.includes(name)) {
-    // No UI offers them a delete; the rules allow it on shared access.
+    // No UI offers them a delete (the former rules allowed it on shared
+    // access).
     return { expected: SHARED_SESSION };
   }
   if (!personal || ADMINS.includes(name)) {
@@ -261,7 +262,7 @@ function deleteCases(type, policy) {
   add('read-access login deletes another\'s locked movement', {
     actor: ACTORS.reader, existing: lockedOwn(), settings: LOCK_SETTINGS, expected: personal ? NOT_OWNER : LOCKED,
   });
-  // Shared session first, also for a locked one (the rules deny it either way).
+  // Shared session first, also for a locked one (refused either way).
   add('guest deletes a locked movement', {
     actor: ACTORS.guest, existing: consistentAt(type, policy, BEFORE_LOCK, null), settings: LOCK_SETTINGS, expected: SHARED_SESSION,
   });

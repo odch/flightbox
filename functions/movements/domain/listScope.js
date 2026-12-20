@@ -5,7 +5,7 @@ const { hasReadAccess } = require('./readAccess');
 // Which movements the web app's list holds for a caller, as the app chose
 // its query until now (src/modules/movements/sagas.ts: all movements for
 // the admin flag of its UI or read access, else the own ones of a login
-// with an address) and the database rules allowed it:
+// with an address) and the database rules allowed it until PR I3c:
 //
 //   personal access (loginForm 'email'):
 //     read access (verified listed address)          ALL
@@ -29,14 +29,14 @@ const { hasReadAccess } = require('./readAccess');
 // there only narrows what the list shows and needs no proof.
 //
 // The admin flag of the app's UI (/logins/<uid>/admin, ui.loginAdmin) only
-// chooses between the own and the whole list where the rules let the
-// caller read every movement (an /admins admin, or anybody where access is
+// chooses between the own and the whole list where the caller may read
+// every movement (an /admins admin, or anybody where access is
 // shared); it never grants more. Guest and kiosk are refused by the use
 // cases before. Pure.
 
 const LIST_SCOPES = Object.freeze({ ALL: 'all', OWN: 'own', NONE: 'none' });
 
-// The rules cap a stored createdBy at 254 characters.
+// A stored createdBy has at most 254 characters (validateMovement.js).
 const MAX_OWNER_LENGTH = 254;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
@@ -62,7 +62,7 @@ const isAdmin = facts => typeof facts.appUid === 'string' && facts.appUid !== ''
 
 const hasAddress = actor => typeof actor.email === 'string' && actor.email !== '';
 
-// A caller the rules let read every movement: the whole list with the UI
+// A caller who may read every movement: the whole list with the UI
 // flag or without an address (the app's unbounded query), else its own.
 const allOrOwn = (actor, ui) => {
   if (!hasAddress(actor) || ui.loginAdmin === true) {

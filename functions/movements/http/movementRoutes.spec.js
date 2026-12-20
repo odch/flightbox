@@ -1857,7 +1857,7 @@ describe('functions', () => {
         });
 
         // The repository reads the movement whoever created it (Admin SDK):
-        // the use case decides, by the exact address, as the rules did.
+        // the use case decides, by the exact address.
         it('answers 404 alike for a movement of the address in other letter case and for none', async () => {
           storeArrival(KEY, { createdBy: 'PILOT@example.com', firstname: 'Hans' });
 

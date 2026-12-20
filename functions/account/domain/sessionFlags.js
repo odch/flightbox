@@ -5,8 +5,8 @@
 // the read-access list /settings/readAccess.
 //
 // `admin` is the flag the app shows its admin UI by (/logins/<uid>/admin).
-// The rights of the functions and the database rules come from
-// /admins/<uid> instead (appAuth.isAdmin, IS_ADMIN of the rules). Both are
+// The rights of the functions come from /admins/<uid> instead
+// (appAuth.isAdmin). Both are
 // kept as they are: the flag only decides what the app shows, every admin
 // route checks /admins.
 

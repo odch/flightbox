@@ -5,8 +5,7 @@ const { isPlainObject, ownValue } = require('./normalize');
 // Which movements a caller may list (GET /app/movements), as in the app:
 // where access is shared (policy.personalAccess false) everyone sees all;
 // otherwise admins and the logins with read access (the client's
-// canSeeAllMovements, the rules' CAN_SEE_ALL_MOVEMENTS) see all, pilots only
-// their own.
+// canSeeAllMovements) see all, pilots only their own.
 //
 // The facts come from the repository (loadReaderFacts): the app user the
 // caller is (the Firebase uid; for a caller of the central login the app
@@ -17,8 +16,8 @@ const { isPlainObject, ownValue } = require('./normalize');
 /**
  * Pure. facts: {appUid: string|null, admin: boolean,
  * onReadAccessList: boolean}. Returns {all, uid}: whether the caller may
- * list all movements, and the uid the database rules see for the caller
- * in the app (for an admin the app user's).
+ * list all movements, and the uid of the caller in the app (for an admin
+ * the app user's).
  */
 function readAccess(actor, policy, facts) {
   if (!policy.personalAccess) {
@@ -33,7 +32,7 @@ function readAccess(actor, policy, facts) {
   return { all: false, uid: actor.uid };
 }
 
-// As the rules' HAS_READ_ACCESS: a listed address counts only once proven
+// A listed address counts only once proven
 // (actor.emailVerified: a sign-in with an e-mail code, or the central
 // login), and never for the shared guest and kiosk sessions, whose
 // address may be anybody's.
@@ -47,7 +46,7 @@ function hasReadAccess(actor, facts) {
 /**
  * Pure. Whether the caller can own movements, so that its own ones may be
  * read: a non-empty address, and where logins are personal a proven one
- * (actor.emailVerified, the rules' email_verified: an unverified address
+ * (actor.emailVerified, the token's email_verified: an unverified address
  * may be another pilot's). Where access is shared every login may read
  * every movement, so the own scope there only narrows what is given and
  * needs no proof. Guest and kiosk are refused by the use cases before.
@@ -59,10 +58,9 @@ function ownsMovements(actor, policy) {
 }
 
 /**
- * Pure. Whether `movement` was created with exactly the address `email`,
- * as the rules' item read compares it (data.createdBy ===
- * auth.token.email: letter case counts, and an address that only begins
- * with the caller's is another). What gives a caller who may not see all
+ * Pure. Whether `movement` was created with exactly the address `email`
+ * (letter case counts, and an address that only begins with the caller's
+ * is another). What gives a caller who may not see all
  * a movement, a listed row or the key of an associated movement. Only a
  * stored (own) createdBy counts, as in the web app's gate (fullView.js),
  * never one inherited through the prototype chain.

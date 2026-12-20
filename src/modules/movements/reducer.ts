@@ -103,7 +103,7 @@ export const movementByKeyUnavailable = (state: MovementsState, action: any) => 
 });
 
 // Sentinel stored in `byKey` for a movement that exists but is not readable by
-// the current user (read rules deny it). Distinct from `null` (not found) so the
+// the current user (the API denies it). Distinct from `null` (not found) so the
 // associated-movement view can show "recorded by another person" rather than a
 // "create" prompt. Compared by reference.
 export const FORBIDDEN_MOVEMENT = { forbidden: true } as const;
@@ -140,8 +140,9 @@ export const setAssociatedMovement = (state: MovementsState, action: any) => ({
 // The movement most recently written, kept so a follow-up wizard — "record
 // departure" straight after an arrival, or the reverse — can prefill from it.
 // Guest/kiosk cannot read their own movements back — they are ownerless and
-// their token carries no email claim, so `movementItemRead` denies it — which
-// makes this the only source for them.
+// their token carries no email claim, so the movement API's read access
+// (functions/movements/domain/readAccess.js) refuses it — which makes this
+// the only source for them.
 //
 // Deliberately a single slot rather than a by-key map: a kiosk browser stays
 // open indefinitely and records movements back to back, so a map would grow

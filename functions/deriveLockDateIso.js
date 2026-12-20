@@ -14,22 +14,23 @@ const regionOpt = `{{ params.${RTDB_REGION.name} }}`;
 const ONE_DAY_MS = 1000 * 60 * 60 * 24;
 
 /**
- * Mirror the movement lock threshold onto an ISO string the security rules can
- * compare against.
+ * Derive `settings/lockDateIso`, the movement lock threshold as an ISO
+ * string, from `settings/lockDate`, for the domain's lock on `dateTime`
+ * (movements/domain/checkWriteAccess.js for writes, decideDelete.js for
+ * deletes).
  *
  * A movement is locked when its instant is on/before `settings/lockDate` (plus
- * the existing one-day grace). The lock rule can only compare the ISO `dateTime`
- * string a movement actually stores against another ISO string — it cannot
- * convert the client-supplied numeric `negativeTimestamp` — so the previous rule
- * keyed off a field nothing tied to `dateTime`, which let a direct DB writer
- * backdate a record into a frozen period. This derives the threshold as an ISO
- * string server-side (trustworthy, always in sync with lockDate) so the rule can
- * lock on `dateTime` itself.
+ * the existing one-day grace). With the ISO threshold the lock compares the
+ * `dateTime` a movement actually stores, not a timestamp nothing ties to it,
+ * so no write can backdate a record into a frozen period. It began as the
+ * threshold of a database rule, which could compare only strings; since PR
+ * I3c the rules lock every client out and the domain reads it. Derived here
+ * server-side (trustworthy, always in sync with lockDate).
  *
  * Gated by `/settings/lockOnDateTime`: absent → no-op, so the derived field is
  * only ever written on projects that opt in (the lspl pilot). ISO-UTC strings of
  * fixed width sort lexicographically = chronologically, matching the `dateTime`
- * regex, so the rule comparison is exact.
+ * regex, so the comparison is exact.
  */
 async function deriveLockDateIso(event) {
   const db = getDatabase();

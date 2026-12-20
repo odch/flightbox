@@ -5,7 +5,7 @@ const { mayReadInFull, toFullView } = require('../domain/fullView');
 
 // Use case: one movement by its key for the web app (GET
 // /app/movements/<type>/<key> with a Firebase ID token), in full where the
-// database rules let the caller read it today (domain/fullView.js).
+// caller may read it (domain/fullView.js).
 // Tokens of the central login get getMovement.js instead.
 //
 // Repository port (adapters/rtdbMovementRepository.js):
