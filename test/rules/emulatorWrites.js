@@ -1,9 +1,9 @@
 'use strict';
 
 // Movement write cases against the database emulator through its REST API,
-// for the runs that need many namespaces at once (movementRulesMutation.js).
-// A write goes as the actor the way the movement API sends it
-// (auth_variable_override, see
+// for the runs that need many namespaces at once (movementRulesMutation.js,
+// movementFuzzParity.rules.js). A write goes as the actor the way the
+// movement API sends it (auth_variable_override, see
 // functions/movements/adapters/databaseRest.js): a create as PUT of the
 // prepared movement, an update as PATCH of the prepared patch, a delete as
 // DELETE. Seeding goes as the emulator's owner, past the rules.

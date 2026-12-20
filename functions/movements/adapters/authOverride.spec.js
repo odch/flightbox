@@ -28,9 +28,9 @@ describe('functions', () => {
       });
     });
 
-    // The rules harness in test/rules loads it from the root jest run
-    // (test:app), which has no functions/node_modules; this checks the
-    // module itself.
+    // The root jest run (test:app) loads it through test/rules/emulatorWrites.js
+    // without functions/node_modules; test/rules/harnessDependencies.spec.js
+    // checks the whole harness, this the module itself.
     it('imports nothing', () => {
       const source = fs.readFileSync(path.join(__dirname, 'authOverride.js'), 'utf8');
 
