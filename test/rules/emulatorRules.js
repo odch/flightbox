@@ -19,8 +19,9 @@ function sanitizeForEmulator(node) {
 }
 
 // The built database rules of a project config, as JSON for the emulator.
-function emulatorRulesFor(config) {
-  const rules = buildRules(config);
+// `opts` ({env, project}) as for buildRules; a variant passes its own.
+function emulatorRulesFor(config, opts = {}) {
+  const rules = buildRules(config, opts);
   sanitizeForEmulator(rules);
   return JSON.stringify(rules);
 }

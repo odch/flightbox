@@ -5,7 +5,9 @@
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
  * For every case of functions/movements/domain/testing/movementCases.js and
- * every project policy (lsze, lszt, lspv, lsze with lockOnDateTime), the
+ * every variant of deployedVariantNames() (one per distinct pair of built
+ * movement rules and movement policy among the deployed projects, plus lsze
+ * with lockOnDateTime, see testing/projectPolicies.js), the
  * domain decides on the write (prepareWrite -> validateMovement ->
  * checkWriteAccess). The data the domain would write is then written with the
  * actor's credentials against the rules built from the same project file:
@@ -22,7 +24,7 @@ const { setLogLevel } = require('firebase/app');
 const { ref, set, update, remove } = require('firebase/database');
 
 const { emulatorRulesFor } = require('./emulatorRules');
-const { VARIANT_NAMES, loadVariant } = require('../../functions/movements/domain/testing/projectPolicies');
+const { deployedVariantNames, loadVariant } = require('../../functions/movements/domain/testing/projectPolicies');
 const { buildCases, ACTORS, ADMIN_SEED } = require('../../functions/movements/domain/testing/movementCases');
 const { decide } = require('../../functions/movements/domain/testing/decide');
 
@@ -99,11 +101,11 @@ function describeDecision(decision) {
 }
 
 async function runVariant(variantName) {
-  const { project, rulesConfig, policy } = loadVariant(variantName);
+  const { project, env: projectEnv, rulesConfig, policy } = loadVariant(variantName);
   const cases = buildCases(policy);
   const env = await initializeTestEnvironment({
     projectId: `demo-parity-${variantName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
-    database: { rules: emulatorRulesFor(rulesConfig) },
+    database: { rules: emulatorRulesFor(rulesConfig, { env: projectEnv, project }) },
   });
   const databases = new Map();
   // One database per token: the same uid can come with another address
@@ -129,14 +131,14 @@ async function runVariant(variantName) {
       console.error(`  ✗ ${testCase.name}: domain ${describeDecision(decision)}, rules ${accepted ? 'accept' : 'reject'}`);
     }
   }
-  console.log(`${variantName} (rules of ${project}): ${cases.length - mismatches}/${cases.length} cases agree`);
+  console.log(`${variantName} (rules of ${project}, ${projectEnv}): ${cases.length - mismatches}/${cases.length} cases agree`);
   await env.cleanup();
   return mismatches;
 }
 
 (async () => {
   let mismatches = 0;
-  for (const variantName of VARIANT_NAMES) {
+  for (const variantName of deployedVariantNames()) {
     mismatches += await runVariant(variantName);
   }
   if (mismatches > 0) {
