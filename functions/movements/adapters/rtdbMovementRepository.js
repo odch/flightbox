@@ -1,7 +1,7 @@
 'use strict';
 
 const { getDatabase } = require('firebase-admin/database');
-const { createDatabaseRestClient, RulesRejectedError } = require('./databaseRest');
+const { createDatabaseRestClient } = require('./databaseRest');
 const { authOverrideFor } = require('./authOverride');
 const { toOrderKey } = require('../domain/orderKey');
 const { refId } = require('../domain/associatedMovementView');
@@ -15,19 +15,25 @@ const { expectedFeeTotalGross, isFeeStrategy } = require('../../fees/serverFees'
 // Realtime Database implementation of the movement repository port (see
 // functions/movements/application/saveMovement.js).
 //
-// Reads for the server's own checks use the Admin SDK; they never reach the
-// caller (of the counterpart check's read only a yes or no does, of
-// findMovementTimes only whether a movement lies before or after another). Writes,
-// and the movement lists returned to the caller of the central login
-// (listMovements), go through the REST API as the caller
-// (auth_variable_override), so the database rules apply to them exactly as
-// they apply to the web client's requests. The web app's read of one
-// movement (findMovement), deletes (deleteMovementIf), the payment method
-// an arrival's payer chooses (recordPaymentMethodIf) and the associations
-// of listed movements (loadMovementAssociations; /movementAssociations is
-// locked for clients) use the Admin SDK as well; the domain decides what
-// the caller gets (domain/fullView.js, domain/decideDelete.js,
-// domain/associatedMovementView.js).
+// Every read uses the Admin SDK, as the server: the database rules filter
+// none of them. Reads for the server's own checks never reach the caller
+// (of the counterpart check's read only a yes or no does, of
+// findMovementTimes only whether a movement lies before or after
+// another). For the reads whose data does reach the caller the domain and
+// the use cases decide what the caller gets: the web app's read of one
+// movement (findMovement; domain/fullView.js), the central login's
+// movement lists, single movements and the owners of associated movements
+// (listMovements, readMovement, findMovementOwners;
+// application/listMovements.js, application/getMovement.js, as the rules
+// decided while these read as the caller), the associations of listed
+// movements (loadMovementAssociations; /movementAssociations is locked for
+// clients; domain/associatedMovementView.js). Deletes (deleteMovementIf)
+// and the payment method an arrival's payer chooses
+// (recordPaymentMethodIf) use the Admin SDK as well (domain/decideDelete.js,
+// domain/arrivalPayment.js). Paths are fixed (PATHS), keys re-validated.
+// Writes of movements (createMovement, updateMovement) go through the REST
+// API as the caller (auth_variable_override), so the database rules apply
+// to them exactly as they apply to the web client's requests.
 
 const PATHS = Object.freeze({ departure: 'departures', arrival: 'arrivals' });
 
@@ -72,6 +78,11 @@ function assertMovementKey(key) {
   }
 }
 
+// Whether `ref` ({type, key}) names a movement a path may be built from: a
+// known type and a key of push key characters.
+const isMovementRef = ref => typeof ref.key === 'string' && MOVEMENT_KEY.test(ref.key)
+  && Object.prototype.hasOwnProperty.call(PATHS, ref.type);
+
 // Runs `task` for each item, at most `concurrency` at once.
 async function forEachBounded(items, concurrency, task) {
   const queue = [...items];
@@ -83,15 +94,6 @@ async function forEachBounded(items, concurrency, task) {
   await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
 }
 
-// The value at `path` read as the caller, or undefined when the rules deny
-// it or the read fails.
-async function readOrUndefined(rest, path, query, override) {
-  try {
-    return await rest.read(path, query, override);
-  } catch (error) {
-    return undefined;
-  }
-}
 // The value at `path` read with the Admin SDK, or undefined when the read
 // fails.
 async function readValueOrUndefined(database, path) {
@@ -119,13 +121,44 @@ async function readAssociationRange(database, path, keys) {
 
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
 
+// `error` without the address `owner` in its message and stack (also
+// URL-encoded), as '<owner>'; its other own properties (code) are kept
+// unless they name the owner. The bounds of an owner query are the
+// owner's order keys, and a failing read ends in the generic error log
+// (api/http/errors.js): no address may reach it. An error that does not
+// name the owner is passed on as it is.
+function withoutOwner(error, owner) {
+  const forms = [...new Set([owner, encodeURIComponent(owner)])];
+  const scrub = text => forms.reduce((result, form) => result.split(form).join('<owner>'), String(text));
+  const named = text => forms.some(form => String(text).includes(form));
+  if (typeof error === 'string') {
+    return scrub(error);
+  }
+  if (!(error instanceof Error)) {
+    return error;
+  }
+  if (!named(error.message) && !named(error.stack)) {
+    return error;
+  }
+  const scrubbed = new Error(scrub(error.message));
+  Object.keys(error).forEach((field) => {
+    const value = error[field];
+    if (typeof value !== 'string' || !named(value)) {
+      scrubbed[field] = value;
+    }
+  });
+  scrubbed.name = error.name;
+  scrubbed.stack = scrub(error.stack);
+  return scrubbed;
+}
+
 // RTDB returns a query result as an object; entries ordered by negative
 // timestamp (newest first), the order of the queries below.
 const byNewest = (a, b) => (a[1].negativeTimestamp ?? 0) - (b[1].negativeTimestamp ?? 0);
 
 /**
- * db:   () => Admin SDK database (reads);
- * rest: client of databaseRest.js (writes as the caller).
+ * db:   () => Admin SDK database (reads, deletes, payment methods);
+ * rest: client of databaseRest.js (movement writes as the caller).
  */
 // Loaded on first use: firebase-admin/auth is only needed to list movements
 // for callers of the central login.
@@ -223,41 +256,44 @@ function createRtdbMovementRepository({
     },
 
     /**
-     * Movements of `type` with dateTime in [fromMs, toMs], newest first, at
-     * most `limit`; only those created by `owner` unless owner is null.
-     * Read as `caller` ({uid, email, emailVerified}, as authOverrideFor
-     * presents it to the rules); resolves with [[key, movement]].
+     * Movements of `type` with their negativeTimestamp in the period
+     * [fromMs, toMs], newest first, at most `limit`, read with the Admin
+     * SDK whoever created them: with `owner` null by the negativeTimestamp
+     * index; else by the createdBy_orderKey index in the owner's range for
+     * the period (domain/orderKey.js), which also holds the rows of other
+     * addresses that begin with the owner's and '_': the caller
+     * (application/listMovements.js) checks each row's createdBy. Resolves
+     * with [[key, movement]]; a failing query rejects (an owner query's
+     * error without the owner's address, withoutOwner).
      */
-    async listMovements(type, { fromMs, toMs, owner, limit }, caller) {
-      const query = owner
-        ? {
-          orderBy: 'createdBy_orderKey',
-          startAt: toOrderKey(owner, -toMs),
-          endAt: toOrderKey(owner, -fromMs),
-          limitToFirst: limit,
-        }
-        : { orderBy: 'negativeTimestamp', startAt: -toMs, endAt: -fromMs, limitToFirst: limit };
-      const answer = await rest.read(pathOf(type), query, authOverrideFor(caller));
+    async listMovements(type, { fromMs, toMs, owner, limit }) {
+      const path = pathOf(type);
+      const ref = db().ref(path);
+      let answer;
+      try {
+        const query = owner
+          ? ref.orderByChild('createdBy_orderKey').startAt(toOrderKey(owner, -toMs)).endAt(toOrderKey(owner, -fromMs))
+          : ref.orderByChild('negativeTimestamp').startAt(-toMs).endAt(-fromMs);
+        answer = (await query.limitToFirst(limit).once('value')).val();
+      } catch (error) {
+        throw owner ? withoutOwner(error, owner) : error;
+      }
       const entries = answer && typeof answer === 'object' ? Object.entries(answer) : [];
       return entries.filter(([, movement]) => movement && typeof movement === 'object').sort(byNewest);
     },
 
     /**
-     * The movement `type`/`key`, read as `caller` (so the item read rules
-     * decide, as for a list), or null when there is none or the rules deny
-     * it; other failures are passed on. `key` must already be a valid key.
+     * The movement `type`/`key`, read with the Admin SDK whoever created
+     * it (application/getMovement.js decides whether the caller gets it),
+     * or null when there is none or what is stored is no movement; a
+     * failing read rejects. Throws a TypeError for an invalid key or an
+     * unknown type, before any read.
      */
-    async readMovement(type, key, caller) {
-      let movement;
-      try {
-        movement = await rest.read(`${pathOf(type)}/${key}`, null, authOverrideFor(caller));
-      } catch (error) {
-        if (error instanceof RulesRejectedError) {
-          return null;
-        }
-        throw error;
-      }
-      return movement && typeof movement === 'object' ? movement : null;
+    async readMovement(type, key) {
+      assertMovementKey(key);
+      const path = `${pathOf(type)}/${key}`;
+      const movement = await readValue(db(), path);
+      return movement !== null && typeof movement === 'object' ? movement : null;
     },
 
     /**
@@ -301,19 +337,21 @@ function createRtdbMovementRepository({
     },
 
     /**
-     * Who created each of the movements `refs` ([{type, key}]), as far as
-     * `caller` may read them: reads only their createdBy, as the caller (so
-     * the item read rules decide), at most READ_CONCURRENCY at once.
-     * Resolves with a Map of refId (domain/associatedMovementView.js) ->
-     * createdBy; a movement the rules deny, that does not exist or whose
-     * read fails is left out (the API then reports it as not readable).
+     * Who created each of the movements `refs` ([{type, key}]): reads only
+     * their createdBy, with the Admin SDK whoever created them, at most
+     * READ_CONCURRENCY at once (application/listMovements.js gives the
+     * caller the key of an associated movement only where it is exactly
+     * the caller's own). Resolves with a Map of refId
+     * (domain/associatedMovementView.js) -> createdBy; a movement that does
+     * not exist, has no address as createdBy or whose read fails is left
+     * out (the API then reports it as not readable). Refs of an unknown
+     * type or with a key that is no push key are never read.
      */
-    async findMovementOwners(refs, caller) {
+    async findMovementOwners(refs) {
       const owners = new Map();
-      const override = authOverrideFor(caller);
-      const valid = refs.filter(ref => MOVEMENT_KEY.test(ref.key) && Object.prototype.hasOwnProperty.call(PATHS, ref.type));
-      await forEachBounded(valid, READ_CONCURRENCY, async (ref) => {
-        const createdBy = await readOrUndefined(rest, `${pathOf(ref.type)}/${ref.key}/createdBy`, null, override);
+      const database = db();
+      await forEachBounded(refs.filter(isMovementRef), READ_CONCURRENCY, async (ref) => {
+        const createdBy = await readValueOrUndefined(database, `${pathOf(ref.type)}/${ref.key}/createdBy`);
         if (typeof createdBy === 'string' && createdBy !== '') {
           owners.set(refId(ref), createdBy);
         }

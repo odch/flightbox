@@ -1,7 +1,7 @@
 'use strict';
 
-const { toReadView, isOwnMovement } = require('../domain/readView');
-const { readAccess } = require('../domain/readAccess');
+const { toReadView } = require('../domain/readView');
+const { readAccess, ownsMovements, isCreatedBy } = require('../domain/readAccess');
 const { associatedRefOf, associatedMovementView, refId, timeOf } = require('../domain/associatedMovementView');
 const { landingFeePayable } = require('../domain/paymentOptions');
 const { isSharedSession } = require('../domain/decideDelete');
@@ -12,20 +12,27 @@ const { CODES, REASONS } = require('../domain/reasons');
 // list (listMovementWindow.js). viewsOf also gives getMovement.js its view
 // for tokens of the central login.
 //
-// Repository port (functions/movements/adapters/rtdbMovementRepository.js):
+// Repository port (functions/movements/adapters/rtdbMovementRepository.js);
+// the reads are the server's (Admin SDK): they give everything asked for,
+// whoever created it, and the database rules filter nothing, so this use
+// case alone decides what reaches the caller:
 //   loadReaderFacts(actor)    -> {appUid, admin, onReadAccessList}
-//   listMovements(type, {fromMs, toMs, owner, limit},
-//                 caller {uid, email, emailVerified})
-//                             -> [[key, movement]], newest first
+//   listMovements(type, {fromMs, toMs, owner, limit})
+//                             -> [[key, movement]], newest first: every
+//                                movement of the type in the period, or
+//                                with owner every one whose
+//                                createdBy_orderKey lies in the owner's
+//                                range for the period (also another
+//                                address's whose order keys sort into it)
 //   loadMovementAssociations([{type, key}])
 //                             -> Map refId -> stored /movementAssociations
 //                                entry (absent: none stored or unread),
 //                                read by the server (the node is locked
 //                                for clients); the domain decides which
 //                                keys go out
-//   findMovementOwners([{type, key}], caller)
-//                             -> Map refId -> createdBy, of those the
-//                                caller may read (others left out)
+//   findMovementOwners([{type, key}])
+//                             -> Map refId -> createdBy, whoever created
+//                                them (none stored or unread: left out)
 //   findMovementTimes([{type, key}])
 //                             -> Map refId -> time (ms since the epoch),
 //                                read by the server for the order alone
@@ -47,6 +54,16 @@ const { CODES, REASONS } = require('../domain/reasons');
 // owner like a pilot's, so it is complete and small.
 // Guest and kiosk get nothing (403 shared-session), as on the web app's
 // list: their sessions are shared, so nobody's movements are theirs to list.
+//
+// Exactly what the database rules let the caller read while the API read
+// as the caller (domain/readAccess.js): all (readAccess, the rules'
+// CAN_SEE_ALL_MOVEMENTS), or own, a movement created with exactly the
+// caller's address (isCreatedBy; letter case counts, as in the rules'
+// item read), and only by a caller who can own movements (ownsMovements:
+// where logins are personal a verified address). Each row of the owner
+// query is checked: its range holds the order keys of other addresses
+// that begin with the caller's too. The key of an associated movement
+// goes to such a caller only where that movement is exactly its own.
 
 const MAX_PER_TYPE = 200;
 const TYPES = Object.freeze(['departure', 'arrival']);
@@ -69,43 +86,43 @@ async function listMovements({
   const reader = readAccess(actor, policy, await repository.loadReaderFacts(actor));
   const ownOnly = mine || !reader.all;
   // Own movements are those created with the caller's e-mail; a caller
-  // without one (guest, kiosk) has none, nor where logins are personal a
-  // caller whose address is not verified (it may be another pilot's; the
-  // database rules refuse its own query too). Tokens of the central login
-  // always carry a verified address.
-  const ownsNothing = !actor.email || (policy.personalAccess && actor.emailVerified !== true);
-  if (ownOnly && ownsNothing) {
+  // without one has none, nor where logins are personal a caller whose
+  // address is not verified (it may be another pilot's). Tokens of the
+  // central login always carry a verified address.
+  if (ownOnly && !ownsMovements(actor, policy)) {
     return { movements: [], truncated: false };
   }
   const owner = ownOnly ? actor.email : null;
-  const caller = { uid: reader.uid, email: actor.email, emailVerified: actor.emailVerified === true };
 
   let truncated = false;
   const lists = await Promise.all(types.map(async (type) => {
-    const entries = await repository.listMovements(type, { fromMs, toMs, owner, limit: limit + 1 }, caller);
+    const entries = await repository.listMovements(type, { fromMs, toMs, owner, limit: limit + 1 });
     if (entries.length > limit) {
       truncated = true;
     }
     return entries
       .slice(0, limit)
-      // The query bounds already do this; a second check costs nothing.
+      // The period: the query bounds already do this. The owner: the
+      // owner query's range also holds other addresses' rows, and nothing
+      // filters what the server reads.
       .filter(([, movement]) => typeof movement.negativeTimestamp === 'number'
         && timestampOf(movement) >= fromMs && timestampOf(movement) <= toMs
-        && (!ownOnly || isOwnMovement(movement, actor.email)))
+        && (!ownOnly || isCreatedBy(movement, actor.email)))
       .map(([key, movement]) => ({ type, key, movement }));
   }));
 
-  const movements = (await viewsOf({ repository, policy, reader, actor, caller, listed: lists.flat() }))
+  const movements = (await viewsOf({ repository, policy, reader, actor, listed: lists.flat() }))
     .sort((a, b) => String(a.dateTime).localeCompare(String(b.dateTime)));
   return { movements, truncated };
 }
 
 /**
  * The read views (domain/readView.js) of `listed` ([{type, key, movement}],
- * movements the caller may read: `reader` from domain/readAccess.js), each
- * with its associatedMovement, in the order given.
+ * movements the caller may read, as the use cases decided: `reader` from
+ * domain/readAccess.js), each with its associatedMovement, in the order
+ * given.
  */
-async function viewsOf({ repository, policy, reader, actor, caller, listed }) {
+async function viewsOf({ repository, policy, reader, actor, listed }) {
   if (listed.length === 0) {
     return [];
   }
@@ -114,7 +131,7 @@ async function viewsOf({ repository, policy, reader, actor, caller, listed }) {
     repository.loadBasedAircraft(),
   ]);
   const [owners, times] = await Promise.all([
-    reader.all ? null : associatedOwners(repository, listed, associations, caller),
+    reader.all ? null : associatedOwners(repository, listed, associations, actor),
     associatedTimes(repository, listed, associations),
   ]);
   return listed.map(({ type, key, movement }) => {
@@ -160,17 +177,25 @@ async function associatedTimes(repository, listed, associations) {
   return times;
 }
 
-// For a caller who may not see all: who created the associated movements
-// of the listed ones. Those in the list are known (the caller's own); the
-// others are read as the caller, one small read each (the repository
-// bounds how many run at once). Those the caller may not read stay
-// unknown, which the domain takes as not readable.
-async function associatedOwners(repository, listed, associations, caller) {
-  const owners = new Map(listed.map(({ type, key, movement }) => [refId({ type, key }), movement.createdBy]));
+// For a caller who may not see all: the associated movements of the
+// listed ones that are the caller's own, by refId (-> createdBy). Those in
+// the list are known; who created the others the server reads, one small
+// read each (the repository bounds how many run at once), whoever created
+// them. Only a movement created with exactly the caller's address is kept
+// (the rules' item read); the others stay unknown, which the domain takes
+// as not readable.
+async function associatedOwners(repository, listed, associations, actor) {
+  const owners = new Map();
+  const keepOwn = (id, createdBy) => {
+    if (isCreatedBy({ createdBy }, actor.email)) {
+      owners.set(id, createdBy);
+    }
+  };
+  listed.forEach(({ type, key, movement }) => keepOwn(refId({ type, key }), movement.createdBy));
   const missing = unlistedRefs(listed, associations);
   if (missing.length > 0) {
-    const found = await repository.findMovementOwners(missing, caller);
-    found.forEach((createdBy, id) => owners.set(id, createdBy));
+    const found = await repository.findMovementOwners(missing);
+    found.forEach((createdBy, id) => keepOwn(id, createdBy));
   }
   return owners;
 }

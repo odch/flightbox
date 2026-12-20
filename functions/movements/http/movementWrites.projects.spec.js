@@ -438,8 +438,7 @@ describe('functions', () => {
 
         expect(pilot.status).toBe(200);
         expect(repository.listMovements).toHaveBeenCalledWith('departure',
-          expect.objectContaining({ owner: personal ? 'pilot@example.com' : null }),
-          { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true });
+          expect.objectContaining({ owner: personal ? 'pilot@example.com' : null }));
       });
     });
   });

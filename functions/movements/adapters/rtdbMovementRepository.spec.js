@@ -511,37 +511,140 @@ describe('functions', () => {
         });
       });
 
-      it('queries the owner\'s index or the timestamp, as the caller, newest first', async () => {
-        const rest = {
-          read: jest.fn(async () => ({
-            older: { negativeTimestamp: -2000 },
-            newer: { negativeTimestamp: -3000 },
-            broken: 'x',
-          })),
-        };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
-        const caller = { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true };
-        const override = { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } };
+      // The reads of the central login's movement API (I3b-2): with the
+      // Admin SDK, as the server, so the rules no longer filter them; the
+      // use case is the only gate (application/listMovements.js). No caller
+      // is taken, none is presented to the database.
+      const QUERY_EVENTS = ['value', 'get'];
+      const noRestRead = () => ({
+        read: jest.fn(async () => { throw new Error('read through the REST API as the caller'); }),
+        write: jest.fn(),
+      });
 
-        const own = await repository.listMovements('arrival', { fromMs: 1000, toMs: 5000, owner: 'pilot@example.com', limit: 11 }, caller);
-        await repository.listMovements('departure', { fromMs: 1000, toMs: 5000, owner: null, limit: 11 }, caller);
+      it('queries the owner\'s index or the timestamp with the Admin SDK, newest first, without a caller', async () => {
+        const fake = recordingDb(() => children([
+          ['older', { negativeTimestamp: -2000, createdBy: 'pilot@example.com' }],
+          ['newer', { negativeTimestamp: -3000, createdBy: 'pilot@example.com' }],
+          ['broken', 'x'],
+          ['empty', null],
+        ]));
+        const rest = noRestRead();
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest });
+
+        const own = await repository.listMovements('arrival', { fromMs: 1000, toMs: 5000, owner: 'pilot@example.com', limit: 11 });
+        const all = await repository.listMovements('departure', { fromMs: 1000, toMs: 5000, owner: null, limit: 11 });
 
         expect(own.map(([key]) => key)).toEqual(['newer', 'older']);
-        expect(rest.read).toHaveBeenNthCalledWith(1, 'arrivals', {
-          orderBy: 'createdBy_orderKey',
-          startAt: 'pilot@example.com_9999999994999',
-          endAt: 'pilot@example.com_9999999998999',
-          limitToFirst: 11,
-        }, override);
-        expect(rest.read).toHaveBeenNthCalledWith(2, 'departures', {
-          orderBy: 'negativeTimestamp', startAt: -5000, endAt: -1000, limitToFirst: 11,
-        }, override);
+        expect(all.map(([key]) => key)).toEqual(['newer', 'older']);
+        expect(fake.queries.map(entry => [entry.path, chainOf(entry)])).toEqual([
+          ['arrivals', {
+            orderByChild: ['createdBy_orderKey'],
+            startAt: ['pilot@example.com_9999999994999'],
+            endAt: ['pilot@example.com_9999999998999'],
+            limitToFirst: [11],
+          }],
+          ['departures', { orderByChild: ['negativeTimestamp'], startAt: [-5000], endAt: [-1000], limitToFirst: [11] }],
+        ]);
+        fake.queries.forEach(entry => expect(QUERY_EVENTS).toContain(entry.event));
+        expect(fake.writes).toEqual([]);
+        expect(rest.read).not.toHaveBeenCalled();
+        expect(rest.write).not.toHaveBeenCalled();
+      });
+
+      // The query bounds are the owner's order keys; another address can
+      // share their prefix. The adapter hands over what the query gives,
+      // the use case checks each row's createdBy.
+      it('hands over every row of the owner\'s range, also those of another creator', async () => {
+        const foreign = 'pilot@example.com_99999999950';
+        const fake = recordingDb(() => children([
+          ['mine', { negativeTimestamp: -3000, createdBy: 'pilot@example.com' }],
+          ['prefix', { negativeTimestamp: -4000, createdBy: foreign }],
+        ]));
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: noRestRead() });
+
+        const rows = await repository.listMovements('departure', { fromMs: 1000, toMs: 5000, owner: 'pilot@example.com', limit: 5 });
+
+        expect(rows).toEqual([
+          ['prefix', { negativeTimestamp: -4000, createdBy: foreign }],
+          ['mine', { negativeTimestamp: -3000, createdBy: 'pilot@example.com' }],
+        ]);
       });
 
       it('answers an empty list for no result', async () => {
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest: { read: async () => null } });
+        const repository = createRtdbMovementRepository({ db: () => recordingDb(() => null).db, rest: noRestRead() });
 
-        expect(await repository.listMovements('arrival', { fromMs: 0, toMs: 1, owner: null, limit: 1 }, { uid: 'u', email: null })).toEqual([]);
+        expect(await repository.listMovements('arrival', { fromMs: 0, toMs: 1, owner: null, limit: 1 })).toEqual([]);
+      });
+
+      it('passes a failing query on', async () => {
+        const failure = new Error('timeout');
+        const repository = createRtdbMovementRepository({
+          db: () => recordingDb(() => { throw failure; }).db, rest: noRestRead(),
+        });
+
+        await expect(repository.listMovements('arrival', { fromMs: 0, toMs: 1, owner: 'pilot@example.com', limit: 1 }))
+          .rejects.toBe(failure);
+      });
+
+      // A failing read ends in the generic error log (api/http/errors.js
+      // logs its stack). The owner query's bounds are the caller's order
+      // keys ('<address>_<digits>'): should the database's error echo
+      // them, the address must not reach the log.
+      it('keeps the owner\'s address out of a failing owner query\'s error', async () => {
+        const echo = (path, chain) => {
+          const bounds = chain.filter(([method]) => method === 'startAt' || method === 'endAt')
+            .map(([, value]) => value).join(' .. ');
+          const failure = new Error(`Query of /${path} failed: ${bounds}`);
+          failure.code = 'unavailable';
+          throw failure;
+        };
+        const repository = createRtdbMovementRepository({ db: () => recordingDb(echo).db, rest: noRestRead() });
+
+        const error = await repository
+          .listMovements('arrival', { fromMs: 1000, toMs: 5000, owner: 'pilot@example.com', limit: 1 })
+          .catch(failure => failure);
+
+        expect(error).toBeInstanceOf(Error);
+        expect(error.code).toBe('unavailable');
+        expect(error.message).toBe('Query of /arrivals failed: <owner>_9999999994999 .. <owner>_9999999998999');
+        expect(String(error.stack)).toContain('Query of /arrivals failed');
+        expect(String(error.stack)).not.toContain('pilot@example.com');
+        expect(JSON.stringify({ ...error, message: error.message })).not.toContain('pilot@example.com');
+      });
+
+      it('drops fields naming the owner and scrubs its URL-encoded form', async () => {
+        const failing = (throwing) => createRtdbMovementRepository({
+          db: () => recordingDb(() => { throw throwing; }).db, rest: noRestRead(),
+        });
+        const encoded = new Error('GET /arrivals.json?startAt=%22pilot%40example.com_9%22 failed');
+        encoded.url = 'https://db.example/arrivals.json?endAt=pilot%40example.com_9';
+        encoded.code = 'unavailable';
+        const read = (throwing, owner = 'pilot@example.com') => failing(throwing)
+          .listMovements('arrival', { fromMs: 1000, toMs: 5000, owner, limit: 1 })
+          .catch(failure => failure);
+
+        const error = await read(encoded);
+
+        expect(error.message).toBe('GET /arrivals.json?startAt=%22<owner>_9%22 failed');
+        expect(error.url).toBeUndefined();
+        expect(error.code).toBe('unavailable');
+        expect(error.name).toBe('Error');
+        expect(String(error.stack)).not.toMatch(/pilot(@|%40)example\.com/);
+        expect(await read('pilot@example.com down')).toBe('<owner> down');
+        expect(await read(42)).toBe(42);
+        const other = new Error('down: other@example.com');
+        expect(await read(other)).toBe(other);
+      });
+
+      it('rejects unknown movement types without a query', async () => {
+        const fake = recordingDb(() => children([]));
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: noRestRead() });
+
+        await expect(repository.listMovements('departures', { fromMs: 0, toMs: 1, owner: null, limit: 1 }))
+          .rejects.toThrow(TypeError);
+        await expect(repository.listMovements('__proto__', { fromMs: 0, toMs: 1, owner: null, limit: 1 }))
+          .rejects.toThrow(TypeError);
+        expect(fake.refs).toEqual([]);
       });
     });
 
@@ -590,42 +693,78 @@ describe('functions', () => {
     });
 
     describe('one movement', () => {
-      const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
-
-      it('reads it as the caller', async () => {
-        const rest = { read: jest.fn(async () => ({ dateTime: '2026-11-20T09:15:00.000Z' })) };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
-
-        expect(await repository.readMovement('arrival', 'a1', CALLER)).toEqual({ dateTime: '2026-11-20T09:15:00.000Z' });
-        expect(rest.read).toHaveBeenCalledWith('arrivals/a1', null, PILOT_AUTH);
+      const noRestRead = () => ({
+        read: jest.fn(async () => { throw new Error('read through the REST API as the caller'); }),
+        write: jest.fn(),
       });
 
-      it('answers null for none and for what the rules deny, and passes other failures on', async () => {
-        const { RulesRejectedError } = require('./databaseRest');
-        const failure = new Error('network');
-        const rest = {
-          read: jest.fn(async path => {
-            if (path === 'arrivals/denied') {
-              throw new RulesRejectedError(path, 'read');
-            }
-            if (path === 'arrivals/broken') {
-              throw failure;
-            }
-            return null;
-          }),
-        };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+      it('reads it with the Admin SDK, without a caller', async () => {
+        const fake = recordingDb(path => (path === 'arrivals/a1'
+          ? { dateTime: '2026-11-20T09:15:00.000Z', createdBy: 'other@example.com' }
+          : null));
+        const rest = noRestRead();
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest });
 
-        expect(await repository.readMovement('arrival', 'gone', CALLER)).toBeNull();
-        expect(await repository.readMovement('arrival', 'denied', CALLER)).toBeNull();
-        await expect(repository.readMovement('arrival', 'broken', CALLER)).rejects.toBe(failure);
-        await expect(repository.readMovement('landing', 'a1', CALLER)).rejects.toThrow(TypeError);
+        expect(await repository.readMovement('arrival', 'a1'))
+          .toEqual({ dateTime: '2026-11-20T09:15:00.000Z', createdBy: 'other@example.com' });
+        expect(fake.queries.map(entry => [entry.path, entry.chain])).toEqual([['arrivals/a1', []]]);
+        expect(['value', 'get']).toContain(fake.queries[0].event);
+        expect(rest.read).not.toHaveBeenCalled();
+        expect(rest.write).not.toHaveBeenCalled();
+      });
+
+      it('answers null for none and for what is no movement, and passes failures on', async () => {
+        const failure = new Error('network');
+        const fake = recordingDb(path => {
+          if (path === 'arrivals/broken') {
+            throw failure;
+          }
+          return { 'arrivals/text': 'x', 'arrivals/number': 7, 'arrivals/flag': true }[path] ?? null;
+        });
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: noRestRead() });
+
+        expect(await repository.readMovement('arrival', 'gone')).toBeNull();
+        expect(await repository.readMovement('arrival', 'text')).toBeNull();
+        expect(await repository.readMovement('arrival', 'number')).toBeNull();
+        expect(await repository.readMovement('arrival', 'flag')).toBeNull();
+        await expect(repository.readMovement('arrival', 'broken')).rejects.toBe(failure);
+      });
+
+      it.each([
+        ['with a slash', 'a/b'],
+        ['with a dot', 'a.b'],
+        ['walking up the tree', '-x/../y'],
+        ['empty', ''],
+        ['of 129 characters', 'k'.repeat(129)],
+        ['with a hash', 'a#b'],
+        ['not a string', 42],
+        ['null', null],
+      ])('re-validates the key: never reads a key %s', async (label, key) => {
+        const fake = recordingDb(() => ({ createdBy: 'pilot@example.com' }));
+        const rest = noRestRead();
+        const checked = createRtdbMovementRepository({ db: () => fake.db, rest });
+
+        const error = await checked.readMovement('departure', key).then(() => null, e => e);
+        expect(error).toBeInstanceOf(TypeError);
+        expect(error.message).toBe('Invalid movement key');
+        expect(fake.refs).toEqual([]);
+        expect(rest.read).not.toHaveBeenCalled();
+      });
+
+      it('rejects unknown movement types without a read, and reads a key of 128 characters', async () => {
+        const fake = recordingDb(() => null);
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: noRestRead() });
+        const key = `-${'A'.repeat(126)}_`;
+
+        await expect(repository.readMovement('landing', 'a1')).rejects.toThrow(TypeError);
+        await expect(repository.readMovement('departures', 'a1')).rejects.toThrow(TypeError);
+        expect(fake.refs).toEqual([]);
+        expect(await repository.readMovement('arrival', key)).toBeNull();
+        expect(fake.refs).toEqual([`arrivals/${key}`]);
       });
     });
 
     describe('associated movements', () => {
-      const CALLER = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true };
-
       // /movementAssociations is locked for clients: the server reads it.
       it('queries the key range of the associations per type with the Admin SDK', async () => {
         const fake = recordingDb((path) => (path === 'movementAssociations/departures'
@@ -734,55 +873,87 @@ describe('functions', () => {
         expect(fake.queries).toEqual([]);
       });
 
-      it('reads only the createdBy of each associated movement, as the caller', async () => {
-        const rest = { read: jest.fn(async path => (path === 'arrivals/a1/createdBy' ? 'pilot@example.com' : null)) };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
-
-        const owners = await repository.findMovementOwners(
-          [{ type: 'arrival', key: 'a1' }, { type: 'departure', key: 'gone' }], CALLER);
-
-        expect(owners).toEqual(new Map([['arrival/a1', 'pilot@example.com']]));
-        expect(rest.read).toHaveBeenCalledWith('arrivals/a1/createdBy', null, PILOT_AUTH);
-        expect(rest.read).toHaveBeenCalledWith('departures/gone/createdBy', null, PILOT_AUTH);
+      // Who created an associated movement is read by the server for every
+      // ref, whoever created it; the domain decides whether its key reaches
+      // the caller (application/listMovements.js).
+      const noRestRead = () => ({
+        read: jest.fn(async () => { throw new Error('read through the REST API as the caller'); }),
+        write: jest.fn(),
       });
 
-      it('leaves out what the rules deny or what fails to read', async () => {
-        const { RulesRejectedError } = require('./databaseRest');
-        const rest = {
-          read: jest.fn(async path => {
-            if (path.startsWith('arrivals/denied')) {
-              throw new RulesRejectedError(path, 'read');
-            }
+      it('reads only the createdBy of each associated movement with the Admin SDK, whoever created it', async () => {
+        const fake = recordingDb(path => ({
+          'arrivals/a1/createdBy': 'pilot@example.com',
+          'arrivals/a2/createdBy': 'other@example.com',
+          'departures/d1/createdBy': 'PILOT@example.com',
+        })[path] ?? null);
+        const rest = noRestRead();
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest });
+
+        const owners = await repository.findMovementOwners([
+          { type: 'arrival', key: 'a1' }, { type: 'arrival', key: 'a2' },
+          { type: 'departure', key: 'd1' }, { type: 'departure', key: 'gone' },
+        ]);
+
+        expect(owners).toEqual(new Map([
+          ['arrival/a1', 'pilot@example.com'],
+          ['arrival/a2', 'other@example.com'],
+          ['departure/d1', 'PILOT@example.com'],
+        ]));
+        expect(fake.queries.map(entry => [entry.path, entry.chain]).sort()).toEqual([
+          ['arrivals/a1/createdBy', []],
+          ['arrivals/a2/createdBy', []],
+          ['departures/d1/createdBy', []],
+          ['departures/gone/createdBy', []],
+        ]);
+        expect(rest.read).not.toHaveBeenCalled();
+        expect(rest.write).not.toHaveBeenCalled();
+      });
+
+      it('leaves out what is not stored, no address, or fails to read', async () => {
+        const fake = recordingDb(path => {
+          if (path.startsWith('arrivals/broken')) {
             throw new Error('network');
-          }),
-        };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+          }
+          return {
+            'arrivals/empty/createdBy': '',
+            'arrivals/number/createdBy': 7,
+            'arrivals/object/createdBy': { email: 'pilot@example.com' },
+          }[path] ?? null;
+        });
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: noRestRead() });
 
         const owners = await repository.findMovementOwners(
-          [{ type: 'arrival', key: 'denied' }, { type: 'departure', key: 'broken' }], CALLER);
+          ['broken', 'empty', 'number', 'object', 'gone'].map(key => ({ type: 'arrival', key })));
 
         expect(owners.size).toBe(0);
       });
 
-      it('never reads a key that is no push key, and bounds parallel reads', async () => {
+      it('never reads a key that is no push key or an unknown type, and bounds parallel reads', async () => {
         let running = 0;
         let most = 0;
-        const rest = {
-          read: jest.fn(async () => {
-            running += 1;
-            most = Math.max(most, running);
-            await new Promise(resolve => setImmediate(resolve));
-            running -= 1;
-            return 'other@example.com';
-          }),
-        };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+        const fake = recordingDb(async () => {
+          running += 1;
+          most = Math.max(most, running);
+          await new Promise(resolve => setImmediate(resolve));
+          running -= 1;
+          return 'other@example.com';
+        });
+        const repository = createRtdbMovementRepository({ db: () => fake.db, rest: noRestRead() });
         const refs = Array.from({ length: 25 }, (_, i) => ({ type: 'arrival', key: `k${i}` }));
 
-        const owners = await repository.findMovementOwners([...refs, { type: 'arrival', key: '../admins' }], CALLER);
+        const owners = await repository.findMovementOwners([
+          ...refs,
+          { type: 'arrival', key: '../admins' },
+          { type: 'arrival', key: 'a/b' },
+          { type: 'arrival', key: 42 },
+          { type: 'landing', key: 'k1' },
+          { type: '__proto__', key: 'k1' },
+        ]);
 
         expect(owners.size).toBe(25);
-        expect(rest.read).toHaveBeenCalledTimes(25);
+        expect(fake.queries).toHaveLength(25);
+        expect(fake.refs.every(path => /^arrivals\/k\d+\/createdBy$/.test(path))).toBe(true);
         expect(most).toBeLessThanOrEqual(10);
       });
     });
