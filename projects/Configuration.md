@@ -36,6 +36,7 @@ deployed tenant should not use `extends`.
 * `reportApiEnabled`
 * `centralLogin`
 * `centralLoginOnly`
+* `firebaseAuth`
 * `customsSelfDeclarationEnabled`
 * `ppr`
 * `movementDetectionEnabled`
@@ -671,6 +672,27 @@ otherwise (`tasks/generateServerConfig.js`). The functions keep answering the e-
 instance; only the page no longer offers them. Disabled by default. Enabled on `lspl` test.
 
 Example: `true` (in `environments.test`)
+
+### `firebaseAuth`
+
+Whether the instance signs pilots in with Firebase Authentication. Firebase Authentication runs globally, not in
+Europe; an instance with `false` is meant to run without it, with the central login alone (`centralLoginOnly`).
+
+**No effect yet.** Only the validation and the built configs read the switch: the functions get it as a boolean in
+their config (`tasks/generateServerConfig.js`), the app as a boolean in `__CONF__`. Later steps wire it: sessions of the instance
+issued by the functions (in place of the Firebase ID token), the API's authentication, the sign-in of the central
+login, guests and kiosks, the app's sign-in (`src/util/firebase.ts`) and admins, logins and profiles keyed by the
+verified e-mail address. Until then an instance with `false` still signs in with Firebase Authentication.
+
+Absent means `true` (today's behaviour); only the boolean `false` turns it off, any other value (also `null` or
+`"false"`) is a config error. Set it per environment (a top-level value applies to every environment that does not set
+its own, and each of them then needs `centralLoginOnly`). `false` needs `centralLoginOnly` `true` and therefore what
+that needs (`centralLogin.webClientId`, so `loginForm` `email`, and `passkeysEnabled` off): the e-mail code, the
+passkeys of this instance and the username/password login all sign in with Firebase Authentication. Guests (`?t=`, `guestOnly`,
+PPR requests without login) and kiosks stay possible. The functions deploy and the build of the app fail otherwise.
+Set in no project yet.
+
+Example: `false` (in `environments.test`, with `centralLoginOnly`)
 
 ### `customsSelfDeclarationEnabled`
 
