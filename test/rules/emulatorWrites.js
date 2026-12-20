@@ -2,17 +2,17 @@
 
 // Movement write cases against the database emulator through its REST API,
 // for the runs that need many namespaces at once (movementRulesMutation.js,
-// movementFuzzParity.rules.js). A write goes as the actor the way the
-// movement API sends it (auth_variable_override, see
-// functions/movements/adapters/databaseRest.js): a create as PUT of the
-// prepared movement, an update as PATCH of the prepared patch, a delete as
-// DELETE. Seeding goes as the emulator's owner, past the rules.
+// movementFuzzParity.rules.js). A write goes as the actor the way a
+// client SDK presents it (auth_variable_override of authOverride.js, as
+// the movement API sends it): a create as PUT of the prepared movement,
+// an update as PATCH of the prepared patch, a delete as DELETE. Seeding
+// goes as the emulator's owner, past the rules.
 
 const { ADMIN_SEED } = require('../../functions/movements/domain/testing/movementCases');
-// The `auth` the rules see for an actor: the movement API's own, so the
-// runs see exactly what the API sends (a module without imports, as the
-// root jest run, test:app, has no functions/node_modules).
-const { authOverrideFor } = require('../../functions/movements/adapters/authOverride');
+// The `auth` the rules see for an actor, as a client SDK presents it (a
+// module without imports, as the root jest run, test:app, has no
+// functions/node_modules).
+const { authOverrideFor } = require('./authOverride');
 
 const PATHS = { departure: 'departures', arrival: 'arrivals' };
 

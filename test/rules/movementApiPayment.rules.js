@@ -38,7 +38,8 @@ const { getCardPaymentStatus, cancelCardPayment } = require('../../functions/mov
 const { loginActor } = require('../../functions/api/http/appAuth');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
 const { createRtdbCardPaymentStore } = require('../../functions/movements/adapters/rtdbCardPaymentStore');
-const { RulesRejectedError, createDatabaseRestClient } = require('../../functions/movements/adapters/databaseRest');
+// The rules' verdict for a client: REST as the caller (callerRest.js).
+const { RulesRejectedError, createCallerRestClient } = require('./callerRest');
 
 const NAMESPACE = 'demo-movement-api';
 const KIOSK_NAMESPACE = 'demo-movement-api-kiosk';
@@ -93,8 +94,8 @@ async function adminAppOn(namespace, variant) {
   const db = getDatabase(app);
   await db.ref().set(null);
   await db.ref('admins/admin-uid').set(true);
-  const rest = createDatabaseRestClient({ app: () => app });
-  const repository = createRtdbMovementRepository({ db: () => db, rest });
+  const rest = createCallerRestClient({ namespace });
+  const repository = createRtdbMovementRepository({ db: () => db });
   const cardPayments = createRtdbCardPaymentStore({ db: () => db, sleep: ms => wait(Math.min(ms, 100)) });
   return { app, db, rest, policy, repository, cardPayments };
 }

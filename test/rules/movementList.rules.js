@@ -46,7 +46,8 @@ const { registerMovementListRoutes } = require('../../functions/movements');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
 const { createRtdbMovementList } = require('../../functions/movements/adapters/rtdbMovementList');
 const { createRtdbMovementChangeMarker } = require('../../functions/movements/adapters/rtdbMovementChangeMarker');
-const { RulesRejectedError, createDatabaseRestClient } = require('../../functions/movements/adapters/databaseRest');
+// The rules' verdict for a client: REST as the caller (callerRest.js).
+const { RulesRejectedError, createCallerRestClient } = require('./callerRest');
 const { listen } = require('../../functions/api/http/testing/listen');
 
 // Denied reads and writes are expected; keep the SDK from logging each one.
@@ -247,7 +248,7 @@ async function serve({ db, app }, serverConfig, limits = LIST_LIMITS) {
     limits,
   });
   const server = await listen(api);
-  return { server, changeMarker, rest: createDatabaseRestClient({ app: () => app }) };
+  return { server, changeMarker, rest: createCallerRestClient({ namespace: app.options.projectId }) };
 }
 
 async function request(server, route, uid) {

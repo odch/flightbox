@@ -81,7 +81,8 @@ describe('test/rules harness dependencies', () => {
     expect(relative).toEqual(expect.arrayContaining([
       'test/rules/movementFuzz.spec.js',
       'test/rules/emulatorWrites.js',
-      'functions/movements/adapters/authOverride.js',
+      'test/rules/authOverride.js',
+      'test/rules/callerRest.js',
     ]));
   });
 
