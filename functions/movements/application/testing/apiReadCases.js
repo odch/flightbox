@@ -4,7 +4,8 @@
 // the readers and the stored movements of the central login's movement API
 // reads (GET /app/movements, application/listMovements.js; GET
 // /app/movements/<type>/<key> for tokens of the central login,
-// application/getMovement.js), for the use case specs.
+// application/getMovement.js), for the use case specs and the emulator
+// parity of test/rules/movementApiReadParity.rules.js.
 //
 // The expectations are written from the access matrix of the database
 // rules as the API applied them while it read as the caller (REST with
