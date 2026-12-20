@@ -13,6 +13,7 @@ const { DEPLOYED_PROJECTS } = require('../domain/testing/deployedProjects');
 const {
   departureInput, arrivalInput, stored, CUSTOMS_BASE_URL, LOCK_DATE, LOCK_DATE_ISO, BEFORE_LOCK,
 } = require('../domain/testing/movementCases');
+const { movementWriteStore } = require('./testing/movementWriteStore');
 
 const PILOT = Object.freeze({ uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false });
 const ADMIN = Object.freeze({ uid: 'admin-uid', email: 'admin@example.com', emailVerified: true, isAdmin: true });
@@ -22,12 +23,15 @@ const SHARED_LOGIN = Object.freeze({ uid: 'foo', email: null, isAdmin: false, is
 const HELICOPTER = 'Hubschrauber';
 const LOCKED_SETTINGS = Object.freeze({ lockDate: LOCK_DATE, lockDateIso: LOCK_DATE_ISO });
 
+// The reads of the repository port, and its writes as the Admin SDK
+// adapter makes them (testing/movementWriteStore.js); `existing` is stored
+// as departure/k1 and arrival/k1.
 function repositoryWith({ existing = null, settings = {} } = {}) {
+  const movements = existing ? { 'departure/k1': existing, 'arrival/k1': existing } : {};
   return {
+    ...movementWriteStore({ movements }),
     findMovement: jest.fn(async () => existing),
     loadWriteSettings: jest.fn(async () => ({ lockDate: null, lockDateIso: null, customsBaseUrl: null, ...settings })),
-    createMovement: jest.fn(async () => '-Nnew'),
-    updateMovement: jest.fn(async () => undefined),
   };
 }
 
@@ -161,7 +165,7 @@ describe('functions', () => {
         const { result, repository } = await update('arrival', existing, input);
 
         expect(result).toEqual(UPDATED);
-        const [, , patch] = repository.updateMovement.mock.calls[0];
+        const [[, , patch]] = repository.updates;
         expect(patch).toEqual(expect.objectContaining({ remarks: 'changed' }));
         expect(patch).not.toHaveProperty('paymentMethod');
       });
@@ -176,12 +180,12 @@ describe('functions', () => {
           { customsFormId: 'form-1', customsFormUrl: 'https://evil.example.com/x' }, { settings });
 
         expect(saved.result).toEqual(UPDATED);
-        expect(saved.repository.updateMovement).toHaveBeenCalledWith('departure', 'k1',
-          expect.objectContaining({ customsFormId: 'form-1', customsFormUrl: CUSTOMS_BASE_URL + 'x' }), writer);
+        expect(saved.repository.updates).toEqual([['departure', 'k1',
+          expect.objectContaining({ customsFormId: 'form-1', customsFormUrl: CUSTOMS_BASE_URL + 'x' })]]);
         expect(outside.result).toEqual({
           ok: false, code: 'invalid-argument', validationErrors: [{ field: 'customsFormUrl', reason: 'invalid-prefix' }],
         });
-        expect(outside.repository.updateMovement).not.toHaveBeenCalled();
+        expect(outside.repository.updates).toEqual([]);
       });
 
       // A stale flight type: picked before the category changed, or stored
@@ -218,7 +222,7 @@ describe('functions', () => {
             arrival({ dateTime: BEFORE_LOCK, remarks: 'late' }), { actor, settings: LOCKED_SETTINGS });
 
           expect([name, created, updated]).toEqual([name, locked, locked]);
-          expect(repository.updateMovement).not.toHaveBeenCalled();
+          expect(repository.updates).toEqual([]);
         }
       });
     });

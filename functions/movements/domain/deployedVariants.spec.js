@@ -24,6 +24,7 @@ const RULES_SCRIPTS = [
   'movementRulesMutation.js',
   'movementFuzzParity.rules.js',
   'movementApiReadParity.rules.js',
+  'movementApiWriteParity.rules.js',
 ].map(name => path.join(__dirname, '../../../test/rules', name));
 
 const ownSignature = (project, env) => {

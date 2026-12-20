@@ -5,7 +5,7 @@ jest.mock('firebase-admin/app', () => ({ getApp: jest.fn() }));
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const { FeeNotComputableError } = require('../../fees');
-const { createRtdbMovementRepository, authOverrideFor } = require('./rtdbMovementRepository');
+const { createRtdbMovementRepository } = require('./rtdbMovementRepository');
 const { recordingDb, children, chainOf } = require('./testing/recordingDb');
 
 function fakeDb(data) {
@@ -18,15 +18,9 @@ function fakeDb(data) {
 
 // Signed in with an e-mail code
 const PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false };
-const PILOT_AUTH = { uid: 'pilot-uid', token: { email: 'pilot@example.com', email_verified: true } };
 
 describe('functions', () => {
   describe('movements/adapters/rtdbMovementRepository', () => {
-    // The table of cases is in authOverride.spec.js.
-    it('presents the caller to the rules with authOverride.js', () => {
-      expect(authOverrideFor).toBe(require('./authOverride').authOverrideFor);
-    });
-
     describe('reads', () => {
       it('finds a stored movement or null', async () => {
         const db = fakeDb({ 'departures/k1': { immatriculation: 'HBABC' } });
@@ -344,38 +338,467 @@ describe('functions', () => {
       });
     });
 
+    // Movement writes with the Admin SDK, as the server: the domain and the
+    // use case (application/saveMovement.js) decide, the database rules are
+    // no longer asked (PR I3c locks .write of the movement nodes).
     describe('writes', () => {
-      it('pushes a new movement as the actor', async () => {
-        const rest = { write: jest.fn(async () => ({ name: '-Nnew' })) };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
-
-        expect(await repository.createMovement('arrival', { a: 1 }, PILOT)).toBe('-Nnew');
-        expect(rest.write).toHaveBeenCalledWith('POST', 'arrivals', { a: 1 }, PILOT_AUTH);
+      const MOVEMENT = Object.freeze({
+        aircraftType: 'C172', createdBy: 'pilot@example.com', dateTime: '2026-06-16T10:00:00.000Z',
+        negativeTimestamp: -Date.parse('2026-06-16T10:00:00.000Z'), paymentMethod: { method: 'cash' },
+      });
+      // A REST client the adapter must not use any more.
+      const forbiddenRest = () => ({
+        write: jest.fn(async () => { throw new Error('REST write'); }),
+        read: jest.fn(async () => { throw new Error('REST read'); }),
       });
 
-      it('fails when the push answer has no key', async () => {
-        const rest = { write: jest.fn(async () => null) };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+      describe('createMovement', () => {
+        // The Admin SDK's push: a reference with a new key at once, which is
+        // also a promise of the write of the value given (push(value)); or,
+        // without a value, a reference whose set(value) writes (push().set()).
+        // `stored` holds what reached the database by path.
+        function pushDb({ key = '-Nnew', failure } = {}) {
+          const stored = {};
+          const calls = [];
+          const write = async (path, value) => {
+            calls.push(['write', path, value]);
+            if (failure) {
+              throw failure;
+            }
+            stored[path] = JSON.parse(JSON.stringify(value));
+          };
+          const childRef = (path) => ({
+            key,
+            set: jest.fn(value => write(`${path}/${key}`, value)),
+          });
+          const forbidden = name => jest.fn(() => { throw new Error(`unexpected ${name}`); });
+          const ref = jest.fn(path => ({
+            push: jest.fn(value => {
+              calls.push(['push', path]);
+              const child = childRef(path);
+              if (value === undefined) {
+                return child;
+              }
+              const done = write(`${path}/${key}`, value).then(() => child);
+              return Object.assign(done, child);
+            }),
+            set: forbidden('set'),
+            update: forbidden('update'),
+            transaction: forbidden('transaction'),
+            remove: forbidden('remove'),
+          }));
+          return { db: { ref }, stored, calls };
+        }
 
-        await expect(repository.createMovement('arrival', {}, PILOT)).rejects.toThrow('without the new key');
+        it.each([
+          ['departure', 'departures'],
+          ['arrival', 'arrivals'],
+        ])('pushes exactly the given %s under a new key with the Admin SDK and resolves with the key', async (type, nodePath) => {
+          const { db, stored } = pushDb();
+          const rest = forbiddenRest();
+          const repository = createRtdbMovementRepository({ db: () => db, rest });
+
+          expect(await repository.createMovement(type, { ...MOVEMENT })).toBe('-Nnew');
+          expect(stored).toEqual({ [`${nodePath}/-Nnew`]: MOVEMENT });
+          expect(db.ref.mock.calls.map(([refPath]) => refPath)).toEqual([nodePath]);
+          expect(rest.write).not.toHaveBeenCalled();
+        });
+
+        it('needs no actor: the server writes, nobody is presented to the rules', async () => {
+          const { db, stored } = pushDb({ key: '-Nother' });
+          const repository = createRtdbMovementRepository({ db: () => db });
+
+          expect(await repository.createMovement('departure', { ...MOVEMENT })).toBe('-Nother');
+          expect(stored).toEqual({ 'departures/-Nother': MOVEMENT });
+        });
+
+        it('rejects unknown movement types before any reference', async () => {
+          const { db } = pushDb();
+          const repository = createRtdbMovementRepository({ db: () => db, rest: forbiddenRest() });
+
+          await expect(repository.createMovement('departures', { ...MOVEMENT }, PILOT)).rejects.toThrow(TypeError);
+          await expect(repository.createMovement('__proto__', { ...MOVEMENT }, PILOT)).rejects.toThrow(TypeError);
+          expect(db.ref).not.toHaveBeenCalled();
+        });
+
+        // The domain refuses unknown fields; checked again here, as nothing
+        // may be written outside the movement node or be taken by the SDK
+        // for a priority or a server value.
+        it.each([
+          ['a path', { 'remarks/x': 'y' }],
+          ['a dot (priority)', { '.priority': 1 }],
+          ['a server value', { negativeTimestamp: { '.sv': 'timestamp' } }],
+          ['a nested path', { paymentMethod: { method: 'cash', 'a/b': 1 } }],
+          ['a hash', { 'a#b': 1 }],
+          ['a dollar', { $x: 1 }],
+          ['a bracket', { 'a[0]': 1 }],
+          ['an empty key', { '': 1 }],
+          ['a control character', { 'a\nb': 1 }],
+          ['more than 768 bytes', { ['k'.repeat(769)]: 1 }],
+        ])('never writes a movement with a key holding %s', async (label, extra) => {
+          const { db, stored } = pushDb();
+          const repository = createRtdbMovementRepository({ db: () => db, rest: forbiddenRest() });
+
+          // With an actor as the REST write took it: refused before any write all the same.
+          await expect(repository.createMovement('departure', { ...MOVEMENT, ...extra }, PILOT)).rejects.toThrow(TypeError);
+          expect(stored).toEqual({});
+        });
+
+        it.each([
+          ['null', null], ['an array', [1]], ['a string', 'x'], ['an empty object', {}],
+        ])('never pushes %s as a movement', async (label, movement) => {
+          const { db, stored } = pushDb();
+          const repository = createRtdbMovementRepository({ db: () => db, rest: forbiddenRest() });
+
+          await expect(repository.createMovement('departure', movement, PILOT)).rejects.toThrow(TypeError);
+          expect(stored).toEqual({});
+        });
+
+        // The SDK would refuse them with a message naming the field, or
+        // store something else than the domain decided.
+        it.each([
+          ['undefined', { remarks: undefined }],
+          ['a function', { remarks: () => 'x' }],
+          ['NaN', { mtow: NaN }],
+          ['Infinity', { mtow: Infinity }],
+          ['a nested undefined', { paymentMethod: { method: undefined } }],
+        ])('never pushes a movement holding %s', async (label, extra) => {
+          const { db, stored } = pushDb();
+          const repository = createRtdbMovementRepository({ db: () => db });
+
+          const error = await repository.createMovement('departure', { ...MOVEMENT, ...extra }).catch(e => e);
+          expect(error).toBeInstanceOf(TypeError);
+          expect(error.message).not.toContain('pilot@example.com');
+          expect(db.ref).not.toHaveBeenCalled();
+          expect(stored).toEqual({});
+        });
+
+        it('passes a failing write on, without the movement in the error', async () => {
+          const { db } = pushDb({ failure: new Error('write failed') });
+          const repository = createRtdbMovementRepository({ db: () => db });
+
+          const error = await repository.createMovement('departure', { ...MOVEMENT }).catch(e => e);
+          expect(error).toBeInstanceOf(Error);
+          expect(`${error.message}\n${error.stack}`).not.toContain('pilot@example.com');
+        });
       });
 
-      it('updates a movement as the actor', async () => {
-        const rest = { write: jest.fn(async () => null) };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+      describe('updateMovementIf', () => {
+        const KEY = '-Nabc123_XYZ-def4567';
+        const NOT_FOUND = Object.freeze({ ok: false, code: 'not-found', reason: 'not-found' });
+        const LOCKED = Object.freeze({ ok: false, code: 'failed-precondition', reason: 'movement-locked' });
+        const allow = patch => ({ ok: true, patch });
 
-        await repository.updateMovement('departure', 'k1', { remarks: null }, { uid: 'guest', email: null });
+        // Like the Admin SDK: calls the update with `first` (null: nothing
+        // cached) and then, while the server holds another value, with each
+        // of `values`; commits the result of the last call unless it is
+        // undefined. `committed` overrides the outcome. Records what each
+        // call returned and whether one threw (the SDK does not catch an
+        // exception of an update run again on a server answer).
+        // test/rules/movementApiWriteParity.rules.js runs the adapter on
+        // firebase-admin against the emulator.
+        function transactionDb({ first = null, values = [], committed, failure } = {}) {
+          const results = [];
+          const thrown = [];
+          const transaction = jest.fn(async update => {
+            if (failure) {
+              throw failure;
+            }
+            [first, ...values].forEach(value => {
+              try {
+                results.push(update(value === null ? null : JSON.parse(JSON.stringify(value))));
+              } catch (e) {
+                thrown.push(e);
+                results.push(undefined);
+              }
+            });
+            const last = results[results.length - 1];
+            return {
+              committed: committed !== undefined ? committed : last !== undefined,
+              snapshot: { val: () => (last === undefined ? values[values.length - 1] ?? null : last) },
+            };
+          });
+          const forbidden = name => jest.fn(() => { throw new Error(`unexpected ${name}`); });
+          const ref = jest.fn(() => ({
+            transaction, set: forbidden('set'), update: forbidden('update'), push: forbidden('push'),
+          }));
+          return { db: { ref }, transaction, results, thrown };
+        }
 
-        expect(rest.write).toHaveBeenCalledWith(
-          'PATCH', 'departures/k1', { remarks: null }, { uid: 'guest', token: {} });
-      });
+        const repositoryOn = db => createRtdbMovementRepository({ db: () => db, rest: forbiddenRest() });
+        const committedValue = results => results[results.length - 1];
 
-      it('passes write failures on', async () => {
-        const failure = new Error('denied');
-        const rest = { write: jest.fn(async () => { throw failure; }) };
-        const repository = createRtdbMovementRepository({ db: () => fakeDb({}), rest });
+        it('runs one transaction on the movement node and writes the stored movement merged with the decided patch', async () => {
+          const current = { ...MOVEMENT, remarks: 'old', phone: '+41' };
+          const { db, transaction, results } = transactionDb({ values: [current] });
+          const decision = allow({ remarks: 'new', phone: null, mtow: 1000 });
+          const decide = jest.fn(value => (value === null ? NOT_FOUND : decision));
 
-        await expect(repository.updateMovement('departure', 'k1', {}, PILOT)).rejects.toBe(failure);
+          expect(await repositoryOn(db).updateMovementIf('departure', KEY, decide)).toMatchObject({ ok: true });
+          expect(db.ref.mock.calls).toEqual([[`departures/${KEY}`]]);
+          expect(transaction).toHaveBeenCalledTimes(1);
+          expect(decide.mock.calls).toEqual([[null], [current]]);
+          const { phone, ...kept } = current;
+          expect(committedValue(results)).toEqual({ ...kept, remarks: 'new', mtow: 1000 });
+        });
+
+        it('uses the arrivals path for arrivals', async () => {
+          const { db } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+          await repositoryOn(db).updateMovementIf('arrival', KEY, value => (value === null ? NOT_FOUND : allow({ remarks: 'x' })));
+          expect(db.ref.mock.calls).toEqual([[`arrivals/${KEY}`]]);
+        });
+
+        it('merges like RTDB update(): a patched field is replaced as a whole, null removes it, others stay', async () => {
+          const current = { ...MOVEMENT, paymentMethod: { method: 'card', status: 'pending', extra: 1 }, legacy: 'x' };
+          const { db, results } = transactionDb({ values: [current] });
+          const patch = { paymentMethod: { method: 'card', status: 'pending' }, legacy: null, remarks: 'r' };
+
+          await repositoryOn(db).updateMovementIf('arrival', KEY, value => (value === null ? NOT_FOUND : allow(patch)));
+          const { legacy, ...kept } = current;
+          expect(committedValue(results)).toEqual({ ...kept, paymentMethod: { method: 'card', status: 'pending' }, remarks: 'r' });
+        });
+
+        it('writes exactly the decided patch: no field the patch does not name changes (createdBy stays as stored)', async () => {
+          const current = { ...MOVEMENT, createdBy: 'owner@example.com', createdBy_orderKey: 'owner@example.com_x' };
+          const { db, results } = transactionDb({ values: [current] });
+
+          await repositoryOn(db).updateMovementIf('departure', KEY, value => (value === null ? NOT_FOUND : allow({ remarks: 'x' })));
+          expect(committedValue(results)).toEqual({ ...current, remarks: 'x' });
+        });
+
+        it('leaves the value the transaction passed unchanged (the SDK keeps it)', async () => {
+          const { db } = transactionDb({ values: [{ ...MOVEMENT }] });
+          const seen = [];
+
+          await repositoryOn(db).updateMovementIf('departure', KEY, value => {
+            if (value === null) {
+              return NOT_FOUND;
+            }
+            seen.push([value, JSON.parse(JSON.stringify(value))]);
+            return allow({ remarks: 'x', aircraftType: null });
+          });
+          seen.forEach(([value, copy]) => expect(value).toEqual(copy));
+        });
+
+        it('aborts without a write and resolves the refusal when the decision refuses', async () => {
+          const { db, results } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+          expect(await repositoryOn(db).updateMovementIf('departure', KEY, value => (value === null ? NOT_FOUND : LOCKED)))
+            .toEqual(LOCKED);
+          expect(committedValue(results)).toBeUndefined();
+        });
+
+        it('never creates a missing movement: the null-first call writes nothing and the refusal for nothing is answered', async () => {
+          const { db, results } = transactionDb();
+          const decide = jest.fn(() => NOT_FOUND);
+
+          expect(await repositoryOn(db).updateMovementIf('departure', KEY, decide)).toEqual(NOT_FOUND);
+          expect(decide.mock.calls).toEqual([[null]]);
+          // null on null: a no-op the server checks (the update runs again
+          // with the stored value if there is one); undefined would abort
+          // on the guess without asking the server.
+          expect(results).toEqual([null]);
+        });
+
+        it('never creates a missing movement, even where the decision allows a write on nothing', async () => {
+          const { db, results } = transactionDb();
+
+          const outcome = await repositoryOn(db).updateMovementIf('departure', KEY, () => allow({ remarks: 'x' }))
+            .catch(error => ({ rejected: error }));
+          expect(results.every(result => result === null || result === undefined)).toBe(true);
+          expect(outcome.ok).not.toBe(true);
+        });
+
+        it('never re-creates a movement deleted between attempts: the last value seen decides', async () => {
+          const current = { ...MOVEMENT };
+          const { db, results } = transactionDb({ values: [current, null] });
+          const decide = jest.fn(value => (value === null ? NOT_FOUND : allow({ remarks: 'x' })));
+
+          expect(await repositoryOn(db).updateMovementIf('departure', KEY, decide)).toEqual(NOT_FOUND);
+          expect(decide.mock.calls).toEqual([[null], [current], [null]]);
+          expect(committedValue(results)).toBeNull();
+        });
+
+        it('decides again on every value the transaction sees and answers the decision on the last one', async () => {
+          const allowed = { ...MOVEMENT, dateTime: '2026-06-16T10:00:00.000Z' };
+          const locked = { ...MOVEMENT, dateTime: '2026-05-20T10:00:00.000Z' };
+          const { db, results } = transactionDb({ values: [allowed, locked] });
+          const decide = jest.fn(value => {
+            if (value === null) {
+              return NOT_FOUND;
+            }
+            return value.dateTime === allowed.dateTime ? allow({ remarks: 'x' }) : LOCKED;
+          });
+
+          expect(await repositoryOn(db).updateMovementIf('departure', KEY, decide)).toEqual(LOCKED);
+          expect(decide.mock.calls).toEqual([[null], [allowed], [locked]]);
+          expect(committedValue(results)).toBeUndefined();
+        });
+
+        it('takes the patch decided for the last value, not one decided before', async () => {
+          const before = { ...MOVEMENT, remarks: 'a' };
+          const after = { ...MOVEMENT, remarks: 'b', createdBy: 'other@example.com' };
+          const { db, results } = transactionDb({ values: [before, after] });
+
+          await repositoryOn(db).updateMovementIf('departure', KEY,
+            value => (value === null ? NOT_FOUND : allow({ phone: `for ${value.remarks}` })));
+          expect(committedValue(results)).toEqual({ ...after, phone: 'for b' });
+        });
+
+        it('decides on a stale non-null first value too and still writes only what the server value gives', async () => {
+          const stale = { ...MOVEMENT, remarks: 'stale' };
+          const server = { ...MOVEMENT, remarks: 'server' };
+          const { db, results } = transactionDb({ first: stale, values: [server] });
+          const decide = jest.fn(value => (value === null ? NOT_FOUND : allow({ phone: value.remarks })));
+
+          await repositoryOn(db).updateMovementIf('departure', KEY, decide);
+          expect(decide.mock.calls).toEqual([[stale], [server]]);
+          expect(committedValue(results)).toEqual({ ...server, phone: 'server' });
+        });
+
+        it('rejects when an allowed update was not committed, without the patch in the error', async () => {
+          const { db } = transactionDb({ values: [{ ...MOVEMENT }], committed: false });
+
+          const error = await repositoryOn(db).updateMovementIf('departure', KEY,
+            value => (value === null ? NOT_FOUND : allow({ email: 'secret@example.com' }))).catch(e => e);
+          expect(error).toBeInstanceOf(Error);
+          expect(error.message).toBe('Movement update was not committed');
+          expect(error.stack).not.toContain('secret@example.com');
+        });
+
+        it('runs without applying attempts to the local cache first', async () => {
+          const { db, transaction } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+          await repositoryOn(db).updateMovementIf('departure', KEY, value => (value === null ? NOT_FOUND : allow({ remarks: 'x' })));
+          expect(transaction).toHaveBeenCalledWith(expect.any(Function), undefined, false);
+        });
+
+        it('passes a failing transaction on', async () => {
+          const failure = new Error('transaction failed');
+          const { db } = transactionDb({ failure });
+
+          await expect(repositoryOn(db).updateMovementIf('departure', KEY, () => allow({}))).rejects.toBe(failure);
+        });
+
+        it('aborts and rejects with the error when the decision throws; the update itself never throws', async () => {
+          const { db, results, thrown } = transactionDb({ values: [{ ...MOVEMENT }] });
+          const failure = new TypeError('existing must be an object or null');
+
+          await expect(repositoryOn(db).updateMovementIf('departure', KEY, value => {
+            if (value === null) {
+              return NOT_FOUND;
+            }
+            throw failure;
+          })).rejects.toBe(failure);
+          expect(thrown).toEqual([]);
+          expect(committedValue(results)).toBeUndefined();
+        });
+
+        it.each([
+          ['a path', { 'remarks/x': 'y' }],
+          ['a dot (priority)', { '.priority': 1 }],
+          ['a dot (value)', { '.value': 1 }],
+          ['a server value', { negativeTimestamp: { '.sv': 'timestamp' } }],
+          ['a nested path', { paymentMethod: { method: 'cash', 'a/b': 1 } }],
+          ['a hash', { 'a#b': 1 }],
+          ['a dollar', { $x: 1 }],
+          ['a bracket', { 'a]': 1 }],
+          ['an empty key', { '': 1 }],
+          ['a control character', { 'a\u0007b': 1 }],
+          ['more than 768 bytes', { ['ä'.repeat(385)]: 1 }],
+        ])('never writes a patch with a key holding %s: aborts and rejects', async (label, patch) => {
+          const { db, results, thrown } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+          await expect(repositoryOn(db).updateMovementIf('departure', KEY, value => (value === null ? NOT_FOUND : allow(patch))))
+            .rejects.toThrow(TypeError);
+          expect(thrown).toEqual([]);
+          expect(committedValue(results)).toBeUndefined();
+        });
+
+        it('never removes the movement through an update: a patch that leaves nothing aborts', async () => {
+          const current = { remarks: 'x' };
+          const { db, results } = transactionDb({ values: [current] });
+
+          const outcome = await repositoryOn(db).updateMovementIf('departure', KEY,
+            value => (value === null ? NOT_FOUND : allow({ remarks: null }))).catch(error => ({ rejected: error }));
+          expect(outcome.ok).not.toBe(true);
+          expect(committedValue(results)).toBeUndefined();
+        });
+
+        it.each([
+          ['a/b'], ['a.b'], [''], ['k'.repeat(129)], [7], [undefined], [null], ['-x/../y'],
+        ])('never touches the database for the key %p', async key => {
+          const { db, transaction } = transactionDb({ values: [{ ...MOVEMENT }] });
+          const decide = jest.fn(() => allow({ remarks: 'x' }));
+
+          await expect(repositoryOn(db).updateMovementIf('departure', key, decide)).rejects.toThrow(TypeError);
+          expect(db.ref).not.toHaveBeenCalled();
+          expect(transaction).not.toHaveBeenCalled();
+          expect(decide).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ['undefined', { remarks: undefined }],
+          ['NaN', { mtow: NaN }],
+          ['a nested function', { paymentMethod: { method: () => 'cash' } }],
+        ])('never writes a patch holding %s: aborts and rejects', async (label, patch) => {
+          const { db, results, thrown } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+          await expect(repositoryOn(db).updateMovementIf('departure', KEY, value => (value === null ? NOT_FOUND : allow(patch))))
+            .rejects.toThrow(TypeError);
+          expect(thrown).toEqual([]);
+          expect(committedValue(results)).toBeUndefined();
+        });
+
+        it.each([
+          ['null', null], ['an array', [{ remarks: 'x' }]], ['a string', 'x'],
+        ])('never writes a patch that is %s: aborts and rejects', async (label, patch) => {
+          const { db, results, thrown } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+          await expect(repositoryOn(db).updateMovementIf('departure', KEY, value => (value === null ? NOT_FOUND : allow(patch))))
+            .rejects.toThrow(TypeError);
+          expect(thrown).toEqual([]);
+          expect(committedValue(results)).toBeUndefined();
+        });
+
+        it.each([['a string', 'x'], ['a number', 7], ['an array', ['x']]])(
+          'never merges a patch into a stored value that is %s: aborts and rejects', async (label, value) => {
+            const { db, results, thrown } = transactionDb({ values: [value] });
+
+            await expect(repositoryOn(db).updateMovementIf('departure', KEY, () => allow({ remarks: 'x' })))
+              .rejects.toThrow(TypeError);
+            expect(thrown).toEqual([]);
+            expect(committedValue(results)).toBeUndefined();
+          });
+
+        it.each([['undefined', undefined], ['null', null], ['a boolean', true]])(
+          'aborts and rejects when the decision is %s, also on nothing', async (label, decision) => {
+            const { db, results, thrown } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+            await expect(repositoryOn(db).updateMovementIf('departure', KEY, () => decision)).rejects.toThrow(TypeError);
+            expect(thrown).toEqual([]);
+            expect(results).toEqual([undefined, undefined]);
+          });
+
+        it('merges a patch field named like an Object.prototype member as an own field', async () => {
+          const { db, results } = transactionDb({ values: [{ ...MOVEMENT }] });
+          const patch = JSON.parse('{"__proto__": {"polluted": true}, "remarks": "x"}');
+
+          await repositoryOn(db).updateMovementIf('departure', KEY, value => (value === null ? NOT_FOUND : allow(patch)));
+          const written = committedValue(results);
+          expect(Object.getPrototypeOf(written)).toBe(Object.prototype);
+          expect(Object.prototype.hasOwnProperty.call(written, '__proto__')).toBe(true);
+          expect(({}).polluted).toBeUndefined();
+        });
+
+        it.each([['departures'], ['__proto__'], ['constructor'], [undefined]])('rejects the movement type %p without a transaction', async type => {
+          const { db, transaction } = transactionDb({ values: [{ ...MOVEMENT }] });
+
+          await expect(repositoryOn(db).updateMovementIf(type, KEY, () => allow({}))).rejects.toThrow(TypeError);
+          expect(db.ref).not.toHaveBeenCalled();
+          expect(transaction).not.toHaveBeenCalled();
+        });
       });
     });
 

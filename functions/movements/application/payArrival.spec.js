@@ -54,7 +54,7 @@ function repositoryWith({ arrival, facts = {}, feeLater, settings = NO_LOCK, sto
       return { ...decision, arrival: current };
     }),
     // Ports the payment must not use: it writes only through the transaction.
-    updateMovement: jest.fn(async () => undefined),
+    updateMovementIf: jest.fn(async () => { throw new Error('no movement update expected'); }),
     createMovement: jest.fn(async () => 'x'),
   };
   return repository;
@@ -214,7 +214,7 @@ describe('functions', () => {
         // The method is recorded before the payment exists, so a paid payment always finds it pending.
         expect(repository.recordPaymentMethodIf.mock.invocationCallOrder[0])
           .toBeLessThan(cardPayments.create.mock.invocationCallOrder[0]);
-        expect(repository.updateMovement).not.toHaveBeenCalled();
+        expect(repository.updateMovementIf).not.toHaveBeenCalled();
       });
 
       it('sends only a pilot of the pilot app back to the pilot app from the checkout', async () => {
