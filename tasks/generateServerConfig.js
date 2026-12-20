@@ -299,6 +299,38 @@ function buildCentralLoginOnly(project, env, merged) {
   return true;
 }
 
+/**
+ * Whether the instance signs pilots in with Firebase Authentication
+ * (`firebaseAuth`). Firebase Authentication runs globally, not in Europe;
+ * instances that turn it off (`false`) sign pilots in with the central
+ * login alone. Absent means true (today's behaviour); only the boolean
+ * false turns it off, any other value is refused (null too: a switch that
+ * turns off the authentication must be explicit). False needs the central
+ * login alone (`centralLoginOnly` and what it needs): the e-mail code, this
+ * instance's passkeys and the username/password login all end in a Firebase
+ * custom token. Pure; the web app's build (webpack.config.js) checks the
+ * same. Nothing reads the switch yet but the validation and the built
+ * configs: later steps switch the functions and the app to the instance's
+ * own sessions.
+ */
+function buildFirebaseAuth(project, env, merged) {
+  if (!hasOwn(merged, 'firebaseAuth')) {
+    return true;
+  }
+  const value = merged.firebaseAuth;
+  if (typeof value !== 'boolean') {
+    throw configError(project, env, 'firebaseAuth', `must be a boolean: ${JSON.stringify(value)}`);
+  }
+  if (value) {
+    return true;
+  }
+  if (!buildCentralLoginOnly(project, env, merged)) {
+    throw configError(project, env, 'firebaseAuth',
+      'false needs centralLoginOnly true: only the central login signs in without Firebase Authentication');
+  }
+  return false;
+}
+
 // --- the pilot app (GET /app/config, functions/pilotApp) --------------------
 
 const DEFAULT_TIME_ZONE = 'Europe/Zurich';
@@ -843,6 +875,7 @@ function buildServerConfig(project, conf, env) {
   const centralSignIn = buildCentralSignIn(project, env, merged);
   // Validated only: the functions do not need it.
   buildCentralLoginOnly(project, env, merged);
+  const firebaseAuth = buildFirebaseAuth(project, env, merged);
   assertMovementAerodromeIsTopLevel(project, env, conf, { ICAO, ...aerodromeRest });
 
   const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
@@ -883,6 +916,11 @@ function buildServerConfig(project, conf, env) {
     themeColor: buildThemeColor(project, env, merged),
     appUrl: buildAppUrl(project, env, merged, firebaseProjectId),
     departureCommitRequirements: buildCommitRequirements(project, env, merged),
+    // Whether the instance signs in with Firebase Authentication; always a
+    // boolean here. The functions' fallback (functions/projectConfig.js,
+    // DISABLED) lacks it, so readers treat only false as off. Not read by
+    // the functions yet (later steps).
+    firebaseAuth,
     ...buildFeeTables(project, env, conf.aerodrome),
     ...centralLogin,
     ...(centralSignIn ? { centralSignIn } : {})
@@ -933,6 +971,7 @@ module.exports = {
   buildServerConfigFor,
   buildCentralSignIn,
   buildCentralLoginOnly,
+  buildFirebaseAuth,
   CENTRAL_SIGN_IN_PATH,
   buildMovementDetection,
   mergeEnvironment,

@@ -3,7 +3,7 @@ const path = require('path');
 const webpack = require('webpack');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { GenerateSW } = require('workbox-webpack-plugin');
-const { buildCentralSignIn, buildCentralLoginOnly } = require('./tasks/generateServerConfig');
+const { buildCentralSignIn, buildCentralLoginOnly, buildFirebaseAuth } = require('./tasks/generateServerConfig');
 
 const projectName = process.env.npm_config_project || 'lszt';
 
@@ -15,13 +15,15 @@ const env = projectConf.environments[envName];
 const { environments, ...projectConfWithoutEnvironments } = projectConf;
 const mergedConf = { ...projectConfWithoutEnvironments, ...env };
 
-// The app reads centralLoginOnly from __CONF__; a flag without what it needs
-// (tasks/generateServerConfig.js) fails the build.
+// The app reads centralLoginOnly from __CONF__ and gets firebaseAuth there
+// (not read yet), always as a boolean like the functions' config; a flag
+// without what it needs (tasks/generateServerConfig.js) fails the build.
 buildCentralLoginOnly(projectName, envName, mergedConf);
+const firebaseAuth = buildFirebaseAuth(projectName, envName, mergedConf);
 
 const globals = {
   __DEV__: process.env.DEV || false,
-  __CONF__: projects.packinize(mergedConf),
+  __CONF__: projects.packinize({ ...mergedConf, firebaseAuth }),
   __THEME__: JSON.stringify(projectConf.theme),
   __FIREBASE_PROJECT_ID__: JSON.stringify(env.firebaseProjectId),
   __FIREBASE_API_KEY__: JSON.stringify(env.firebaseApiKey),

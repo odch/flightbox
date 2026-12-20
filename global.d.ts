@@ -39,7 +39,17 @@ declare module '*.css';
 declare module 'moment/locale/*';
 
 declare var __DEV__: boolean;
-declare var __CONF__: any;
+// The project's configuration merged with the environment's
+// (webpack.config.js); untyped but for the keys below.
+interface FlightboxConf {
+  [key: string]: any;
+  // Whether the instance signs in with Firebase Authentication. The build
+  // always sets it (absent in the project means true, buildFirebaseAuth in
+  // tasks/generateServerConfig.js), but specs stub __CONF__ without it:
+  // readers test `=== false` (absent means on). Not read yet.
+  firebaseAuth?: boolean;
+}
+declare var __CONF__: FlightboxConf;
 declare var __THEME__: string;
 declare var __FIREBASE_PROJECT_ID__: string;
 declare var __FIREBASE_API_KEY__: string;
