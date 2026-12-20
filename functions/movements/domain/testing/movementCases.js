@@ -690,6 +690,73 @@ function lockCases(type, policy) {
   add('create with a non-string lockDateIso',
     { settings: { lockDate: LOCK_DATE, lockDateIso: 12345 }, input: at(DATE_TIME) },
     policy.lockOnDateTime ? locked() : accepted());
+
+  // The numeric fallback while lockDateIso is absent, for the stored and the
+  // next state (the fallback branches of the ISO lock).
+  const numericOnly = { lockDate: LOCK_DATE };
+  add('update of a locked movement while lockDateIso is absent',
+    { settings: numericOnly, op: 'update', existing: consistent(BEFORE_LOCK), input: { remarks: 'x' } }, locked());
+  add('delete of a locked movement while lockDateIso is absent',
+    { settings: numericOnly, op: 'delete', existing: consistent(BEFORE_LOCK) }, locked());
+  add('update moving a locked movement out while lockDateIso is absent',
+    { settings: numericOnly, op: 'update', existing: consistent(BEFORE_LOCK), input: { dateTime: DATE_TIME } }, locked());
+  add('update moving a movement into the lock while lockDateIso is absent',
+    { settings: numericOnly, op: 'update', existing: consistent(DATE_TIME), input: { dateTime: BEFORE_LOCK } }, locked());
+  // Nothing stored: the domain reports it, the rules refuse the empty write
+  // (in a lock period no branch of the lock applies to it).
+  add('delete of a movement that does not exist',
+    { op: 'delete', existing: null }, denied(CODES.FAILED_PRECONDITION, REASONS.NOT_FOUND));
+  return cases;
+}
+
+// Cases that probe single conditions of the rules no other case singles
+// out: each is rejected by the rules because of exactly that condition.
+function rulesProbeCases(type, policy) {
+  const cases = [];
+  const add = (name, props, expected) => cases.push(makeCase(`${type}: probe ${name}`, { type, ...props, expected }));
+  const create = (name, overrides, expected) => add(name, { input: inputFor(type, policy, overrides) }, expected);
+  const routeField = type === 'departure' ? 'departureRoute' : 'arrivalRoute';
+
+  // Only 'circuits' depends on the location: another route from/to this
+  // aerodrome is still checked against the list.
+  create(`unknown ${routeField} from/to this aerodrome`, { [routeField]: 'nowhere', location: policy.icao },
+    invalid([routeField, REASONS.NOT_ALLOWED]));
+
+  // Values no JSON client confuses with a string or a number.
+  [...STRING_FIELDS.common, ...STRING_FIELDS[type]].forEach(([field]) =>
+    create(`${field} as a boolean`, { [field]: true }, invalid([field, REASONS.NOT_A_STRING])));
+  create('email as a boolean', { email: true }, invalid(['email', REASONS.NOT_A_STRING]));
+  [...NUMBER_FIELDS.common, ...NUMBER_FIELDS[type]].forEach(([field]) =>
+    create(`${field} as an object`, { [field]: { value: 1 } }, invalid([field, REASONS.NOT_A_NUMBER])));
+
+  // The order key derives from the stored owner, which an update does not
+  // validate: a stored owner of 400 characters gives a key over 320.
+  const longOwner = 'a'.repeat(388) + '@example.com';
+  add('update of a movement stored with a createdBy of 400 characters',
+    { op: 'update', actor: ACTORS.admin, existing: stored(type, policy, { createdBy: longOwner }), input: { remarks: 'x' } },
+    invalid(['createdBy_orderKey', REASONS.TOO_LONG]));
+
+  if (type === 'arrival') {
+    const update = (name, storedMethod, paymentMethod, expected) => add(name, {
+      op: 'update',
+      existing: stored(type, policy, { createdBy: ACTORS.pilot.email, paymentMethod: storedMethod }),
+      input: { paymentMethod },
+    }, expected);
+    const invoice = { method: 'invoice', invoiceRecipientName: 'Acme AG' };
+    update('changing the invoice recipient', invoice, { method: 'invoice', invoiceRecipientName: 'Other AG' },
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('dropping the invoice recipient', invoice, { method: 'invoice' },
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    // Stored values the rules would no longer take, rewritten unchanged.
+    update('rewriting a stored unknown payment method unchanged', { method: 'bitcoin' }, { method: 'bitcoin' },
+      invalid(['paymentMethod.method', REASONS.NOT_ALLOWED]));
+    const longRecipient = { method: 'invoice', invoiceRecipientName: 'x'.repeat(201) };
+    update('rewriting a stored invoice recipient of 201 characters unchanged', longRecipient, { ...longRecipient },
+      invalid(['paymentMethod.invoiceRecipientName', REASONS.TOO_LONG]));
+    const numericRecipient = { method: 'invoice', invoiceRecipientName: 5 };
+    update('rewriting a stored numeric invoice recipient unchanged', numericRecipient, { ...numericRecipient },
+      invalid(['paymentMethod.invoiceRecipientName', REASONS.NOT_A_STRING]));
+  }
   return cases;
 }
 
@@ -709,6 +776,8 @@ function buildCases(policy) {
     ...accessCases('arrival', policy),
     ...lockCases('departure', policy),
     ...lockCases('arrival', policy),
+    ...rulesProbeCases('departure', policy),
+    ...rulesProbeCases('arrival', policy),
   ];
 }
 
