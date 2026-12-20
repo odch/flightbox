@@ -20,6 +20,10 @@ const GUEST = { uid: 'guest', email: null, isAdmin: false };
 // The shared guest session after its account was given the pilot's address.
 const GUEST_WITH_EMAIL = { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false };
 const ADMIN = { uid: 'admin-uid', email: null, isAdmin: true };
+// A verified flag next to an empty address, or next to a value that is no
+// string: no address at all (the rules see no e-mail, authOverrideFor).
+const VERIFIED_EMPTY = { uid: 'empty-uid', email: '', emailVerified: true, isAdmin: false };
+const VERIFIED_NUMBER = { uid: 'number-uid', email: 5, emailVerified: true, isAdmin: false };
 
 const DATE_TIME = '2026-06-16T10:00:00.000Z';
 
@@ -80,6 +84,14 @@ describe('movement domain', () => {
         ['guest with the pilot address updates the pilot movement', GUEST_WITH_EMAIL, owned(), owned(), NOT_OWNER],
         ['guest with the pilot address deletes the pilot movement', GUEST_WITH_EMAIL, owned(), null, NOT_OWNER],
         ['guest with an address still creates ownerless', GUEST_WITH_EMAIL, null, movement(), OK],
+        ['verified empty address creates owned by an empty address', VERIFIED_EMPTY, null, owned(''), NOT_OWNER],
+        ['verified empty address creates ownerless', VERIFIED_EMPTY, null, movement(), NOT_OWNER],
+        ['verified empty address updates a movement owned by an empty address', VERIFIED_EMPTY, owned(''), owned(''),
+          NOT_OWNER],
+        ['verified empty address deletes a movement owned by an empty address', VERIFIED_EMPTY, owned(''), null,
+          NOT_OWNER],
+        ['verified non-string address updates a movement owned by it', VERIFIED_NUMBER, owned(5), owned(5), NOT_OWNER],
+        ['verified non-string address deletes a movement owned by it', VERIFIED_NUMBER, owned(5), null, NOT_OWNER],
       ])('%s', (label, actor, existing, next, expected) => {
         expect(checkWriteAccess({ actor, existing, next, policy: PERSONAL })).toEqual(expected);
       });
@@ -227,6 +239,8 @@ describe('movement domain', () => {
         ['owner\'s address unverified', UNVERIFIED_PILOT, owned(), false],
         ['owner\'s address without the verified flag', UNFLAGGED_PILOT, owned(), false],
         ['guest with the owner\'s address', GUEST_WITH_EMAIL, owned(), false],
+        ['verified empty address, movement owned by an empty address', VERIFIED_EMPTY, owned(''), false],
+        ['verified non-string address, movement owned by it', VERIFIED_NUMBER, owned(5), false],
       ])('%s', (label, actor, stored, expected) => {
         expect(isOwnerOrAdmin({ actor, movement: stored, policy: PERSONAL })).toBe(expected);
       });
@@ -270,13 +284,14 @@ describe('movement domain', () => {
     const OTHER = { uid: 'other-uid', email: 'other@example.com', emailVerified: true, isAdmin: false };
     const ACTORS = {
       admin: ADMIN, pilot: PILOT, other: OTHER, unverified: UNVERIFIED_PILOT, unflagged: UNFLAGGED_PILOT,
-      guest: GUEST, guestWithEmail: GUEST_WITH_EMAIL, kiosk: KIOSK,
+      guest: GUEST, guestWithEmail: GUEST_WITH_EMAIL, kiosk: KIOSK, verifiedEmpty: VERIFIED_EMPTY,
     };
     const MOVEMENTS = {
       own: owned(),
       foreign: owned('other@example.com'),
       ownerless: movement(),
       otherCase: owned('Pilot@Example.com'),
+      emptyOwner: owned(''),
     };
     const table = Object.entries(ACTORS).flatMap(([actorName, actor]) =>
       Object.entries(MOVEMENTS).flatMap(([movementName, stored]) =>
@@ -300,6 +315,7 @@ describe('movement domain', () => {
       ['guest, owned movement', GUEST, owned(), false],
       ['guest with the owner\'s address, owned movement', GUEST_WITH_EMAIL, owned(), false],
       ['guest with the owner\'s address, ownerless movement', GUEST_WITH_EMAIL, movement(), true],
+      ['verified empty address, movement owned by an empty address', VERIFIED_EMPTY, owned(''), false],
     ])('personal access: %s', (label, actor, stored, expected) => {
       expect(mayActAsWriter({ actor, movement: stored, policy: PERSONAL })).toBe(expected);
     });

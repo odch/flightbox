@@ -37,9 +37,14 @@ const isOwnedBy = (movement, email) => hasOwner(movement) && ownValue(movement, 
 // one (`auth.token.email_verified === true` in the rules). Any account can
 // carry an address it never proved, e.g. one registered with a password
 // through the public API key, or the shared guest account after its session
-// set one; such an address owns nothing.
+// set one; such an address owns nothing. Only a non-empty string is an
+// address (as prepareWrite and authOverrideFor take it): the rules see no
+// e-mail otherwise, so a verified flag next to '' owns nothing either, not
+// even a movement stored with an empty createdBy.
+const isAddress = email => typeof email === 'string' && email !== '';
+
 const ownerEmailOf = actor =>
-  (actor.emailVerified === true && exists(actor.email) ? actor.email : null);
+  (actor.emailVerified === true && isAddress(actor.email) ? actor.email : null);
 
 function isOwnershipAllowed({ actor, existing, next }) {
   if (actor.isAdmin === true) {

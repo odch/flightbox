@@ -43,6 +43,10 @@ const ACTORS = Object.freeze({
 const IMPOSTORS = Object.freeze({
   unverifiedPilot: { uid: 'unverified-pilot-uid', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
   guestWithEmail: { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
+  // A verified flag next to an empty address proves no address: the rules
+  // see no e-mail (authOverrideFor sends none), so it owns nothing, not
+  // even a movement stored with an empty createdBy.
+  verifiedEmptyEmail: { uid: 'empty-email-uid', email: '', emailVerified: true, isAdmin: false },
 });
 
 // /admins/<uid> as the database holds it for these actors.
@@ -127,7 +131,7 @@ const inputFor = (type, policy, overrides) =>
 function stored(type, policy, { createdBy, ...overrides } = {}) {
   const movement = inputFor(type, policy, {});
   movement.negativeTimestamp = -Date.parse(movement.dateTime);
-  if (createdBy) {
+  if (typeof createdBy === 'string') {
     movement.createdBy = createdBy;
     movement.createdBy_orderKey = toOrderKey(createdBy, movement.negativeTimestamp);
   }
@@ -611,6 +615,11 @@ function accessCases(type, policy) {
     add(`${name} deletes the pilot movement`,
       { op: 'delete', actor, existing: owned(ACTORS.pilot.email) }, personal(notOwner()));
   });
+  const { verifiedEmptyEmail } = IMPOSTORS;
+  add('verified empty e-mail updates a movement stored with an empty createdBy',
+    { op: 'update', actor: verifiedEmptyEmail, existing: owned(''), input: edit }, personal(notOwner()));
+  add('verified empty e-mail deletes a movement stored with an empty createdBy',
+    { op: 'delete', actor: verifiedEmptyEmail, existing: owned('') }, personal(notOwner()));
   return cases;
 }
 
