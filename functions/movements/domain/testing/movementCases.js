@@ -701,7 +701,8 @@ function lockCases(type, policy) {
     policy.lockOnDateTime ? locked() : accepted());
 
   // The numeric fallback while lockDateIso is absent, for the stored and the
-  // next state (the fallback branches of the ISO lock).
+  // next state (test/rules/movementRulesMutation.js: the fallback branches
+  // of the ISO lock).
   const numericOnly = { lockDate: LOCK_DATE };
   add('update of a locked movement while lockDateIso is absent',
     { settings: numericOnly, op: 'update', existing: consistent(BEFORE_LOCK), input: { remarks: 'x' } }, locked());
@@ -718,8 +719,9 @@ function lockCases(type, policy) {
   return cases;
 }
 
-// Cases that probe single conditions of the rules no other case singles
-// out: each is rejected by the rules because of exactly that condition.
+// Cases that probe single conditions of the rules no other case singles out
+// (found by test/rules/movementRulesMutation.js): each is rejected by the
+// rules because of exactly that condition.
 function rulesProbeCases(type, policy) {
   const cases = [];
   const add = (name, props, expected) => cases.push(makeCase(`${type}: probe ${name}`, { type, ...props, expected }));

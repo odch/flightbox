@@ -21,6 +21,7 @@ const projects = require('../../../projects');
 // variant deciding exactly like it.
 const RULES_SCRIPTS = [
   'movementDomainParity.rules.js',
+  'movementRulesMutation.js',
 ].map(name => path.join(__dirname, '../../../test/rules', name));
 
 const ownSignature = (project, env) => {
