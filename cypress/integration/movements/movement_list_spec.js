@@ -201,26 +201,19 @@ describe('movements', () => {
     });
 
     it('refuses a direct read or write of the associations and the change marker', () => {
+      // Requests to the database's REST API with the admin's ID token
       ['/movementAssociations', '/movementAssociations/departures', '/movementChanges',
         '/movementChanges/version'].forEach(path => {
-        cy.window()
-          .then(win => win.firebase.getRef(path).once('value').then(
-            () => 'read',
-            e => String(e && e.message)))
-          .should('match', /permission/i);
+        cy.expectDatabaseRefusal('GET', path);
       });
       // A client that could write the marker would make every open list
       // read its window again; one that could write an association would
-      // link movements of others.
+      // link movements of others. PATCH merges like the SDK's update().
       [
         ['/movementChanges', { version: 1 }],
         ['/movementAssociations/departures', { 'cypress-locked-check': { type: 'none' } }],
       ].forEach(([path, value]) => {
-        cy.window()
-          .then(win => win.firebase.getRef(path).update(value).then(
-            () => 'written',
-            e => String(e && e.message)))
-          .should('match', /permission/i);
+        cy.expectDatabaseRefusal('PATCH', path, value);
       });
     });
 
