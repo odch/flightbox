@@ -24,7 +24,7 @@
 'use strict';
 
 const { emulatorRulesFor } = require('./emulatorRules');
-const { namespaceRunner, inPool } = require('./emulatorWrites');
+const { namespaceRunner, inPool, laneNamespaces } = require('./emulatorWrites');
 const { fuzzCases, accessFuzzCases, seedOf, caseSource } = require('./movementFuzz');
 const { deployedVariantNames, loadVariant } = require('../../functions/movements/domain/testing/projectPolicies');
 const { decide } = require('../../functions/movements/domain/testing/decide');
@@ -62,14 +62,14 @@ async function rulesOutcome(runner, testCase, decision, key) {
   }
 }
 
-async function runVariant(variantName, variantIndex) {
+async function runVariant(variantName) {
   const variant = loadVariant(variantName);
   const rules = JSON.parse(emulatorRulesFor(variant.rulesConfig, { env: variant.env, project: variant.project }));
   const cases = [
     ...fuzzCases(variant.policy, { seed: seedOf(variantName, SEED), count: COUNT }),
     ...accessFuzzCases(variant.policy, { seed: seedOf(`${variantName}/access`, SEED), count: ACCESS_COUNT }),
   ];
-  const runners = Array.from({ length: CONCURRENCY }, (_, lane) => namespaceRunner(`fuzz-${variantIndex}-${lane}`));
+  const runners = laneNamespaces('fuzz', CONCURRENCY).map(namespaceRunner);
   await Promise.all(runners.map(runner => runner.reset(rules)));
 
   const results = await inPool(cases, CONCURRENCY, async (testCase, lane) => {
@@ -101,8 +101,8 @@ async function runVariant(variantName, variantIndex) {
 
 (async () => {
   let gaps = 0;
-  for (const [index, name] of deployedVariantNames().entries()) {
-    gaps += await runVariant(name, index);
+  for (const name of deployedVariantNames()) {
+    gaps += await runVariant(name);
   }
   if (gaps > 0) {
     console.error(`\n${gaps} fuzz case(s) the rules reject but the movement API accepts`);

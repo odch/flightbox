@@ -37,27 +37,47 @@ function urlFor(namespace, path, actor) {
 
 class RulesDenied extends Error {}
 
+// How long a request may wait for the emulator. A request it never answers
+// (seen once in CI, after a run of 503 answers) fails with that message
+// instead of after undici's five minutes.
+const REQUEST_TIMEOUT_MS = 60000;
+
+/**
+ * fetch() with a deadline for the answer and its body; resolves with the
+ * status and the body text. `what` names the request in the error.
+ */
+async function emulatorFetch(url, options, what, timeoutMs = REQUEST_TIMEOUT_MS) {
+  try {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+    return { status: response.status, text: await response.text() };
+  } catch (e) {
+    if (e && e.name === 'TimeoutError') {
+      throw new Error(`${what}: no answer from the emulator within ${timeoutMs / 1000} s`);
+    }
+    throw e;
+  }
+}
+
 /**
  * One REST request. actor: OWNER (past the rules), null (signed out) or an
  * actor of movementCases.js. Resolves when the database took it, rejects
  * with RulesDenied when the rules refused it.
  */
-async function request(namespace, method, path, body, actor = OWNER) {
+async function request(namespace, method, path, body, actor = OWNER, { timeoutMs } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (actor !== null) {
     headers.Authorization = 'Bearer owner';
   }
-  const response = await fetch(urlFor(namespace, path, actor), {
+  const { status, text } = await emulatorFetch(urlFor(namespace, path, actor), {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await response.text();
-  if (response.status === 401 && /permission denied/i.test(text)) {
+  }, `${method} ${path} in ${namespace}`, timeoutMs);
+  if (status === 401 && /permission denied/i.test(text)) {
     throw new RulesDenied(`${method} ${path} denied`);
   }
-  if (response.status !== 200) {
-    throw new Error(`${method} ${path} in ${namespace} failed: ${response.status} ${text.slice(0, 300)}`);
+  if (status !== 200) {
+    throw new Error(`${method} ${path} in ${namespace} failed: ${status} ${text.slice(0, 300)}`);
   }
 }
 
@@ -82,24 +102,23 @@ function reportRetry(namespace, status, attempt) {
  * the emulator now and then answers a rules PUT with 404 (the first PUT of
  * a new namespace) or 503 (instance inactive, also on a later reload);
  * such a PUT is tried again, with growing pauses, at most RULES_ATTEMPTS
- * times in all, each retry reported on stderr. Any other answer fails at
- * once.
+ * times in all, each retry reported on stderr. Any other answer, and no
+ * answer within the timeout, fails at once.
  */
-async function loadRules(namespace, rulesObject, { pause = rulesPause, onRetry = reportRetry } = {}) {
+async function loadRules(namespace, rulesObject, { pause = rulesPause, onRetry = reportRetry, timeoutMs } = {}) {
   for (let attempt = 1; ; attempt++) {
-    const response = await fetch(`http://${emulatorHost()}/.settings/rules.json?ns=${namespace}`, {
+    const { status, text } = await emulatorFetch(`http://${emulatorHost()}/.settings/rules.json?ns=${namespace}`, {
       method: 'PUT',
       headers: { Authorization: 'Bearer owner' },
       body: JSON.stringify(rulesObject),
-    });
-    if (response.status === 200) {
+    }, `Loading rules into ${namespace}`, timeoutMs);
+    if (status === 200) {
       return;
     }
-    const text = await response.text();
-    if (!RULES_NOT_READY.has(response.status) || attempt >= RULES_ATTEMPTS) {
-      throw new Error(`Loading rules into ${namespace} failed: ${response.status} ${text}`);
+    if (!RULES_NOT_READY.has(status) || attempt >= RULES_ATTEMPTS) {
+      throw new Error(`Loading rules into ${namespace} failed: ${status} ${text}`);
     }
-    onRetry(namespace, response.status, attempt);
+    onRetry(namespace, status, attempt);
     await new Promise(resolve => setTimeout(resolve, pause(attempt)));
   }
 }
@@ -173,6 +192,16 @@ function namespaceRunner(namespace) {
   };
 }
 
+/**
+ * The namespaces of a run's lanes, `<prefix>-0` ... `<prefix>-<count - 1>`.
+ * Every variant reuses them (reset() loads its rules and replaces the
+ * data), so a run creates `count` namespaces in all, not one set per
+ * variant: the emulator keeps every namespace it ever served.
+ */
+function laneNamespaces(prefix, count) {
+  return Array.from({ length: count }, (_, lane) => `${prefix}-${lane}`);
+}
+
 /** Runs `worker(item)` for every item with at most `limit` at a time. */
 async function inPool(items, limit, worker) {
   const results = new Array(items.length);
@@ -188,5 +217,5 @@ async function inPool(items, limit, worker) {
 }
 
 module.exports = {
-  namespaceRunner, inPool, request, loadRules, rulesPause, settingsOf, OWNER, RulesDenied,
+  namespaceRunner, inPool, laneNamespaces, request, loadRules, rulesPause, settingsOf, OWNER, RulesDenied,
 };

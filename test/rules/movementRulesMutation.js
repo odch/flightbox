@@ -13,8 +13,9 @@
  * finds the conditions no case probes: for every variant of
  * deployedVariantNames() it takes the built rules and generates relaxing
  * mutants of every `.write` and `.validate` rule under /departures and
- * /arrivals (rulesMutants.js). Each mutant gets its own emulator namespace
- * and the cases the original rules reject are written against it again. The
+ * /arrivals (rulesMutants.js). Each mutant is loaded into one of the run's
+ * lane namespaces (laneNamespaces, shared by all variants) and the cases
+ * the original rules reject are written against it again. The
  * mutant is killed by the first case its rules accept while the domain
  * rejects it. A mutant that is not killed is reported:
  *  - red:      some case it accepts is accepted by the domain too, though
@@ -39,7 +40,7 @@ const { emulatorRulesFor } = require('./emulatorRules');
 const {
   generateMutants, applyMutant, allowlistEntryFor, mutationVerdict, checkAllowlist, movementRuleSites,
 } = require('./rulesMutants');
-const { namespaceRunner, inPool } = require('./emulatorWrites');
+const { namespaceRunner, inPool, laneNamespaces } = require('./emulatorWrites');
 const ALLOWLIST = require('./movementRulesMutation.allow');
 const { deployedVariantNames, loadVariant } = require('../../functions/movements/domain/testing/projectPolicies');
 const { buildCases } = require('../../functions/movements/domain/testing/movementCases');
@@ -80,14 +81,14 @@ function casesFor(mutant, candidates) {
     .map(({ candidate }) => candidate);
 }
 
-async function runVariant(variantName, variantIndex) {
+async function runVariant(variantName) {
   const started = Date.now();
   const variant = loadVariant(variantName);
   const rules = JSON.parse(emulatorRulesFor(variant.rulesConfig, { env: variant.env, project: variant.project }));
   const all = buildCases(variant.policy).map((testCase, index) => ({
     index, testCase, decision: decide(variant.policy, testCase),
   }));
-  const runners = Array.from({ length: CONCURRENCY }, (_, lane) => namespaceRunner(`mut-${variantIndex}-${lane}`));
+  const runners = laneNamespaces('mut', CONCURRENCY).map(namespaceRunner);
 
   // The original rules: which cases they reject.
   await Promise.all(runners.map(runner => runner.reset(rules)));
@@ -178,8 +179,8 @@ function printVariant(result) {
   const names = deployedVariantNames().filter(name => !only || only.includes(name));
   const started = Date.now();
   const results = [];
-  for (const [index, name] of names.entries()) {
-    const result = await runVariant(name, index);
+  for (const name of names) {
+    const result = await runVariant(name);
     printVariant(result);
     results.push(result);
   }
