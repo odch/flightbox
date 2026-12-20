@@ -1,7 +1,10 @@
 'use strict';
 
-// Seeded fuzz inputs for movement writes (movementFuzzParity.rules.js). Pure:
-// the same seed and policy give the same cases. No Math.random.
+// Test helper: seeded fuzz inputs for movement writes. Pure: the same seed
+// and policy give the same cases. No Math.random. Since PR I3c the domain
+// is the only gate before the Admin SDK writes a movement; the cases run
+// through the domain (movementFuzz.spec.js) and through the API with the
+// real adapter on the emulator (test/rules/movementApiWriteCases.rules.js).
 //
 // From a valid movement of each type, each case mutates one to three fields
 // (or, for an update, writes a patch of one to three fields) with values a
@@ -31,9 +34,9 @@ const {
   departureInput,
   arrivalInput,
   stored,
-} = require('../../functions/movements/domain/testing/movementCases');
-const { movementFieldNames } = require('../../functions/movements/domain/validateMovement');
-const { toOrderKey } = require('../../functions/movements/domain/orderKey');
+} = require('./movementCases');
+const { movementFieldNames } = require('../validateMovement');
+const { toOrderKey } = require('../orderKey');
 
 // mulberry32: a small 32-bit PRNG, enough to spread the choices.
 function createRandom(seed) {
@@ -89,6 +92,11 @@ const PROTO_KEYS = ['__proto__', 'constructor', 'prototype', 'toString', 'valueO
 const UNKNOWN_KEYS = ['foo', 'Remarks', 'mtow ', 'createdby', 'paymentStatus', 'status', 'fee', 'x'.repeat(100),
   'ä', '\u{1F6E9}', '0', '-1'];
 
+// Keys the database does not take (paths, reserved characters, control
+// characters, empty, over 768 UTF-8 bytes).
+const INVALID_KEYS = ['a/b', 'paymentMethod/status', '$x', '.priority', '.value', 'a.b', '#', '[0]', '', 'a\u0007b',
+  'x'.repeat(769)];
+
 function stringValue(random) {
   const choice = random.int(3);
   if (choice === 0) {
@@ -128,7 +136,7 @@ function fieldToMutate(random, type) {
     return random.pick(PROTO_KEYS);
   }
   if (roll === 1) {
-    return random.pick(UNKNOWN_KEYS);
+    return random.pick(random.int(2) === 0 ? UNKNOWN_KEYS : INVALID_KEYS);
   }
   if (roll === 2) {
     return random.pick(movementFieldNames(OTHER_TYPE[type]));
@@ -347,5 +355,5 @@ function caseSource(testCase) {
 }
 
 module.exports = {
-  createRandom, seedOf, fuzzCases, accessFuzzCases, GENERATED_ACTORS, describe, caseSource, DATE_TIME,
+  createRandom, seedOf, fuzzCases, accessFuzzCases, GENERATED_ACTORS, PROTO_KEYS, describe, caseSource,
 };

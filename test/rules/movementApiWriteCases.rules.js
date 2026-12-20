@@ -1,33 +1,35 @@
 /**
- * Emulator parity: the movement API's writes with the Admin SDK (PR I3b-3)
- * vs. the built database rules, on every variant of deployedVariantNames().
+ * Emulator run: the movement API's writes with the Admin SDK (PR I3b-3)
+ * on the real adapter, against the domain's decisions, on every variant of
+ * deployedVariantNames().
  *
  * Run via: npm run test:rules (starts the RTDB emulator, then runs this).
  *
- * Until PR I3b-3 the API wrote as the caller and the rules re-checked every
- * write against the stored state; now it writes as the server and the
- * rules are no longer asked (PR I3c locks .write). So, for every create and
- * update of functions/movements/domain/testing/movementCases.js and a
- * seeded subset of the fuzz cases (movementFuzz.js: field mutations by
- * owner and admin, and every kind of actor on movements of other owners
- * under lock settings), and of these cases again by the actors STANDINS
- * adds (callers of the central login, uid login:<sub> as appAuth.js's
- * loginActor builds it, and logins on /settings/readAccess), on the same
- * seeded state of one namespace:
+ * The API writes as the server and the database rules lock every client
+ * out (PR I3c), so the domain is the only gate and the case table of
+ * functions/movements/domain/testing/movementCases.js the definition of
+ * who may write what. For every create and update of that table, of a
+ * seeded subset of the fuzz cases (domain/testing/movementFuzz.js: hostile
+ * field values and keys, actors and lock settings around the threshold),
+ * and of these cases again by the actors STANDINS adds (callers of the
+ * central login, uid login:<sub> as appAuth.js's loginActor builds it, and
+ * logins on /settings/readAccess), on the same seeded state of one
+ * namespace:
  *  - the API: the real use case (application/saveMovement.js) with the real
  *    adapter (adapters/rtdbMovementRepository.js) on firebase-admin writes
  *    the movement `<path>/api-<n>` (an update) or pushes a new one;
- *  - the rules: the payload the domain prepares for the same case
- *    (prepareWrite) is written as the caller through REST
- *    (auth_variable_override, emulatorWrites.js) to `<path>/rules-<n>`, a
- *    create as PUT, an update as PATCH.
+ *  - the reference: the payload the domain prepares for the same case
+ *    (prepareWrite) is written as the emulator's owner through REST
+ *    (emulatorWrites.js) to `<path>/ref-<n>`, a create as PUT, an update
+ *    as PATCH (merged like RTDB update()).
  * The run fails where
- *  - the API writes what the rules refuse to the caller;
- *  - both write, but the stored movements differ (the API must store
- *    exactly what the domain prepared, merged like update());
+ *  - the API's answer is not the domain's decision (decide() and what the
+ *    app's wizard requires, checkAppRules.js): a write where the domain
+ *    allows it, else the refusal with the domain's code, reason and
+ *    validation errors;
+ *  - the API writes, but the stored movement is not exactly what the domain
+ *    prepared (the reference);
  *  - the API refuses and still changed something (or created a movement);
- *  - the API refuses what the rules accept, unless the case falls under an
- *    entry of STRICTER, which says why the API is deliberately stricter;
  *  - the API throws, or sends a REST request (it writes with the Admin SDK
  *    only).
  * A second part changes the stored movement (deleted, another owner,
@@ -46,9 +48,9 @@
  *    refusal, and the API wrote nothing.
  * Neither ever re-creates a deleted movement.
  *
- * Environment: API_PARITY_FUZZ_COUNT (field cases per movement type and
- * variant, default 40), API_PARITY_ACCESS_COUNT (access cases per variant,
- * default 150), FUZZ_SEED (default 20261220), API_PARITY_CONCURRENCY
+ * Environment: API_WRITE_FUZZ_COUNT (field cases per movement type and
+ * variant, default 40), API_WRITE_ACCESS_COUNT (access cases per variant,
+ * default 150), FUZZ_SEED (default 20261220), API_WRITE_CONCURRENCY
  * (lanes, default 8).
  */
 'use strict';
@@ -66,14 +68,14 @@ const { getDatabase } = fromFunctions('firebase-admin/database');
 
 const { emulatorRulesFor } = require('./emulatorRules');
 const {
-  request, loadRules, laneNamespaces, inPool, settingsOf, OWNER, RulesDenied,
+  request, loadRules, laneNamespaces, inPool, settingsOf,
 } = require('./emulatorWrites');
-const { fuzzCases, accessFuzzCases, seedOf, caseSource } = require('./movementFuzz');
 const { deployedVariantNames, loadVariant } = require('../../functions/movements/domain/testing/projectPolicies');
 const {
   buildCases, ADMIN_SEED, ACTORS, BEFORE_LOCK, CUSTOMS_BASE_URL,
 } = require('../../functions/movements/domain/testing/movementCases');
 const { decide } = require('../../functions/movements/domain/testing/decide');
+const { fuzzCases, accessFuzzCases, seedOf } = require('../../functions/movements/domain/testing/movementFuzz');
 const { checkAppRules } = require('../../functions/movements/domain/checkAppRules');
 const { READ_ACCESS_SEED, ACTORS: READ_ACTORS } = require('../../functions/movements/domain/testing/readCases');
 const { toOrderKey } = require('../../functions/movements/domain/orderKey');
@@ -82,10 +84,10 @@ const { saveMovement } = require('../../functions/movements/application/saveMove
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
 const { createSyncWriter } = require('./syncWrite');
 
-const FUZZ_COUNT = Number(process.env.API_PARITY_FUZZ_COUNT || 40);
-const ACCESS_COUNT = Number(process.env.API_PARITY_ACCESS_COUNT || 150);
+const FUZZ_COUNT = Number(process.env.API_WRITE_FUZZ_COUNT || 40);
+const ACCESS_COUNT = Number(process.env.API_WRITE_ACCESS_COUNT || 150);
 const SEED = Number(process.env.FUZZ_SEED || 20261220);
-const CONCURRENCY = Number(process.env.API_PARITY_CONCURRENCY || 8);
+const CONCURRENCY = Number(process.env.API_WRITE_CONCURRENCY || 8);
 const EMULATOR_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
 
 const PATHS = { departure: 'departures', arrival: 'arrivals' };
@@ -105,28 +107,10 @@ globalThis.fetch = (resource, ...rest) => {
 };
 
 // ---------------------------------------------------------------------------
-// Where the API is deliberately stricter than the rules: it refuses a write
-// the rules accept from the caller. Each entry names the reason; a refusal
-// the rules would have accepted must match one, by the API's own answer
-// and the domain's decision for the case, or the run fails.
-const STRICTER = [
-  {
-    name: 'app-rules',
-    reason: 'checkAppRules.js: what the app\'s wizard requires beyond the rules (a runway, except for '
-      + 'helicopters where the aerodrome says so; a flight type offered for the aircraft category). Kept out '
-      + 'of the rules on purpose: stored movements may lack a runway or carry a flight type of another '
-      + 'category (saveMovement.projects.spec.js).',
-    matches: ({ result, decision }) => result.code === 'invalid-argument'
-      && decision.ok
-      && isDeepStrictEqual(result.validationErrors, decision.appErrors),
-  },
-];
-
-// ---------------------------------------------------------------------------
 // Actors the case tables do not have, each in the place of a table actor
-// in every write case of that actor. Today neither the domain nor the
-// rules give them other write rights than a pilot of their verified
-// address; these cases pin that (e.g. a login: caller never counts as an
+// in every write case of that actor. Today the domain gives them no other
+// write rights than a pilot of their verified address; these cases pin
+// that on the real adapter (e.g. a login: caller never counts as an
 // admin or guest, the read access list grants no write).
 //  - replaces: the table actor whose cases they take;
 //  - owns: the movements stored with the replaced actor's address as
@@ -231,6 +215,26 @@ function domainDecision(policy, testCase) {
   return { ...decision, appErrors, apiOk: decision.ok && appErrors.length === 0 };
 }
 
+// The API's refusal for a decision it does not allow, in the order
+// saveMovement.js documents: no access at all first (validation errors
+// would describe a movement the caller cannot touch), then the validation
+// errors (the domain's and the app's), then the remaining access refusal
+// (e.g. the lock).
+function expectedRefusal({ errors, appErrors, access }) {
+  if (!access.ok && access.code === 'permission-denied') {
+    return { ok: false, code: access.code, reason: access.reason };
+  }
+  if (errors.length > 0 || appErrors.length > 0) {
+    return { ok: false, code: 'invalid-argument', validationErrors: [...errors, ...appErrors] };
+  }
+  return { ok: false, code: access.code, reason: access.reason };
+}
+
+// The case in a failure message: who wrote what over what.
+const caseSource = ({ op, type, actor, existing, input, settings, customsBaseUrl }) => JSON.stringify({
+  op, type, actor: actor && actor.uid, existing, input, settings, customsBaseUrl,
+});
+
 // A lane: one namespace, an Admin app on it, the real adapter.
 function lane(namespace) {
   const credential = { getAccessToken: async () => ({ access_token: 'owner', expires_in: 3600 }) };
@@ -238,7 +242,7 @@ function lane(namespace) {
     projectId: namespace,
     databaseURL: `https://${namespace}.firebaseio.com`,
     credential,
-  }, `api-write-parity-${namespace}`);
+  }, `api-write-cases-${namespace}`);
   const db = getDatabase(app);
   const repository = createRtdbMovementRepository({ db: () => db });
   const read = async target => (await db.ref(target).once('value')).val();
@@ -269,69 +273,56 @@ async function runApi(laneOf, { policy, testCase, key, repository = laneOf.repos
   }
 }
 
-// 'accept', 'reject' (rules) or 'invalid' (the database refused the data).
-async function rulesOutcome(namespace, method, target, body, actor) {
-  try {
-    await request(namespace, method, target, body, actor);
-    return 'accept';
-  } catch (e) {
-    if (e instanceof RulesDenied) {
-      return 'reject';
-    }
-    if (/ 400 /.test(e.message)) {
-      return 'invalid';
-    }
-    throw e;
-  }
-}
-
 const describeResult = ({ result, error }) => (error
   ? `throws ${error.name}: ${error.message}`
   : (result.ok ? `writes (${result.created ? 'create' : 'update'})` : `refuses ${result.code} ${JSON.stringify(result.reason || result.validationErrors)}`));
 
 /**
- * One case: API and rules on the same seeded state. Resolves with
- * {failure?: text, stricter?: name}.
+ * One case: the API and the reference write of what the domain prepared,
+ * on the same seeded state. Resolves with {failure?: text, written?:
+ * boolean}.
  */
-async function parityCase(laneOf, policy, testCase, index) {
+async function writeCase(laneOf, policy, testCase, index) {
   const nodePath = PATHS[testCase.type];
   const apiKey = `api-${index}`;
-  const rulesKey = `rules-${index}`;
+  const refKey = `ref-${index}`;
   const decision = domainDecision(policy, testCase);
-  const seeded = testCase.op === 'update' ? { [apiKey]: testCase.existing, [rulesKey]: testCase.existing } : {};
+  const seeded = testCase.op === 'update' ? { [apiKey]: testCase.existing, [refKey]: testCase.existing } : {};
   await seed(laneOf, testCase, { [nodePath]: seeded });
 
   const api = await runApi(laneOf, { policy, testCase, key: testCase.op === 'update' ? apiKey : null });
   const afterApi = (await laneOf.read(nodePath)) || {};
-  const [method, body] = testCase.op === 'create'
-    ? ['PUT', decision.prepared.movement]
-    : ['PATCH', decision.prepared.patch];
-  const rules = await rulesOutcome(laneOf.namespace, method, `${nodePath}/${rulesKey}`, body, testCase.actor);
-  const rulesNode = await laneOf.read(`${nodePath}/${rulesKey}`);
 
   const fail = text => ({ failure: `${testCase.name}: ${text}\n      ${caseSource(testCase)}` });
   if (api.requests.length > 0) {
     return fail(`the API sent REST requests: ${api.requests.join(', ')}`);
   }
   if (api.error) {
-    return fail(`API ${describeResult(api)}; rules ${rules}`);
+    return fail(`API ${describeResult(api)}; the domain ${decision.apiOk ? 'allows' : 'refuses'} it`);
   }
   const { result } = api;
-  const newKeys = Object.keys(afterApi).filter(key => key !== apiKey && key !== rulesKey);
-  if (result.ok) {
-    if (rules !== 'accept') {
-      return fail(`API ${describeResult(api)}, rules ${rules} the write as the caller`);
+  const newKeys = Object.keys(afterApi).filter(key => key !== apiKey && key !== refKey);
+  if (decision.apiOk) {
+    if (!result.ok || result.created !== (testCase.op === 'create')) {
+      return fail(`API ${describeResult(api)}, the domain allows the ${testCase.op}`);
     }
-    const apiNode = testCase.op === 'create'
-      ? (newKeys.length === 1 && newKeys[0] === result.key ? afterApi[result.key] : undefined)
-      : afterApi[apiKey];
-    if (testCase.op === 'create' && newKeys.length !== 1) {
+    if (testCase.op === 'create' && (newKeys.length !== 1 || newKeys[0] !== result.key)) {
       return fail(`API create left ${newKeys.length} new movements (${newKeys.join(', ')}), key ${result.key}`);
     }
-    if (!isDeepStrictEqual(apiNode, rulesNode)) {
-      return fail(`stored differently: API ${JSON.stringify(apiNode)}\n      rules ${JSON.stringify(rulesNode)}`);
+    const [method, body] = testCase.op === 'create'
+      ? ['PUT', decision.prepared.movement]
+      : ['PATCH', decision.prepared.patch];
+    await request(laneOf.namespace, method, `${nodePath}/${refKey}`, body);
+    const refNode = await laneOf.read(`${nodePath}/${refKey}`);
+    const apiNode = testCase.op === 'create' ? afterApi[result.key] : afterApi[apiKey];
+    if (!isDeepStrictEqual(apiNode, refNode)) {
+      return fail(`stored differently: API ${JSON.stringify(apiNode)}\n      prepared ${JSON.stringify(refNode)}`);
     }
-    return {};
+    return { written: true };
+  }
+  const refusal = expectedRefusal(decision);
+  if (!isDeepStrictEqual(result, refusal)) {
+    return fail(`API ${describeResult(api)}, the domain ${JSON.stringify(refusal)}`);
   }
   // Refused: nothing written by the API.
   if (newKeys.length > 0) {
@@ -340,14 +331,7 @@ async function parityCase(laneOf, policy, testCase, index) {
   if (testCase.op === 'update' && !isDeepStrictEqual(afterApi[apiKey], testCase.existing)) {
     return fail(`API ${describeResult(api)} but changed the movement to ${JSON.stringify(afterApi[apiKey])}`);
   }
-  if (rules === 'accept') {
-    const entry = STRICTER.find(candidate => candidate.matches({ result, decision, testCase }));
-    if (!entry) {
-      return fail(`API ${describeResult(api)}, rules accept the write as the caller (no STRICTER entry)`);
-    }
-    return { stricter: entry.name };
-  }
-  return {};
+  return { written: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +377,7 @@ async function concurrencyCase(laneOf, policy, testCase, index, [label, change])
     updateMovementIf: async (type, key, decideFor) => {
       transactionRan = true;
       // The concurrent writer, not the API: outside the API's call.
-      await apiContext.exit(() => request(laneOf.namespace, 'PUT', `${PATHS[type]}/${key}`, changed, OWNER));
+      await apiContext.exit(() => request(laneOf.namespace, 'PUT', `${PATHS[type]}/${key}`, changed));
       return laneOf.repository.updateMovementIf(type, key, decideFor);
     },
   };
@@ -550,7 +534,7 @@ async function runVariant(variantName, lanes, syncWriter) {
   await Promise.all(lanes.map(laneOf => loadRules(laneOf.namespace, rules)));
 
   const results = await inPool(cases, lanes.length, (testCase, index) =>
-    parityCase(lanes[index], variant.policy, testCase, cases.indexOf(testCase)));
+    writeCase(lanes[index], variant.policy, testCase, cases.indexOf(testCase)));
   const updates = buildCases(variant.policy).filter(testCase => testCase.op === 'update');
   const races = updates.flatMap((testCase, index) => CHANGES.map(change => [testCase, index, change]));
   const raceResults = await inPool(races, lanes.length, ([testCase, index, change], laneIndex) =>
@@ -559,13 +543,10 @@ async function runVariant(variantName, lanes, syncWriter) {
     betweenAttemptsCase(lanes[laneIndex], variant.policy, testCase, index, change, syncWriter));
 
   const failures = [...results, ...raceResults, ...betweenResults].filter(result => result.failure);
-  const stricter = results.filter(result => result.stricter);
-  const byEntry = STRICTER.map(entry => `${entry.name} ${stricter.filter(r => r.stricter === entry.name).length}`);
-  console.log(`${variantName} (rules of ${variant.project}, ${variant.env}): ${cases.length} writes `
-    + `(${standIns.length} by stand-ins), `
+  console.log(`${variantName} (${variant.project}, ${variant.env}): ${cases.length} writes `
+    + `(${standIns.length} by stand-ins, ${results.filter(result => result.written).length} allowed), `
     + `${races.length} concurrent changes before and ${races.length} between attempts of the transaction `
     + `(${betweenResults.filter(result => result.decidedAgain).length} allowed, then decided again), `
-    + `stricter than the rules: ${byEntry.join(', ')}, `
     + `${failures.length} failure(s)`);
   failures.forEach(({ failure }) => console.error(`  ✗ ${failure}`));
   return failures.length;
@@ -587,10 +568,10 @@ async function runVariant(variantName, lanes, syncWriter) {
     await syncWriter.close();
   }
   if (failures > 0) {
-    console.error(`\n${failures} movement API write(s) disagree with the database rules or the domain`);
+    console.error(`\n${failures} movement API write(s) disagree with the domain`);
     process.exit(1);
   }
-  console.log('\nThe movement API writes exactly what the domain decides and never what the rules refuse');
+  console.log('\nThe movement API answers and writes exactly what the domain decides');
   process.exit(0);
 })().catch((e) => {
   console.error(e);

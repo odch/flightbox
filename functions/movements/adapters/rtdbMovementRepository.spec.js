@@ -505,7 +505,7 @@ describe('functions', () => {
         // undefined. `committed` overrides the outcome. Records what each
         // call returned and whether one threw (the SDK does not catch an
         // exception of an update run again on a server answer).
-        // test/rules/movementApiWriteParity.rules.js runs the adapter on
+        // test/rules/movementApiWriteCases.rules.js runs the adapter on
         // firebase-admin against the emulator.
         function transactionDb({ first = null, values = [], committed, failure } = {}) {
           const results = [];

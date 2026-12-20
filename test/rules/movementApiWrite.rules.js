@@ -17,8 +17,8 @@
  *    stored although the rules would refuse it to the caller;
  *  - an update of a movement deleted meanwhile answers 404 and re-creates
  *    nothing.
- * Every write the rules reject is rejected by the API as well:
- * movementApiWriteParity.rules.js, on every deployed variant.
+ * Every create and update of the case table, on every deployed variant:
+ * movementApiWriteCases.rules.js.
  * Only ID token verification is faked (tokens are "token-<uid>").
  */
 'use strict';

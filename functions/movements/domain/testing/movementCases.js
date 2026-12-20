@@ -1,10 +1,11 @@
 'use strict';
 
 // Test helper: the write cases of the movement domain, as one table per
-// project policy. Each case says what the domain must decide; the same table
-// feeds test/rules/movementDomainParity.rules.js, which asserts that the
-// built database rules decide the same (accept/reject) for the data the
-// domain would write.
+// project policy. Each case says what the domain must decide
+// (movementCases.spec.js); since PR I3c the database rules lock every
+// client out, so the table is the definition of who may write what. The
+// creates and updates also run through the API with the real adapter on
+// the emulator (test/rules/movementApiWriteCases.rules.js).
 //
 // Case: {name, type, op ('create'|'update'|'delete'), actor, existing,
 //        input, settings, customsBaseUrl, expected: {errors, access}}
@@ -701,8 +702,7 @@ function lockCases(type, policy) {
     policy.lockOnDateTime ? locked() : accepted());
 
   // The numeric fallback while lockDateIso is absent, for the stored and the
-  // next state (test/rules/movementRulesMutation.js: the fallback branches
-  // of the ISO lock).
+  // next state (the fallback branches of the ISO lock).
   const numericOnly = { lockDate: LOCK_DATE };
   add('update of a locked movement while lockDateIso is absent',
     { settings: numericOnly, op: 'update', existing: consistent(BEFORE_LOCK), input: { remarks: 'x' } }, locked());
@@ -719,9 +719,9 @@ function lockCases(type, policy) {
   return cases;
 }
 
-// Cases that probe single conditions of the rules no other case singles out
-// (found by test/rules/movementRulesMutation.js): each is rejected by the
-// rules because of exactly that condition.
+// Cases that probe single conditions no other case singles out (found by
+// mutating the database rules the domain had to match until PR I3c): each
+// is refused because of exactly that condition.
 function rulesProbeCases(type, policy) {
   const cases = [];
   const add = (name, props, expected) => cases.push(makeCase(`${type}: probe ${name}`, { type, ...props, expected }));

@@ -5,11 +5,12 @@
 // reads (GET /app/movements, application/listMovements.js; GET
 // /app/movements/<type>/<key> for tokens of the central login,
 // application/getMovement.js), for the use case specs and the emulator
-// parity of test/rules/movementApiReadParity.rules.js.
+// run of test/rules/movementApiReadCases.rules.js (the real adapter).
 //
-// The expectations are written from the access matrix of the database
-// rules as the API applied them while it read as the caller (REST with
-// auth_variable_override), not computed by the domain:
+// The expectations are written out (from the access matrix of the
+// database rules as the API applied them while it read as the caller,
+// until PR I3b-2), not computed by the domain; since PR I3c the rules lock
+// every client out and this table is the definition:
 //   ALL      every movement of the period (others without personal data)
 //   OWN      the movements whose createdBy is exactly the caller's address
 //   NONE     nothing, without a list read
@@ -372,7 +373,6 @@ module.exports = {
   APP_USERS,
   CENTRAL_READERS,
   storedMovements,
-  inPeriod,
   apiReaders,
   expectedListKeys,
   createdByOf,

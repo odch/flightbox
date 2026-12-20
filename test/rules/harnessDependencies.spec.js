@@ -79,7 +79,7 @@ describe('test/rules harness dependencies', () => {
     const relative = [...files].map(file => path.relative(ROOT, file));
 
     expect(relative).toEqual(expect.arrayContaining([
-      'test/rules/movementFuzz.spec.js',
+      'test/rules/emulatorWrites.spec.js',
       'test/rules/emulatorWrites.js',
       'test/rules/authOverride.js',
       'test/rules/callerRest.js',

@@ -15,16 +15,13 @@ const { buildServerConfigFor } = require('../../../tasks/generateServerConfig');
 const { buildMovementPolicy } = require('./policy');
 const projects = require('../../../projects');
 
-// The write parity runs and the API read parity (test/rules) take one
-// variant per distinct pair of built movement rules and movement policy
-// among the deployed projects. Guard that no deployed project/env is left
-// out and that each maps to a variant deciding exactly like it.
+// The API's write and read cases on the emulator (test/rules) take one
+// variant per distinct pair of built rules and movement policy among the
+// deployed projects. Guard that no deployed project/env is left out and
+// that each maps to a variant deciding exactly like it.
 const RULES_SCRIPTS = [
-  'movementDomainParity.rules.js',
-  'movementRulesMutation.js',
-  'movementFuzzParity.rules.js',
-  'movementApiReadParity.rules.js',
-  'movementApiWriteParity.rules.js',
+  'movementApiReadCases.rules.js',
+  'movementApiWriteCases.rules.js',
 ].map(name => path.join(__dirname, '../../../test/rules', name));
 
 const ownSignature = (project, env) => {
