@@ -44,8 +44,7 @@ const ACTORS = Object.freeze({
 const IMPOSTORS = Object.freeze({
   unverifiedPilot: { uid: 'unverified-pilot-uid', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
   guestWithEmail: { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
-  // A verified flag next to an empty address proves no address: the rules
-  // see no e-mail (test/rules/authOverride.js sends none), so it owns
+  // A verified flag next to an empty address proves no address, so it owns
   // nothing, not even a movement stored with an empty createdBy.
   verifiedEmptyEmail: { uid: 'empty-email-uid', email: '', emailVerified: true, isAdmin: false },
 });

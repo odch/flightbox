@@ -32,8 +32,6 @@ function lszeTestOnly() {
 }
 
 const EXPECTED_NODE = {
-  '.read': false,
-  '.write': false,
   days: { $date: { detections: { '.indexOn': ['source'] } } },
   aircraftAddresses: { '.indexOn': ['at'] }
 };
@@ -101,9 +99,10 @@ describe('tasks', () => {
     });
 
     // The operator check reads the detections through the app API
-    // (functions/movementDetections): no rule below the node may grant a
-    // client a read or a write, whatever is nested.
-    it.each(DETECTION_TARGETS)('%s: grants clients no read of the movement detections anywhere', target => {
+    // (functions/movementDetections): the node holds the functions'
+    // indexes only, the root locks it for clients like every other
+    // (test/rules/lockedRules.spec.js pins the shape of every built file).
+    it.each(DETECTION_TARGETS)('%s: grants clients nothing on the movement detections', target => {
       const [project, env] = target.split('/');
       const node = load().buildRules(projects.load(project), { env, project }).rules.movementDetections;
       const grants = [];
@@ -115,67 +114,20 @@ describe('tasks', () => {
         }
       });
       walk(node, 'movementDetections');
-      expect(grants).toEqual([
-        ['movementDetections/.read', false],
-        ['movementDetections/.write', false],
-      ]);
+      expect(grants).toEqual([]);
       expect(JSON.stringify(node)).not.toContain('auth');
       expect(JSON.stringify(node)).not.toContain('movementDetectionVisible');
     });
 
     // The hash of the detection job's service token (/serviceTokens) is for
-    // the functions only: no rule may open it, and nothing at the root may
-    // grant access to unlisted paths.
+    // the functions only: no rule may open it, and the root denies every
+    // client every path.
     it.each(CASES)('%s / %s: gives clients no access to /serviceTokens', (project, env) => {
       const actual = load().buildRules(projects.load(project), { env, project });
       expect(actual.rules).not.toHaveProperty('serviceTokens');
-      expect(actual.rules).not.toHaveProperty('.read');
-      expect(actual.rules).not.toHaveProperty('.write');
+      expect(actual.rules['.read']).toBe(false);
+      expect(actual.rules['.write']).toBe(false);
       expect(Object.keys(actual.rules).filter(key => key.startsWith('$'))).toEqual([]);
-    });
-
-    // The logins, profiles, passkeys and the read access list go through
-    // the API (functions/account): no client reads or writes them, admins
-    // included.
-    it.each(CASES)('%s / %s: locks the account nodes for clients', (project, env) => {
-      const actual = load().buildRules(projects.load(project), { env, project });
-      expect(actual.rules.logins).toEqual({ '.read': false, '.write': false });
-      expect(actual.rules.profiles).toEqual({ '.read': false, '.write': false });
-      expect(actual.rules.webauthnCredentials).toEqual({ '.read': false, '.write': false });
-      expect(actual.rules.settings.readAccess).toEqual({ '.read': false, '.write': false });
-      const text = JSON.stringify(actual);
-      expect(text).not.toContain('readAccessEntryRead');
-      expect(text).not.toContain('$login_id');
-      expect(text).not.toContain('$profile_id');
-      expect(text).not.toContain('$email');
-    });
-
-    // The card payments go through the API (functions/movements,
-    // arrivalPaymentRoutes): only the functions and the payment service
-    // write them, with the Admin SDK.
-    it.each(CASES)('%s / %s: locks /card-payments for clients', (project, env) => {
-      const actual = load().buildRules(projects.load(project), { env, project });
-      expect(actual.rules['card-payments']).toEqual({ '.read': false, '.write': false });
-      const text = JSON.stringify(actual);
-      expect(text).not.toContain('cardPayment');
-      expect(text).not.toContain('scopeCardPaymentsToOwner');
-      expect(text).not.toContain('$card_payment_id');
-    });
-
-    // Only the server (the payment API and the card payment trigger) sets,
-    // changes or removes the payment method of an arrival; a client may
-    // rewrite it unchanged.
-    it.each(CASES)('%s / %s: keeps the payment method of arrivals for the server', (project, env) => {
-      const actual = load().buildRules(projects.load(project), { env, project });
-      const arrival = actual.rules.arrivals.$arrival_id;
-      expect(arrival['.validate']).toContain(
-        "(!data.child('paymentMethod').exists() || newData.child('paymentMethod').exists())");
-      expect(arrival.paymentMethod['.validate']).toBe("newData.hasChildren(['method'])"
-        + " && newData.child('method').val() === data.child('method').val()"
-        + " && newData.child('status').val() === data.child('status').val()"
-        + " && newData.child('invoiceRecipientName').val() === data.child('invoiceRecipientName').val()");
-      expect(arrival.paymentMethod.method).toHaveProperty(['.validate']);
-      expect(arrival.paymentMethod.invoiceRecipientName).toHaveProperty(['.validate']);
     });
 
     it('lspl no longer scopes card payments to their owner', () => {

@@ -1,7 +1,8 @@
 /**
  * Emulator test: paying a landing fee through the app API
  * (application/payArrival.js, application/cardPaymentStatus.js) with the
- * real adapters on the Admin SDK, against the built database rules.
+ * real adapters on the Admin SDK, on the built database rules (which lock
+ * every client out, /card-payments included: lockedDatabase.rules.js).
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
@@ -16,8 +17,7 @@
  *  - a terminal payment of an owner-less arrival, its status for the kiosk
  *    and for nobody else, the cancellation (pending only) and a failure
  *    that leaves the arrival open for another choice.
- * On both: no client reads or writes /card-payments, admins included; the
- * server (Admin SDK) does.
+ * On both: the server (Admin SDK) reads what it wrote to /card-payments.
  */
 'use strict';
 
@@ -38,8 +38,6 @@ const { getCardPaymentStatus, cancelCardPayment } = require('../../functions/mov
 const { loginActor } = require('../../functions/api/http/appAuth');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
 const { createRtdbCardPaymentStore } = require('../../functions/movements/adapters/rtdbCardPaymentStore');
-// The rules' verdict for a client: REST as the caller (callerRest.js).
-const { RulesRejectedError, createCallerRestClient } = require('./callerRest');
 
 const NAMESPACE = 'demo-movement-api';
 const KIOSK_NAMESPACE = 'demo-movement-api-kiosk';
@@ -48,21 +46,6 @@ const PAYMENT_ID = /^[-0-9A-Za-z_]{20}$/;
 
 const KIOSK = { uid: 'kiosk', email: null, isKiosk: true, isGuest: false, isAdmin: false };
 const FIREBASE_PILOT = { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false, isGuest: false, isKiosk: false };
-
-// A card payment as a client might try to write it
-const ENTRY = {
-  amount: 3000, currency: 'CHF', method: 'card', arrivalReference: 'own1', refNr: '0001',
-  status: 'pending', timestamp: 1765000000000,
-};
-
-// The callers of the database REST API (auth overrides as the rules see
-// them): no client may touch /card-payments.
-const CLIENTS = [
-  ['admin', { uid: 'admin-uid', token: { email: 'admin@example.com', email_verified: true } }],
-  ['pilot', { uid: 'pilot-uid', token: { email: 'pilot@example.com', email_verified: true } }],
-  ['kiosk', { uid: 'kiosk', token: {} }],
-  ['guest', { uid: 'guest', token: {} }],
-];
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -77,11 +60,6 @@ async function check(label, test) {
   }
 }
 
-async function rejected(promise) {
-  const error = await promise.then(() => null, e => e);
-  assert.ok(error instanceof RulesRejectedError, `expected a rules rejection, got ${error}`);
-}
-
 // An Admin app on its own namespace with the built rules of the variant
 async function adminAppOn(namespace, variant) {
   const credential = { getAccessToken: async () => ({ access_token: 'owner', expires_in: 3600 }) };
@@ -94,10 +72,9 @@ async function adminAppOn(namespace, variant) {
   const db = getDatabase(app);
   await db.ref().set(null);
   await db.ref('admins/admin-uid').set(true);
-  const rest = createCallerRestClient({ namespace });
   const repository = createRtdbMovementRepository({ db: () => db });
   const cardPayments = createRtdbCardPaymentStore({ db: () => db, sleep: ms => wait(Math.min(ms, 100)) });
-  return { app, db, rest, policy, repository, cardPayments };
+  return { app, db, policy, repository, cardPayments };
 }
 
 // Records the first snapshot of each new card payment: the payment service
@@ -123,7 +100,7 @@ const countOf = async (db, at) => Object.keys((await valueOf(db, at)) || {}).len
 async function centralPilotOnLsze() {
   console.log('landing fee payment through the API (lsze, central login)');
   const ctx = await adminAppOn(NAMESPACE, 'lsze');
-  const { app, db, rest, policy, repository, cardPayments } = ctx;
+  const { app, db, policy, repository, cardPayments } = ctx;
 
   await db.ref('settings/invoiceRecipients').set([{ name: 'Fluggruppe A', emails: ['pilot@example.com'] }]);
   const arrivals = {
@@ -207,11 +184,7 @@ async function centralPilotOnLsze() {
     }
   });
 
-  await check('clients cannot read or write /card-payments, the server can (lsze)', async () => {
-    for (const [, auth] of CLIENTS) {
-      await rejected(rest.read('card-payments', {}, auth));
-      await rejected(rest.write('POST', 'card-payments', { ...ENTRY, owner: auth.uid }, auth));
-    }
+  await check('the server reads /card-payments (lsze)', async () => {
     assert.ok(await countOf(db, 'card-payments') >= 1);
   });
 
@@ -223,7 +196,7 @@ async function centralPilotOnLsze() {
 async function kioskOnLszt() {
   console.log('terminal payments through the API (lszt, kiosk)');
   const ctx = await adminAppOn(KIOSK_NAMESPACE, 'lszt');
-  const { app, db, rest, policy, repository, cardPayments } = ctx;
+  const { app, db, policy, repository, cardPayments } = ctx;
 
   const arrivals = {
     k1: priced(policy, {}),
@@ -291,13 +264,7 @@ async function kioskOnLszt() {
     assert.deepStrictEqual(await valueOf(db, 'arrivals/k3/paymentMethod'), { method: 'cash' });
   });
 
-  await check('clients cannot read or write /card-payments, the server can (lszt)', async () => {
-    for (const [, auth] of CLIENTS) {
-      await rejected(rest.read('card-payments', {}, auth));
-      await rejected(rest.read(`card-payments/${paymentId}`, {}, auth));
-      await rejected(rest.write('POST', 'card-payments', { ...ENTRY, arrivalReference: 'k1', owner: auth.uid }, auth));
-      await rejected(rest.write('PATCH', `card-payments/${paymentId}`, { status: 'cancelled' }, auth));
-    }
+  await check('the server reads /card-payments (lszt)', async () => {
     assert.strictEqual(await countOf(db, 'card-payments'), 3);
   });
 

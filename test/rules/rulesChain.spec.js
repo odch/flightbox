@@ -17,6 +17,10 @@ describe('test/rules emulator scripts', () => {
     expect(scripts['test:rules']).toContain(`node test/rules/${name}`);
   });
 
+  it('runs the check that the database is closed to every client', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/lockedDatabase.rules.js');
+  });
+
   it('runs the read cases of the central login\'s movement reads on the real adapter', () => {
     expect(scripts['test:rules']).toContain('node test/rules/movementApiReadCases.rules.js');
   });
