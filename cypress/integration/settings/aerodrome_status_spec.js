@@ -60,14 +60,8 @@ describe('settings', () => {
     });
 
     it('refuses direct database access to the status', () => {
-      cy.window().then(win =>
-        win.firebase.getRef('/status').once('value').then(
-          () => {
-            throw new Error('The database allowed reading /status');
-          },
-          e => expect(e.message).to.match(/permission/i)
-        )
-      );
+      // A read of the database's REST API with the admin's ID token
+      cy.expectDatabaseRefusal('GET', '/status');
     });
 
     it('lets only admins read and change the status', () => {

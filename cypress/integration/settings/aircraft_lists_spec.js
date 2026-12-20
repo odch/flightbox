@@ -19,14 +19,6 @@ describe('settings', () => {
       cy.loginAdmin();
     };
 
-    const refused = (read, path) =>
-      read.then(
-        () => {
-          throw new Error(`The database allowed reading ${path}`);
-        },
-        e => expect(e.message).to.match(/permission/i)
-      );
-
     before(() => {
       signInAsAdmin();
       removeTestAircraft();
@@ -70,9 +62,10 @@ describe('settings', () => {
     });
 
     it('refuses direct database access to the lists and registers', () => {
-      cy.window().then(win => refused(win.firebase.getRef('/settings/aircrafts/club').once('value'), '/settings/aircrafts/club'));
-      cy.window().then(win => refused(win.firebase.getRef('/aircrafts').once('value'), '/aircrafts'));
-      cy.window().then(win => refused(win.firebase.getRef('/aerodromes/LSZT').once('value'), '/aerodromes/LSZT'));
+      // Reads of the database's REST API with the admin's ID token
+      ['/settings/aircrafts/club', '/aircrafts', '/aerodromes/LSZT'].forEach(path => {
+        cy.expectDatabaseRefusal('GET', path);
+      });
     });
 
     it('lets pilots read the lists, but only admins change them', () => {

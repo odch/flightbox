@@ -32,14 +32,8 @@ describe('start_page', () => {
 
     it('cannot read its login record in the database', () => {
       cy.loginAdmin();
-      cy.window().then(win =>
-        win.firebase.getRef('/logins/admin').once('value').then(
-          () => {
-            throw new Error('The database allowed reading /logins/admin');
-          },
-          e => expect(e.message).to.match(/permission/i)
-        )
-      );
+      // A read of the database's REST API with the admin's ID token
+      cy.expectDatabaseRefusal('GET', '/logins/admin');
     });
   });
 });
