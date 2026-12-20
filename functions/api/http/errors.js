@@ -40,24 +40,6 @@ function validationError(validationErrors, message = 'Validation failed') {
   });
 }
 
-// A server-chosen reason of an internal error, e.g. 'rules-rejected'.
-const INTERNAL_REASON = /^[a-z]+(-[a-z]+)*$/;
-
-/**
- * An internal error whose cause the client may know as a fixed reason the
- * server chose (never the failure's own message), e.g. that the database
- * rules refused a write, so nothing was saved. Answered with the generic
- * message and {reason} only; the caller logs the failure itself.
- */
-function internalErrorWithReason(reason) {
-  if (typeof reason !== 'string' || !INTERNAL_REASON.test(reason)) {
-    throw new TypeError('An internal error reason is a lower-case word list');
-  }
-  const error = new ApiError('internal', INTERNAL_MESSAGE, { reason });
-  error.reasonIsPublic = true;
-  return error;
-}
-
 // Errors of express.json() / body-parser that are the caller's fault.
 const BODY_PARSER_REASONS = Object.freeze({
   'entity.parse.failed': 'malformed-body',
@@ -69,9 +51,6 @@ const BODY_PARSER_REASONS = Object.freeze({
 function toClientError(error) {
   if (error instanceof ApiError && error.code !== 'internal') {
     return error;
-  }
-  if (error instanceof ApiError && error.reasonIsPublic === true) {
-    return new ApiError('internal', INTERNAL_MESSAGE, { reason: error.details.reason });
   }
   const bodyReason = error && BODY_PARSER_REASONS[error.type];
   if (bodyReason) {
@@ -133,7 +112,6 @@ module.exports = {
   ApiError,
   STATUS_BY_CODE,
   validationError,
-  internalErrorWithReason,
   sendError,
   errorHandler,
 };

@@ -236,13 +236,12 @@ async function seed(db, { departures = {}, arrivals = {}, associations = null })
 
 // The routes on express, the list reading with the Admin SDK only.
 async function serve({ db, app }, serverConfig, limits = LIST_LIMITS) {
-  const noRest = { read: async () => { throw new Error('the list reads nothing through REST'); } };
   const changeMarker = createRtdbMovementChangeMarker({ db: () => db });
   const api = express();
   registerMovementListRoutes(api, serverConfig, {
     auth: fakeAuth,
     db: () => db,
-    repository: createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: noRest }),
+    repository: createRtdbMovementRepository({ db: () => db, auth: fakeAuth }),
     listStore: createRtdbMovementList({ db: () => db }),
     changeMarker,
     limits,

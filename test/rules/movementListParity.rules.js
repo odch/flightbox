@@ -236,9 +236,8 @@ async function runVariant(variantName) {
   const credential = { getAccessToken: async () => ({ access_token: 'owner', expires_in: 3600 }) };
   const app = initializeApp({ projectId, databaseURL: `https://${projectId}.firebaseio.com`, credential }, projectId);
   const adminDb = getDatabase(app);
-  const noRest = { read: async () => { throw new Error('the list reads nothing through REST'); } };
   const deps = {
-    repository: createRtdbMovementRepository({ db: () => adminDb, auth: () => ({}), rest: noRest }),
+    repository: createRtdbMovementRepository({ db: () => adminDb, auth: () => ({}) }),
     listStore: createRtdbMovementList({ db: () => adminDb }),
     changeMarker: createRtdbMovementChangeMarker({ db: () => adminDb }),
     policy,
