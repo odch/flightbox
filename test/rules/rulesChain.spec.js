@@ -40,4 +40,8 @@ describe('test/rules emulator scripts', () => {
   it('runs the issuing, rotation, sign-out and cleanup of instance sessions on the emulator', () => {
     expect(scripts['test:rules']).toContain('node test/rules/sessionIssuing.rules.js');
   });
+
+  it('runs the migration of the uid data to the e-mail keys (copy and prune) on the emulator', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/migrateToSessionKeys.rules.js');
+  });
 });
