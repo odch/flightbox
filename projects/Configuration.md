@@ -779,7 +779,8 @@ in a CI job of its own (`cypress/CYPRESS_TESTING_SETUP.md`, «The session run»)
 signs in the admin test address (`{user: 'admin'}`, only with `false`), as the static logins are refused.
 
 `lspl` sets it in its test environment (lspl test, FA7); its production keeps Firebase Authentication for now (it
-needs production clients of the central login first).
+needs production clients of the central login first). The data of the Firebase uids is moved to the e-mail keys by
+`tasks/migrateToSessionKeys` (see its README and the runbook below).
 
 **Switching a project**, in this order: the CI's `firebase deploy --only functions` runs without `--force` and
 non-interactive, so it **aborts** (and changes no function) when it would have to delete functions that are no
@@ -793,6 +794,117 @@ longer exported.
 
 Switching back to `true`: first `firebase functions:delete cleanupExpiredSessions --region europe-west1 --project
 <firebase project> --force`, then deploy.
+
+**The data of the Firebase uids** (`tasks/migrateToSessionKeys`, README there): in session mode `/admins/<key>`,
+`/logins/<key>`, `/profiles/<key>` and the owners of card payments are keyed by the e-mail key, so the entries of a
+Firebase uid are re-keyed to the key of the user's verified address (`copy`, before the deploy, additive and unseen by
+Firebase mode: it creates an e-mail-key entry only where there is none and marks what it copied; run again before the
+switch, it brings an entry still as copied up to date with its uid entry, `refresh`) and removed afterwards (`prune`,
+which also rewrites the card payment owners and removes a uid entry only while it is still what `copy` marked). Admin
+`true` wins only where it overrides nothing (a `true` under the uid next to a `false` under the key is a conflict);
+logins and profiles are never merged (a differing entry is a conflict, left as it is). `prune` drops the nodes of
+Firebase Authentication alone: the passkeys (`webauthnCredentials`, `webauthnCredentialOwners`, `webauthnChallenges`),
+the e-mail codes (`signInCodes`, `signInRateLimits`) and the static login's limits (`staticAuthRateLimits`). Kept as
+they are: `guest`, `kiosk`, the central login callers (`login:<sub>`), entries keyed by an address already, movements
+and PPR requests (owned by the address) and every other node. Disabled users (blocked in Firebase mode; session mode has
+no such flag, block them at the central login), unverified users, users without (valid) address, uids not in the export
+(static operator logins such as `admin`), two users of one address and conflicting entries are never guessed: they are
+reported and left untouched (a user disabled after a copy wrote their e-mail-key entries as `disabledAfterCopy`, naming
+those entries). The script runs only against the `firebaseDatabaseUrl` of a project environment with `firebaseAuth`
+`false` named on its command line, refuses `production` without `--allow-production`, is a dry run unless `--write` is
+given, refuses `copy` once the database holds instance sessions (except for users new since the first export,
+`--only-uids-not-in`) and `prune` before it holds a personal one (the switch deployed and verified).
+
+**Switching lspl test** (`lspl-test`), in this order. Steps 1 to 3 run in a checkout of the FA7 pull request's branch,
+at the commit that step 4 merges (as does the copy at the start of step 4; `tasks/migrateToSessionKeys` and the
+`firebaseAuth: false` of lspl test are not on `develop` before that merge, and the script refuses a configuration that
+does not say `false`; never edit `projects/lspl.json` locally to get past it); keep that pull request unmerged until
+step 3 is done. Steps 5 to 8 run in a checkout of `develop` after the merge. In each checkout first install its
+packages: `npm ci && (cd functions && npm ci)`. Run the commands at the root of the checkout, signed in with `firebase
+login` and `gcloud auth application-default login` (see the script's README for the scopes) as an account that may read
+the users and the database of `lspl-test`. The exports, the reports and the backups go to a directory of their own
+**outside** the repository (the script refuses paths inside it): they are personal data (addresses, uids; the exports
+also password hashes) and are deleted at the end. Every command below uses it:
+`MIG="$HOME/lspl-migration"; mkdir -m 700 -p "$MIG"`.
+
+1. Export the users: `firebase auth:export "$MIG/users-1.json" --format=json --project lspl-test`
+2. Export the database as a backup (Firebase console, Realtime Database, Export JSON, saved to `$MIG`; personal data as
+   well). Then copy, first as a dry run, then with `--write`:
+   `node tasks/migrateToSessionKeys/cli.js copy --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-1.json" --report "$MIG/copy-report.json"`
+   prints the counts (exit 1 if there are problems: look at them in `copy-report.json` and resolve what should be
+   resolved, see the README), then
+   `node tasks/migrateToSessionKeys/cli.js copy --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-1.json" --report "$MIG/copy-report.json" --write --accept-problems`
+   (leave out `--accept-problems` where there are none). Firebase mode keeps reading the uid entries: what pilots
+   change there after the copy (a central sign-in rewrites the profile) is brought over by the copy again just before
+   the merge (step 4); only what they change after that last copy stays under their uid (`prune` reports it as
+   `changedAfterCopy`). Its `pendingOwner` count is the number of pending card payments of pilots: between the deploy
+   and `prune` only an admin can read or cancel them (their owner is rewritten by `prune`); switch when it is 0 or
+   those pilots can wait.
+3. Delete the nine functions of Firebase Authentication (else the deploy aborts):
+   `firebase functions:delete generateSignInCode verifySignInCode cleanupExpiredSignInCodes generateWebauthnRegistrationOptions verifyWebauthnRegistration generateWebauthnAuthenticationOptions verifyWebauthnAuthentication removeWebauthnCredential cleanupExpiredWebauthnChallenges --region europe-west1 --project lspl-test --force`
+   (lspl test offers neither the e-mail code nor passkeys, so nobody misses them until the deploy).
+4. Just before merging, export the users again, over the first export (step 6 needs the export of the last copy
+   before the switch): `firebase auth:export "$MIG/users-1.json" --format=json --project lspl-test`, and run the copy
+   of step 2 again, the dry run and then with `--write`. It copies the users new since, brings the e-mail-key entries
+   that are still as copied up to date with what pilots changed under their uid since (`refresh`), and reports the
+   users disabled since a copy wrote their e-mail-key entries as `disabledAfterCopy`. Resolve every
+   `disabledAfterCopy` before merging: remove the entries its `target`s name in `copy-report.json` (`/admins/<key>`,
+   `/logins/<key>`, `/profiles/<key>`) and that user's marks (`/sessionKeyMigration/<node>/<uid>`) in the Firebase
+   console, block the address at the central login, and run the dry run again until it reports none (the user is
+   then a plain `disabled`). If the merge is delayed, repeat this step right before it.
+   Then deploy the switch: merge the FA7 pull request (with the change of `projects/lspl.json`, `firebaseAuth: false` in
+   `environments.test`) into `develop`. The push to `develop` runs `.github/workflows/firebase-hosting-dev.yml` (job
+   `lspl_test` among the other test projects): the functions first (`firebase deploy --only functions`, with the
+   config of `tasks/generateServerConfig.js` that says `firebaseAuth: false`), then the build of the app, the hosting
+   and the database rules. Check that the job succeeded. Between the functions and the hosting the old app's Firebase
+   sessions are refused; every pilot signs in once again after the switch.
+5. Verify on https://lspl-test.web.app: the central sign-in of a migrated pilot (their profile, login flags and
+   aircraft are there), an admin (the admin area shows for an address with `/admins/<key>` `true`), the kiosk (the
+   kiosk link reopened on the kiosk device signs in; its old session is gone; a card payment there) and a guest (the
+   guest link, a movement recorded). The function logs show no errors. The central sign-in leaves the personal
+   session that `prune` requires.
+6. Prune, after the switch is verified. First export the users again:
+   `firebase auth:export "$MIG/users-2.json" --format=json --project lspl-test`
+   (it adds those who signed up between step 1 and the switch) and copy only those, first as a dry run:
+   `node tasks/migrateToSessionKeys/cli.js copy --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-2.json" --only-uids-not-in "$MIG/users-1.json" --report "$MIG/copy-2-report.json"`
+   and, if it plans operations, the same with `--write` (and `--accept-problems` where needed). Never copy the users of
+   the first export again after the switch: their e-mail-key entries are session mode's now (the script refuses it).
+   A `disabledAfterCopy` here or in `prune` (a user disabled since step 4) gets its address's rights back in session
+   mode: remove the entries its `target`s name at once and block the address at the central login; its uid entries
+   and marks stay, remove them by hand once no longer needed.
+   Export the database as a backup again (as in step 2). Then the dry run
+   `node tasks/migrateToSessionKeys/cli.js prune --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-2.json" --report "$MIG/prune-report.json"`
+   and, when its counts and `prune-report.json` are as expected,
+   `node tasks/migrateToSessionKeys/cli.js prune --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-2.json" --report "$MIG/prune-report.json" --write --accept-problems`.
+   A second run plans no operation.
+7. Delete the Firebase users of `lspl-test` (Firebase console, Authentication, Users: select all, delete; repeat
+   until none is left; `firebase auth:export "$MIG/check.json" --format=json --project lspl-test` then gives
+   `{"users": []}`).
+8. Disable Firebase Authentication's APIs:
+   `gcloud services disable identitytoolkit.googleapis.com securetoken.googleapis.com --project lspl-test`
+   (if gcloud names services that depend on them, stop and check before anything else; never add `--force` blindly).
+   Then delete the directory (`rm -r "$MIG"`: the exports, the reports, `check.json` and the backups) once the backups
+   are no longer needed: they are personal data.
+
+**The way back** for lspl test:
+
+- Before `prune` (step 6): switch back as documented above: `firebase functions:delete cleanupExpiredSessions
+  --region europe-west1 --project lspl-test --force`, remove `firebaseAuth: false` from `environments.test` of
+  `projects/lspl.json` and push that to `develop`. The uid entries are still there and Firebase mode reads them; the
+  e-mail-key entries and the marks stay unseen (what pilots changed in session mode is not carried back). The pilots
+  sign in again. Once that deploy has succeeded, remove `/sessions` in the Firebase console (session mode's records:
+  nothing reads them in Firebase mode, and `cleanupExpiredSessions` is gone, so they would stay for ever). The script
+  tells the phases by them: left there, a `prune` from the FA7 checkout would pass its check while Firebase mode reads
+  the uid entries again, and a new `copy` would be refused. A later switch starts again at step 1; its copy refreshes
+  the e-mail-key entries still as copied and reports those changed in session mode as `conflict` (to start clean,
+  first remove `/sessionKeyMigration` and the e-mail-key entries the copies wrote, the `target`s of the `copy` and
+  `refresh` decisions in the copy reports).
+- After `prune`: the uid entries, the passkeys and the sign-in codes are gone; there is no reverse migration. Restore
+  `/admins`, `/logins`, `/profiles` and the card payment owners from the backup of step 6 (the old uids only match
+  while their Firebase users exist, i.e. before step 7), then switch back as above (with the removal of `/sessions`).
+- After step 8: first `gcloud services enable identitytoolkit.googleapis.com securetoken.googleapis.com --project
+  lspl-test`. After step 7 the pilots get new Firebase users (new uids) when they sign in again: their data under
+  the e-mail keys is not theirs in Firebase mode any more and would have to be re-keyed by hand.
 
 Absent means `true` (today's behaviour); only the boolean `false` turns it off, any other value (also `null` or
 `"false"`) is a config error. Set it per environment (a top-level value applies to every environment that does not set
