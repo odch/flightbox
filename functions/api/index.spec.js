@@ -649,20 +649,48 @@ describe('functions', () => {
       expect(counterpartLayers({ reportApiEnabled: false })).toEqual([]);
     });
 
+    const pilotAppLayers = api => routeLayers(api).filter(layer =>
+      [].concat(layer.route.path).some(path => ['/api/app/config', '/api/app/profile'].includes(path)));
+    const routesOf = layers => layers.map(layer => [Object.keys(layer.route.methods), layer.route.path]);
+    const PILOT_APP_READS = [
+      [['get'], ['/app/config', '/api/app/config']],
+      [['get'], ['/app/profile', '/api/app/profile']],
+    ];
+
     it('serves the pilot app its configuration and the profile on every instance with a generated config', () => {
       const { api } = loadApi({ firebaseProjectId: 'lszo-prod', reportApiEnabled: false });
-      const layers = routeLayers(api).filter(layer =>
-        [].concat(layer.route.path).some(path => ['/api/app/config', '/api/app/profile'].includes(path)));
+      const layers = pilotAppLayers(api);
 
-      expect(layers.map(layer => [Object.keys(layer.route.methods), layer.route.path])).toEqual([
-        [['get'], ['/app/config', '/api/app/config']],
-        [['get'], ['/app/profile', '/api/app/profile']],
-        [['put'], ['/app/profile', '/api/app/profile']],
-      ]);
+      expect(routesOf(layers)).toEqual(PILOT_APP_READS);
       // Config: requestId, handler (no login); profile: requestId, appAuth,
-      // requireScope, handler; its update also requireCentralLogin and
-      // jsonBody.
+      // requireScope, handler.
+      expect(layers.map(layer => layer.route.stack.length)).toEqual([2, 4]);
+    });
+
+    // Only where the instance keeps the pilot's profile the same as the
+    // pilot app's (centralSignIn.profileUrl; GET /app/config answers it as
+    // centralLogin.profileSync). Elsewhere the web app edits the profile
+    // here, which the pilot app's changes would overwrite.
+    it('takes the pilot app\'s profile only where the instance keeps it the same as the pilot app', () => {
+      const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
+      const centralSignIn = {
+        issuer: 'https://login.example.com',
+        jwksUri: 'https://login.example.com/jwks',
+        clientId: 'flightbox-web-test',
+        redirectUri: 'https://lszm-test.web.app/central-sign-in',
+      };
+      const configOf = changes => ({ firebaseProjectId: 'lszm-test', reportApiEnabled: false, centralLogin, ...changes });
+
+      const layers = pilotAppLayers(loadApi(configOf({
+        centralSignIn: { ...centralSignIn, profileUrl: 'https://login.example.com/flightbox/profile' },
+      })).api);
+      expect(routesOf(layers)).toEqual([...PILOT_APP_READS, [['put'], ['/app/profile', '/api/app/profile']]]);
+      // The update: requestId, appAuth, requireCentralLogin, requireScope,
+      // jsonBody, handler.
       expect(layers.map(layer => layer.route.stack.length)).toEqual([2, 4, 6]);
+
+      expect(routesOf(pilotAppLayers(loadApi(configOf({})).api))).toEqual(PILOT_APP_READS);
+      expect(routesOf(pilotAppLayers(loadApi(configOf({ centralSignIn })).api))).toEqual(PILOT_APP_READS);
     });
 
     it('serves the movement API and the pilot app routes to central login clients', () => {

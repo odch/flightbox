@@ -56,6 +56,25 @@ const CONFIG = Object.freeze({
   },
 });
 
+// The web app's sign-in through the central login (centralSignIn, see
+// tasks/generateServerConfig.js buildCentralSignIn), without profileUrl.
+const CENTRAL_SIGN_IN = Object.freeze({
+  issuer: 'https://app.example.ch',
+  jwksUri: 'https://app.example.ch/oidc/jwks',
+  clientId: 'flightbox-web-lsxy-test',
+  redirectUri: 'https://lsxy-test.web.app/central-sign-in',
+});
+const PROFILE_URL = 'https://app.example.ch/flightbox/profile';
+// An instance that keeps the pilot's profile the same as the pilot app's
+// (centralSignIn.profileUrl): the web app's sign-in takes it over and
+// hands editing it to the pilot app, which sends its changes here
+// (PUT /app/profile, only there). Without profileUrl (CONFIG,
+// SIGN_IN_CONFIG) the web app edits the profile here.
+const SYNC_CONFIG = Object.freeze({ ...CONFIG, centralSignIn: { ...CENTRAL_SIGN_IN, profileUrl: PROFILE_URL } });
+const SIGN_IN_CONFIG = Object.freeze({ ...CONFIG, centralSignIn: CENTRAL_SIGN_IN });
+
+const APP_PROFILE_PATHS = Object.freeze(['/api/app/profile', '/app/profile']);
+
 // The app's Firebase users: ID tokens are "token-<uid>"; by e-mail for the
 // callers of the central login. Shared sessions sign in as guest and kiosk.
 const USERS = {
@@ -140,8 +159,14 @@ describe('functions', () => {
     const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
     const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'ES256', use: 'sig' }] };
     const SUB = '7f3c1a52-0d7e-4c43-9a55-2a1f1a0e8b11';
+    // CONFIG: centralLogin, no centralSignIn
     let server;
     let withoutLogin;
+    // SYNC_CONFIG: the instance keeps the profile the same as the pilot app
+    let syncServer;
+    let syncWithoutLogin;
+    // SIGN_IN_CONFIG: a central sign-in without profileUrl
+    let signInServer;
     let auth;
 
     // What the login issues to the pilot app by token exchange.
@@ -151,25 +176,31 @@ describe('functions', () => {
       { algorithm: 'ES256', issuer: CONFIG.centralLogin.issuer, audience, expiresIn: 300, header: { typ: 'at+jwt', kid: 'k1', alg: 'ES256' } }
     );
 
+    const authProxy = () => auth;
+    const register = (config, options) => {
+      const app = express();
+      registerPilotAppRoutes(app, config, {
+        auth: authProxy,
+        db: fakeDb,
+        profileStore: createRtdbProfileStore({ db: fakeDb, appUsers: createAppUsers({ authMode: 'firebase', auth: authProxy }) }),
+        ...options,
+      });
+      return listen(app);
+    };
+    const fetchImpl = async () => ({ ok: true, status: 200, json: async () => jwks });
+    // The login's tokens for the instance of `config` (with centralLogin)
+    const withLoginTokens = config => ({ loginTokens: createLoginTokenVerifier(config.centralLogin, { fetchImpl }) });
+    const withoutCentralLogin = ({ centralLogin, ...config }) => config;
+
     beforeAll(async () => {
-      const authProxy = () => auth;
-      const register = (config, options) => {
-        const app = express();
-        registerPilotAppRoutes(app, config, {
-          auth: authProxy,
-          db: fakeDb,
-          profileStore: createRtdbProfileStore({ db: fakeDb, appUsers: createAppUsers({ authMode: 'firebase', auth: authProxy }) }),
-          ...options,
-        });
-        return listen(app);
-      };
-      const fetchImpl = async () => ({ ok: true, status: 200, json: async () => jwks });
-      server = await register(CONFIG, { loginTokens: createLoginTokenVerifier(CONFIG.centralLogin, { fetchImpl }) });
-      const { centralLogin, ...config } = CONFIG;
-      withoutLogin = await register(config, {});
+      server = await register(CONFIG, withLoginTokens(CONFIG));
+      withoutLogin = await register(withoutCentralLogin(CONFIG), {});
+      syncServer = await register(SYNC_CONFIG, withLoginTokens(SYNC_CONFIG));
+      syncWithoutLogin = await register(withoutCentralLogin(SYNC_CONFIG), {});
+      signInServer = await register(SIGN_IN_CONFIG, withLoginTokens(SIGN_IN_CONFIG));
     });
 
-    afterAll(() => Promise.all([server.close(), withoutLogin.close()]));
+    afterAll(() => Promise.all([server, withoutLogin, syncServer, syncWithoutLogin, signInServer].map(target => target.close())));
 
     beforeEach(() => {
       jest.clearAllMocks();
@@ -204,6 +235,24 @@ describe('functions', () => {
           audience: 'flightbox-lsxy-test', profileSync: false, signIn: false, profileToken: false,
         });
         expect(JSON.stringify(body)).not.toContain('https://app.example.ch');
+      });
+
+      it.each([
+        ['keeps the profile the same as the pilot app (profileUrl)', () => syncServer, SYNC_CONFIG,
+          { audience: 'flightbox-lsxy-test', profileSync: true, signIn: true, profileToken: true }],
+        ['has a central sign-in without profileUrl', () => signInServer, SIGN_IN_CONFIG,
+          { audience: 'flightbox-lsxy-test', profileSync: false, signIn: true, profileToken: false }],
+      ])('answers the same where the instance %s', async (_, target, config, centralLogin) => {
+        for (const path of ['/api/app/config', '/app/config']) {
+          const response = await target().request(path);
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('public, max-age=300');
+          const body = await response.json();
+          expect(body).toEqual(appConfigOf(config));
+          expect(body.centralLogin).toEqual(centralLogin);
+          expect(JSON.stringify(body)).not.toContain('https://app.example.ch');
+        }
       });
 
       it('answers without a login, reading only the privacy policy and status settings', async () => {
@@ -348,6 +397,18 @@ describe('functions', () => {
           await expectProfile(await get(loginToken(), server, '/app/profile'), ANNA_VIEW);
         });
 
+        it('answers the same with a central sign-in, with profileUrl or without, on both paths', async () => {
+          data = { 'profiles/pilot-uid': ANNA, 'profiles/other-uid': { firstname: 'Otto' } };
+
+          for (const target of [syncServer, signInServer]) {
+            for (const path of APP_PROFILE_PATHS) {
+              await expectProfile(await get(loginToken(), target, path), ANNA_VIEW);
+            }
+          }
+          expect(auth.getUserByEmail).toHaveBeenCalledWith('pilot@example.com');
+          expect(writes).toEqual([]);
+        });
+
         it('answers 403 insufficient-scope to a token without profile:read', async () => {
           data = { 'profiles/pilot-uid': ANNA };
 
@@ -453,7 +514,9 @@ describe('functions', () => {
       });
       const writeToken = (claims = {}) => loginToken({ scope: 'profile:write', ...claims });
 
-      const put = (token, body = { profile: APP_PROFILE }, { target = server, path = '/api/app/profile', type } = {}) =>
+      // To the instance that keeps the profile the same as the pilot app
+      // (SYNC_CONFIG), unless `target` says otherwise.
+      const put = (token, body = { profile: APP_PROFILE }, { target = syncServer, path = '/api/app/profile', type } = {}) =>
         target.request(path, {
           method: 'PUT',
           headers: {
@@ -553,7 +616,7 @@ describe('functions', () => {
 
         await expectError(await put(null), 401, { code: 'unauthenticated', message: 'Authentication required' });
         expect((await put(loginToken({ scope: 'profile:write' }, 'flightbox-lszt-prod'))).status).toBe(401);
-        expect((await put(writeToken(), undefined, { target: withoutLogin })).status).toBe(401);
+        expect((await put(writeToken(), undefined, { target: syncWithoutLogin })).status).toBe(401);
         expect(writes).toEqual([]);
       });
 
@@ -581,7 +644,7 @@ describe('functions', () => {
 
       it('answers 500 when the write fails, and logs it', async () => {
         const app = express();
-        registerPilotAppRoutes(app, CONFIG, {
+        registerPilotAppRoutes(app, SYNC_CONFIG, {
           auth: () => auth,
           db: fakeDb,
           profileStore: {
@@ -603,6 +666,72 @@ describe('functions', () => {
           }));
         } finally {
           await failing.close();
+        }
+      });
+
+      // Only where the instance keeps the pilot's profile the same as the
+      // pilot app's (centralSignIn.profileUrl, which GET /app/config
+      // answers as centralLogin.profileSync). Elsewhere the web app edits
+      // the profile here: a PUT would link it, and every later one would
+      // overwrite what the pilot changed here. The route does not exist
+      // there, so the API answers as to any route it does not have
+      // (Express's 404, no error envelope), whoever calls.
+      describe.each([
+        ['centralLogin and no centralSignIn', () => server],
+        ['a central sign-in without profileUrl', () => signInServer],
+      ])('on an instance with %s', (_, instance) => {
+        const CALLERS = [
+          ['the pilot app (profile:write)', () => writeToken()],
+          ['a token of the login without profile:write', () => loginToken()],
+          ['a user of the web app', () => 'token-pilot-uid'],
+          ['no token', () => null],
+        ];
+
+        it.each(APP_PROFILE_PATHS)('answers PUT %s 404 to any caller, reaching neither the use case nor the store',
+          async path => {
+            data = { 'profiles/pilot-uid': ANNA, 'profiles/other-uid': LINKED };
+
+            for (const [caller, tokenOf] of CALLERS) {
+              const response = await put(tokenOf(), undefined, { target: instance(), path });
+
+              expect([caller, response.status]).toEqual([caller, 404]);
+            }
+            expect(reads).toEqual([]);
+            expect(writes).toEqual([]);
+            expect(auth.getUserByEmail).not.toHaveBeenCalled();
+            expect(logger.info.mock.calls.map(([message]) => message)).not.toContain('Profile from the pilot app');
+          });
+      });
+
+      // The two places that tell whether the instance keeps the profile
+      // the same as the pilot app cannot disagree (one rule,
+      // domain/appConfig.js profileSyncOf): with centralLogin set, the PUT
+      // exists exactly where GET /app/config answers
+      // centralLogin.profileSync true (without centralLogin it exists all
+      // the same and refuses every caller, appConfig.spec.js).
+      it.each([
+        ['no centralSignIn', {}],
+        ['a centralSignIn that is no object', { centralSignIn: PROFILE_URL }],
+        ['a centralSignIn without profileUrl', { centralSignIn: CENTRAL_SIGN_IN }],
+        ['profileUrl null', { centralSignIn: { ...CENTRAL_SIGN_IN, profileUrl: null } }],
+        ['profileUrl empty', { centralSignIn: { ...CENTRAL_SIGN_IN, profileUrl: '' } }],
+        ['profileUrl a number', { centralSignIn: { ...CENTRAL_SIGN_IN, profileUrl: 42 } }],
+        ['profileUrl an object', { centralSignIn: { ...CENTRAL_SIGN_IN, profileUrl: { href: PROFILE_URL } } }],
+        ['profileUrl a string', { centralSignIn: { ...CENTRAL_SIGN_IN, profileUrl: PROFILE_URL } }],
+      ])('exists exactly where GET /app/config answers centralLogin.profileSync true: %s', async (_, changes) => {
+        const config = { ...CONFIG, ...changes };
+        const target = await register(config, withLoginTokens(config));
+        try {
+          data = { 'profiles/pilot-uid': LINKED };
+          const { centralLogin } = await (await target.request('/api/app/config')).json();
+          const statuses = [];
+          for (const path of APP_PROFILE_PATHS) {
+            statuses.push((await put(writeToken(), undefined, { target, path })).status);
+          }
+
+          expect(statuses).toEqual(centralLogin.profileSync ? [200, 200] : [404, 404]);
+        } finally {
+          await target.close();
         }
       });
 
@@ -649,15 +778,17 @@ describe('functions', () => {
         });
 
         // The routes as the composition registers them in `authMode`
-        // ('firebase' or 'session', i.e. firebaseAuth: false), over a
-        // database holding `profiles` (/profiles/<key>).
-        async function start(authMode, profiles) {
+        // ('firebase' or 'session', i.e. firebaseAuth: false) for the
+        // instance of `config` (by default one that keeps the profile the
+        // same as the pilot app), over a database holding `profiles`
+        // (/profiles/<key>).
+        async function start(authMode, profiles, config = SYNC_CONFIG) {
           const db = createMemoryRtdb({ profiles });
           const poisoned = poisonedAuth();
           const firebase = firebaseUsers();
           const sessions = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
           const app = express();
-          registerPilotAppRoutes(app, authMode === 'session' ? { ...CONFIG, firebaseAuth: false } : CONFIG, {
+          registerPilotAppRoutes(app, authMode === 'session' ? { ...config, firebaseAuth: false } : config, {
             auth: authMode === 'session' ? poisoned.auth : () => firebase,
             db: () => db,
             authMode,
@@ -673,6 +804,7 @@ describe('functions', () => {
             poisoned,
             firebase,
             sessions,
+            target,
             send: (token, body) => put(token, body, { target }),
             everything: () => db.read(''),
           };
@@ -816,6 +948,51 @@ describe('functions', () => {
             const logged = loggedTexts(logger.info, logger.warn, logger.error);
             expect(logged).not.toEqual([]);
             expect(logged.filter(text => ['pilot@example', 'other@example'].some(part => text.includes(part)))).toEqual([]);
+          });
+
+          // Where the web app edits the profile here (no
+          // centralSignIn.profileUrl), the route does not exist in either
+          // mode: 404, as to any route the API does not have.
+          describe.each([
+            ['centralLogin and no centralSignIn', CONFIG],
+            ['a central sign-in without profileUrl', SIGN_IN_CONFIG],
+          ])('on an instance with %s', (_instance, config) => {
+            it.each(APP_PROFILE_PATHS)('answers PUT %s 404, changing nothing, reaching neither the use case nor the store',
+              async path => {
+                const context = await start(authMode, { [keys.pilot]: ANNA, [keys.other]: LINKED }, config);
+                const before = context.everything();
+
+                for (const [caller, token] of [
+                  ['the pilot (not linked)', writeToken()],
+                  ['another pilot (linked)', writeToken({ email: 'other@example.com' })],
+                  ['no token', null],
+                ]) {
+                  const response = await put(token, undefined, { target: context.target, path });
+
+                  expect([caller, response.status]).toEqual([caller, 404]);
+                }
+
+                expect(context.everything()).toStrictEqual(before);
+                expect(context.db.paths().filter(used => used.startsWith('profiles'))).toEqual([]);
+                expect(context.firebase.getUserByEmail).not.toHaveBeenCalled();
+                expect(context.poisoned.touched).toEqual([]);
+                expect(logger.info.mock.calls.map(([message]) => message)).not.toContain('Profile from the pilot app');
+              });
+
+            it('answers GET /app/profile there as before (profile:read), on both paths', async () => {
+              const context = await start(authMode, { [keys.pilot]: ANNA, [keys.other]: { firstname: 'Otto' } }, config);
+              const before = context.everything();
+
+              for (const path of APP_PROFILE_PATHS) {
+                const response = await context.target.request(path, { headers: { Authorization: `Bearer ${loginToken()}` } });
+
+                expect(response.status).toBe(200);
+                expect(response.headers.get('cache-control')).toBe('no-store');
+                expect(await response.json()).toStrictEqual({ profile: ANNA_VIEW });
+              }
+              expectAppUserOf(context, 'pilot@example.com');
+              expect(context.everything()).toStrictEqual(before);
+            });
           });
         });
 
