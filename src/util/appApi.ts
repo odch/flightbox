@@ -6,8 +6,10 @@
 // Most routes answer JSON (appApiRequest); a file such as a CSV report is
 // read as text (appApiText).
 
+import {functionsUrl} from './functionsUrl';
+
 const apiUrl = (path: string) =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/${path}`;
+  functionsUrl(`api/${path}`);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);

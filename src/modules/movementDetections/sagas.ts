@@ -13,13 +13,14 @@ import {AppApiError, noteRefusal} from '../../util/appApi';
 import {createVisibilityChannel, isDocumentHidden} from '../../util/visibilityChannel';
 import {error as logError} from '../../util/log';
 import {history} from '../../history';
+import {functionsUrl} from '../../util/functionsUrl';
 
 export const authSelector = (state: any) => state.auth && state.auth.data;
 export const dateSelector = (state: any): string => state.movementDetections.date;
 export const pendingRecordSelector = (state: any) => state.movementDetections.pendingRecord;
 
 export const actionsUrl = (date: string) =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/v1/movement-detections/${date}/actions`;
+  functionsUrl(`api/v1/movement-detections/${date}/actions`);
 
 export const errorCode = (status: number): ActionErrorCode => {
   if (status === 400) {

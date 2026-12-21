@@ -58,6 +58,8 @@ declare var __CONF__: FlightboxConf;
 declare var __FIREBASE_AUTH__: boolean;
 declare var __THEME__: string;
 declare var __FIREBASE_PROJECT_ID__: string;
+// The origin of the Cloud Functions (src/util/functionsUrl.ts)
+declare var __FUNCTIONS_ORIGIN__: string;
 declare var __FIREBASE_API_KEY__: string;
 declare var __LANDING_FEES_STRATEGY__: string;
 declare var __LANDING_FEES__: any;

@@ -1,4 +1,5 @@
 import { signInTokenOf } from './authMode';
+import {functionsUrl} from './functionsUrl';
 
 // The `auth` function's sign-ins answer what the build's mode signs in
 // with (util/authMode.ts signInTokenOf): a Firebase custom token, or a
@@ -6,7 +7,7 @@ import { signInTokenOf } from './authMode';
 // undefined: no sign-in. Never logged.
 const post = (data?: object): Promise<string> =>
   new Promise((resolve, reject) => {
-    fetch(`https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/auth`, {
+    fetch(functionsUrl('auth'), {
       method: 'POST',
       headers: new Headers({
         'Content-Type': 'application/json'

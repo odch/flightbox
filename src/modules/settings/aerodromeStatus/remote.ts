@@ -1,4 +1,5 @@
 import {appApiRequest} from '../../../util/appApi';
+import {functionsUrl} from '../../../util/functionsUrl';
 
 // A change of the aerodrome status as the admin page shows it
 export interface StatusEntry {
@@ -36,6 +37,6 @@ export async function save(change: {status: string | null; details: string}, tok
 // Used instead of a direct RTDB read so the raw /status node can be locked down
 // and the read path stays behind a backend-agnostic HTTP contract.
 export function fetchCurrentStatus() {
-  const url = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/aerodrome/status`;
+  const url = functionsUrl('api/aerodrome/status');
   return fetch(url).then(response => response.json());
 }

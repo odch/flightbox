@@ -331,6 +331,46 @@ function buildFirebaseAuth(project, env, merged) {
   return false;
 }
 
+const FUNCTIONS_REGION = 'europe-west1';
+const DEMO_PROJECT_RE = /^demo-[a-z0-9-]+$/;
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The origin of the Cloud Functions the web app calls (`functionsOrigin`,
+ * __FUNCTIONS_ORIGIN__ of webpack.config.js, src/util/functionsUrl.ts).
+ * Absent means exactly today's https://europe-west1-<firebaseProjectId>.cloudfunctions.net.
+ * Set, it is allowed only for an emulator-only demo-* project and only as
+ * the functions emulator on this machine:
+ * http://(127.0.0.1|localhost):<port>/<firebaseProjectId>/europe-west1.
+ * Anything else fails loudly, so a config of a deployed project can never
+ * point the app elsewhere. Pure; the functions deploy checks it as well
+ * (buildServerConfig).
+ */
+function buildFunctionsOrigin(project, env, merged) {
+  const { firebaseProjectId } = merged;
+  if (!isNonEmptyString(firebaseProjectId)) {
+    throw configError(project, env, 'firebaseProjectId', `must be a non-empty string: ${JSON.stringify(firebaseProjectId)}`);
+  }
+  if (!hasOwn(merged, 'functionsOrigin')) {
+    return `https://${FUNCTIONS_REGION}-${firebaseProjectId}.cloudfunctions.net`;
+  }
+  const value = merged.functionsOrigin;
+  if (!DEMO_PROJECT_RE.test(firebaseProjectId)) {
+    throw configError(project, env, 'functionsOrigin',
+      `is allowed only for an emulator-only demo-* project, not "${firebaseProjectId}"`);
+  }
+  const emulator = new RegExp(
+    `^http://(?:127\\.0\\.0\\.1|localhost):([0-9]{1,5})/${escapeRegExp(firebaseProjectId)}/${FUNCTIONS_REGION}$`);
+  const match = typeof value === 'string' ? emulator.exec(value) : null;
+  const port = match ? Number(match[1]) : 0;
+  if (!match || port < 1 || port > 65535) {
+    throw configError(project, env, 'functionsOrigin',
+      `must be the functions emulator, http://127.0.0.1:<port>/${firebaseProjectId}/${FUNCTIONS_REGION} `
+      + `(or localhost): ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
 // --- the pilot app (GET /app/config, functions/pilotApp) --------------------
 
 const DEFAULT_TIME_ZONE = 'Europe/Zurich';
@@ -876,6 +916,8 @@ function buildServerConfig(project, conf, env) {
   // Validated only: the functions do not need it.
   buildCentralLoginOnly(project, env, merged);
   const firebaseAuth = buildFirebaseAuth(project, env, merged);
+  // Validated only: the app calls the functions there (webpack.config.js)
+  buildFunctionsOrigin(project, env, merged);
   assertMovementAerodromeIsTopLevel(project, env, conf, { ICAO, ...aerodromeRest });
 
   const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
@@ -972,6 +1014,7 @@ module.exports = {
   buildCentralSignIn,
   buildCentralLoginOnly,
   buildFirebaseAuth,
+  buildFunctionsOrigin,
   CENTRAL_SIGN_IN_PATH,
   buildMovementDetection,
   mergeEnvironment,

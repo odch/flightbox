@@ -4,9 +4,10 @@ import {all, call, put, takeEvery, takeLatest, takeLeading} from 'redux-saga/eff
 import {getIdToken} from '../../util/firebase';
 import {noteRefusal} from '../../util/appApi';
 import {error as logError} from '../../util/log';
+import {functionsUrl} from '../../util/functionsUrl';
 
 export const apiKeysUrl = () =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/v1/api-keys`;
+  functionsUrl('api/v1/api-keys');
 
 export const errorCode = (status: number): ApiKeysErrorCode => {
   if (status === 400) {

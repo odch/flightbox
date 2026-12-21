@@ -4,6 +4,7 @@ import {
 } from '@simplewebauthn/browser';
 import { getIdToken } from './firebase';
 import { isSessionAuth } from './authMode';
+import {functionsUrl} from './functionsUrl';
 
 export interface PasskeySummary {
   credentialId: string;
@@ -40,7 +41,7 @@ function refuseInSessionMode(): void {
 }
 
 function endpoint(name: string): string {
-  return `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/${name}`;
+  return functionsUrl(name);
 }
 
 async function post(
