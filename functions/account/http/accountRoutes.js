@@ -4,7 +4,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
-const { authModeOf } = require('../../api/http/authMode');
+const { AUTH_MODES, authModeOf } = require('../../api/http/authMode');
 const { appAuth } = require('../../api/http/appAuth');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
@@ -86,12 +86,27 @@ function answerProfile(res, result) {
   res.status(200).json({ profile: result.profile });
 }
 
+// Session mode: who the bearer's session is, for the web app, which has
+// only the opaque token (src/util/sessionAuthClient.ts). From the actor
+// and the session appAuth verified, never from query or body.
+const identityOf = (actor, session) => ({
+  uid: actor.uid,
+  email: actor.email,
+  emailVerified: actor.emailVerified,
+  kind: session.kind,
+  expiresAt: session.expiresAt,
+  absoluteExpiresAt: session.absoluteExpiresAt,
+});
+
 // The uid and the address are the actor's: query and body are not read
-function getSessionFlags(loginStore, readAccessList, policy) {
+function getSessionFlags(loginStore, readAccessList, policy, authMode) {
   return asyncRoute(async (req, res) => {
     const result = await getSession({ actor: req.actor, policy, loginStore, readAccessList });
     res.set('Cache-Control', 'no-store');
-    res.status(200).json({ session: result.session });
+    const withIdentity = authMode === AUTH_MODES.SESSION && req.instanceSession;
+    res.status(200).json(withIdentity
+      ? { session: result.session, identity: identityOf(req.actor, req.instanceSession) }
+      : { session: result.session });
   });
 }
 
@@ -192,6 +207,10 @@ function getPasskeys(passkeyStore) {
  *   movementDetectionVisible}}. admin is the UI flag of /logins/<uid>
  *   (rights come from /admins/<uid>); readAccess only for a verified
  *   personal login (loginForm 'email' in `config`) on the read-access list.
+ *   In session mode (firebaseAuth: false) also the session's identity,
+ *   {identity: {uid, email|null, emailVerified, kind, expiresAt,
+ *   absoluteExpiresAt}}: the web app has only the opaque token and
+ *   learns who it is here (times in ms, after this use).
  * GET /users/me/profile: the own profile, {profile} ({} if none).
  * PATCH /users/me/profile with any of {memberNr, email, firstname,
  *   lastname, phone, language}, null or blank removing one: {profile}.
@@ -232,7 +251,7 @@ function registerAccountRoutes(app, config, {
   const profileBody = jsonBody({ limit: PROFILE_BODY_LIMIT_BYTES });
   const aircraftJson = jsonBody({ limit: AIRCRAFT_BODY_LIMIT_BYTES });
 
-  app.get(SESSION_PATHS, requestId, authenticate, getSessionFlags(loginStore, readAccessList, policy));
+  app.get(SESSION_PATHS, requestId, authenticate, getSessionFlags(loginStore, readAccessList, policy, authMode));
   app.get(PROFILE_PATHS, requestId, authenticate, getProfile(profileStore));
   app.patch(PROFILE_PATHS, requestId, authenticate, profileBody, patchProfile(profileStore));
   app.post(PRIVACY_PATHS, requestId, authenticate, postPrivacyPolicyAcceptance(profileStore, now));

@@ -225,13 +225,16 @@ function sessionAuthenticator(sessions, now, db) {
       logger.warn('Session not updated', { requestId: req.requestId, error });
     };
     let actor;
+    let session;
     try {
-      const { identity, rejected } = await authenticateSession({ sessions, now, token, onWarning });
+      const result = await authenticateSession({ sessions, now, token, onWarning });
+      const { identity, rejected } = result;
       if (rejected) {
         logger.info('Session token rejected', { requestId: req.requestId, reason: rejected });
         return rejectUnauthenticated(req, res, 'Invalid or expired token');
       }
       actor = await sessionActor(identity, db());
+      session = result.session;
     } catch (error) {
       // An outage of the store (a loggableStoreError, without keys) or of
       // the admin lookup is no sign-out
@@ -239,6 +242,7 @@ function sessionAuthenticator(sessions, now, db) {
     }
 
     req.actor = actor;
+    req.instanceSession = Object.freeze({ ...session });
     return next();
   };
 }
@@ -259,7 +263,10 @@ function sessionAuthenticator(sessions, now, db) {
  *   (../sessionIdentity.js); guest and kiosk keep 'guest' and 'kiosk'.
  *
  * On success req.actor is
- * {uid, email|null, emailVerified, isAdmin, isGuest, isKiosk}. A missing or
+ * {uid, email|null, emailVerified, isAdmin, isGuest, isKiosk}; in session
+ * mode req.instanceSession is {kind, expiresAt, absoluteExpiresAt} of the
+ * verified session (the times in ms, after this use), which GET
+ * /users/me/session tells the web app (functions/account). A missing or
  * rejected token is answered 401 in the error envelope; infrastructure faults
  * (signing keys, revocation lookup or session store unavailable, failed
  * admin lookup) are logged and answered 500, so an outage does not look

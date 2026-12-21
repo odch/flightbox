@@ -225,6 +225,26 @@ async function main() {
     }
   });
 
+  await check('the session tells the web app its identity from the store (FA5)', async () => {
+    const admin = await send('GET', '/users/me/session', tokens.admin);
+    expectStatus(admin, 200);
+    const { identity } = admin.body;
+    assert.deepStrictEqual(
+      { uid: identity.uid, email: identity.email, emailVerified: identity.emailVerified, kind: identity.kind },
+      { uid: ADMIN_KEY, email: ADMIN_EMAIL, emailVerified: true, kind: 'personal' },
+    );
+    assert.ok(identity.expiresAt > Date.now() && identity.absoluteExpiresAt >= identity.expiresAt,
+      `not the session's times: ${identity.expiresAt}, ${identity.absoluteExpiresAt}`);
+    for (const who of ['guest', 'kiosk']) {
+      const shared = await send('GET', '/users/me/session', tokens[who]);
+      expectStatus(shared, 200);
+      assert.deepStrictEqual(
+        [shared.body.identity.uid, shared.body.identity.email, shared.body.identity.kind],
+        [who, null, who],
+      );
+    }
+  });
+
   await check('a revoked session is refused (401)', async () => {
     const { token } = await issue(personalRequest(ADMIN_EMAIL));
     expectStatus(await send('GET', '/users/me/session', token), 200);

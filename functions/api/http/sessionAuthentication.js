@@ -13,8 +13,10 @@ const { loggableStoreError } = require('../../sessions/http/loggableStoreError')
 
 /**
  * Verifies `token` against the session store `sessions` at `now()`.
- * Resolves to {identity} ({uid, email|null, emailVerified}, see
- * sessionIdentity.js) or {rejected: 'malformed' | 'unknown-or-expired'}.
+ * Resolves to {identity, session} or {rejected: 'malformed' |
+ * 'unknown-or-expired'}: identity {uid, email|null, emailVerified} (see
+ * sessionIdentity.js), session {kind, expiresAt, absoluteExpiresAt} of
+ * the session view after this verify (the times in ms).
  * A use that could not be written is no refusal: `onWarning(message)`
  * gets it without token or key. A store that cannot be read rejects with
  * a loggableStoreError, which the callers answer 500: an outage is no
@@ -27,7 +29,10 @@ async function authenticateSession({ sessions, now, token, onWarning }) {
     if (!view) {
       return { rejected: isWellFormedToken(token) ? 'unknown-or-expired' : 'malformed' };
     }
-    return { identity: sessionIdentityOf(view) };
+    return {
+      identity: sessionIdentityOf(view),
+      session: { kind: view.kind, expiresAt: view.expiresAt, absoluteExpiresAt: view.absoluteExpiresAt },
+    };
   } catch (error) {
     throw loggableStoreError(error);
   }
