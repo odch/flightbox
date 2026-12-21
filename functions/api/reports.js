@@ -3,6 +3,7 @@
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { SCOPES } = require('../apiKeys/scopes');
+const { loggableUid } = require('./sessionIdentity');
 const {
   generateAirstatReport,
   AirstatRequestError,
@@ -62,7 +63,8 @@ function createAirstatHandler(config) {
     if (request.internal && req.apiKey && !req.apiKey.scopes.includes(SCOPES.REPORTS_AIRSTAT_INTERNAL)) {
       return res.status(403).send({ error: 'insufficient_scope', scope: SCOPES.REPORTS_AIRSTAT_INTERNAL });
     }
-    const caller = req.apiKey ? { apiKey: req.apiKey.id } : { uid: req.fbUserId };
+    // Only logged: the uid as a pseudonym where it is an address
+    const caller = req.apiKey ? { apiKey: req.apiKey.id } : { uid: loggableUid(req.fbUserId) };
 
     const started = Date.now();
     try {

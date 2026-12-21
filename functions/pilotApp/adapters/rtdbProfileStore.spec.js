@@ -5,6 +5,9 @@ jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const { createRtdbProfileStore } = require('./rtdbProfileStore');
+const { createAppUsers } = require('../../api/appUser');
+
+const firebaseAppUsers = auth => createAppUsers({ authMode: 'firebase', auth });
 
 // Values by path, as the Admin SDK reads them; updates recorded by path.
 function fakeDb(data, updates = []) {
@@ -37,7 +40,7 @@ describe('functions', () => {
   describe('pilotApp/adapters/rtdbProfileStore', () => {
     it('takes the Firebase uid of an app caller, without a lookup', async () => {
       const auth = fakeAuth({});
-      const store = createRtdbProfileStore({ db: () => fakeDb({}), auth: () => auth });
+      const store = createRtdbProfileStore({ db: () => fakeDb({}), appUsers: firebaseAppUsers(() => auth) });
 
       expect(await store.appUserUidOf(PILOT)).toBe('pilot-uid');
       expect(auth.getUserByEmail).not.toHaveBeenCalled();
@@ -45,7 +48,7 @@ describe('functions', () => {
 
     it('takes the app user with the same verified e-mail for a caller of the central login', async () => {
       const auth = fakeAuth({ 'pilot@example.com': { uid: 'pilot-uid' } });
-      const store = createRtdbProfileStore({ db: () => fakeDb({}), auth: () => auth });
+      const store = createRtdbProfileStore({ db: () => fakeDb({}), appUsers: firebaseAppUsers(() => auth) });
 
       expect(await store.appUserUidOf(LOGIN_PILOT)).toBe('pilot-uid');
       expect(auth.getUserByEmail).toHaveBeenCalledWith('pilot@example.com');
@@ -56,7 +59,7 @@ describe('functions', () => {
       ['an unverified app user', { 'pilot@example.com': { uid: 'pilot-uid', emailVerified: false } }],
       ['a disabled app user', { 'pilot@example.com': { uid: 'pilot-uid', disabled: true } }],
     ])('finds none for a caller of the central login with %s', async (_, users) => {
-      const store = createRtdbProfileStore({ db: () => fakeDb({}), auth: () => fakeAuth(users) });
+      const store = createRtdbProfileStore({ db: () => fakeDb({}), appUsers: firebaseAppUsers(() => fakeAuth(users)) });
 
       expect(await store.appUserUidOf(LOGIN_PILOT)).toBeNull();
     });
@@ -65,7 +68,7 @@ describe('functions', () => {
     it.each(['guest', 'kiosk'])('finds none for a caller of the central login with the address of the %s user', async uid => {
       const store = createRtdbProfileStore({
         db: () => fakeDb({}),
-        auth: () => fakeAuth({ 'pilot@example.com': { uid } }),
+        appUsers: firebaseAppUsers(() => fakeAuth({ 'pilot@example.com': { uid } })),
       });
 
       expect(await store.appUserUidOf(LOGIN_PILOT)).toBeNull();
@@ -74,7 +77,7 @@ describe('functions', () => {
     it('reads /profiles/<uid> as it is stored', async () => {
       const profile = { firstname: 'Anna', memberNr: '4711' };
       const db = fakeDb({ 'profiles/pilot-uid': profile });
-      const store = createRtdbProfileStore({ db: () => db, auth: () => fakeAuth({}) });
+      const store = createRtdbProfileStore({ db: () => db, appUsers: firebaseAppUsers(() => fakeAuth({})) });
 
       expect(await store.loadProfile('pilot-uid')).toEqual(profile);
       expect(await store.loadProfile('other-uid')).toBeNull();
@@ -83,7 +86,7 @@ describe('functions', () => {
 
     it('reads nothing for a uid that is no database key', async () => {
       const db = fakeDb({});
-      const store = createRtdbProfileStore({ db: () => db, auth: () => fakeAuth({}) });
+      const store = createRtdbProfileStore({ db: () => db, appUsers: firebaseAppUsers(() => fakeAuth({})) });
 
       for (const uid of ['a/b', 'a.b', '', null]) {
         expect(await store.loadProfile(uid)).toBeNull();
@@ -93,7 +96,7 @@ describe('functions', () => {
 
     it('writes as the central sign-in takes the pilot app\'s profile over', async () => {
       const updates = [];
-      const store = createRtdbProfileStore({ db: () => fakeDb({}, updates), auth: () => fakeAuth({}) });
+      const store = createRtdbProfileStore({ db: () => fakeDb({}, updates), appUsers: firebaseAppUsers(() => fakeAuth({})) });
       const fields = { firstname: 'Anna', lastname: 'Muster', phone: null, aircrafts: [{ immatriculation: 'HBKOF' }] };
 
       await store.takeOver('pilot-uid', fields, {

@@ -53,6 +53,7 @@ describe('functions', () => {
     beforeAll(async () => {
       const app = express();
       registerMessageRoutes(app, {
+        authMode: 'firebase',
         auth: fakeAuth,
         db: fakeDb,
         store: {

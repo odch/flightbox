@@ -8,6 +8,7 @@ const { selfDeclarationEmailOf } = require('../domain/selfDeclarationEmails');
 const { recipientNameOf, recipientEmailOf } = require('../domain/invoiceRecipients');
 const { registrationOf, storedRegistrationOf } = require('../domain/aircraftLists');
 const lists = require('../application/changeSettingLists');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const withApi = path => [path, `/api${path}`];
 
@@ -54,7 +55,7 @@ function listRoute(field, useCase, paramsOf = () => ({}), logMessage = null, log
       throw new ApiError(result.code, MESSAGES[result.reason], { reason: result.reason });
     }
     if (logMessage) {
-      logger.info(logMessage, { requestId: req.requestId, uid: req.actor.uid, ...logFields(params) });
+      logger.info(logMessage, { requestId: req.requestId, uid: loggableUid(req.actor.uid), ...logFields(params) });
     }
     res.set('Cache-Control', 'no-store');
     res.status(200).json({ [field]: result[field] });

@@ -7,6 +7,7 @@ const { IngestValidationError, parseIngestRequest, ingestDay } = require('../mov
 const { ActionError, parseActionRequest, applyAction } = require('../movementDetections/actions');
 const { byOf } = require('../movementDetections/model');
 const { noStore } = require('./http/noStore');
+const { loggableUid } = require('./sessionIdentity');
 
 // Movement detection API (registered only when the tenant enables
 // movementDetectionEnabled, see api/index.js):
@@ -49,7 +50,7 @@ function registerMovementDetectionRoutes(app, projectConfig, {
         projectConfig,
       });
       logger.info('Movement detection action', {
-        uid: req.fbUserId, date: request.date, action: request.action, detections: result.detectionIds.length,
+        uid: loggableUid(req.fbUserId), date: request.date, action: request.action, detections: result.detectionIds.length,
       });
       return res.status(200).send(result);
     } catch (e) {
@@ -91,7 +92,8 @@ function registerMovementDetectionRoutes(app, projectConfig, {
     try {
       const result = await ingestDay(db(), { request, projectConfig, caller, now: started });
       const { summary, ...counts } = result;
-      logger.info('Movement detections ingested', { ...caller, ...counts, ms: now() - started });
+      const loggedCaller = caller.uid === undefined ? caller : { uid: loggableUid(caller.uid) };
+      logger.info('Movement detections ingested', { ...loggedCaller, ...counts, ms: now() - started });
       // The job (public logs) never gets Flightbox movement counts.
       return res.status(200).send(req.serviceCaller || summary === undefined ? counts : { ...counts, summary });
     } catch (e) {

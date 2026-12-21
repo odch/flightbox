@@ -14,12 +14,17 @@
 //      are keyed, without Firebase Authentication; null for no usable
 //      address.
 //   Without authMode it fails loudly: the composition decides the mode.
+//
+// The movement repository (loadReaderFacts) and the pilot app's profile
+// store (appUserUidOf) take it as `appUsers`; without it they refuse a
+// central login caller instead of reading the project config.
 
 jest.mock('firebase-admin/auth', () => ({
   getAuth: jest.fn(() => {
     throw new Error('getAuth used under firebaseAuth: false');
   }),
 }));
+jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 jest.mock('../projectConfig', () => ({
   loadProjectConfig: jest.fn(() => ({ reportApiEnabled: false, movementDetectionEnabled: false, firebaseAuth: true })),
   runtimeProjectId: jest.fn(),
@@ -28,7 +33,9 @@ jest.mock('../projectConfig', () => ({
 
 const { getAuth } = require('firebase-admin/auth');
 const { loadProjectConfig } = require('../projectConfig');
-const { PERSONAL_EMAIL, PERSONAL_KEY, ADMIN_KEY, poisonedAuth } = require('./http/testing/sessionAuth');
+const { loginActor } = require('./http/appAuth');
+const { PERSONAL_EMAIL, PERSONAL_KEY, ADMIN_EMAIL, ADMIN_KEY, poisonedAuth } = require('./http/testing/sessionAuth');
+const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
 
 const firebaseUsers = users => ({
   getUserByEmail: jest.fn(async (email) => {
@@ -37,6 +44,11 @@ const firebaseUsers = users => ({
     }
     return { emailVerified: true, disabled: false, ...users[email] };
   }),
+});
+
+// A personal session's actor in session mode (appAuth)
+const sessionActor = (email, uid) => ({
+  uid, email, emailVerified: true, isAdmin: false, isGuest: false, isKiosk: false,
 });
 
 describe('functions', () => {
@@ -87,6 +99,119 @@ describe('functions', () => {
 
       it('keeps appUserUid as it is', () => {
         expect(typeof require('./appUser').appUserUid).toBe('function');
+      });
+    });
+
+    describe('movement repository: the reader facts of a central login caller', () => {
+      const { createAppUsers } = require('./appUser');
+      const { createRtdbMovementRepository } = require('../movements/adapters/rtdbMovementRepository');
+      let db;
+
+      beforeEach(() => {
+        db = createMemoryDb({
+          admins: { [ADMIN_KEY]: true, 'pilot-uid': true },
+          settings: { readAccess: { [PERSONAL_KEY]: true } },
+        });
+      });
+
+      it('resolves the app user by e-mail key in session mode, without Firebase', async () => {
+        const repository = createRtdbMovementRepository({
+          db: () => db, appUsers: createAppUsers({ authMode: 'session', auth: poisoned.auth }),
+        });
+
+        expect(await repository.loadReaderFacts(loginActor({ sub: 's1', email: ADMIN_EMAIL, scopes: ['movements:read'] })))
+          .toEqual({ appUid: ADMIN_KEY, admin: true, onReadAccessList: false });
+        expect(await repository.loadReaderFacts(loginActor({ sub: 's2', email: PERSONAL_EMAIL, scopes: ['movements:read'] })))
+          .toEqual({ appUid: PERSONAL_KEY, admin: false, onReadAccessList: true });
+        expect(poisoned.touched).toEqual([]);
+      });
+
+      it('takes a personal session\'s uid, the e-mail key, as it is', async () => {
+        const repository = createRtdbMovementRepository({
+          db: () => db, appUsers: createAppUsers({ authMode: 'session', auth: poisoned.auth }),
+        });
+
+        expect(await repository.loadReaderFacts(sessionActor(ADMIN_EMAIL, ADMIN_KEY)))
+          .toEqual({ appUid: ADMIN_KEY, admin: true, onReadAccessList: false });
+        expect(poisoned.touched).toEqual([]);
+      });
+
+      it('reads the login record of the e-mail key (/logins/<emailKey>/admin)', async () => {
+        db = createMemoryDb({ logins: { [ADMIN_KEY]: { admin: true } } });
+        const repository = createRtdbMovementRepository({
+          db: () => db, appUsers: createAppUsers({ authMode: 'session', auth: poisoned.auth }),
+        });
+
+        expect(await repository.loadLoginAdmin(sessionActor(ADMIN_EMAIL, ADMIN_KEY))).toBe(true);
+        expect(await repository.loadLoginAdmin(sessionActor(PERSONAL_EMAIL, PERSONAL_KEY))).toBe(false);
+      });
+
+      it('asks Firebase in firebase mode, as today', async () => {
+        const auth = firebaseUsers({ [PERSONAL_EMAIL]: { uid: 'pilot-uid' } });
+        const repository = createRtdbMovementRepository({
+          db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: () => auth }),
+        });
+
+        expect(await repository.loadReaderFacts(loginActor({ sub: 's2', email: PERSONAL_EMAIL, scopes: [] })))
+          .toEqual({ appUid: 'pilot-uid', admin: true, onReadAccessList: true });
+        expect(auth.getUserByEmail).toHaveBeenCalledWith(PERSONAL_EMAIL);
+      });
+
+      it('refuses a central login caller without appUsers, reading no project config', async () => {
+        const repository = require('../movements/adapters/rtdbMovementRepository')
+          .createRtdbMovementRepository({ db: () => db });
+
+        await expect(repository.loadReaderFacts(loginActor({ sub: 's1', email: ADMIN_EMAIL, scopes: [] })))
+          .rejects.toThrow('createRtdbMovementRepository needs appUsers');
+        expect(loadProjectConfig).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('pilot app profile store: the app user of the caller', () => {
+      const { createAppUsers } = require('./appUser');
+      const { createRtdbProfileStore } = require('../pilotApp/adapters/rtdbProfileStore');
+      let db;
+
+      beforeEach(() => {
+        db = createMemoryDb({ profiles: { [PERSONAL_KEY]: { firstname: 'Erika', lastname: 'Beispiel' } } });
+      });
+
+      it('resolves a central login caller by e-mail key in session mode and reads that profile', async () => {
+        const store = createRtdbProfileStore({
+          db: () => db, appUsers: createAppUsers({ authMode: 'session', auth: poisoned.auth }),
+        });
+
+        const uid = await store.appUserUidOf(loginActor({ sub: 's1', email: PERSONAL_EMAIL, scopes: ['profile:read'] }));
+
+        expect(uid).toBe(PERSONAL_KEY);
+        expect(await store.loadProfile(uid)).toEqual({ firstname: 'Erika', lastname: 'Beispiel' });
+        expect(poisoned.touched).toEqual([]);
+      });
+
+      it('takes a personal session\'s uid as it is', async () => {
+        const store = createRtdbProfileStore({
+          db: () => db, appUsers: createAppUsers({ authMode: 'session', auth: poisoned.auth }),
+        });
+
+        expect(await store.appUserUidOf(sessionActor(PERSONAL_EMAIL, PERSONAL_KEY))).toBe(PERSONAL_KEY);
+        expect(poisoned.touched).toEqual([]);
+      });
+
+      it('asks Firebase in firebase mode, as today', async () => {
+        const auth = firebaseUsers({ [PERSONAL_EMAIL]: { uid: 'pilot-uid' } });
+        const store = createRtdbProfileStore({
+          db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: () => auth }),
+        });
+
+        expect(await store.appUserUidOf(loginActor({ sub: 's1', email: PERSONAL_EMAIL, scopes: [] }))).toBe('pilot-uid');
+      });
+
+      it('refuses a central login caller without appUsers, reading no project config', async () => {
+        const store = createRtdbProfileStore({ db: () => db });
+
+        await expect(store.appUserUidOf(loginActor({ sub: 's1', email: PERSONAL_EMAIL, scopes: [] })))
+          .rejects.toThrow('createRtdbProfileStore needs appUsers');
+        expect(loadProjectConfig).not.toHaveBeenCalled();
       });
     });
   });

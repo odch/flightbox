@@ -12,8 +12,6 @@ jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }), { virtu
 jest.mock('firebase-functions/logger', () => ({ info: jest.fn(), error: jest.fn() }), {
   virtual: true,
 });
-// serviceTokenAuth falls back to fbAuth (admins), which loads firebase-admin/auth.
-jest.mock('../../functions/api/fbAuth', () => ({ fbAdminAuth: jest.fn() }));
 
 const { buildServerConfigFor } = require('../generateServerConfig');
 const { main } = require('./run');
@@ -104,7 +102,7 @@ function apiServer({ db, now }) {
     serviceTokens: { movementDetection: { sha256: require('crypto').createHash('sha256').update(TOKEN).digest('hex') } },
   });
   const ingestAuth = serviceTokenOrAdminAuth('/serviceTokens/movementDetection', 'movement-detection', {
-    db: () => tokenDb, adminAuth,
+    db: () => tokenDb, legacyAuth: { authMode: 'firebase', fbAdminAuth: adminAuth },
   });
   registerMovementDetectionRoutes(app, buildServerConfigFor('lsze', 'test'), {
     ingestAuth, adminAuth, actionGate, db: () => db, now: () => now,

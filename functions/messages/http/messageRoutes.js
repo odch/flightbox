@@ -11,6 +11,7 @@ const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody
 const { messageKeyOf } = require('../domain/message');
 const messages = require('../application/messages');
 const { createRtdbMessageStore } = require('../adapters/rtdbMessageStore');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const withApi = path => [path, `/api${path}`];
 
@@ -47,7 +48,7 @@ function postMessage(store, now) {
       throw validationError(result.validationErrors);
     }
     // Who wrote it stays in the database: the log names the session only
-    logger.info('Message sent', { requestId: req.requestId, uid: req.actor.uid, key: result.key });
+    logger.info('Message sent', { requestId: req.requestId, uid: loggableUid(req.actor.uid), key: result.key });
     res.set('Cache-Control', 'no-store');
     res.status(201).json({ key: result.key });
   });
@@ -57,7 +58,7 @@ function deleteMessage(store) {
   return asyncRoute(async (req, res) => {
     const key = keyParam(req);
     await messages.removeMessage({ store, key });
-    logger.info('Message removed', { requestId: req.requestId, uid: req.actor.uid, key });
+    logger.info('Message removed', { requestId: req.requestId, uid: loggableUid(req.actor.uid), key });
     res.status(204).end();
   });
 }
@@ -75,10 +76,12 @@ function deleteMessage(store) {
 function registerMessageRoutes(app, {
   auth = getAuth,
   db = getDatabase,
+  authMode,
+  sessions,
   store = createRtdbMessageStore({ db }),
   now = Date.now,
 } = {}) {
-  const authenticate = appAuth({ auth, db });
+  const authenticate = appAuth({ auth, db, authMode, sessions, now });
   app.get(MESSAGES_PATHS, requestId, authenticate, requireAdmin, getMessages(store));
   app.post(MESSAGES_PATHS, requestId, authenticate,
     jsonBody({ limit: BODY_LIMIT_BYTES }), postMessage(store, now));

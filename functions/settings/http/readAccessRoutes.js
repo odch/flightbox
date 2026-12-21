@@ -5,6 +5,7 @@ const { requireAdmin } = require('../../api/http/appAuth');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
 const { MAX_READ_ACCESS_ENTRIES, readAccessEmailOf, emailsFromStore } = require('../domain/readAccessList');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const READ_ACCESS_PATHS = ['/settings/read-access', '/api/settings/read-access'];
 const READ_ACCESS_ENTRY_PATHS = READ_ACCESS_PATHS.map(path => `${path}/:email`);
@@ -45,7 +46,7 @@ function grantReadAccess(store) {
       }
       await store.grantReadAccess(email);
       // Without the address: the logs keep no personal data
-      logger.info('Read access granted', { requestId: req.requestId, uid: req.actor.uid });
+      logger.info('Read access granted', { requestId: req.requestId, uid: loggableUid(req.actor.uid) });
     }
     sendEmails(res, await storedEmails(store));
   });
@@ -55,7 +56,7 @@ function revokeReadAccess(store) {
   return asyncRoute(async (req, res) => {
     const email = emailOfPath(req);
     await store.revokeReadAccess(email);
-    logger.info('Read access revoked', { requestId: req.requestId, uid: req.actor.uid });
+    logger.info('Read access revoked', { requestId: req.requestId, uid: loggableUid(req.actor.uid) });
     sendEmails(res, await storedEmails(store));
   });
 }

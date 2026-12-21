@@ -9,6 +9,8 @@ const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
 const { noStore } = require('../../api/http/noStore');
+const { authModeOf } = require('../../api/http/authMode');
+const { createAppUsers } = require('../../api/appUser');
 const { appAuth, requireScope } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
@@ -22,6 +24,7 @@ const { REASONS, CODES } = require('../domain');
 const { isCentralLoginActor } = require('../domain/arrivalPayment');
 const { isPaymentId } = require('../domain/cardPayment');
 const { lazyPolicy, movementKeyOf, inputOf, MOVEMENT_KEY, BODY_LIMIT_BYTES } = require('./routeSupport');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const PAYMENT_PATHS = ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment'];
 const PAYMENT_STATUS_PATHS = ['/app/movements/arrivals/:key/payment/:paymentId', '/api/app/movements/arrivals/:key/payment/:paymentId'];
@@ -80,15 +83,16 @@ function paymentRefOf(req) {
  */
 function registerArrivalPaymentRoutes(app, config, {
   auth = getAuth, db = getDatabase,
-  repository = createRtdbMovementRepository({ db, auth }),
+  authMode = authModeOf(config), sessions,
+  repository = createRtdbMovementRepository({ db, appUsers: createAppUsers({ authMode, auth }) }),
   cardPayments = createRtdbCardPaymentStore({ db }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
   policy = lazyPolicy(config),
   now = Date.now,
   sleep,
 } = {}) {
-  const authenticate = appAuth({ auth, db, loginTokens });
-  const webAppOnly = appAuth({ auth, db });
+  const authenticate = appAuth({ auth, db, loginTokens, authMode, sessions, now });
+  const webAppOnly = appAuth({ auth, db, authMode, sessions, now });
   const body = jsonBody({ limit: BODY_LIMIT_BYTES });
   const write = [requestId, noStore, authenticate, requireScope('movements:write')];
   const sleepOpt = sleep ? { sleep } : {};
@@ -103,7 +107,7 @@ function registerArrivalPaymentRoutes(app, config, {
   }));
   app.post(PAYMENT_PATHS, ...write, body, asyncRoute(async (req, res) => {
     const key = movementKeyOf(req);
-    const log = { requestId: req.requestId, uid: req.actor.uid, key };
+    const log = { requestId: req.requestId, uid: loggableUid(req.actor.uid), key };
     let choice;
     try {
       choice = paymentChoiceOf(req);
@@ -140,7 +144,7 @@ function registerArrivalPaymentRoutes(app, config, {
     const { key, paymentId } = paymentRefOf(req);
     const result = await cancelCardPayment({ repository, cardPayments, policy: policy(), actor: req.actor, key, paymentId });
     if (!result.ok) throw paymentNotFound();
-    logger.info('Card payment cancel answered', { requestId: req.requestId, uid: req.actor.uid, key, paymentId, status: result.view.status });
+    logger.info('Card payment cancel answered', { requestId: req.requestId, uid: loggableUid(req.actor.uid), key, paymentId, status: result.view.status });
     res.status(200).json(result.view);
   }));
 }

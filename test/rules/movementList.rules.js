@@ -32,6 +32,7 @@ const { toOrderKey } = require('../../functions/movements/domain/orderKey');
 const { LIST_LIMITS } = require('../../functions/movements/domain/listQuery');
 const { registerMovementListRoutes } = require('../../functions/movements');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
+const { createAppUsers } = require('../../functions/api/appUser');
 const { createRtdbMovementList } = require('../../functions/movements/adapters/rtdbMovementList');
 const { createRtdbMovementChangeMarker } = require('../../functions/movements/adapters/rtdbMovementChangeMarker');
 const { listen } = require('../../functions/api/http/testing/listen');
@@ -126,7 +127,7 @@ async function serve({ db }, serverConfig, limits = LIST_LIMITS) {
   registerMovementListRoutes(api, serverConfig, {
     auth: fakeAuth,
     db: () => db,
-    repository: createRtdbMovementRepository({ db: () => db, auth: fakeAuth }),
+    repository: createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) }),
     listStore: createRtdbMovementList({ db: () => db }),
     changeMarker,
     limits,

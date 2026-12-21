@@ -46,6 +46,7 @@ describe('functions', () => {
     beforeAll(async () => {
       const app = express();
       registerSettingsRoutes(app, {
+        authMode: 'firebase',
         auth: fakeAuth,
         db: fakeDb,
         settingStore: new Proxy({}, { get: (_, method) => store[method] }),

@@ -4,6 +4,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
+const { authModeOf } = require('../../api/http/authMode');
 const { appAuth } = require('../../api/http/appAuth');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
@@ -23,6 +24,7 @@ const { createRtdbLoginStore } = require('../adapters/rtdbLoginStore');
 const { createRtdbReadAccessList } = require('../adapters/rtdbReadAccessList');
 const { createRtdbOwnProfileStore } = require('../adapters/rtdbOwnProfileStore');
 const { createRtdbPasskeyStore } = require('../adapters/rtdbPasskeyStore');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const withApi = path => [path, `/api${path}`];
 
@@ -108,7 +110,7 @@ function patchProfile(profileStore) {
     const result = await profiles.changeProfile({ actor: req.actor, profileStore, changes });
     if (result.ok) {
       // The names of the fields, without their values: they are personal
-      logger.info('Profile changed', { requestId: req.requestId, uid: req.actor.uid, fields: Object.keys(changes) });
+      logger.info('Profile changed', { requestId: req.requestId, uid: loggableUid(req.actor.uid), fields: Object.keys(changes) });
     }
     answerProfile(res, result);
   });
@@ -121,7 +123,7 @@ function postPrivacyPolicyAcceptance(profileStore, now) {
     if (result.ok) {
       logger.info('Privacy policy acceptance recorded', {
         requestId: req.requestId,
-        uid: req.actor.uid,
+        uid: loggableUid(req.actor.uid),
         recorded: result.recorded,
       });
     }
@@ -137,7 +139,7 @@ function postAircraft(profileStore) {
     const aircraft = aircraftBody(req);
     const result = await profiles.addAircraft({ actor: req.actor, profileStore, aircraft });
     if (result.ok) {
-      logger.info('Profile aircraft added', { requestId: req.requestId, uid: req.actor.uid, changed: result.changed });
+      logger.info('Profile aircraft added', { requestId: req.requestId, uid: loggableUid(req.actor.uid), changed: result.changed });
     }
     answerProfile(res, result);
   });
@@ -150,7 +152,7 @@ function putAircraft(profileStore) {
     const aircraft = aircraftBody(req, aircraftReplacementOf);
     const result = await profiles.updateAircraft({ actor: req.actor, profileStore, immatriculation, aircraft });
     if (result.ok) {
-      logger.info('Profile aircraft changed', { requestId: req.requestId, uid: req.actor.uid, changed: result.changed });
+      logger.info('Profile aircraft changed', { requestId: req.requestId, uid: loggableUid(req.actor.uid), changed: result.changed });
     }
     answerProfile(res, result);
   });
@@ -161,7 +163,7 @@ function deleteAircraft(profileStore) {
     const immatriculation = immatriculationParam(req);
     const result = await profiles.removeAircraft({ actor: req.actor, profileStore, immatriculation });
     if (result.ok) {
-      logger.info('Profile aircraft removed', { requestId: req.requestId, uid: req.actor.uid, changed: result.changed });
+      logger.info('Profile aircraft removed', { requestId: req.requestId, uid: loggableUid(req.actor.uid), changed: result.changed });
     }
     answerProfile(res, result);
   });
@@ -217,13 +219,15 @@ function getPasskeys(passkeyStore) {
 function registerAccountRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
+  authMode = authModeOf(config),
+  sessions,
   loginStore = createRtdbLoginStore({ db }),
   readAccessList = createRtdbReadAccessList({ db }),
   profileStore = createRtdbOwnProfileStore({ db }),
   passkeyStore = createRtdbPasskeyStore({ db }),
   now = Date.now,
 } = {}) {
-  const authenticate = appAuth({ auth, db });
+  const authenticate = appAuth({ auth, db, authMode, sessions, now });
   const policy = { personalLogins: personalLoginsOf(config) };
   const profileBody = jsonBody({ limit: PROFILE_BODY_LIMIT_BYTES });
   const aircraftJson = jsonBody({ limit: AIRCRAFT_BODY_LIMIT_BYTES });

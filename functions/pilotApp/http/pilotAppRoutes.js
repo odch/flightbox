@@ -4,6 +4,8 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
+const { authModeOf } = require('../../api/http/authMode');
+const { createAppUsers } = require('../../api/appUser');
 const { appAuth, requireScope, requireCentralLogin } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier, PROFILE_READ_SCOPE, PROFILE_WRITE_SCOPE } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
@@ -90,12 +92,15 @@ function updateProfileHandler(store, aircraftCategories) {
 function registerPilotAppRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
-  profileStore = createRtdbProfileStore({ db, auth }),
+  authMode = authModeOf(config),
+  sessions,
+  now,
+  profileStore = createRtdbProfileStore({ db, appUsers: createAppUsers({ authMode, auth }) }),
   settings = createRtdbSettings({ db }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
 } = {}) {
   const aircraftCategories = Array.isArray(config.aircraftCategories) ? config.aircraftCategories : [];
-  const authenticate = appAuth({ auth, db, loginTokens });
+  const authenticate = appAuth({ auth, db, loginTokens, authMode, sessions, now });
   app.get(CONFIG_PATHS, requestId, configHandler(config, settings));
   app.get(PROFILE_PATHS, requestId, authenticate, requireScope(PROFILE_READ_SCOPE), profileHandler(profileStore));
   app.put(PROFILE_PATHS, requestId, authenticate, requireCentralLogin, requireScope(PROFILE_WRITE_SCOPE),

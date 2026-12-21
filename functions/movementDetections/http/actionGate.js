@@ -6,6 +6,7 @@ const { GUEST_UID, KIOSK_UID } = require('../../api/http/appAuth');
 const { authorizeOperatorAction } = require('../application/operatorCheck');
 const { createRtdbOperatorFlags } = require('../adapters/rtdbOperatorFlags');
 const { lazy } = require('./lazy');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 // The gate of POST /v1/movement-detections/<date>/actions
 // (functions/api/movementDetections.js), after fbAdminAuth: operator
@@ -42,11 +43,11 @@ function requireOperatorCheckForActions({ db = getDatabase, operatorFlags } = {}
     try {
       result = await authorizeOperatorAction({ actor: actorOf(req) }, { operatorFlags: flags() });
     } catch (e) {
-      logger.error('Movement detection action gate failed', { uid, error: e.message });
+      logger.error('Movement detection action gate failed', { uid: loggableUid(uid), error: e.message });
       return res.status(500).send({ error: 'internal_error' });
     }
     if (!result.ok) {
-      logger.info('Movement detection action refused', { uid, reason: result.reason });
+      logger.info('Movement detection action refused', { uid: loggableUid(uid), reason: result.reason });
       return res.status(403).send(FORBIDDEN);
     }
     return next();

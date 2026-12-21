@@ -5,6 +5,8 @@ const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
 const { noStore } = require('../../api/http/noStore');
+const { authModeOf } = require('../../api/http/authMode');
+const { createAppUsers } = require('../../api/appUser');
 const { appAuth, requireScope, requireCentralLogin, LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
@@ -26,6 +28,7 @@ const { createRtdbCardPaymentStore } = require('../adapters/rtdbCardPaymentStore
 const { registerMovementListRoutes } = require('./movementListRoutes');
 const { registerArrivalPaymentRoutes } = require('./arrivalPaymentRoutes');
 const { lazyPolicy, movementKeyOf, inputOf, BODY_LIMIT_BYTES } = require('./routeSupport');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 // The app API for movements, registered on every project: the web app's
 // movement writes (creating and editing departures and arrivals). And, for
@@ -94,7 +97,7 @@ function logRefusedWrite(req, { type, key }, result) {
   const known = new Set(knownNames);
   logger.info('Movement write refused', {
     requestId: req.requestId,
-    uid: req.actor.uid,
+    uid: loggableUid(req.actor.uid),
     type,
     key,
     code: result.code,
@@ -117,7 +120,7 @@ function saveHandler({ repository, policy, isCreate }) {
       throw toApiError(result);
     }
     logger.info('Movement saved', {
-      requestId: req.requestId, uid: req.actor.uid, type, key: result.key, created: result.created,
+      requestId: req.requestId, uid: loggableUid(req.actor.uid), type, key: result.key, created: result.created,
     });
     res.status(result.created ? 201 : 200).json({ key: result.key });
   });
@@ -223,7 +226,7 @@ function deleteHandler({ repository, policy }) {
     const type = movementTypeOf(req);
     const key = movementKeyOf(req);
     const decision = await deleteMovement({ repository, policy: policy(), actor: req.actor, type, key });
-    const context = { requestId: req.requestId, uid: req.actor.uid, type, key };
+    const context = { requestId: req.requestId, uid: loggableUid(req.actor.uid), type, key };
     if (decision.ok) {
       logger.info('Movement deleted', context);
       res.status(204).end();
@@ -249,15 +252,21 @@ function deleteHandler({ repository, policy }) {
 function registerMovementItemRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
-  repository = createRtdbMovementRepository({ db, auth }),
+  authMode = authModeOf(config),
+  sessions,
+  now,
+  repository = createRtdbMovementRepository({ db, appUsers: createAppUsers({ authMode, auth }) }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
   policy = lazyPolicy(config),
 } = {}) {
-  app.get(MOVEMENT_PATHS, requestId, appAuth({ auth, db, loginTokens }), requireScope('movements:read'),
+  const sessionOptions = { authMode, sessions, now };
+  app.get(MOVEMENT_PATHS, requestId, appAuth({ auth, db, loginTokens, ...sessionOptions }), requireScope('movements:read'),
     getHandler({ repository, policy }));
-  // Firebase ID tokens only: no API client of the central login deletes.
-  app.delete(MOVEMENT_PATHS, requestId, appAuth({ auth, db }), deleteHandler({ repository, policy }));
-  registerMovementListRoutes(app, config, { auth, db, repository, policy });
+  // The web app's tokens only (Firebase ID tokens, or the instance's
+  // sessions under firebaseAuth: false): no API client of the central
+  // login deletes.
+  app.delete(MOVEMENT_PATHS, requestId, appAuth({ auth, db, ...sessionOptions }), deleteHandler({ repository, policy }));
+  registerMovementListRoutes(app, config, { auth, db, repository, policy, ...sessionOptions });
 }
 
 // GET ?type=departure|arrival&immatriculation=<registration>&location=<ICAO>
@@ -290,7 +299,7 @@ const secondsUntil = ms => Math.max(1, Math.ceil(ms / 1000));
 
 function counterpartRejection(req, res, result) {
   if (result.code === 'resource-exhausted') {
-    logger.warn('Movement counterpart check refused: rate limit', { requestId: req.requestId, uid: req.actor.uid });
+    logger.warn('Movement counterpart check refused: rate limit', { requestId: req.requestId, uid: loggableUid(req.actor.uid) });
     res.set('Retry-After', String(secondsUntil(result.retryAfterMs)));
     return new ApiError('resource-exhausted', 'Too many counterpart checks', { reason: result.reason });
   }
@@ -309,7 +318,7 @@ function counterpartHandler({ repository, limiter }) {
     const found = result.found === true;
     logger.info('Movement counterpart check', {
       requestId: req.requestId,
-      uid: req.actor.uid,
+      uid: loggableUid(req.actor.uid),
       type: criteria.type,
       immatriculation: criteria.immatriculation,
       location: criteria.location,
@@ -357,26 +366,32 @@ function counterpartHandler({ repository, limiter }) {
 function registerMovementRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
-  repository = createRtdbMovementRepository({ db, auth }),
+  authMode = authModeOf(config),
+  sessions,
+  now,
+  repository = createRtdbMovementRepository({ db, appUsers: createAppUsers({ authMode, auth }) }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
   counterpartLimiter = createRtdbCounterpartLimiter({ db }),
   cardPayments = createRtdbCardPaymentStore({ db }),
 } = {}) {
   // One policy for all routes of the app, the item routes included.
   const policy = lazyPolicy(config);
-  const authenticate = appAuth({ auth, db, loginTokens });
+  const sessionOptions = { authMode, sessions, now };
+  const authenticate = appAuth({ auth, db, loginTokens, ...sessionOptions });
   const body = jsonBody({ limit: BODY_LIMIT_BYTES });
   const write = [requestId, noStore, authenticate, requireScope('movements:write'), body];
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
   app.get(LIST_PATHS, requestId, noStore, authenticate, requireScope('movements:read'),
     listHandler({ repository, policy }));
-  registerMovementItemRoutes(app, config, { auth, db, repository, loginTokens, policy });
+  registerMovementItemRoutes(app, config, { auth, db, repository, loginTokens, policy, ...sessionOptions });
   if (loginTokens) {
     app.get(COUNTERPART_PATHS, requestId, authenticate, requireCentralLogin, requireScope('movements:read'),
       counterpartHandler({ repository, limiter: counterpartLimiter }));
   }
-  registerArrivalPaymentRoutes(app, config, { auth, db, repository, cardPayments, loginTokens, policy });
+  registerArrivalPaymentRoutes(app, config, {
+    auth, db, repository, cardPayments, loginTokens, policy, ...sessionOptions,
+  });
 }
 
 module.exports = {

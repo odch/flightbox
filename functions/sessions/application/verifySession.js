@@ -5,10 +5,12 @@ const {
 } = require('../domain/session');
 const { isWellFormedToken, sessionKeyOf } = require('../domain/sessionToken');
 
-// Use case: the session a presented token stands for (not wired yet;
-// FA3's API authentication will call it). Ports (../README.md, Ports):
-// store (get, touch, remove), now, and onFailure(error), which hears of a
-// failed best-effort write (FA3 logs it; without one it is dropped).
+// Use case: the session a presented token stands for (the API's
+// authentication under firebaseAuth: false, api/http/appAuth.js and
+// api/fbAuth.js). Ports (../README.md, Ports): store (get, touch,
+// remove), now, and onFailure(error), which hears of a failed
+// best-effort write (the API logs it as a warning; without one it is
+// dropped).
 
 // onFailure must not turn a verified session into an error: what it
 // throws is dropped.

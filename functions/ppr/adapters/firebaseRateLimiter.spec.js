@@ -92,6 +92,18 @@ describe('firebaseRateLimiter', () => {
 
       expect(mockChild).toHaveBeenCalledWith('a%2Eb%2Fc%23d')
     })
+
+    it('stores the uid of an instance session, an address key, only as a hash', async () => {
+      const node = storedValue(null)
+      mockChild.mockReturnValue(node)
+
+      expect(await acquire('pilot@example%2Ecom', NOW)).toBe(true)
+      await release('pilot@example%2Ecom')
+
+      expect(mockChild).toHaveBeenCalledWith(sha256('pilot@example%2Ecom'))
+      expect(mockChild.mock.calls.flat().join(' ')).not.toContain('pilot')
+      expect(node.value).toEqual({ windowStart: NOW, count: 0 })
+    })
   })
 
   describe('release', () => {

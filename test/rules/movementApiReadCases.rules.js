@@ -50,6 +50,7 @@ const cases = require('../../functions/movements/application/testing/apiReadCase
 const { listMovements } = require('../../functions/movements/application/listMovements');
 const { getMovement } = require('../../functions/movements/application/getMovement');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
+const { createAppUsers } = require('../../functions/api/appUser');
 
 const {
   ALL, OWN, NONE, REFUSED, FROM, TO, PATHS, ROWS, ASSOCIATIONS, APP_USERS,
@@ -181,7 +182,7 @@ async function runVariant(variantName) {
     projectId: NAMESPACE, databaseURL: `https://${NAMESPACE}.firebaseio.com`, credential,
   }, `api-read-cases-${variantName}`);
   const adminDb = getDatabase(app);
-  const repository = createRtdbMovementRepository({ db: () => adminDb, auth: fakeAuth });
+  const repository = createRtdbMovementRepository({ db: () => adminDb, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
 
   for (const reader of apiReaders(policy)) {
     const { name, actor, scope } = reader;
