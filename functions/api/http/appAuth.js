@@ -7,6 +7,7 @@ const { ApiError, sendError } = require('./errors');
 const { LoginTokenRejected } = require('./loginTokens');
 const { AUTH_MODES, requireAuthMode } = require('./authMode');
 const { authenticateSession } = require('./sessionAuthentication');
+const { bearerToken } = require('./bearerToken');
 const { createRtdbSessionStore } = require('../../sessions/adapters/rtdbSessionStore');
 
 // Shared sessions sign in with a fixed uid (functions/auth/modes).
@@ -20,13 +21,6 @@ const LOGIN_UID_PREFIX = 'login:';
 
 // Characters that are not allowed in a Realtime Database key.
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
-
-// The token of an `Authorization: Bearer <token>` header; the scheme is
-// case-insensitive (RFC 7235).
-function bearerToken(header) {
-  const match = /^bearer\s+(\S+)\s*$/i.exec(header || '');
-  return match ? match[1] : null;
-}
 
 // Codes with which verifyIdToken rejects the token itself (malformed or
 // forged, expired, revoked, disabled or deleted user). Every other error,
