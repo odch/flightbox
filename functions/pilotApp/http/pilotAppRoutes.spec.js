@@ -15,6 +15,12 @@ const { createRtdbProfileStore } = require('../adapters/rtdbProfileStore');
 const { createAppUsers } = require('../../api/appUser');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { listen } = require('../../api/http/testing/listen');
+const {
+  PERSONAL_KEY, FIREBASE_ID_TOKEN, SHARED_ACCESS_TOKENS, GUEST_REQUEST, KIOSK_REQUEST,
+  poisonedAuth, issueTestSession, personalRequest, loggedTexts,
+} = require('../../api/http/testing/sessionAuth');
+const { createMemoryRtdb } = require('../../testing/memoryRtdb');
+const { createMemorySessionStore } = require('../../sessions/adapters/memorySessionStore');
 
 // A generated project config (tasks/generateServerConfig.js).
 const CONFIG = Object.freeze({
@@ -97,18 +103,33 @@ function fakeAuth() {
 }
 
 // The database by path: /admins, /profiles and /settings; the paths read
-// and the updates written.
+// and the values written. A transaction runs as the Admin SDK runs it
+// (functions/apiKeys/testing/memoryDb.js): first with null, again with the
+// stored value where there is one; what it commits is stored and, where
+// that changes the stored value, recorded.
 let data = {};
 let reads = [];
-let updates = [];
+let writes = [];
 const fakeDb = () => ({
   ref: path => {
     const key = path.replace(/^\//, '');
     reads.push(key);
     return {
       once: async () => ({ val: () => data[key] ?? null }),
-      update: async value => {
-        updates.push({ path: key, value });
+      transaction: async fn => {
+        const stored = data[key] ?? null;
+        let value = fn(null);
+        if (value !== undefined && stored !== null) {
+          value = fn(JSON.parse(JSON.stringify(stored)));
+        }
+        if (value === undefined) {
+          return { committed: false, snapshot: { val: () => stored } };
+        }
+        if (JSON.stringify(value) !== JSON.stringify(stored)) {
+          data[key] = value;
+          writes.push({ path: key, value });
+        }
+        return { committed: true, snapshot: { val: () => value } };
       },
     };
   },
@@ -155,7 +176,7 @@ describe('functions', () => {
       auth = fakeAuth();
       data = {};
       reads = [];
-      updates = [];
+      writes = [];
     });
 
     describe('GET /app/config', () => {
@@ -415,6 +436,21 @@ describe('functions', () => {
         phone: '+41 79 765 43 21',
         aircraft: [{ immatriculation: 'hbxyz', aircraftCategory: 'Motorsegler', mtow: 850 }],
       });
+      // ANNA's profile as the central sign-in's takeover leaves it
+      // (centralSignIn/adapters/rtdbProfiles.js): name, phone and aircraft
+      // the app's, the token's e-mail and centralProfileSyncedAt set; every
+      // other field stays.
+      const TAKEN_OVER = Object.freeze({
+        memberNr: '4711',
+        email: 'pilot@example.com',
+        firstname: 'Anna',
+        lastname: 'Neu',
+        phone: '+41 79 765 43 21',
+        language: 'de',
+        privacyPolicyAcceptedAt: '2026-03-01T10:00:00.000Z',
+        aircrafts: [{ immatriculation: 'HBXYZ', aircraftCategory: 'Motorsegler', mtow: 850 }],
+        centralProfileSyncedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      });
       const writeToken = (claims = {}) => loginToken({ scope: 'profile:write', ...claims });
 
       const put = (token, body = { profile: APP_PROFILE }, { target = server, path = '/api/app/profile', type } = {}) =>
@@ -443,21 +479,7 @@ describe('functions', () => {
 
         await expectAnswer(await put(writeToken(), undefined, { path }), { applied: true });
         expect(auth.getUserByEmail).toHaveBeenCalledWith('pilot@example.com');
-        expect(updates).toEqual([{
-          path: 'profiles/pilot-uid',
-          value: {
-            immatriculation: null,
-            aircraftType: null,
-            mtow: null,
-            aircraftCategory: null,
-            firstname: 'Anna',
-            lastname: 'Neu',
-            phone: '+41 79 765 43 21',
-            aircrafts: [{ immatriculation: 'HBXYZ', aircraftCategory: 'Motorsegler', mtow: 850 }],
-            email: 'pilot@example.com',
-            centralProfileSyncedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-          },
-        }]);
+        expect(writes).toEqual([{ path: 'profiles/pilot-uid', value: TAKEN_OVER }]);
         expect(logger.info).toHaveBeenCalledWith('Profile from the pilot app', expect.objectContaining({ applied: true }));
       });
 
@@ -466,15 +488,25 @@ describe('functions', () => {
         const profile = { ...APP_PROFILE, aircraft: [{ immatriculation: 'HBXYZ', aircraftCategory: 'Rakete' }] };
 
         await expectAnswer(await put(writeToken(), { profile }), { applied: true });
-        expect(updates[0].value.aircrafts).toEqual([{ immatriculation: 'HBXYZ' }]);
+        expect(writes[0].value.aircrafts).toEqual([{ immatriculation: 'HBXYZ' }]);
       });
 
-      it('leaves a profile alone that the sign-in did not take over', async () => {
+      // Once the pilot has a complete profile in the pilot app, that is the
+      // original: the profile of the pilot's app user here becomes its
+      // copy, linked by the sign-in or not, without a button.
+      it('takes the app\'s profile over into a profile the sign-in did not take over, which links it', async () => {
         data = { 'profiles/pilot-uid': ANNA };
 
-        await expectAnswer(await put(writeToken()), { applied: false, reason: 'not-linked' });
-        await expectAnswer(await put(writeToken({ email: 'other@example.com' })), { applied: false, reason: 'not-linked' });
-        expect(updates).toEqual([]);
+        await expectAnswer(await put(writeToken()), { applied: true });
+        expect(writes).toEqual([{ path: 'profiles/pilot-uid', value: TAKEN_OVER }]);
+      });
+
+      it('writes nothing for an app user without a profile here', async () => {
+        data = { 'profiles/pilot-uid': ANNA };
+
+        await expectAnswer(await put(writeToken({ email: 'other@example.com' })), { applied: false, reason: 'no-profile' });
+        expect(auth.getUserByEmail).toHaveBeenCalledWith('other@example.com');
+        expect(writes).toEqual([]);
       });
 
       it('answers no-user when there is no usable app user with the e-mail', async () => {
@@ -482,7 +514,7 @@ describe('functions', () => {
 
         await expectAnswer(await put(writeToken({ email: 'stranger@example.com' })), { applied: false, reason: 'no-user' });
         await expectAnswer(await put(writeToken({ email: 'unverified@example.com' })), { applied: false, reason: 'no-user' });
-        expect(updates).toEqual([]);
+        expect(writes).toEqual([]);
       });
 
       it('keeps the profile when the app\'s has no names', async () => {
@@ -490,7 +522,7 @@ describe('functions', () => {
 
         await expectAnswer(await put(writeToken(), { profile: { phone: '+41 79 765 43 21', aircraft: [] } }),
           { applied: false, reason: 'incomplete' });
-        expect(updates).toEqual([]);
+        expect(writes).toEqual([]);
       });
 
       it('answers 403 insufficient-scope to a token without profile:write', async () => {
@@ -502,7 +534,7 @@ describe('functions', () => {
           details: { reason: 'insufficient-scope' },
         });
         expect(auth.getUserByEmail).not.toHaveBeenCalled();
-        expect(updates).toEqual([]);
+        expect(writes).toEqual([]);
       });
 
       it.each(['pilot-uid', 'guest', 'kiosk'])('answers 403 central-login-required to the Firebase user %s', async uid => {
@@ -513,7 +545,7 @@ describe('functions', () => {
           message: 'Only for the pilot app',
           details: { reason: 'central-login-required' },
         });
-        expect(updates).toEqual([]);
+        expect(writes).toEqual([]);
       });
 
       it('answers 401 without a valid token and where centralLogin is not configured', async () => {
@@ -522,7 +554,7 @@ describe('functions', () => {
         await expectError(await put(null), 401, { code: 'unauthenticated', message: 'Authentication required' });
         expect((await put(loginToken({ scope: 'profile:write' }, 'flightbox-lszt-prod'))).status).toBe(401);
         expect((await put(writeToken(), undefined, { target: withoutLogin })).status).toBe(401);
-        expect(updates).toEqual([]);
+        expect(writes).toEqual([]);
       });
 
       it.each([
@@ -537,14 +569,14 @@ describe('functions', () => {
 
         expect(response.status).toBe(400);
         expect((await response.json()).error).toMatchObject({ code: 'invalid-argument', details: { reason: 'invalid-body' } });
-        expect(updates).toEqual([]);
+        expect(writes).toEqual([]);
       });
 
       it('answers 400 to a body that is no JSON', async () => {
         const response = await put(writeToken(), 'profile=Anna', { type: 'application/x-www-form-urlencoded' });
 
         expect(response.status).toBe(400);
-        expect(updates).toEqual([]);
+        expect(writes).toEqual([]);
       });
 
       it('answers 500 when the write fails, and logs it', async () => {
@@ -554,8 +586,7 @@ describe('functions', () => {
           db: fakeDb,
           profileStore: {
             appUserUidOf: async () => 'pilot-uid',
-            loadProfile: async () => LINKED,
-            takeOver: async () => { throw new Error('database down'); },
+            takeOverExisting: async () => { throw new Error('database down'); },
           },
           loginTokens: createLoginTokenVerifier(CONFIG.centralLogin, {
             fetchImpl: async () => ({ ok: true, status: 200, json: async () => jwks }),
@@ -573,6 +604,305 @@ describe('functions', () => {
         } finally {
           await failing.close();
         }
+      });
+
+      // End to end in both auth modes, with the profile store the
+      // composition makes (createRtdbProfileStore with the app users of
+      // the mode) over an in-memory database: what it holds afterwards
+      // shows what was written and what stayed.
+      describe('by auth mode', () => {
+        const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+        // Firebase mode: the app's Firebase users by e-mail; the web app's
+        // ID tokens are "token-<uid>". Session mode never asks Firebase.
+        const FIREBASE_USERS = Object.freeze({
+          'pilot@example.com': { uid: 'pilot-uid' },
+          'other@example.com': { uid: 'other-uid' },
+          'unverified@example.com': { uid: 'unverified-uid', emailVerified: false },
+          'disabled@example.com': { uid: 'disabled-uid', disabled: true },
+          'guest@example.com': { uid: 'guest' },
+          'kiosk@example.com': { uid: 'kiosk' },
+        });
+        let modeServer = null;
+
+        afterEach(async () => {
+          if (modeServer) {
+            await modeServer.close();
+            modeServer = null;
+          }
+        });
+
+        const firebaseUsers = () => ({
+          getUserByEmail: jest.fn(async email => {
+            if (!FIREBASE_USERS[email]) {
+              throw Object.assign(new Error('no user'), { code: 'auth/user-not-found' });
+            }
+            return { email, emailVerified: true, disabled: false, ...FIREBASE_USERS[email] };
+          }),
+          verifyIdToken: jest.fn(async token => {
+            if (!token.startsWith('token-')) {
+              throw Object.assign(new Error('bad token'), { code: 'auth/argument-error' });
+            }
+            const uid = token.slice('token-'.length);
+            const email = Object.keys(FIREBASE_USERS).find(address => FIREBASE_USERS[address].uid === uid);
+            return { uid, email, email_verified: true };
+          }),
+        });
+
+        // The routes as the composition registers them in `authMode`
+        // ('firebase' or 'session', i.e. firebaseAuth: false), over a
+        // database holding `profiles` (/profiles/<key>).
+        async function start(authMode, profiles) {
+          const db = createMemoryRtdb({ profiles });
+          const poisoned = poisonedAuth();
+          const firebase = firebaseUsers();
+          const sessions = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
+          const app = express();
+          registerPilotAppRoutes(app, authMode === 'session' ? { ...CONFIG, firebaseAuth: false } : CONFIG, {
+            auth: authMode === 'session' ? poisoned.auth : () => firebase,
+            db: () => db,
+            authMode,
+            sessions,
+            loginTokens: createLoginTokenVerifier(CONFIG.centralLogin, {
+              fetchImpl: async () => ({ ok: true, status: 200, json: async () => jwks }),
+            }),
+          });
+          const target = await listen(app);
+          modeServer = target;
+          return {
+            db,
+            poisoned,
+            firebase,
+            sessions,
+            send: (token, body) => put(token, body, { target }),
+            everything: () => db.read(''),
+          };
+        }
+
+        describe.each([
+          ['Firebase mode, for the app user with the token\'s verified e-mail', {
+            authMode: 'firebase',
+            keys: { pilot: 'pilot-uid', other: 'other-uid' },
+            expectAppUserOf: (context, email) => expect(context.firebase.getUserByEmail).toHaveBeenCalledWith(email),
+          }],
+          ['session mode, for the e-mail key of the token\'s address', {
+            authMode: 'session',
+            keys: { pilot: PERSONAL_KEY, other: 'other@example%2Ecom' },
+            expectAppUserOf: context => expect(context.poisoned.touched).toEqual([]),
+          }],
+        ])('in %s', (_mode, { authMode, keys, expectAppUserOf }) => {
+          it.each([
+            ['not linked yet', ANNA],
+            ['linked before', LINKED],
+          ])('takes the app\'s profile over into a profile %s, which links it, keeping its other fields', async (_, profile) => {
+            const context = await start(authMode, { [keys.pilot]: profile, [keys.other]: { firstname: 'Otto' } });
+            const before = Date.now();
+
+            await expectAnswer(await context.send(writeToken()), { applied: true });
+
+            const stored = context.db.read(`profiles/${keys.pilot}`);
+            expect(stored).toStrictEqual({
+              memberNr: '4711',
+              language: 'de',
+              privacyPolicyAcceptedAt: '2026-03-01T10:00:00.000Z',
+              firstname: 'Anna',
+              lastname: 'Neu',
+              phone: '+41 79 765 43 21',
+              aircrafts: [{ immatriculation: 'HBXYZ', aircraftCategory: 'Motorsegler', mtow: 850 }],
+              email: 'pilot@example.com',
+              centralProfileSyncedAt: expect.stringMatching(ISO_TIME),
+            });
+            expect(Date.parse(stored.centralProfileSyncedAt)).toBeGreaterThanOrEqual(before);
+            expect(Date.parse(stored.centralProfileSyncedAt)).toBeLessThanOrEqual(Date.now());
+            expect(context.db.read(`profiles/${keys.other}`)).toStrictEqual({ firstname: 'Otto' });
+            expectAppUserOf(context, 'pilot@example.com');
+          });
+
+          // A pilot who signed in here and chose a language has a profile
+          it('takes the app\'s profile over into a profile with nothing but the language chosen here', async () => {
+            const context = await start(authMode, { [keys.pilot]: { language: 'en' } });
+
+            await expectAnswer(await context.send(writeToken()), { applied: true });
+
+            expect(context.db.read(`profiles/${keys.pilot}`)).toStrictEqual({
+              language: 'en',
+              firstname: 'Anna',
+              lastname: 'Neu',
+              phone: '+41 79 765 43 21',
+              aircrafts: [{ immatriculation: 'HBXYZ', aircraftCategory: 'Motorsegler', mtow: 850 }],
+              email: 'pilot@example.com',
+              centralProfileSyncedAt: expect.stringMatching(ISO_TIME),
+            });
+          });
+
+          it('replaces phone and aircraft of a profile not linked yet, also with none, as the sign-in does', async () => {
+            const context = await start(authMode, {
+              [keys.pilot]: {
+                firstname: 'Anna',
+                lastname: 'Muster',
+                phone: '+41 79 123 45 67',
+                language: 'en',
+                immatriculation: 'HBKOF',
+                aircraftType: 'C172',
+                mtow: 1043,
+                aircraftCategory: 'Flugzeug',
+              },
+            });
+
+            await expectAnswer(await context.send(writeToken(), { profile: { givenName: 'Anna', familyName: 'Muster' } }),
+              { applied: true });
+
+            expect(context.db.read(`profiles/${keys.pilot}`)).toStrictEqual({
+              firstname: 'Anna',
+              lastname: 'Muster',
+              language: 'en',
+              email: 'pilot@example.com',
+              centralProfileSyncedAt: expect.stringMatching(ISO_TIME),
+            });
+          });
+
+          it('writes nothing for an address without a profile here: none comes into being', async () => {
+            const context = await start(authMode, { [keys.pilot]: ANNA });
+            const before = context.everything();
+
+            await expectAnswer(await context.send(writeToken({ email: 'other@example.com' })),
+              { applied: false, reason: 'no-profile' });
+
+            expect(context.db.read(`profiles/${keys.other}`)).toBeNull();
+            expect(context.everything()).toStrictEqual(before);
+            expectAppUserOf(context, 'other@example.com');
+          });
+
+          it('writes nothing where the stored value is no profile', async () => {
+            const context = await start(authMode, { [keys.pilot]: 'Anna Muster' });
+            const before = context.everything();
+
+            await expectAnswer(await context.send(writeToken()), { applied: false, reason: 'no-profile' });
+
+            expect(context.everything()).toStrictEqual(before);
+          });
+
+          it('keeps a profile not linked yet when the app\'s has no first and last name', async () => {
+            const context = await start(authMode, { [keys.pilot]: ANNA });
+            const before = context.everything();
+
+            await expectAnswer(await context.send(writeToken(), { profile: { phone: '+41 79 765 43 21', aircraft: [] } }),
+              { applied: false, reason: 'incomplete' });
+
+            expect(context.everything()).toStrictEqual(before);
+          });
+
+          it('answers 403 insufficient-scope to a token without profile:write, writing nothing', async () => {
+            const context = await start(authMode, { [keys.pilot]: ANNA });
+            const before = context.everything();
+
+            await expectError(await context.send(loginToken({ scope: 'movements:write movements:read profile:read' })), 403, {
+              code: 'permission-denied',
+              message: 'The token does not allow profile:write',
+              details: { reason: 'insufficient-scope' },
+            });
+
+            expect(context.everything()).toStrictEqual(before);
+            expect(context.firebase.getUserByEmail).not.toHaveBeenCalled();
+            expect(context.poisoned.touched).toEqual([]);
+          });
+
+          it('logs neither the address of the token nor its key', async () => {
+            const context = await start(authMode, { [keys.pilot]: ANNA });
+
+            await context.send(writeToken());
+            await context.send(writeToken({ email: 'other@example.com' }));
+            await context.send(writeToken(), { profile: { givenName: 'Anna' } });
+
+            const logged = loggedTexts(logger.info, logger.warn, logger.error);
+            expect(logged).not.toEqual([]);
+            expect(logged.filter(text => ['pilot@example', 'other@example'].some(part => text.includes(part)))).toEqual([]);
+          });
+        });
+
+        describe('in Firebase mode', () => {
+          it.each([
+            ['no app user', 'stranger@example.com'],
+            ['an app user whose address is not verified', 'unverified@example.com'],
+            ['a disabled app user', 'disabled@example.com'],
+            ['the shared guest user', 'guest@example.com'],
+            ['the shared kiosk user', 'kiosk@example.com'],
+          ])('answers no-user for the address of %s, writing nothing', async (_, email) => {
+            const context = await start('firebase', { 'unverified-uid': ANNA, 'disabled-uid': ANNA, guest: ANNA, kiosk: ANNA });
+            const before = context.everything();
+
+            await expectAnswer(await context.send(writeToken({ email })), { applied: false, reason: 'no-user' });
+
+            expect(context.firebase.getUserByEmail).toHaveBeenCalledWith(email);
+            expect(context.everything()).toStrictEqual(before);
+          });
+
+          it.each(['pilot-uid', 'guest', 'kiosk'])('answers 403 central-login-required to the ID token of %s, writing nothing',
+            async uid => {
+              const context = await start('firebase', { 'pilot-uid': ANNA, guest: ANNA, kiosk: ANNA });
+              const before = context.everything();
+
+              await expectError(await context.send(`token-${uid}`), 403, {
+                code: 'permission-denied',
+                message: 'Only for the pilot app',
+                details: { reason: 'central-login-required' },
+              });
+
+              expect(context.everything()).toStrictEqual(before);
+            });
+        });
+
+        describe('in session mode', () => {
+          // Every valid address has an e-mail key, also of a pilot who
+          // never used this instance.
+          it('creates no profile for any address without one, never asking Firebase', async () => {
+            const context = await start('session', { [PERSONAL_KEY]: ANNA });
+            const before = context.everything();
+
+            for (const [email, key] of [
+              ['other@example.com', 'other@example%2Ecom'],
+              ['stranger@example.com', 'stranger@example%2Ecom'],
+              ['Neu.Pilot+fb@Example.CH', 'neu%2Epilot+fb@example%2Ech'],
+            ]) {
+              await expectAnswer(await context.send(writeToken({ email })), { applied: false, reason: 'no-profile' });
+              expect(context.db.read(`profiles/${key}`)).toBeNull();
+            }
+
+            expect(context.everything()).toStrictEqual(before);
+            expect(context.poisoned.touched).toEqual([]);
+          });
+
+          it.each([
+            ['a personal session', personalRequest()],
+            ['the guest session', GUEST_REQUEST],
+            ['the kiosk session', KIOSK_REQUEST],
+          ])('answers 403 central-login-required to %s of this instance, writing nothing', async (_, request) => {
+            const context = await start('session', { [PERSONAL_KEY]: ANNA, guest: ANNA, kiosk: ANNA });
+            const { token } = await issueTestSession({ store: context.sessions, now: Date.now, request });
+            const before = context.everything();
+
+            await expectError(await context.send(token), 403, {
+              code: 'permission-denied',
+              message: 'Only for the pilot app',
+              details: { reason: 'central-login-required' },
+            });
+
+            expect(context.everything()).toStrictEqual(before);
+            expect(context.poisoned.touched).toEqual([]);
+          });
+
+          it('answers 401 to a Firebase ID token, writing nothing and never asking Firebase', async () => {
+            const context = await start('session', { [PERSONAL_KEY]: ANNA });
+            const before = context.everything();
+
+            await expectError(await context.send(FIREBASE_ID_TOKEN), 401, {
+              code: 'unauthenticated',
+              message: 'Invalid or expired token',
+            });
+
+            expect(context.everything()).toStrictEqual(before);
+            expect(context.poisoned.touched).toEqual([]);
+          });
+        });
       });
     });
   });

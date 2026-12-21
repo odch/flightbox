@@ -9,7 +9,7 @@ const { createRtdbProfiles } = require('../../centralSignIn/adapters/rtdbProfile
 // updateOwnProfile.js). With the Admin SDK, only the profile of the
 // caller's own app user: read, narrowed down by the use case to the fields
 // the pilot app gets; written as the central sign-in takes the pilot app's
-// profile over.
+// profile over, but only where a profile is stored already.
 
 // Characters that are not allowed in a Realtime Database key.
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
@@ -43,7 +43,7 @@ function createRtdbProfileStore({ db = getDatabase, appUsers = NO_APP_USERS } = 
       return snapshot.val();
     },
 
-    takeOver: (uid, fields, options) => profiles.takeOver(uid, fields, options),
+    takeOverExisting: (uid, fields, options) => profiles.takeOverExisting(uid, fields, options),
   };
 }
 

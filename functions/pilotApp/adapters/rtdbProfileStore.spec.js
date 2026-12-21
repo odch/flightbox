@@ -6,17 +6,15 @@ jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const { createRtdbProfileStore } = require('./rtdbProfileStore');
 const { createAppUsers } = require('../../api/appUser');
+const { createMemoryRtdb } = require('../../testing/memoryRtdb');
 
 const firebaseAppUsers = auth => createAppUsers({ authMode: 'firebase', auth });
 
-// Values by path, as the Admin SDK reads them; updates recorded by path.
-function fakeDb(data, updates = []) {
+// Values by path, as the Admin SDK reads them.
+function fakeDb(data) {
   return {
     ref: jest.fn(path => ({
       once: async () => ({ val: () => data[path] ?? null }),
-      update: async value => {
-        updates.push({ path, value });
-      },
     })),
   };
 }
@@ -94,28 +92,28 @@ describe('functions', () => {
       expect(db.ref).not.toHaveBeenCalled();
     });
 
-    it('writes as the central sign-in takes the pilot app\'s profile over', async () => {
-      const updates = [];
-      const store = createRtdbProfileStore({ db: () => fakeDb({}, updates), appUsers: firebaseAppUsers(() => fakeAuth({})) });
+    // As the central sign-in writes it (centralSignIn/adapters/
+    // rtdbProfiles.js), but only where a profile is stored already: in one
+    // transaction, never creating one.
+    it('takes the pilot app\'s profile over into a stored profile as the central sign-in does, creating none', async () => {
+      const memory = createMemoryRtdb({ profiles: { 'pilot-uid': { firstname: 'Anna', memberNr: '4711', immatriculation: 'HBABC' } } });
+      const store = createRtdbProfileStore({ db: () => memory, appUsers: firebaseAppUsers(() => fakeAuth({})) });
       const fields = { firstname: 'Anna', lastname: 'Muster', phone: null, aircrafts: [{ immatriculation: 'HBKOF' }] };
+      const options = { email: 'pilot@example.com', now: () => new Date('2026-12-14T09:30:00.000Z') };
 
-      await store.takeOver('pilot-uid', fields, {
-        email: 'pilot@example.com',
-        now: () => new Date('2026-12-14T09:30:00.000Z'),
-      });
+      expect(await store.takeOverExisting('pilot-uid', fields, options)).toBe(true);
+      expect(await store.takeOverExisting('other-uid', fields, options)).toBe(false);
 
-      expect(updates).toEqual([{
-        path: 'profiles/pilot-uid',
-        value: {
-          immatriculation: null,
-          aircraftType: null,
-          mtow: null,
-          aircraftCategory: null,
-          ...fields,
+      expect(memory.read('profiles')).toStrictEqual({
+        'pilot-uid': {
+          firstname: 'Anna',
+          lastname: 'Muster',
+          memberNr: '4711',
+          aircrafts: [{ immatriculation: 'HBKOF' }],
           email: 'pilot@example.com',
           centralProfileSyncedAt: '2026-12-14T09:30:00.000Z',
         },
-      }]);
+      });
     });
   });
 });
