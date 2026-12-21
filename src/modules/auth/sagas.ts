@@ -188,6 +188,9 @@ export function* doKioskTokenAuthentication(action: any) {
   }
 }
 
+// Signs in with the token of a sign-in's answer through util/firebase.ts:
+// Firebase Authentication, or in session mode (firebaseAuth: false) the
+// instance's session, which the server must know.
 export function* doFirebaseAuthentication(action: any) {
   const shared = !!action.payload.shared;
   try {
@@ -335,9 +338,10 @@ const NOT_SIGNED_IN_ERRORS = [
 
 /**
  * The login's answer to the silent sign-in (util/centralSignIn): redeems its
- * code for a Firebase session (not on-site: no card terminal). Without a
- * code the login page shows as before; when anything else fails, too, with
- * the failure (shown where the central login is the only one).
+ * code for a session (Firebase, or the instance's own in session mode; not
+ * on-site: no card terminal). Without a code the login page shows as
+ * before; when anything else fails, too, with the failure (shown where the
+ * central login is the only one).
  */
 export function* doCompleteCentralSignIn(result: CentralSignInResult) {
   if (!('code' in result)) {
@@ -372,8 +376,9 @@ export function* doRequestCentralSignIn() {
 
 /**
  * The pilot app's sign-in token (util/centralSignIn): redeems it for a
- * Firebase session (not on-site). Whether it got a token to sign in with;
- * false when the function refused it or could not be reached.
+ * session, as doCompleteCentralSignIn (not on-site). Whether it got a token
+ * to sign in with; false when the function refused it or could not be
+ * reached.
  */
 export function* doSignInWithCentralToken(signInToken: string) {
   try {

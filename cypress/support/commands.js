@@ -14,11 +14,15 @@ Cypress.Commands.add('login', () => login('foo', 'bar'));
 
 Cypress.Commands.add('loginAdmin', () => login('admin', '12345'));
 
+// The test e-mail's sign-in answers a custom token ({token}) in Firebase
+// mode and a personal session ({sessionToken, ...}) in session mode
+// (firebaseAuth: false); the app's bridge signs in with either.
 Cypress.Commands.add('loginEmail', () => {
   cy.request('POST', 'https://europe-west1-cypress-testing.cloudfunctions.net/createTestEmailToken')
     .then((response) => {
+      const { sessionToken, token } = response.body;
       cy.window().then(win => {
-        return win.firebase.authenticate(response.body.token);
+        return win.firebase.authenticate(typeof sessionToken === 'string' ? sessionToken : token);
       });
     });
 });

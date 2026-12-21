@@ -7,9 +7,11 @@
 // signed in there and error=login_required otherwise (then the login page
 // shows as before). The code is redeemed by the api function
 // (functions/centralSignIn) with the PKCE verifier kept here, which answers
-// a Firebase custom token. Where the environment names the pilot app's
-// profile (centralLogin.profileUrl), the request asks for pilot-profile:read
-// too: the function then takes the pilot's name, phone and aircraft over.
+// a Firebase custom token (in session mode, firebaseAuth: false, a
+// personal session of this instance). Where the environment names the
+// pilot app's profile (centralLogin.profileUrl), the request asks for
+// pilot-profile:read too: the function then takes the pilot's name, phone
+// and aircraft over.
 //
 // Not for kiosk, guest and on-site links (kt, t, guestOnly), not after the
 // pilot signed out here (until the next personal sign-in), not offline and
@@ -53,6 +55,7 @@
 // the first time on a browser.
 
 import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
+import {signInTokenOf} from './authMode'
 
 export interface CentralSignInConfig {
   issuer: string
@@ -489,8 +492,11 @@ export function allowCentralSignIn(win: Window = window): void {
 const apiUrl = (path: string): string =>
   `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api${path}`
 
-// Posts to the api function's sign-in route; its Firebase custom token.
-// The messages name the answer, never what was sent.
+// Posts to the api function's sign-in route; what the build's mode signs
+// in with (util/authMode.ts signInTokenOf): its Firebase custom token, or
+// in session mode (firebaseAuth: false) its personal session. An answer
+// of the other mode answers no token. The messages name the answer,
+// never what was sent.
 async function postSignIn(path: string, body: object): Promise<string> {
   const response = await fetch(apiUrl(path), {
     method: 'POST',
@@ -500,14 +506,17 @@ async function postSignIn(path: string, body: object): Promise<string> {
   if (!response.ok) {
     throw new Error(`Central sign-in answered ${response.status}`)
   }
-  const answer = await response.json()
-  if (!answer || typeof answer.token !== 'string') {
+  const token = signInTokenOf(await response.json())
+  if (token === undefined) {
     throw new Error('Central sign-in answered no token')
   }
-  return answer.token
+  return token
 }
 
-/** Redeems the login's code at the api function: a Firebase custom token. */
+/**
+ * Redeems the login's code at the api function: a Firebase custom token,
+ * or the session token in session mode.
+ */
 export function exchangeCentralSignInCode(code: CentralSignInCode): Promise<string> {
   return postSignIn('/auth/central', code)
 }
