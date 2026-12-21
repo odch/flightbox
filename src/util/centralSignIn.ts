@@ -142,12 +142,14 @@ export function centralLoginOnly(config: CentralSignInConfig | null = centralSig
 const APP_PROFILE_PATH = '/profile'
 
 /**
- * Where the pilot changes a profile the silent sign-in or the link took
- * over from the pilot app (centralProfileSyncedAt, set by
- * functions/centralSignIn): the pilot app's profile page, on the origin of
- * centralLogin.profileUrl, which opens in place of the profile page here
- * (openCentralProfile). Null for any other profile and where the instance
- * takes no profile over; such a profile is edited here as before.
+ * Where the pilot changes a profile taken over from the pilot app
+ * (centralProfileSyncedAt, set by the silent sign-in and the link,
+ * functions/centralSignIn, or by the pilot app's PUT /app/profile,
+ * functions/pilotApp/application/updateOwnProfile.js): the pilot app's
+ * profile page, on the origin of centralLogin.profileUrl, which opens in
+ * place of the profile page here (openCentralProfile). Null for any other
+ * profile and where the instance takes no profile over; such a profile is
+ * edited here as before.
  */
 export function centralProfileEditUrl(
   profile: Record<string, unknown> | null | undefined,

@@ -252,7 +252,7 @@ with it. All routes answer CORS requests from any origin.
 | `POST` | `/api/v1/movement-detections/<date>/actions` | admin with the operator check, only with `movementDetectionEnabled` | An operator action on detections, see [operator check](#operator-check) |
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
-| `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, kept the same here where the silent sign-in took it over (see [pilot app](#pilot-app)) |
+| `PUT` | `/api/app/profile` | central login (`profile:write`) | The pilot app's profile of the caller, taken over into the caller's profile here if there is one, which links it (see [pilot app](#pilot-app)) |
 | `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
 | `POST` | `/api/auth/central` | anyone with the login's code | The app's silent sign-in through the central login: `{code, codeVerifier, nonce}` → `{token}`, a Firebase custom token; with `centralLogin.profileUrl` it takes the pilot's profile over from the pilot app (`projects/Configuration.md`, `centralLogin.webClientId`) |
 | `POST` | `/api/auth/central/token` | anyone with a sign-in token of the pilot app | The app's sign-in from the pilot app's link: `{token}` (for this instance, scope `sign-in`, once) → `{token}`, a Firebase custom token (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
@@ -837,15 +837,25 @@ language or privacy settings. Errors are JSON as for the [movement writes](#move
 `PUT /api/app/profile` (only an access token of the central login with the scope `profile:write`, which the login
 gives the pilot app's own sign-in, not AI clients): the pilot app sends the pilot's profile after the pilot changed it
 there, `{"profile": {"givenName", "familyName", "phone", "aircraft"}}` as its profile endpoint for Flightbox answers
-it. Where the silent sign-in took the profile of the app's user with the token's verified e-mail over
-(`centralProfileSyncedAt` set, see `centralLogin.profileUrl` in `projects/Configuration.md`), it is written as on
-the sign-in: name, phone and aircraft replaced, `centralProfileSyncedAt` set anew
-(`functions/pilotApp/application/updateOwnProfile.js`). Answers `200 {"applied": true}`, or
-`{"applied": false, "reason": ...}` with `not-linked` (a profile the sign-in did not take over stays as it is),
-`no-user` (no such user here) or `incomplete` (no first and last name in the app: the profile stays);
-`Cache-Control: no-store`. Errors: `400 invalid-argument` (no JSON object with `profile`, at most 16 KB),
-`401 unauthenticated`, `403 permission-denied` with `central-login-required` (a Firebase ID token) or
-`insufficient-scope`, `500 internal`.
+it. It is taken over into the profile of the app's user with the token's verified e-mail address (as for `GET`: a
+user whose address is not verified, or disabled, counts as none, and so do the shared guest and kiosk users; in
+session mode the e-mail key of the address) as the silent sign-in takes it over (see `centralLogin.profileUrl` in
+`projects/Configuration.md`): name, phone and aircraft replaced (none in the app: none here), the address replaced
+by the token's and `centralProfileSyncedAt` set, every other field kept
+(`functions/pilotApp/application/updateOwnProfile.js`). So it links a profile the sign-in did not take over as well,
+one the pilot kept here alone: once the pilot has first and last name in the pilot app, the app's profile is the
+original, and the first request replaces the name, phone and aircraft entered here with the app's and the e-mail
+address with the login's verified one, without asking; «Profil» in the web app then opens the pilot app's profile
+page (on an instance with `profileUrl`, the ones the pilot app sends it to). It never creates a profile: a pilot
+without one here gets none (in session mode every valid address has a key, also of pilots who never used the
+instance), and a profile removed while it is taken over does not come into being again (checked and written in one
+transaction). Answers `200 {"applied": true}`, or `{"applied": false, "reason": ...}`, writing nothing, with
+`no-user` (no such user here), `incomplete` (no first and last name in the app: the profile stays) or `no-profile`
+(the user has no profile here; not the `no-profile` of `POST /api/auth/central/profile`, which means that the pilot
+app has none); `Cache-Control: no-store`. Errors: `400 invalid-argument` (no JSON object with `profile`, at most
+16 KB), `401 unauthenticated`, `403 permission-denied` with `central-login-required` (a Firebase ID token; in
+session mode a session token of this instance, where a Firebase ID token is `401`) or `insufficient-scope`,
+`500 internal`.
 
 `GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival][&mine=true]` (scope `movements:read`): the
 movements of a period the caller may see, `{from, to, movements, truncated}` (at most 200 per type, newest first;
