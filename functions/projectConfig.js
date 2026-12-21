@@ -61,13 +61,20 @@ function loadProjectConfig({ file = CONFIG_FILE, env = process.env } = {}) {
 
 // The features of the generated file, read WITHOUT the project check, for
 // functions/index.js at module load (deploy discovery may run without
-// GCLOUD_PROJECT). It only decides which functions are exported; every
-// handler still checks loadProjectConfig() at runtime. Never throws.
+// GCLOUD_PROJECT). It decides which functions are exported; every
+// handler still checks loadProjectConfig() at runtime, except that the
+// auth mode follows a false here too (api/http/authMode.js
+// configuredAuthMode). Never throws.
 function readDeployedFeatures({ file = CONFIG_FILE } = {}) {
   try {
     const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const enabled = config !== null && typeof config === 'object' && config.movementDetectionEnabled === true;
-    return { movementDetectionEnabled: enabled };
+    const isObject = config !== null && typeof config === 'object';
+    const enabled = isObject && config.movementDetectionEnabled === true;
+    // Only the boolean false switches Firebase Authentication off
+    // (api/http/authMode.js); the key is absent otherwise.
+    return isObject && config.firebaseAuth === false
+      ? { movementDetectionEnabled: enabled, firebaseAuth: false }
+      : { movementDetectionEnabled: enabled };
   } catch (e) {
     return { movementDetectionEnabled: false };
   }
