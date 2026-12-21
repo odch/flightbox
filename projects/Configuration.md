@@ -778,8 +778,8 @@ The Cypress specs run in this mode as well (FA6): `npm run cy:test:sessions` bui
 in a CI job of its own (`cypress/CYPRESS_TESTING_SETUP.md`, «The session run»). There `createTestEmailToken` also
 signs in the admin test address (`{user: 'admin'}`, only with `false`), as the static logins are refused.
 
-Still missing, so an instance with `false` cannot be used yet: the configuration of `lspl` and the move of the data of
-Firebase uids to the address keys (FA7).
+`lspl` sets it in its test environment (lspl test, FA7); its production keeps Firebase Authentication for now (it
+needs production clients of the central login first).
 
 **Switching a project**, in this order: the CI's `firebase deploy --only functions` runs without `--force` and
 non-interactive, so it **aborts** (and changes no function) when it would have to delete functions that are no
@@ -800,7 +800,8 @@ its own, and each of them then needs `centralLoginOnly`). `false` needs `central
 that needs (`centralLogin.webClientId`, so `loginForm` `email`, and `passkeysEnabled` off): the e-mail code, the
 passkeys of this instance and the username/password login all sign in with Firebase Authentication. Guests (`?t=`, `guestOnly`,
 PPR requests without login) and kiosks stay possible. The functions deploy and the build of the app fail otherwise.
-Set in no deployed project yet; `cypress-sessions` (the session run of Cypress, emulators only) sets it.
+Set in lspl test (`projects/lspl.json`, `environments.test`) and in `cypress-sessions` (the session run of Cypress,
+emulators only).
 
 Example: `false` (in `environments.test`, with `centralLoginOnly`)
 

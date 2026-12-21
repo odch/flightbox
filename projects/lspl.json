@@ -58,6 +58,7 @@
       "firebaseApiKey": "AIzaSyAMrXeJqssO1Wixyf25T-_UBJFyR8emcdk",
       "passkeysEnabled": false,
       "centralLoginOnly": true,
+      "firebaseAuth": false,
       "appUrl": "https://lspl-test.web.app",
       "centralLogin": {
         "issuer": "https://app.dev.flightbox.aero",

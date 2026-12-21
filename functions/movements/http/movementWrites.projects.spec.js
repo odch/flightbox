@@ -5,7 +5,11 @@
 // config: the web app saves every movement through these routes on every
 // project, so every login that may write today must still be able to, and
 // every login that may not must still be refused, as the database rules
-// decide where the app wrote directly.
+// decide where the app wrote directly. A project without Firebase
+// Authentication (firebaseAuth: false, lspl test since FA7) is called with
+// the instance sessions it issues instead (functions/sessions): a personal
+// session per verified address, the guest and kiosk sessions; its admins
+// and read-access logins are keyed by the e-mail key of their address.
 
 jest.mock('firebase-functions/logger', () => ({ error: jest.fn(), info: jest.fn(), warn: jest.fn() }));
 jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
@@ -25,6 +29,13 @@ const {
   departureInput, arrivalInput, stored, LOCK_DATE, LOCK_DATE_ISO, BEFORE_LOCK,
 } = require('../domain/testing/movementCases');
 
+const {
+  SHARED_ACCESS_TOKENS, GUEST_REQUEST, KIOSK_REQUEST, FIREBASE_ID_TOKEN, issueTestSession, personalRequest,
+} = require('../../api/http/testing/sessionAuth');
+const { createMemorySessionStore } = require('../../sessions/adapters/memorySessionStore');
+const { revokeSession } = require('../../sessions/application/revokeSession');
+const { emailKey } = require('../../settings/domain/emailKey');
+
 const KEY = '-Nabc123_XYZ-def4567';
 
 // Tokens are "token-<uid>"; these uids have an e-mail address. Only
@@ -36,7 +47,11 @@ const EMAILS = {
   'unverified-uid': 'pilot@example.com',
 };
 const UNVERIFIED = new Set(['unverified-uid']);
-const ADMINS = { 'admin-uid': true };
+// The admin by Firebase uid and, for the projects in session mode, by the
+// e-mail key of the address (no Firebase uid is ever an e-mail key).
+const ADMINS = { 'admin-uid': true, [emailKey('admin@example.com')]: true };
+// The login on the read-access list, in either mode
+const READ_ACCESS_UIDS = new Set(['other-uid', emailKey('other@example.com')]);
 const REVOKED_TOKEN = 'token-revoked-uid';
 
 function fakeAuth() {
@@ -76,7 +91,7 @@ function fakeRepository({ movements = {}, settings = {} } = {}) {
     findMovement: jest.fn(async (type, key) => movements[`${type}/${key}`] ?? null),
     loadWriteSettings: jest.fn(async () => ({ lockDate: null, lockDateIso: null, customsBaseUrl: null, ...settings })),
     loadReaderFacts: jest.fn(async actor => ({
-      appUid: actor.uid, admin: actor.isAdmin === true, onReadAccessList: actor.uid === 'other-uid',
+      appUid: actor.uid, admin: actor.isAdmin === true, onReadAccessList: READ_ACCESS_UIDS.has(actor.uid),
     })),
     listMovements: jest.fn(async () => []),
     loadMovementAssociations: jest.fn(async () => new Map()),
@@ -102,6 +117,37 @@ describe('functions', () => {
       const config = buildServerConfigFor(project, env);
       const policy = buildMovementPolicy(config);
       const personal = policy.personalAccess;
+      const sessionMode = config.firebaseAuth === false;
+      // The sessions of the projects in session mode, one per login of the
+      // specs (issued on first use)
+      const sessionStore = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
+      const routeOptions = sessionMode ? { sessions: sessionStore, now: Date.now } : {};
+      const sessionTokens = new Map();
+      const issueSessionOf = async uid => {
+        const issue = request => issueTestSession({ store: sessionStore, now: Date.now, request });
+        if (uid === 'guest' || uid === 'kiosk') {
+          return (await issue(uid === 'guest' ? GUEST_REQUEST : KIOSK_REQUEST)).token;
+        }
+        if (uid === 'revoked-uid') {
+          const { token } = await issue(personalRequest('revoked@example.com'));
+          await revokeSession({ store: sessionStore, token });
+          return token;
+        }
+        if (EMAILS[uid] && !UNVERIFIED.has(uid)) {
+          return (await issue(personalRequest(EMAILS[uid]))).token;
+        }
+        throw new Error(`No instance session for the login ${uid} of the specs`);
+      };
+      // The bearer of a login of the specs in the project's mode
+      const bearerOf = async uid => {
+        if (!sessionMode) {
+          return `token-${uid}`;
+        }
+        if (!sessionTokens.has(uid)) {
+          sessionTokens.set(uid, await issueSessionOf(uid));
+        }
+        return sessionTokens.get(uid);
+      };
       const category = policy.aircraftCategories.find(name =>
         config.enabledFlightTypes.some(type => getAirstatType(type, name) !== undefined));
       const wizard = {
@@ -124,6 +170,7 @@ describe('functions', () => {
           db: fakeDb,
           repository: new Proxy({}, { get: (_, method) => repository[method] }),
           loginTokens: null,
+          ...routeOptions,
         });
         server = await listen(app);
       });
@@ -135,8 +182,8 @@ describe('functions', () => {
         repository = fakeRepository();
       });
 
-      const send = (method, path, { uid = 'pilot-uid', token, body, target = server } = {}) => {
-        const bearer = token !== undefined ? token : (uid ? `token-${uid}` : null);
+      const send = async (method, path, { uid = 'pilot-uid', token, body, target = server } = {}) => {
+        const bearer = token !== undefined ? token : (uid ? await bearerOf(uid) : null);
         return target.request(path, {
           method,
           headers: {
@@ -198,7 +245,9 @@ describe('functions', () => {
         }
       });
 
-      it('refuses an account whose e-mail address is not verified', async () => {
+      // Session mode has no such account: a personal session is issued for
+      // a verified address only (the central login's).
+      (sessionMode ? it.skip : it)('refuses an account whose e-mail address is not verified', async () => {
         const response = await create('unverified-uid');
 
         if (personal) {
@@ -239,15 +288,25 @@ describe('functions', () => {
 
         const none = await send('POST', '/api/app/movements/departures', { uid: null, body: departure() });
         const bad = await send('POST', '/api/app/movements/departures', { token: 'x', body: departure() });
-        const revoked = await send('PATCH', `/api/app/movements/departures/${KEY}`, { token: REVOKED_TOKEN, body: { remarks: 'x' } });
+        const revoked = await send('PATCH', `/api/app/movements/departures/${KEY}`, { uid: 'revoked-uid', body: { remarks: 'x' } });
+        const invalid = sessionMode ? 'Invalid or expired token' : 'Invalid or expired ID token';
 
+        expect(await bearerOf('revoked-uid')).toEqual(sessionMode ? expect.any(String) : REVOKED_TOKEN);
         expect([none.status, bad.status, revoked.status]).toEqual([401, 401, 401]);
         expect(await none.json()).toEqual(unauthenticated('Authentication required'));
-        expect(await bad.json()).toEqual(unauthenticated('Invalid or expired ID token'));
-        expect(await revoked.json()).toEqual(unauthenticated('Invalid or expired ID token'));
+        expect(await bad.json()).toEqual(unauthenticated(invalid));
+        expect(await revoked.json()).toEqual(unauthenticated(invalid));
         expect(repository.createMovement).not.toHaveBeenCalled();
         expect(repository.updates).toEqual([]);
       });
+
+      (sessionMode ? it : it.skip)('refuses a Firebase ID token where the project runs without Firebase Authentication',
+        async () => {
+          const response = await send('POST', '/api/app/movements/departures', { token: FIREBASE_ID_TOKEN, body: departure() });
+
+          expect(response.status).toBe(401);
+          expect(repository.createMovement).not.toHaveBeenCalled();
+        });
 
       (config.centralLogin ? it.skip : it)(
         'refuses an access token of the central login where the project does not set centralLogin', async () => {
@@ -255,12 +314,12 @@ describe('functions', () => {
           const loginTokens = createLoginTokenVerifier(config.centralLogin);
           expect(loginTokens).toBeNull();
           const app = express();
-          registerMovementRoutes(app, config, { auth: fakeAuth, db: fakeDb, repository, loginTokens });
+          registerMovementRoutes(app, config, { auth: fakeAuth, db: fakeDb, repository, loginTokens, ...routeOptions });
           const routes = await listen(app);
           // Control: the same request where a verifier accepts the token.
           const controlApp = express();
           registerMovementRoutes(controlApp, config, {
-            auth: fakeAuth, db: fakeDb, repository, loginTokens: acceptingVerifier(),
+            auth: fakeAuth, db: fakeDb, repository, loginTokens: acceptingVerifier(), ...routeOptions,
           });
           const control = await listen(controlApp);
           try {
@@ -357,7 +416,7 @@ describe('functions', () => {
           });
           const serve = async loginTokens => {
             const app = express();
-            registerMovementRoutes(app, config, { auth: fakeAuth, db: fakeDb, repository, loginTokens });
+            registerMovementRoutes(app, config, { auth: fakeAuth, db: fakeDb, repository, loginTokens, ...routeOptions });
             return listen(app);
           };
           const writer = await serve(tokenWith(['movements:write']));

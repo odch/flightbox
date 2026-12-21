@@ -6,7 +6,7 @@
 // boolean in the generated config): only `false` switches Firebase
 // Authentication off and the instance's own sessions on
 // (functions/sessions). Everything else, a missing config included, keeps
-// Firebase: no deployed project sets it to false yet.
+// Firebase. Deployed with false: lspl test (since FA7).
 
 const { AUTH_MODES, authModeOf, requireAuthMode } = require('./authMode');
 
