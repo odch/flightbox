@@ -52,7 +52,7 @@ const projects = require('../../projects');
 const { buildServerConfig } = require('../../tasks/generateServerConfig');
 const { listen } = require('./http/testing/listen');
 const {
-  ADMIN_EMAIL, ADMIN_KEY, PERSONAL_EMAIL, PERSONAL_KEY, FIREBASE_ID_TOKEN, GUEST_REQUEST, KIOSK_REQUEST,
+  ADMIN_EMAIL, ADMIN_KEY, PERSONAL_EMAIL, PERSONAL_KEY, FIREBASE_ID_TOKEN, SHARED_ACCESS_TOKENS, SHARED_TOKEN_SETTINGS, GUEST_REQUEST, KIOSK_REQUEST,
   poisonedAuth, issueTestSession, personalRequest, leaksOf, loggedTexts,
 } = require('./http/testing/sessionAuth');
 const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
@@ -275,7 +275,7 @@ describe('functions', () => {
 
       beforeAll(async () => {
         poisoned = poisonedAuth();
-        db = createMemoryDb({ admins: { [ADMIN_KEY]: true } });
+        db = createMemoryDb({ admins: { [ADMIN_KEY]: true }, settings: SHARED_TOKEN_SETTINGS });
         jest.isolateModules(() => {
           require('../projectConfig').loadProjectConfig.mockReturnValue(CONFIG);
           require('firebase-admin/auth').getAuth.mockImplementation(poisoned.auth);
@@ -435,7 +435,7 @@ describe('functions', () => {
         });
         require('firebase-admin/auth').getAuth.mockImplementation(poisoned.auth);
         require('firebase-admin/database').getDatabase.mockReturnValue(db);
-        sessions = createMemorySessionStore();
+        sessions = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
         const issue = request => issueTestSession({ store: sessions, now: () => T0, request });
         tokens = {
           admin: (await issue(personalRequest(ADMIN_EMAIL))).token,

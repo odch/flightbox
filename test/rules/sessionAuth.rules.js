@@ -49,7 +49,7 @@ const { sessionKeyOf } = require('../../functions/sessions/domain/sessionToken')
 const { listen } = require('../../functions/api/http/testing/listen');
 const {
   PERSONAL_EMAIL, ADMIN_EMAIL, ADMIN_KEY, FIREBASE_ID_TOKEN, GUEST_REQUEST, KIOSK_REQUEST,
-  poisonedAuth, issueTestSession, personalRequest, leaksOf,
+  SHARED_TOKEN_SETTINGS, poisonedAuth, issueTestSession, personalRequest, leaksOf,
 } = require('../../functions/api/http/testing/sessionAuth');
 
 const NAMESPACE = 'demo-session-auth';
@@ -109,6 +109,8 @@ async function main() {
   const read = async p => (await db.ref(p).once('value')).val();
   await db.ref().set(null);
   await db.ref('admins').set({ [ADMIN_KEY]: true });
+  // The access tokens the guest and kiosk sessions are bound to
+  await db.ref('settings').set(SHARED_TOKEN_SETTINGS);
   await db.ref('departures/other1').set(stored('departure', policy, { createdBy: 'other@example.com' }));
 
   const store = createRtdbSessionStore({ db: () => db });

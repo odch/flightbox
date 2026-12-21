@@ -1,7 +1,9 @@
 'use strict';
 
 const { isSessionKey } = require('../domain/sessionToken');
-const { checkedKey, checkedKeys, checkedLimit } = require('./storeArguments');
+const {
+  checkedKey, checkedKeys, checkedLimit, checkedSharedKind, grantOfStored,
+} = require('./storeArguments');
 
 // The session store in memory (../README.md, Ports, documents the
 // port), for the specs and the composition of tests. It keeps the same
@@ -39,8 +41,12 @@ function compareKeys(a, b) {
 
 const recordOf = value => (value !== null && typeof value === 'object' ? value : {});
 
-function createMemorySessionStore({ records = {} } = {}) {
+// `accessTokens`: {guest?, kiosk?}, the access tokens of the shared kinds
+// (in the database /settings/<kind>AccessToken), which currentGrant
+// hashes; setAccessToken changes one (a rotation).
+function createMemorySessionStore({ records = {}, accessTokens = {} } = {}) {
   const stored = new Map(Object.entries(copy(records)));
+  const tokens = { ...accessTokens };
 
   // The first `limit` of the entries in that order, as the Realtime
   // Database store lists them: the session keys among them, and the
@@ -93,6 +99,15 @@ function createMemorySessionStore({ records = {} } = {}) {
 
     async removeAll(keys) {
       checkedKeys(keys).forEach(key => stored.delete(key));
+    },
+
+    async currentGrant(kind) {
+      return grantOfStored(tokens[checkedSharedKind(kind)]);
+    },
+
+    // Sets (or with null removes) the access token of a shared kind
+    setAccessToken(kind, accessToken) {
+      tokens[checkedSharedKind(kind)] = accessToken;
     },
 
     // Everything stored ({key: record}), a copy

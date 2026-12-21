@@ -46,6 +46,27 @@ function sessionKeyOf(token) {
   return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
+// The grant of a guest or kiosk session: what binds it to the access
+// token its sign-in checked (/settings/<kind>AccessToken), so that a
+// rotation of that token ends every session issued with the old one at
+// once (../README.md, Model). A hash, so the records do not hold the
+// access token itself; the prefix keeps it apart from a session key.
+const GRANT_PREFIX = 'flightbox-shared-session-grant:';
+
+/**
+ * The grant of an access token (a non-empty string): SHA-256 in lower-case
+ * hex. Throws on anything else, without naming it.
+ */
+function grantOf(accessToken) {
+  if (typeof accessToken !== 'string' || accessToken.length === 0) {
+    throw new TypeError('not an access token');
+  }
+  return crypto.createHash('sha256').update(GRANT_PREFIX + accessToken, 'utf8').digest('hex');
+}
+
+/** Whether `value` has the form of a grant (64 lower-case hex). */
+const isGrant = value => typeof value === 'string' && KEY_PATTERN.test(value);
+
 module.exports = {
   TOKEN_BYTES,
   TOKEN_LENGTH,
@@ -53,4 +74,6 @@ module.exports = {
   isWellFormedToken,
   sessionKeyOf,
   isSessionKey,
+  grantOf,
+  isGrant,
 };

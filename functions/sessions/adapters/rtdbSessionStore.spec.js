@@ -5,6 +5,8 @@ jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const { getDatabase } = require('firebase-admin/database');
 const { createRtdbSessionStore, PATH } = require('./rtdbSessionStore');
+const { createMemoryRtdb } = require('../../testing/memoryRtdb');
+const { grantOf } = require('../domain/sessionToken');
 
 // The Realtime Database session store (Admin SDK). Its contract runs on
 // the database emulator (test/rules/sessionStore.rules.js, npm run
@@ -54,6 +56,24 @@ describe('functions', () => {
       expect(getDatabase).toHaveBeenCalled();
       const paths = db.ref.mock.calls.map(([at]) => String(at).replace(/^\//, ''));
       paths.forEach(at => expect(at === PATH || at === `${PATH}/${KEY}`).toBe(true));
+    });
+
+    describe('currentGrant', () => {
+      it('gives the grant of /settings/<kind>AccessToken, null where none or no string is set', async () => {
+        const db = createMemoryRtdb({ settings: { guestAccessToken: 'guest-access-token', kioskAccessToken: 42 } });
+        const store = createRtdbSessionStore({ db: () => db });
+
+        expect(await store.currentGrant('guest')).toBe(grantOf('guest-access-token'));
+        expect(await store.currentGrant('kiosk')).toBeNull();
+        await db.ref('settings/guestAccessToken').remove();
+        expect(await store.currentGrant('guest')).toBeNull();
+      });
+
+      it.each(['personal', '../admins', undefined])('refuses the kind %s without using the database', async (kind) => {
+        const db = untouchableDb();
+        await expect(createRtdbSessionStore({ db: () => db }).currentGrant(kind)).rejects.toThrow('not a shared session kind');
+        expect(db.ref).not.toHaveBeenCalled();
+      });
     });
   });
 });

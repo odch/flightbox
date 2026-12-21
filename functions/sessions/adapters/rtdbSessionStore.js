@@ -2,7 +2,9 @@
 
 const { getDatabase } = require('firebase-admin/database');
 const { isSessionKey } = require('../domain/sessionToken');
-const { checkedKey, checkedKeys, checkedLimit } = require('./storeArguments');
+const {
+  checkedKey, checkedKeys, checkedLimit, checkedSharedKind, grantOfStored,
+} = require('./storeArguments');
 
 // The session store in the Realtime Database (../README.md, Ports,
 // documents the port): /sessions/<session key> = record. Written and read
@@ -16,8 +18,15 @@ const { checkedKey, checkedKeys, checkedLimit } = require('./storeArguments');
 // but they would take the first places of every later listing and keep
 // the sessions after them from being listed. Their names come from the
 // database itself, children of the fixed node, never from a caller.
+//
+// currentGrant(kind) reads the access token of a shared kind from
+// /settings (the only read outside /sessions), so a verify can tell a
+// guest or kiosk session issued before a rotation (../README.md, Model).
 
 const PATH = 'sessions';
+// The access tokens of the guest and kiosk sign-ins (functions/auth/
+// modes), whose grants currentGrant gives: /settings/<kind>AccessToken
+const accessTokenPathOf = kind => `settings/${checkedSharedKind(kind)}AccessToken`;
 
 function createRtdbSessionStore({ db = getDatabase } = {}) {
   const sessions = () => db().ref(PATH);
@@ -78,6 +87,12 @@ function createRtdbSessionStore({ db = getDatabase } = {}) {
         return;
       }
       await sessions().update(Object.fromEntries(keys.map(key => [key, null])));
+    },
+
+    // The grant of the current access token of a shared kind, or null
+    async currentGrant(kind) {
+      const snapshot = await db().ref(accessTokenPathOf(kind)).once('value');
+      return grantOfStored(snapshot.val());
     },
   };
 }

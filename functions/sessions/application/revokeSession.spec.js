@@ -1,6 +1,8 @@
 'use strict';
 
-const { PERSONAL, setup, spiedStore, randomToken } = require('./testing/sessionsSetup');
+const {
+  PERSONAL, setup, spiedStore, randomToken, GUEST,
+} = require('./testing/sessionsSetup');
 const { revokeSession } = require('./revokeSession');
 const { sessionKeyOf } = require('../domain/sessionToken');
 
@@ -21,7 +23,7 @@ describe('functions', () => {
 
     it('is idempotent: a second revoke and an unknown token resolve', async () => {
       const { issue, store } = setup();
-      const { token } = await issue({ kind: 'guest' });
+      const { token } = await issue(GUEST);
 
       await expect(revokeSession({ store, token })).resolves.toBeUndefined();
       await expect(revokeSession({ store, token })).resolves.toBeUndefined();

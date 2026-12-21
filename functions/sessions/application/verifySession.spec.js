@@ -1,13 +1,16 @@
 'use strict';
 
 const {
-  MINUTE, HOUR, DAY, T0, SUB, PERSONAL, setup, spiedStore, randomToken,
+  MINUTE, HOUR, DAY, T0, SUB, PERSONAL, setup, spiedStore, randomToken, GUEST, KIOSK,
 } = require('./testing/sessionsSetup');
 const {
   ABSOLUTE_LIFETIME_MS, IDLE_LIFETIME_MS, TOUCH_INTERVAL_MS, MAX_CLOCK_SKEW_MS,
 } = require('../domain/session');
 const { sessionKeyOf } = require('../domain/sessionToken');
 const { createMemorySessionStore } = require('../adapters/memorySessionStore');
+const { revokeSessionsOfKind } = require('./revokeSessionsOfKind');
+const { BATCH_SIZE, MAX_BATCHES } = require('./batches');
+const { grantOf } = require('../domain/sessionToken');
 
 // Verifying an instance session (PR FA2, not wired yet); setup().verify
 // calls verifySession (./verifySession.js).
@@ -23,7 +26,7 @@ describe('functions', () => {
     it('tells two sessions apart', async () => {
       const { issue, verify } = setup();
       const pilot = await issue(PERSONAL);
-      const kiosk = await issue({ kind: 'kiosk' });
+      const kiosk = await issue(KIOSK);
       expect((await verify(pilot.token)).kind).toBe('personal');
       expect((await verify(kiosk.token)).kind).toBe('kiosk');
     });
@@ -60,8 +63,8 @@ describe('functions', () => {
 
     it('is live one millisecond before the idle end and gone at it, when not used in between', async () => {
       const { issue, verify, clock, store } = setup();
-      const a = await issue({ kind: 'guest' });
-      const b = await issue({ kind: 'guest' });
+      const a = await issue(GUEST);
+      const b = await issue(GUEST);
 
       clock.at = T0 + IDLE_LIFETIME_MS - 1;
       expect(await verify(a.token)).not.toBeNull();
@@ -114,7 +117,7 @@ describe('functions', () => {
     it('gives null for an expired session even when its removal fails', async () => {
       const store = spiedStore();
       const { issue, verify, clock } = setup({ store });
-      const { token } = await issue({ kind: 'kiosk' });
+      const { token } = await issue(KIOSK);
       store.remove.mockRejectedValue(new Error('database down'));
       store.removeAll.mockRejectedValue(new Error('database down'));
 
@@ -125,7 +128,7 @@ describe('functions', () => {
     it('tells onFailure once of a failed removal', async () => {
       const store = spiedStore();
       const { issue, verify, clock } = setup({ store });
-      const { token } = await issue({ kind: 'kiosk' });
+      const { token } = await issue(KIOSK);
       const failure = new Error('database down');
       store.remove.mockRejectedValue(failure);
       const onFailure = jest.fn();
@@ -139,7 +142,7 @@ describe('functions', () => {
     it('gives null for an expired session even when onFailure throws', async () => {
       const store = spiedStore();
       const { issue, verify, clock } = setup({ store });
-      const { token } = await issue({ kind: 'kiosk' });
+      const { token } = await issue(KIOSK);
       store.remove.mockRejectedValue(new Error('database down'));
 
       clock.at = T0 + IDLE_LIFETIME_MS;
@@ -148,8 +151,8 @@ describe('functions', () => {
 
     it('tells onFailure nothing when the removal and the touch succeed', async () => {
       const { issue, verify, clock } = setup();
-      const live = await issue({ kind: 'guest' });
-      const old = await issue({ kind: 'guest' });
+      const live = await issue(GUEST);
+      const old = await issue(GUEST);
       const onFailure = jest.fn();
 
       clock.at = T0 + 2 * HOUR;
@@ -167,7 +170,7 @@ describe('functions', () => {
       const token = randomToken();
       const expiresAt = Math.min(times.createdAt + ABSOLUTE_LIFETIME_MS, times.lastUsedAt + IDLE_LIFETIME_MS);
       const store = createMemorySessionStore({
-        records: { [sessionKeyOf(token)]: { kind: 'guest', ...times, expiresAt } },
+        records: { [sessionKeyOf(token)]: { kind: 'guest', grant: GUEST.grant, ...times, expiresAt } },
       });
       const { verify } = setup({ store });
 
@@ -178,7 +181,7 @@ describe('functions', () => {
     it('takes a record written by an instance whose clock is up to MAX_CLOCK_SKEW_MS ahead', async () => {
       const { issue, verify, clock } = setup();
       clock.at = T0 + MAX_CLOCK_SKEW_MS;
-      const { token } = await issue({ kind: 'guest' });
+      const { token } = await issue(GUEST);
       clock.at = T0;
       expect(await verify(token)).toMatchObject({ kind: 'guest', createdAt: T0 + MAX_CLOCK_SKEW_MS });
     });
@@ -186,7 +189,11 @@ describe('functions', () => {
     it('gives null for a record whose stored expiresAt is not the derived one, and removes it', async () => {
       const token = randomToken();
       const store = createMemorySessionStore({
-        records: { [sessionKeyOf(token)]: { kind: 'guest', createdAt: T0, lastUsedAt: T0, expiresAt: T0 + 300 * DAY } },
+        records: {
+          [sessionKeyOf(token)]: {
+            kind: 'guest', grant: GUEST.grant, createdAt: T0, lastUsedAt: T0, expiresAt: T0 + 300 * DAY,
+          },
+        },
       });
       const { verify, clock } = setup({ store });
       clock.at = T0 + HOUR;
@@ -211,10 +218,90 @@ describe('functions', () => {
     it('rejects when the store cannot be read (an outage is no sign-out)', async () => {
       const store = spiedStore();
       const { issue, verify } = setup({ store });
-      const { token } = await issue({ kind: 'guest' });
+      const { token } = await issue(GUEST);
       store.get.mockRejectedValue(new Error('database down'));
 
       await expect(verify(token)).rejects.toThrow('database down');
+    });
+
+    describe('a guest or kiosk session after its access token rotated', () => {
+      it('gives null for every session of the rotated kind and removes it; the others stay', async () => {
+        const { issue, verify, store } = setup();
+        const guest = await issue(GUEST);
+        const kiosk = await issue(KIOSK);
+        const pilot = await issue(PERSONAL);
+
+        store.setAccessToken('guest', 'rotated-guest-token');
+
+        expect(await verify(guest.token)).toBeNull();
+        expect(store.contents()).not.toHaveProperty(sessionKeyOf(guest.token));
+        expect((await verify(kiosk.token)).kind).toBe('kiosk');
+        expect((await verify(pilot.token)).kind).toBe('personal');
+      });
+
+      it('gives null where the access token of the kind was removed (guest access off)', async () => {
+        const { issue, verify, store } = setup();
+        const { token } = await issue(KIOSK);
+        store.setAccessToken('kiosk', null);
+        expect(await verify(token)).toBeNull();
+      });
+
+      it('gives the session of a sign-in with the new token', async () => {
+        const { issue, verify, store } = setup();
+        store.setAccessToken('guest', 'rotated-guest-token');
+        const { token } = await issue({ kind: 'guest', grant: grantOf('rotated-guest-token') });
+        expect((await verify(token)).kind).toBe('guest');
+      });
+
+      it('gives null for a session a sign-in wrote after the rotation with the old token it had checked', async () => {
+        const { issue, verify, store } = setup();
+        // the sign-in checked the old token, then the token rotated and
+        // the revocation ran, then the sign-in wrote its session
+        store.setAccessToken('guest', 'rotated-guest-token');
+        await revokeSessionsOfKind({ store, kind: 'guest' });
+        const late = await issue(GUEST);
+
+        expect(await verify(late.token)).toBeNull();
+      });
+
+      it('ends more sessions than the revocation by kind removes at once, all of them', async () => {
+        const { issue, verify, store } = setup();
+        const count = BATCH_SIZE * MAX_BATCHES + 1;
+        const tokens = [];
+        for (let i = 0; i < count; i++) {
+          tokens.push((await issue(GUEST)).token);
+        }
+
+        store.setAccessToken('guest', 'rotated-guest-token');
+        await expect(revokeSessionsOfKind({ store, kind: 'guest' })).rejects.toThrow(/remain/);
+        const left = tokens.filter(token => Object.prototype.hasOwnProperty.call(store.contents(), sessionKeyOf(token)));
+        expect(left.length).toBeGreaterThan(0);
+
+        const verified = await Promise.all(left.map(token => verify(token)));
+        expect(verified.filter(view => view !== null)).toEqual([]);
+      });
+
+      it('reads the current grant only for a shared session', async () => {
+        const store = spiedStore();
+        const { issue, verify } = setup({ store });
+        const pilot = await issue(PERSONAL);
+        const guest = await issue(GUEST);
+
+        await verify(pilot.token);
+        expect(store.currentGrant).not.toHaveBeenCalled();
+        await verify(guest.token);
+        expect(store.currentGrant.mock.calls).toEqual([['guest']]);
+      });
+
+      it('rejects when the current grant cannot be read (an outage is no sign-out)', async () => {
+        const store = spiedStore();
+        const { issue, verify } = setup({ store });
+        const { token } = await issue(GUEST);
+        store.currentGrant.mockRejectedValue(new Error('database down'));
+
+        await expect(verify(token)).rejects.toThrow('database down');
+        expect(store.remove).not.toHaveBeenCalled();
+      });
     });
 
     describe('the touch', () => {
@@ -255,7 +342,7 @@ describe('functions', () => {
       it('touches once per interval, however often the session is used', async () => {
         const store = spiedStore();
         const { issue, verify, clock } = setup({ store });
-        const { token } = await issue({ kind: 'guest' });
+        const { token } = await issue(GUEST);
 
         for (let minute = 0; minute <= 150; minute += 5) {
           clock.at = T0 + minute * MINUTE;
@@ -267,7 +354,7 @@ describe('functions', () => {
 
       it('does not extend past 30 days after creation', async () => {
         const { issue, verify, clock, store } = setup();
-        const { token } = await issue({ kind: 'guest' });
+        const { token } = await issue(GUEST);
         for (let day = 6; day <= 24; day += 6) {
           clock.at = T0 + day * DAY;
           await verify(token);
@@ -280,7 +367,7 @@ describe('functions', () => {
       it('still gives the session when the touch fails', async () => {
         const store = spiedStore();
         const { issue, verify, clock } = setup({ store });
-        const { token } = await issue({ kind: 'guest' });
+        const { token } = await issue(GUEST);
         store.touch.mockRejectedValue(new Error('database down'));
 
         clock.at = T0 + 2 * HOUR;
@@ -290,7 +377,7 @@ describe('functions', () => {
       it('tells onFailure once of a failed touch, and still gives the session when onFailure throws', async () => {
         const store = spiedStore();
         const { issue, verify, clock } = setup({ store });
-        const { token } = await issue({ kind: 'guest' });
+        const { token } = await issue(GUEST);
         const failure = new Error('database down');
         store.touch.mockRejectedValue(failure);
         const onFailure = jest.fn(() => { throw new Error('logger down'); });

@@ -44,7 +44,7 @@ const { getAuth } = require('firebase-admin/auth')
 const { getDatabase } = require('firebase-admin/database')
 const { listen } = require('../api/http/testing/listen')
 const {
-  PERSONAL_EMAIL, FIREBASE_ID_TOKEN, GUEST_REQUEST, KIOSK_REQUEST, issueTestSession, personalRequest
+  PERSONAL_EMAIL, FIREBASE_ID_TOKEN, SHARED_TOKEN_SETTINGS, GUEST_REQUEST, KIOSK_REQUEST, issueTestSession, personalRequest
 } = require('../api/http/testing/sessionAuth')
 const { createMemoryDb } = require('../apiKeys/testing/memoryDb')
 const { createRtdbSessionStore } = require('../sessions/adapters/rtdbSessionStore')
@@ -55,7 +55,7 @@ describe('PPR routes without login under firebaseAuth: false', () => {
   let consoleSpies
 
   beforeAll(async () => {
-    db = createMemoryDb({})
+    db = createMemoryDb({ settings: SHARED_TOKEN_SETTINGS })
     getDatabase.mockReturnValue(db)
     const app = express()
     app.use(express.json())

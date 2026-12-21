@@ -7,6 +7,8 @@ const {
   isWellFormedToken,
   sessionKeyOf,
   isSessionKey,
+  grantOf,
+  isGrant,
 } = require('./sessionToken');
 
 // The session token: 32 bytes of a CSPRNG (the randomBytes port of the
@@ -129,6 +131,33 @@ describe('functions', () => {
         ['undefined', undefined],
       ])('refuses %s', (name, key) => {
         expect(isSessionKey(key)).toBe(false);
+      });
+    });
+
+    describe('grantOf', () => {
+      it('gives 64 lower-case hex characters, the same for the same access token', () => {
+        expect(grantOf('guest-access-token')).toMatch(/^[0-9a-f]{64}$/);
+        expect(grantOf('guest-access-token')).toBe(grantOf('guest-access-token'));
+        expect(isGrant(grantOf('guest-access-token'))).toBe(true);
+      });
+
+      it('tells access tokens apart and does not contain the token', () => {
+        expect(grantOf('guest-access-token')).not.toBe(grantOf('guest-access-token-2'));
+        expect(grantOf('guest-access-token')).not.toContain('guest-access-token');
+      });
+
+      it('is not the plain SHA-256 of the access token', () => {
+        const plain = require('crypto').createHash('sha256').update('guest-access-token').digest('hex');
+        expect(grantOf('guest-access-token')).not.toBe(plain);
+      });
+
+      it.each([
+        ['the empty string', ''],
+        ['a number', 42],
+        ['null', null],
+        ['undefined', undefined],
+      ])('throws for %s, without naming it', (name, value) => {
+        expect(() => grantOf(value)).toThrow('not an access token');
       });
     });
   });
