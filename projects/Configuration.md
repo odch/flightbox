@@ -678,12 +678,35 @@ Example: `true` (in `environments.test`)
 Whether the instance signs pilots in with Firebase Authentication. Firebase Authentication runs globally, not in
 Europe; an instance with `false` is meant to run without it, with the central login alone (`centralLoginOnly`).
 
-**No effect yet.** Only the validation and the built configs read the switch: the functions get it as a boolean in
-their config (`tasks/generateServerConfig.js`), the app as a boolean in `__CONF__`. Later steps wire it: sessions of the instance
-issued by the functions (in place of the Firebase ID token), the API's authentication, the sign-in of the central
-login, guests and kiosks, the app's sign-in (`src/util/firebase.ts`) and admins, logins and profiles keyed by the
-verified e-mail address. The sessions themselves exist (`functions/sessions`, see its README) but nothing uses them
-yet. Until then an instance with `false` still signs in with Firebase Authentication.
+**Only the functions' API follows it so far.** The functions get the switch as a boolean in their config
+(`tasks/generateServerConfig.js`), the app as a boolean in `__CONF__`. The API decides the mode once, where its routes
+are put together (`functions/api/index.js`), and hands it to every route. With `false` the API (`functions/api`, the
+routes of `appAuth` and the older ones of `fbAuth`: customs, API keys, reports, movement detections, PPR)
+authenticates with the instance's own sessions (`functions/sessions`, see its README) and never calls Firebase
+Authentication:
+
+- A bearer that is a session token of this instance is verified against `/sessions`; tokens of the central login
+  (`centralLogin`, e.g. the Open Digital MCP hub, the pilot app) keep working as with `true`. Anything else, also a
+  valid Firebase ID token, is refused (401). A database that cannot be read is answered 500, not 401.
+- A personal session is the pilot of its verified e-mail address: the uid is the address as a database key (as in
+  `/settings/readAccess`: `pilot@example.com` is `pilot@example%2Ecom`). `/admins/<key>`, `/logins/<key>`,
+  `/profiles/<key>` and the owners of card payments are keyed by it; movements and PPR requests stay owned by the
+  address itself (`createdBy`), as with `true`. The PPR limit of submissions per login keeps such a uid only as a
+  hash. The guest and kiosk sessions keep the uids `guest` and `kiosk`. The app user of a central login token is the
+  key of its address too, without a Firebase user.
+- The logs never name the address: the uid of a personal session is logged as a pseudonym (`email:` and the first 12
+  hex digits of the SHA-256 of its key, the same for every request of the address). Other uids are logged as with
+  `true`.
+- The service token of the movement detection job works as with `true`; a wrong one is answered 401
+  `invalid_token` as with `true`. Only a bearer of the shape of a session token goes to the admin check instead.
+- Admins are set by address: `/admins/pilot@example%2Ecom` `true`.
+
+Still missing, so an instance with `false` cannot be used yet: nothing issues the sessions (the sign-in of the
+central login, guests and kiosks, the sign-out and the rotation of the guest and kiosk tokens, the cleanup of
+expired sessions); the sign-ins that issue Firebase custom tokens (`/auth/central`, `/auth/central/token`, the
+e-mail code and passkeys in `functions/auth`) still call Firebase Authentication; the app still signs in with
+Firebase Authentication (`src/util/firebase.ts`) and reads the database with it; the data of Firebase uids is not
+moved to the address keys.
 
 Absent means `true` (today's behaviour); only the boolean `false` turns it off, any other value (also `null` or
 `"false"`) is a config error. Set it per environment (a top-level value applies to every environment that does not set
