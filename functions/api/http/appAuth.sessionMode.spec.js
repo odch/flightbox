@@ -41,7 +41,7 @@ const { LoginTokenRejected } = require('./loginTokens');
 const { requestId } = require('./requestId');
 const { listen } = require('./testing/listen');
 const {
-  PERSONAL_EMAIL, PERSONAL_KEY, ADMIN_EMAIL, ADMIN_KEY, FIREBASE_ID_TOKEN, GUEST_REQUEST, KIOSK_REQUEST,
+  PERSONAL_EMAIL, PERSONAL_KEY, ADMIN_EMAIL, ADMIN_KEY, FIREBASE_ID_TOKEN, SHARED_ACCESS_TOKENS, GUEST_REQUEST, KIOSK_REQUEST,
   poisonedAuth, issueTestSession, personalRequest, leaksOf, loggedTexts,
 } = require('./testing/sessionAuth');
 const { emailKey } = require('../../settings/domain/emailKey');
@@ -54,12 +54,12 @@ const { IDLE_LIFETIME_MS, TOUCH_INTERVAL_MS } = require('../../sessions/domain/s
 
 const T0 = Date.parse('2027-01-10T08:00:00.000Z');
 const HOUR = 60 * 60 * 1000;
-const STORE_METHODS = ['create', 'get', 'touch', 'remove', 'listKeysOfKind', 'listExpiredKeys', 'removeAll'];
+const STORE_METHODS = ['create', 'get', 'touch', 'remove', 'listKeysOfKind', 'listExpiredKeys', 'removeAll', 'currentGrant'];
 
 // The memory store with every method spied on and failures to inject:
 // failing[method] = error makes that method reject.
 function spiedStore() {
-  const inner = createMemorySessionStore();
+  const inner = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
   const failing = {};
   const store = { failing, contents: () => inner.contents() };
   STORE_METHODS.forEach((method) => {

@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  T0, PERSONAL, setup, spiedStore, sessionRecord, keyOf,
+  T0, PERSONAL, setup, spiedStore, sessionRecord, keyOf, GUEST, KIOSK,
 } = require('./testing/sessionsSetup');
 const { revokeSessionsOfKind } = require('./revokeSessionsOfKind');
 const { BATCH_SIZE, MAX_BATCHES } = require('./batches');
@@ -14,8 +14,8 @@ describe('functions', () => {
   describe('sessions/application/revokeSessionsOfKind', () => {
     it('removes every session of that kind and no other', async () => {
       const { issue, verify, store } = setup();
-      const guests = [await issue({ kind: 'guest' }), await issue({ kind: 'guest' })];
-      const kiosk = await issue({ kind: 'kiosk' });
+      const guests = [await issue(GUEST), await issue(GUEST)];
+      const kiosk = await issue(KIOSK);
       const pilot = await issue(PERSONAL);
 
       expect(await revokeSessionsOfKind({ store, kind: 'guest' })).toEqual({ removed: 2 });

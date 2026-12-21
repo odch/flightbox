@@ -32,7 +32,7 @@ const { serviceTokenOrAdminAuth } = require('./serviceTokenAuth');
 const { createFbAuth } = require('./fbAuth');
 const { listen } = require('./http/testing/listen');
 const {
-  PERSONAL_EMAIL, ADMIN_EMAIL, ADMIN_KEY, GUEST_REQUEST, poisonedAuth, issueTestSession, personalRequest,
+  PERSONAL_EMAIL, ADMIN_EMAIL, ADMIN_KEY, SHARED_ACCESS_TOKENS, GUEST_REQUEST, poisonedAuth, issueTestSession, personalRequest,
 } = require('./http/testing/sessionAuth');
 const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
 const { createMemorySessionStore } = require('../sessions/adapters/memorySessionStore');
@@ -61,7 +61,7 @@ describe('functions', () => {
     beforeEach(async () => {
       jest.clearAllMocks();
       poisoned = poisonedAuth();
-      sessions = createMemorySessionStore();
+      sessions = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
       db = createMemoryDb({
         admins: { [ADMIN_KEY]: true },
         serviceTokens: { movementDetection: { sha256: sha256(SERVICE_TOKEN) } },

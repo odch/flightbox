@@ -24,6 +24,10 @@
 //                                the session keys; entries under another
 //                                name are removed; listed counts both
 //   removeAll(keys)              removes them all (at once)
+//   currentGrant(kind)           -> the grant of the access token of a
+//                                shared kind | null (not in these cases:
+//                                it reads /settings; each adapter's spec
+//                                covers it)
 // A key is the SHA-256 of a token in hex (64 lower-case hex characters);
 // every method refuses (rejects) any other key before it touches the
 // store, and the listings never give one.

@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  DAY, T0, PERSONAL, setup, spiedStore, sessionRecord, keyOf,
+  DAY, T0, PERSONAL, setup, spiedStore, sessionRecord, keyOf, GUEST, KIOSK,
 } = require('./testing/sessionsSetup');
 const { cleanupExpiredSessions } = require('./cleanupExpiredSessions');
 const { BATCH_SIZE, MAX_BATCHES } = require('./batches');
@@ -15,10 +15,10 @@ describe('functions', () => {
   describe('sessions/application/cleanupExpiredSessions', () => {
     it('removes exactly the expired sessions', async () => {
       const { issue, clock, store, ports } = setup();
-      const old = await issue({ kind: 'guest' });
+      const old = await issue(GUEST);
       const oldPilot = await issue(PERSONAL);
       clock.at = T0 + 3 * DAY;
-      const recent = await issue({ kind: 'kiosk' });
+      const recent = await issue(KIOSK);
       clock.at = T0 + IDLE_LIFETIME_MS;
 
       expect(await cleanupExpiredSessions({ store, now: ports.now })).toEqual({ removed: 2 });
@@ -29,7 +29,7 @@ describe('functions', () => {
 
     it('keeps a session that expires one millisecond later', async () => {
       const { issue, clock, store, ports } = setup();
-      const { token } = await issue({ kind: 'guest' });
+      const { token } = await issue(GUEST);
       clock.at = T0 + IDLE_LIFETIME_MS - 1;
 
       expect(await cleanupExpiredSessions({ store, now: ports.now })).toEqual({ removed: 0 });

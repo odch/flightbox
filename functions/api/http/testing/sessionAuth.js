@@ -8,7 +8,7 @@
 
 const crypto = require('crypto');
 const { issueSession } = require('../../../sessions/application/issueSession');
-const { isWellFormedToken, sessionKeyOf } = require('../../../sessions/domain/sessionToken');
+const { isWellFormedToken, sessionKeyOf, grantOf } = require('../../../sessions/domain/sessionToken');
 
 const PERSONAL_EMAIL = 'pilot@example.com';
 // emailKey(PERSONAL_EMAIL) (functions/settings/domain/emailKey.js)
@@ -53,15 +53,24 @@ function poisonedAuth() {
 
 /**
  * Issues a real session (functions/sessions issueSession) into `store`:
- * resolves to {token, session}. `request`: {kind, email?, sub?}.
+ * resolves to {token, session}. `request`: {kind, email?, sub?, grant?}.
  */
 function issueTestSession({ store, now, request }) {
   return issueSession({ store, now, randomBytes: size => crypto.randomBytes(size), request });
 }
 
 const personalRequest = (email = PERSONAL_EMAIL) => ({ kind: 'personal', email, sub: SUB });
-const GUEST_REQUEST = Object.freeze({ kind: 'guest' });
-const KIOSK_REQUEST = Object.freeze({ kind: 'kiosk' });
+// The access tokens of the guest and kiosk sign-ins: a shared session is
+// live only while its kind's token is the one it was issued with (its
+// grant). A store of the specs knows them: the memory store as
+// accessTokens, a database as /settings (SHARED_TOKEN_SETTINGS).
+const SHARED_ACCESS_TOKENS = Object.freeze({ guest: 'spec-guest-access-token', kiosk: 'spec-kiosk-access-token' });
+const SHARED_TOKEN_SETTINGS = Object.freeze({
+  guestAccessToken: SHARED_ACCESS_TOKENS.guest,
+  kioskAccessToken: SHARED_ACCESS_TOKENS.kiosk,
+});
+const GUEST_REQUEST = Object.freeze({ kind: 'guest', grant: grantOf(SHARED_ACCESS_TOKENS.guest) });
+const KIOSK_REQUEST = Object.freeze({ kind: 'kiosk', grant: grantOf(SHARED_ACCESS_TOKENS.kiosk) });
 
 /**
  * The secrets of `token` as they could leak: the token and its session
@@ -82,6 +91,8 @@ module.exports = {
   ADMIN_KEY,
   SUB,
   FIREBASE_ID_TOKEN,
+  SHARED_ACCESS_TOKENS,
+  SHARED_TOKEN_SETTINGS,
   GUEST_REQUEST,
   KIOSK_REQUEST,
   poisonedAuth,

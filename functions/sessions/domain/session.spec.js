@@ -16,7 +16,10 @@ const {
   needsTouch,
   touchOf,
   sessionViewOf,
+  isSharedKind,
+  isCurrentGrant,
 } = require('./session');
+const { grantOf } = require('./sessionToken');
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -24,13 +27,15 @@ const DAY = 24 * HOUR;
 
 const T0 = Date.parse('2027-01-10T08:00:00.000Z');
 const SUB = 'b3c1d0e2-5f6a-4b7c-8d9e-0f1a2b3c4d5e';
+const GRANT = grantOf('guest-access-token');
+const OTHER_GRANT = grantOf('rotated-access-token');
 
 const personal = (overrides = {}) => ({
   kind: 'personal', email: 'pilot@example.com', sub: SUB,
   createdAt: T0, lastUsedAt: T0, expiresAt: T0 + IDLE_LIFETIME_MS, ...overrides,
 });
 const guest = (overrides = {}) => ({
-  kind: 'guest', createdAt: T0, lastUsedAt: T0, expiresAt: T0 + IDLE_LIFETIME_MS, ...overrides,
+  kind: 'guest', grant: GRANT, createdAt: T0, lastUsedAt: T0, expiresAt: T0 + IDLE_LIFETIME_MS, ...overrides,
 });
 
 describe('functions', () => {
@@ -63,6 +68,8 @@ describe('functions', () => {
           SUB_ON_SHARED: 'sub-on-shared-session',
           INVALID_SUB: 'invalid-sub',
           NOT_SHARED_KIND: 'not-a-shared-kind',
+          INVALID_GRANT: 'invalid-grant',
+          GRANT_ON_PERSONAL: 'grant-on-personal-session',
         });
         expect(MAX_SUB_LENGTH).toBe(255);
       });
@@ -87,13 +94,32 @@ describe('functions', () => {
           .toEqual({ ok: true, subject: { kind: 'personal', email: 'pilot@example.com' } });
       });
 
-      it.each(['guest', 'kiosk'])('takes a %s session without e-mail and sub', kind => {
-        expect(subjectOf({ kind })).toEqual({ ok: true, subject: { kind } });
-        expect(subjectOf({ kind, email: null, sub: null })).toEqual({ ok: true, subject: { kind } });
+      it.each(['guest', 'kiosk'])('takes a %s session with a grant, without e-mail and sub', kind => {
+        expect(subjectOf({ kind, grant: GRANT })).toEqual({ ok: true, subject: { kind, grant: GRANT } });
+        expect(subjectOf({ kind, grant: GRANT, email: null, sub: null }))
+          .toEqual({ ok: true, subject: { kind, grant: GRANT } });
+      });
+
+      it.each([
+        ['no grant', undefined],
+        ['null', null],
+        ['the access token itself', 'guest-access-token'],
+        ['upper-case hex', GRANT.toUpperCase()],
+        ['63 characters', GRANT.slice(1)],
+        ['a number', 42],
+      ])('refuses a shared session with %s as grant (it could outlive a rotation)', (name, grant) => {
+        expect(subjectOf({ kind: 'guest', grant })).toEqual({ ok: false, reason: REASONS.INVALID_GRANT });
+        expect(subjectOf({ kind: 'kiosk', grant })).toEqual({ ok: false, reason: REASONS.INVALID_GRANT });
+      });
+
+      it('refuses a grant on a personal session', () => {
+        expect(subjectOf({ kind: 'personal', email: 'pilot@example.com', grant: GRANT }))
+          .toEqual({ ok: false, reason: REASONS.GRANT_ON_PERSONAL });
       });
 
       it('keeps no other field of the request', () => {
-        expect(subjectOf({ kind: 'guest', admin: true, createdAt: 1 })).toEqual({ ok: true, subject: { kind: 'guest' } });
+        expect(subjectOf({ kind: 'guest', grant: GRANT, admin: true, createdAt: 1 }))
+          .toEqual({ ok: true, subject: { kind: 'guest', grant: GRANT } });
         expect(subjectOf({ kind: 'personal', email: 'pilot@example.com', token: 'x', uid: 'u' }))
           .toEqual({ ok: true, subject: { kind: 'personal', email: 'pilot@example.com' } });
       });
@@ -161,10 +187,12 @@ describe('functions', () => {
         });
       });
 
-      it('stores no e-mail or sub where the subject has none', () => {
-        const record = newRecord({ kind: 'kiosk' }, T0);
-        expect(record).toEqual({ kind: 'kiosk', createdAt: T0, lastUsedAt: T0, expiresAt: T0 + IDLE_LIFETIME_MS });
-        expect(Object.keys(record).sort()).toEqual(['createdAt', 'expiresAt', 'kind', 'lastUsedAt']);
+      it('stores no e-mail or sub where the subject has none, and the grant of a shared one', () => {
+        const record = newRecord({ kind: 'kiosk', grant: GRANT }, T0);
+        expect(record).toEqual({
+          kind: 'kiosk', grant: GRANT, createdAt: T0, lastUsedAt: T0, expiresAt: T0 + IDLE_LIFETIME_MS,
+        });
+        expect(Object.keys(record).sort()).toEqual(['createdAt', 'expiresAt', 'grant', 'kind', 'lastUsedAt']);
       });
     });
 
@@ -236,6 +264,9 @@ describe('functions', () => {
         ['a personal session with a sub that is no string', personal({ sub: 42 })],
         ['a guest session with an e-mail', guest({ email: 'pilot@example.com' })],
         ['a kiosk session with a sub', guest({ kind: 'kiosk', sub: SUB })],
+        ['a guest session without grant', guest({ grant: undefined })],
+        ['a kiosk session with a malformed grant', guest({ kind: 'kiosk', grant: 'guest-access-token' })],
+        ['a personal session with a grant', personal({ grant: GRANT })],
       ])('takes a malformed record (%s) for expired', (name, record) => {
         expect(isExpired(record, T0 + 1)).toBe(true);
       });
@@ -268,6 +299,21 @@ describe('functions', () => {
       });
     });
 
+    describe('isSharedKind and isCurrentGrant', () => {
+      it('takes guest and kiosk for shared kinds, nothing else', () => {
+        expect(['guest', 'kiosk', 'personal', 'admin', undefined].map(isSharedKind))
+          .toEqual([true, true, false, false, false]);
+      });
+
+      it('takes a shared session for current only with the grant of the current access token', () => {
+        expect(isCurrentGrant(guest(), GRANT)).toBe(true);
+        expect(isCurrentGrant(guest(), OTHER_GRANT)).toBe(false);
+        // no access token set (guest access off)
+        expect(isCurrentGrant(guest(), null)).toBe(false);
+        expect(isCurrentGrant(guest({ grant: undefined }), undefined)).toBe(false);
+      });
+    });
+
     describe('sessionViewOf', () => {
       it('gives a personal session\'s kind, e-mail, sub and times', () => {
         expect(sessionViewOf(personal({ lastUsedAt: T0 + DAY, expiresAt: T0 + 8 * DAY }))).toEqual({
@@ -284,7 +330,7 @@ describe('functions', () => {
         expect([used.expiresAt, used.absoluteExpiresAt]).toEqual([T0 + 17 * DAY, T0 + 30 * DAY]);
       });
 
-      it('gives a shared session without e-mail and sub keys', () => {
+      it('gives a shared session without e-mail, sub and grant keys', () => {
         const view = sessionViewOf(guest({ kind: 'kiosk' }));
         expect(view).toEqual({
           kind: 'kiosk', createdAt: T0, lastUsedAt: T0, expiresAt: T0 + IDLE_LIFETIME_MS,

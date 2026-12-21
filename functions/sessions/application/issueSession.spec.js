@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  T0, SUB, PERSONAL, setup, spiedStore, sessionRecord,
+  T0, SUB, PERSONAL, setup, spiedStore, sessionRecord, GUEST, KIOSK,
 } = require('./testing/sessionsSetup');
 const { issueSession } = require('./issueSession');
 const { InvalidSessionRequest } = require('../domain/errors');
@@ -26,7 +26,7 @@ describe('functions', () => {
 
     it('takes 32 bytes of the randomBytes port for the token', async () => {
       const { issue, ports } = setup();
-      await issue({ kind: 'guest' });
+      await issue(GUEST);
       expect(ports.randomBytes).toHaveBeenCalledTimes(1);
       expect(ports.randomBytes).toHaveBeenCalledWith(32);
     });
@@ -46,8 +46,8 @@ describe('functions', () => {
 
     it('stores a guest or kiosk session without e-mail and sub', async () => {
       const { issue, store } = setup();
-      const guest = await issue({ kind: 'guest' });
-      const kiosk = await issue({ kind: 'kiosk' });
+      const guest = await issue(GUEST);
+      const kiosk = await issue(KIOSK);
 
       expect(store.contents()).toEqual({
         [sessionKeyOf(guest.token)]: sessionRecord('guest', T0),
@@ -63,7 +63,7 @@ describe('functions', () => {
       const { issue, store } = setup();
       const tokens = [];
       for (let i = 0; i < 20; i++) {
-        tokens.push((await issue({ kind: 'kiosk' })).token);
+        tokens.push((await issue(KIOSK)).token);
       }
       expect(new Set(tokens).size).toBe(20);
       expect(Object.keys(store.contents())).toHaveLength(20);
@@ -113,7 +113,7 @@ describe('functions', () => {
     it('only ever stores keys that are session keys', async () => {
       const { issue, store } = setup();
       await issue(PERSONAL);
-      await issue({ kind: 'guest' });
+      await issue(GUEST);
       Object.keys(store.contents()).forEach(key => expect(isSessionKey(key)).toBe(true));
     });
   });

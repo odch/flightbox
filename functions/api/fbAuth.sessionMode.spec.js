@@ -45,7 +45,7 @@ const { getDatabase } = require('firebase-admin/database');
 const { loadProjectConfig } = require('../projectConfig');
 const { listen } = require('./http/testing/listen');
 const {
-  PERSONAL_EMAIL, PERSONAL_KEY, ADMIN_EMAIL, ADMIN_KEY, FIREBASE_ID_TOKEN, GUEST_REQUEST, KIOSK_REQUEST,
+  PERSONAL_EMAIL, PERSONAL_KEY, ADMIN_EMAIL, ADMIN_KEY, FIREBASE_ID_TOKEN, SHARED_ACCESS_TOKENS, GUEST_REQUEST, KIOSK_REQUEST,
   poisonedAuth, issueTestSession, personalRequest, leaksOf, loggedTexts,
 } = require('./http/testing/sessionAuth');
 const { createMemoryDb } = require('../apiKeys/testing/memoryDb');
@@ -120,7 +120,7 @@ describe('functions', () => {
 
       beforeEach(async () => {
         clock = { at: T0 };
-        store = createMemorySessionStore();
+        store = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
         jest.spyOn(store, 'get');
         db = createMemoryDb({
           admins: { [ADMIN_KEY]: true },
@@ -282,7 +282,7 @@ describe('functions', () => {
       let server;
 
       beforeEach(async () => {
-        store = createMemorySessionStore();
+        store = createMemorySessionStore({ accessTokens: SHARED_ACCESS_TOKENS });
         jest.spyOn(store, 'get');
         verifyIdToken = jest.fn(async (token) => {
           if (token !== 'token-u1') {

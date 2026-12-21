@@ -1,6 +1,7 @@
 'use strict';
 
-const { isSessionKey } = require('../domain/sessionToken');
+const { isSessionKey, grantOf } = require('../domain/sessionToken');
+const { isSharedKind } = require('../domain/session');
 
 // The checks every session store makes before it touches its data. The
 // messages never name the value: it may be a token passed by mistake.
@@ -27,4 +28,17 @@ function checkedLimit(limit) {
   return limit;
 }
 
-module.exports = { checkedKey, checkedKeys, checkedLimit };
+function checkedSharedKind(kind) {
+  if (!isSharedKind(kind)) {
+    throw new TypeError('not a shared session kind');
+  }
+  return kind;
+}
+
+// The grant of a stored access token, or null where none is set (or the
+// value is no non-empty string: it signs no one in)
+const grantOfStored = accessToken => (
+  typeof accessToken === 'string' && accessToken.length > 0 ? grantOf(accessToken) : null
+);
+
+module.exports = { checkedKey, checkedKeys, checkedLimit, checkedSharedKind, grantOfStored };

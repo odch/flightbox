@@ -1,15 +1,20 @@
 'use strict';
 
 const { normalizeEmail } = require('../../auth/signInEmail');
+const { isGrant } = require('./sessionToken');
 
 // An instance session (see ../README.md): who holds it and how long it
 // lives. Stored as a record under the session key
-//   {kind, email?, sub?, createdAt, lastUsedAt, expiresAt}   (times in ms)
+//   {kind, email?, sub?, grant?, createdAt, lastUsedAt, expiresAt}
+//   (times in ms)
 // - personal: a pilot signed in with the central login; `email` is the
 //   verified, normalized address (the identity), `sub` the login's
-//   account id, for information only;
+//   account id, for information only; no grant;
 // - guest, kiosk: the shared sessions of the guest and kiosk sign-in; no
-//   e-mail, no sub.
+//   e-mail, no sub; `grant` (sessionToken.js grantOf) binds the session
+//   to the access token its sign-in checked: it is live only while that
+//   is the current one (verifySession, isCurrentGrant), so a rotation
+//   ends them all at once, however many there are.
 // expiresAt is derived (expiresAtOf) and stored only so that the cleanup
 // can query by it; a record whose stored expiresAt is not the derived one
 // is malformed, so the cleanup and verify never disagree.
@@ -47,6 +52,8 @@ const REASONS = Object.freeze({
   SUB_ON_SHARED: 'sub-on-shared-session',
   INVALID_SUB: 'invalid-sub',
   NOT_SHARED_KIND: 'not-a-shared-kind',
+  INVALID_GRANT: 'invalid-grant',
+  GRANT_ON_PERSONAL: 'grant-on-personal-session',
 });
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -58,17 +65,18 @@ const isTime = value => typeof value === 'number' && Number.isFinite(value);
 const refused = reason => ({ ok: false, reason });
 
 /**
- * The subject of a session request {kind, email?, sub?}:
+ * The subject of a session request {kind, email?, sub?, grant?}:
  * {ok: true, subject} with the e-mail normalized as the sign-in does
  * (auth/signInEmail) and every other field dropped, or {ok: false,
- * reason} (REASONS). A personal session needs a valid e-mail and takes an
- * optional sub; a shared one takes neither (null counts as absent).
+ * reason} (REASONS). A personal session needs a valid e-mail, takes an
+ * optional sub and no grant; a shared one needs a grant (sessionToken.js
+ * grantOf) and takes neither e-mail nor sub (null counts as absent).
  */
 function subjectOf(request) {
   if (!isPlainObject(request) || !isKnownKind(request.kind)) {
     return refused(REASONS.UNKNOWN_KIND);
   }
-  const { kind, email, sub } = request;
+  const { kind, email, sub, grant } = request;
   if (kind !== SESSION_KINDS.PERSONAL) {
     if (!isAbsent(email)) {
       return refused(REASONS.EMAIL_ON_SHARED);
@@ -76,7 +84,13 @@ function subjectOf(request) {
     if (!isAbsent(sub)) {
       return refused(REASONS.SUB_ON_SHARED);
     }
-    return { ok: true, subject: { kind } };
+    if (!isGrant(grant)) {
+      return refused(REASONS.INVALID_GRANT);
+    }
+    return { ok: true, subject: { kind, grant } };
+  }
+  if (!isAbsent(grant)) {
+    return refused(REASONS.GRANT_ON_PERSONAL);
   }
   const normalized = normalizeEmail(email);
   if (normalized === null) {
@@ -90,6 +104,16 @@ function subjectOf(request) {
   }
   return { ok: true, subject: { kind, email: normalized, sub } };
 }
+
+/** Whether `kind` is a shared kind (guest, kiosk). */
+const isSharedKind = kind => SHARED_KINDS.includes(kind);
+
+/**
+ * Whether a shared session's record was issued with `currentGrant`, the
+ * grant of the access token of its kind now (null where none is set):
+ * else its token was rotated after the sign-in, and the session ended.
+ */
+const isCurrentGrant = (record, currentGrant) => isGrant(currentGrant) && record.grant === currentGrant;
 
 /**
  * The reason a kind cannot be revoked as a whole (only the shared kinds
@@ -108,10 +132,11 @@ const expiresAtOf = ({ createdAt, lastUsedAt }) => Math.min(
   lastUsedAt + IDLE_LIFETIME_MS,
 );
 
-const subjectFieldsOf = ({ kind, email, sub }) => ({
+const subjectFieldsOf = ({ kind, email, sub, grant }) => ({
   kind,
   ...(email === undefined ? {} : { email }),
   ...(sub === undefined ? {} : { sub }),
+  ...(grant === undefined ? {} : { grant }),
 });
 
 /** The record of a new session of `subject` (from subjectOf) at `now`. */
@@ -129,16 +154,16 @@ function isWellFormedRecord(record) {
   if (!isPlainObject(record) || !isKnownKind(record.kind)) {
     return false;
   }
-  const { kind, email, sub, createdAt, lastUsedAt, expiresAt } = record;
+  const { kind, email, sub, grant, createdAt, lastUsedAt, expiresAt } = record;
   if (!isTime(createdAt) || !isTime(lastUsedAt) || lastUsedAt < createdAt
     || expiresAt !== expiresAtOf({ createdAt, lastUsedAt })) {
     return false;
   }
   if (kind === SESSION_KINDS.PERSONAL) {
     return typeof email === 'string' && normalizeEmail(email) === email
-      && (sub === undefined || isValidSub(sub));
+      && (sub === undefined || isValidSub(sub)) && grant === undefined;
   }
-  return email === undefined && sub === undefined;
+  return email === undefined && sub === undefined && isGrant(grant);
 }
 
 // Whether the record was written later than `now` allows (more than
@@ -195,6 +220,8 @@ module.exports = {
   REASONS,
   subjectOf,
   sharedKindRefusal,
+  isSharedKind,
+  isCurrentGrant,
   newRecord,
   expiresAtOf,
   isExpired,
