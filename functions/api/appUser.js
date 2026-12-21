@@ -6,6 +6,8 @@
 // (functions/auth/verifySignInCode.js).
 
 const { isSharedUid } = require('../auth/sharedSessions');
+const { AUTH_MODES, requireAuthMode } = require('./http/authMode');
+const { emailUidOf } = require('./sessionIdentity');
 
 /**
  * The uid of the app user with `email`, or null when there is none, or it
@@ -30,4 +32,27 @@ async function appUserUid(auth, email) {
   }
 }
 
-module.exports = { appUserUid };
+// Loaded on first use: only Firebase mode needs firebase-admin/auth.
+const defaultAuth = () => require('firebase-admin/auth').getAuth();
+
+/**
+ * The port to the app user of a verified e-mail, chosen by the switch
+ * firebaseAuth (`authMode`, required, see http/authMode.js; the route
+ * modules take it from the composition): {uidOf(email)} resolves to the
+ * uid whose data
+ * (/admins, /logins, /profiles, ...) is the caller's, or null.
+ *  - 'firebase': the app's Firebase user of the address (appUserUid);
+ *  - 'session': the e-mail key of the normalized address, as the personal
+ *    sessions are keyed (sessionIdentity.js), without Firebase
+ *    Authentication; null for anything that is no valid address.
+ * `auth`: the Admin SDK's Auth getter, used in Firebase mode only.
+ */
+function createAppUsers({ authMode, auth = defaultAuth } = {}) {
+  requireAuthMode(authMode, 'createAppUsers');
+  if (authMode === AUTH_MODES.SESSION) {
+    return { uidOf: async email => emailUidOf(email) };
+  }
+  return { uidOf: email => appUserUid(auth(), email) };
+}
+
+module.exports = { appUserUid, createAppUsers };
