@@ -26,6 +26,12 @@ const PROJECT_NAMES = fs.readdirSync(PROJECTS_DIR)
   .map(file => file.replace(/\.json$/, ''))
   .sort();
 
+// The project of the session run of Cypress (FA6): session mode
+// (firebaseAuth: false) on the emulators, with a central login of reserved
+// host names that is never reached (test/cypressSessionsProject.spec.js).
+const SESSION_RUN = 'cypress-sessions';
+const RESERVED_HOST = /(^|\.)(invalid|test|example|localhost)$/;
+
 // No `|| {}` fallback: a tenant without environments must fail, not vanish.
 const CASES = PROJECT_NAMES.flatMap(project =>
   Object.keys(projects.load(project).environments).map(env => [project, env])
@@ -325,7 +331,9 @@ describe('tasks/generateServerConfig', () => {
     };
     CASES.forEach(([project, env]) => {
       const { centralLogin } = buildServerConfigFor(project, env);
-      if (CENTRAL_LOGIN[env].includes(project)) {
+      if (project === SESSION_RUN) {
+        expect(new URL(centralLogin.issuer).hostname).toMatch(RESERVED_HOST);
+      } else if (CENTRAL_LOGIN[env].includes(project)) {
         const audience = `flightbox-${project}-${env === 'production' ? 'prod' : 'test'}`;
         expect(centralLogin).toEqual({ ...LOGINS[env], audience });
       } else {
@@ -402,8 +410,10 @@ describe('tasks/generateServerConfig', () => {
   });
 
   // The movement list masks the contact data of other pilots where the
-  // client did (shared access: lspv and the Cypress runs).
-  it('masks contact information on lspv and the Cypress runs only', () => {
+  // client did (shared access: lspv and the Firebase Cypress runs).
+  it('masks contact information on lspv and the Firebase Cypress runs only', () => {
+    // The session run leaves masking off like lspl, the instance meant
+    // for session mode (projects/cypress-sessions.json)
     const masked = ['lspv', 'cypress-testing', 'cypress-testing-api'];
     CASES.forEach(([project, env]) => {
       expect([project, env, buildServerConfigFor(project, env).maskContactInformation])
@@ -741,9 +751,9 @@ describe('tasks/generateServerConfig', () => {
           .toThrow(/"lsxy".*"test".*centralLoginOnly.*must be a boolean/);
       });
 
-      it('is on for lspl test only', () => {
+      it('is on for lspl test and the session run of Cypress only', () => {
         CASES.forEach(([project, env]) => {
-          const expected = `${project}/${env}` === 'lspl/test';
+          const expected = ['lspl/test', `${SESSION_RUN}/test`].includes(`${project}/${env}`);
           expect(buildCentralLoginOnly(project, env, mergeEnvironment(project, projects.load(project), env)))
             .toBe(expected);
         });
@@ -914,18 +924,22 @@ describe('tasks/generateServerConfig', () => {
       });
 
       describe('the projects', () => {
-        // Not set in any project yet: every instance keeps Firebase
-        // Authentication until the functions and the app can run without.
-        it('is on for every project and environment', () => {
+        // Not set in any instance yet: every instance keeps Firebase
+        // Authentication (lspl switches in FA7). Only the session run of
+        // Cypress (FA6) turns it off, on the emulators.
+        const sessionMode = project => project === SESSION_RUN;
+
+        it('is on for every project and environment but the session run of Cypress', () => {
           CASES.forEach(([project, env]) => {
-            expect([project, env, buildServerConfigFor(project, env).firebaseAuth]).toEqual([project, env, true]);
+            const expected = !sessionMode(project);
+            expect([project, env, buildServerConfigFor(project, env).firebaseAuth]).toEqual([project, env, expected]);
             expect([project, env, buildFirebaseAuth(project, env, mergeEnvironment(project, projects.load(project), env))])
-              .toEqual([project, env, true]);
+              .toEqual([project, env, expected]);
           });
         });
 
-        it('is not set in any project file', () => {
-          PROJECT_NAMES.forEach(project => {
+        it('is not set in any project file but the session run of Cypress', () => {
+          PROJECT_NAMES.filter(project => !sessionMode(project)).forEach(project => {
             const conf = projects.load(project);
             expect([project, Object.prototype.hasOwnProperty.call(conf, 'firebaseAuth')]).toEqual([project, false]);
             Object.keys(conf.environments).forEach(env => {
@@ -942,7 +956,8 @@ describe('tasks/generateServerConfig', () => {
             const out = path.join(dir, 'config.json');
             CASES.forEach(([project, env]) => {
               expect(main([project, env, out])).toBe(0);
-              expect([project, env, JSON.parse(fs.readFileSync(out, 'utf8')).firebaseAuth]).toEqual([project, env, true]);
+              expect([project, env, JSON.parse(fs.readFileSync(out, 'utf8')).firebaseAuth])
+                .toEqual([project, env, !sessionMode(project)]);
             });
           } finally {
             fs.rmSync(dir, { recursive: true, force: true });
@@ -996,7 +1011,11 @@ describe('tasks/generateServerConfig', () => {
       const APP_URLS = { lszt: 'https://mfgt-flights.web.app' };
       CASES.forEach(([project, env]) => {
         const { centralSignIn } = buildServerConfigFor(project, env);
-        if (['lsze', 'lszm', 'lspl', 'lszo', 'lszt'].includes(project) && env === 'test') {
+        if (project === SESSION_RUN) {
+          // reserved hosts, never reached; not on the origin Cypress serves
+          expect(new URL(centralSignIn.issuer).hostname).toMatch(RESERVED_HOST);
+          expect(new URL(centralSignIn.redirectUri).origin).not.toMatch(/^http:\/\/(0\.0\.0\.0|localhost|127\.0\.0\.1)(:|$)/);
+        } else if (['lsze', 'lszm', 'lspl', 'lszo', 'lszt'].includes(project) && env === 'test') {
           expect(centralSignIn).toEqual({
             issuer: 'https://app.dev.flightbox.aero',
             jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',

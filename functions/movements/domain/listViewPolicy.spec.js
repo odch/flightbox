@@ -19,6 +19,9 @@ const PROJECT_NAMES = fs.readdirSync(PROJECTS_DIR)
 
 // Written out from projects/*.json: what the list of each project must do.
 const EXPECTED = {
+  // The session run of Cypress: personal logins (loginForm "email"), no
+  // masking, as the instances of session mode (lspl)
+  'cypress-sessions': { maskContactInformation: false, memberManagement: false, sharedAccess: false },
   'cypress-testing': { maskContactInformation: true, memberManagement: false, sharedAccess: true },
   'cypress-testing-api': { maskContactInformation: true, memberManagement: false, sharedAccess: true },
   lspl: { maskContactInformation: false, memberManagement: false, sharedAccess: false },

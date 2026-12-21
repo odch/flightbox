@@ -1,0 +1,29 @@
+{
+  "database": {
+    "rules": "test/rules/emulator.rules.json"
+  },
+  "functions": {
+    "source": "functions"
+  },
+  "emulators": {
+    "functions": {
+      "host": "127.0.0.1",
+      "port": 5001
+    },
+    "database": {
+      "host": "127.0.0.1",
+      "port": 9000
+    },
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 4400
+    },
+    "logging": {
+      "host": "127.0.0.1",
+      "port": 4500
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}
