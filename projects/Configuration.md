@@ -678,12 +678,41 @@ Example: `true` (in `environments.test`)
 Whether the instance signs pilots in with Firebase Authentication. Firebase Authentication runs globally, not in
 Europe; an instance with `false` is meant to run without it, with the central login alone (`centralLoginOnly`).
 
-**Only the functions' API follows it so far.** The functions get the switch as a boolean in their config
-(`tasks/generateServerConfig.js`), the app as a boolean in `__CONF__`. The API decides the mode once, where its routes
-are put together (`functions/api/index.js`), and hands it to every route. With `false` the API (`functions/api`, the
-routes of `appAuth` and the older ones of `fbAuth`: customs, API keys, reports, movement detections, PPR)
-authenticates with the instance's own sessions (`functions/sessions`, see its README) and never calls Firebase
-Authentication:
+**Only the functions follow it so far.** The functions get the switch as a boolean in their config
+(`tasks/generateServerConfig.js`), the app as a boolean in `__CONF__`. Each function decides the mode once, when it
+loads (the API where its routes are put together, `functions/api/index.js`, and hands it to every route), and
+`functions/index.js` exports the functions of the mode. Where the generated config says `false`, every function runs
+without Firebase Authentication even when the file was generated for another project (it fails closed). With `false` the
+functions issue, verify, end and clean up the instance's own sessions (`functions/sessions`, see its README) and nothing
+they export calls Firebase Authentication.
+
+The sign-ins issue sessions instead of Firebase custom tokens. Each answers
+`{sessionToken, expiresAt, absoluteExpiresAt, kind}` (times in ms; no `token` key, so a client of Firebase
+Authentication cannot take it for a custom token), never cached:
+
+- The central login (`POST /auth/central`, `/auth/central/token`, also under `/api`): a personal session of the
+  login's verified address (and its account id `sub`, for information); no Firebase user is created or looked up.
+  The pilot app's profile is taken over into `/profiles/<e-mail key>`, after the session is issued.
+- The guests and kiosks (the `auth` function, `guest_token`, `kiosk_token`): a guest or kiosk session after the same
+  check of the access token, bound to that token (`/settings/guestAccessToken`, `/settings/kioskAccessToken`); a
+  wrong token gets 401 and no session, a missing one 400. `static` (the operator logins of
+  `AUTH_STATIC_CREDENTIALS`) is not available: it is refused with 400 before the credentials are looked at.
+- The Cypress test sign-in (`createTestEmailToken`, `cypress-testing` only): a personal session of its test address.
+- `POST /auth/session/sign-out` (also under `/api`; only with `false`) ends the session of its bearer and no other:
+  204, also for an unknown or expired one; 401 without a bearer or for a malformed one. A sign-out at the central login
+  ends no instance session.
+- Rotating (or removing) the guest or kiosk access token ends every session of that kind at once: such a session is
+  valid only while the token it was issued with is the current one, which every request checks (one database read).
+  The rotation trigger also removes the old sessions (with `true` it revokes the refresh tokens of the uid `guest` or
+  `kiosk`); whatever it does not remove is refused all the same and removed by the cleanup within 7 days.
+- The scheduled `cleanupExpiredSessions` (hourly) removes the expired sessions and prunes the limits of the pilot
+  app's counterpart check. The e-mail code and passkey functions (`generateSignInCode`, `verifySignInCode`,
+  `cleanupExpiredSignInCodes`, `generateWebauthnRegistrationOptions`, `verifyWebauthnRegistration`,
+  `generateWebauthnAuthenticationOptions`, `verifyWebauthnAuthentication`, `removeWebauthnCredential`,
+  `cleanupExpiredWebauthnChallenges`) are not exported: they sign in with Firebase Authentication.
+
+The API (`functions/api`, the routes of `appAuth` and the older ones of `fbAuth`: customs, API keys, reports, movement
+detections, PPR) authenticates with these sessions:
 
 - A bearer that is a session token of this instance is verified against `/sessions`; tokens of the central login
   (`centralLogin`, e.g. the Open Digital MCP hub, the pilot app) keep working as with `true`. Anything else, also a
@@ -701,12 +730,23 @@ Authentication:
   `invalid_token` as with `true`. Only a bearer of the shape of a session token goes to the admin check instead.
 - Admins are set by address: `/admins/pilot@example%2Ecom` `true`.
 
-Still missing, so an instance with `false` cannot be used yet: nothing issues the sessions (the sign-in of the
-central login, guests and kiosks, the sign-out and the rotation of the guest and kiosk tokens, the cleanup of
-expired sessions); the sign-ins that issue Firebase custom tokens (`/auth/central`, `/auth/central/token`, the
-e-mail code and passkeys in `functions/auth`) still call Firebase Authentication; the app still signs in with
-Firebase Authentication (`src/util/firebase.ts`) and reads the database with it; the data of Firebase uids is not
-moved to the address keys.
+Still missing, so an instance with `false` cannot be used yet: the app still signs in with Firebase Authentication
+(`src/util/firebase.ts`), expects custom tokens from the sign-ins and reads the database with it; it neither keeps nor
+sends nor signs out the sessions (FA5); the Cypress runs in this mode (FA6); the data of Firebase uids is not moved to
+the address keys (FA7).
+
+**Switching a project**, in this order: the CI's `firebase deploy --only functions` runs without `--force` and
+non-interactive, so it **aborts** (and changes no function) when it would have to delete functions that are no
+longer exported.
+1. Before the deploy that switches a project to `false`, delete the nine e-mail code and passkey functions listed
+   above: `firebase functions:delete generateSignInCode verifySignInCode cleanupExpiredSignInCodes
+   generateWebauthnRegistrationOptions verifyWebauthnRegistration generateWebauthnAuthenticationOptions
+   verifyWebauthnAuthentication removeWebauthnCredential cleanupExpiredWebauthnChallenges --region europe-west1
+   --project <firebase project> --force`.
+2. Then deploy the switch.
+
+Switching back to `true`: first `firebase functions:delete cleanupExpiredSessions --region europe-west1 --project
+<firebase project> --force`, then deploy.
 
 Absent means `true` (today's behaviour); only the boolean `false` turns it off, any other value (also `null` or
 `"false"`) is a config error. Set it per environment (a top-level value applies to every environment that does not set
