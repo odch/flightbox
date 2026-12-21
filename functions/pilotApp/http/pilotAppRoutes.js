@@ -82,11 +82,14 @@ function updateProfileHandler(store, aircraftCategories) {
  *    the scope profile:read (the profile of the app user with the token's
  *    verified e-mail);
  *  - PUT /app/profile, body {profile} (the pilot app's profile of the
- *    pilot): keeps the profile of the app user with the token's verified
- *    e-mail the same, where the web app's sign-in took it over from the
- *    pilot app (application/updateOwnProfile.js); {applied} or {applied:
- *    false, reason}. Only for access tokens of the central login with the
- *    scope profile:write (otherwise 403), not for Firebase ID tokens.
+ *    pilot): takes it over into the profile of the app user with the
+ *    token's verified e-mail as the web app's sign-in does, which links
+ *    it, also where the sign-in did not take it over before; never
+ *    creates one (application/updateOwnProfile.js); {applied} or
+ *    {applied: false, reason}. Only for access tokens of the central login
+ *    with the scope profile:write: 403 to one without the scope and to a
+ *    Firebase ID token (in session mode to a session token of this
+ *    instance; a Firebase ID token is 401 there).
  * Errors in the envelope of functions/api/http/errors.js.
  */
 function registerPilotAppRoutes(app, config, {

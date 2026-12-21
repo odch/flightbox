@@ -26,6 +26,7 @@ const { createProfileTokenVerifier } = require('./adapters/profileTokens');
 const { takeOverAppProfile } = require('./application/takeOverAppProfile');
 const { registerCentralSignInRoutes, centralSignInConfigOf } = require('./http/centralSignInRoutes');
 const { listen } = require('../api/http/testing/listen');
+const { createMemoryRtdb } = require('../testing/memoryRtdb');
 
 // The generated config's centralSignIn (tasks/generateServerConfig.js).
 const CONFIG = Object.freeze({
@@ -351,10 +352,191 @@ describe('functions', () => {
     });
 
     it('refuses a uid that is no database key', async () => {
-      const profiles = createRtdbProfiles({ db: () => ({ ref: jest.fn() }) });
+      const ref = jest.fn();
+      const profiles = createRtdbProfiles({ db: () => ({ ref }) });
       for (const uid of ['', 'a/b', 'a.b', 42]) {
         await expect(profiles.takeOver(uid, {}, { email: 'x@example.com', now: () => new Date() })).rejects.toThrow('Invalid uid');
+        await expect(profiles.takeOverExisting(uid, {}, { email: 'x@example.com', now: () => new Date() }))
+          .rejects.toThrow('Invalid uid');
       }
+      expect(ref).not.toHaveBeenCalled();
+    });
+
+    // The pilot app's PUT /app/profile (functions/pilotApp): the takeover,
+    // but only into a profile stored already, checked and written in one
+    // transaction (over the in-memory database, which runs it as the Admin
+    // SDK does: first with null, again with the stored value).
+    describe('takeOverExisting', () => {
+      const FIELDS = Object.freeze({
+        firstname: 'Roland',
+        lastname: 'Muster',
+        phone: '+41 79 123 45 67',
+        aircrafts: [{ immatriculation: 'HBPIV' }],
+      });
+      const OPTIONS = Object.freeze({ email: 'pilot@example.com', now: () => new Date('2026-12-13T10:00:00.000Z') });
+      // What the takeover sets in any profile.
+      const TAKEN_OVER = Object.freeze({
+        firstname: 'Roland',
+        lastname: 'Muster',
+        phone: '+41 79 123 45 67',
+        aircrafts: [{ immatriculation: 'HBPIV' }],
+        email: 'pilot@example.com',
+        centralProfileSyncedAt: '2026-12-13T10:00:00.000Z',
+      });
+      // Fields the takeover keeps, a key the API does not know included.
+      const KEPT = Object.freeze({
+        memberNr: '4711',
+        language: 'en',
+        privacyPolicyAcceptedAt: '2026-03-01T10:00:00.000Z',
+        imported: { source: 'lsxy' },
+      });
+      const OTTO = Object.freeze({ firstname: 'Otto' });
+
+      // /profiles/u1 holding `profile` (none when undefined), and another
+      // pilot's profile.
+      const databaseWith = profile => createMemoryRtdb({
+        profiles: profile === undefined ? { u2: OTTO } : { u1: profile, u2: OTTO },
+      });
+      const takeOverExisting = (database, fields = FIELDS) =>
+        createRtdbProfiles({ db: () => database }).takeOverExisting('u1', fields, OPTIONS);
+
+      // `memory` running a transaction while `concurrently(current, memory,
+      // path)` writes the same profile between the transaction's read and
+      // its write (the database then refuses the write and runs the
+      // transaction again); memoryRtdb applies a write when it is called.
+      // `attempts`: the values each run of the transaction saw.
+      function racingDatabase(memory, concurrently) {
+        const attempts = [];
+        const db = () => ({
+          ref: path => {
+            const ref = memory.ref(path);
+            return {
+              ...ref,
+              transaction: fn => ref.transaction(current => {
+                attempts.push(current);
+                concurrently(current, memory, path);
+                return fn(current);
+              }),
+            };
+          },
+        });
+        return { db, attempts };
+      }
+
+      it.each([
+        ['kept here alone', {
+          ...KEPT,
+          firstname: 'Roland',
+          lastname: 'Hier',
+          phone: '+41 79 000 00 00',
+          email: 'roland@example.com',
+          aircrafts: [{ immatriculation: 'HBABC', aircraftType: 'C172' }],
+        }, { ...KEPT, ...TAKEN_OVER }],
+        ['linked before', {
+          ...KEPT,
+          firstname: 'Roland',
+          lastname: 'Alt',
+          email: 'pilot@example.com',
+          centralProfileSyncedAt: '2026-12-01T08:00:00.000Z',
+        }, { ...KEPT, ...TAKEN_OVER }],
+        ['with nothing but the language chosen here', { language: 'de' }, { language: 'de', ...TAKEN_OVER }],
+        ['with an invalid mark of the sign-in', { firstname: 'Roland', centralProfileSyncedAt: true }, TAKEN_OVER],
+        ['of the single-aircraft shape', {
+          ...KEPT,
+          immatriculation: 'HBABC',
+          aircraftType: 'C172',
+          mtow: 1043,
+          aircraftCategory: 'Flugzeug',
+        }, { ...KEPT, ...TAKEN_OVER }],
+      ])('takes the app\'s profile over into a profile %s, as takeOver does', async (_, profile, expected) => {
+        const database = databaseWith(profile);
+        const updated = databaseWith(profile);
+
+        await expect(takeOverExisting(database)).resolves.toBe(true);
+        await createRtdbProfiles({ db: () => updated }).takeOver('u1', FIELDS, OPTIONS);
+
+        expect(database.read('profiles/u1')).toStrictEqual(expected);
+        expect(database.read('profiles')).toStrictEqual(updated.read('profiles'));
+      });
+
+      it('removes phone and aircraft the app does not have', async () => {
+        const database = databaseWith({ ...KEPT, firstname: 'Roland', phone: '+41 79 000 00 00', aircrafts: [{ immatriculation: 'HBABC' }] });
+
+        await expect(takeOverExisting(database, { firstname: 'Roland', lastname: 'Muster', phone: null, aircrafts: null }))
+          .resolves.toBe(true);
+
+        expect(database.read('profiles/u1')).toStrictEqual({
+          ...KEPT,
+          firstname: 'Roland',
+          lastname: 'Muster',
+          email: 'pilot@example.com',
+          centralProfileSyncedAt: '2026-12-13T10:00:00.000Z',
+        });
+      });
+
+      it('writes nothing where there is no profile: none comes into being', async () => {
+        const database = databaseWith(undefined);
+
+        await expect(takeOverExisting(database)).resolves.toBe(false);
+
+        expect(database.read('')).toStrictEqual({ profiles: { u2: OTTO } });
+      });
+
+      it.each([
+        ['a text', 'Roland Muster'],
+        ['an empty text', ''],
+        ['a number', 42],
+        ['zero', 0],
+        ['true', true],
+        ['false', false],
+        ['a list', [{ firstname: 'Roland', lastname: 'Hier' }]],
+      ])('leaves a stored value that is no profile as it is (%s)', async (_, stored) => {
+        const database = databaseWith(stored);
+
+        await expect(takeOverExisting(database)).resolves.toBe(false);
+
+        expect(database.read('')).toStrictEqual({ profiles: { u1: stored, u2: OTTO } });
+      });
+
+      // A profile removed between the transaction's read and its write
+      // (the pilot cleared it through the account API, an admin deleted
+      // it) does not come into being again with the takeover's fields.
+      it('creates nothing where the profile is removed while it is taken over', async () => {
+        const memory = databaseWith({ ...KEPT, firstname: 'Roland' });
+        const { db, attempts } = racingDatabase(memory, (current, database, path) => {
+          if (current !== null) {
+            database.ref(path).remove();
+          }
+        });
+
+        await expect(createRtdbProfiles({ db }).takeOverExisting('u1', FIELDS, OPTIONS)).resolves.toBe(false);
+
+        expect(attempts).toContainEqual({ ...KEPT, firstname: 'Roland' });
+        expect(attempts[attempts.length - 1]).toBeNull();
+        expect(memory.read('')).toStrictEqual({ profiles: { u2: OTTO } });
+      });
+
+      it('takes over on top of what is written meanwhile, keeping it', async () => {
+        const memory = databaseWith({ ...KEPT, firstname: 'Roland' });
+        const { db, attempts } = racingDatabase(memory, (current, database, path) => {
+          if (current !== null && current.language === 'en') {
+            database.ref(`${path}/language`).set('de');
+          }
+        });
+
+        await expect(createRtdbProfiles({ db }).takeOverExisting('u1', FIELDS, OPTIONS)).resolves.toBe(true);
+
+        expect(attempts[attempts.length - 1]).toStrictEqual({ ...KEPT, firstname: 'Roland', language: 'de' });
+        expect(memory.read('profiles/u1')).toStrictEqual({ ...KEPT, ...TAKEN_OVER, language: 'de' });
+      });
+
+      it('passes a failing transaction on', async () => {
+        const database = databaseWith({ ...KEPT, firstname: 'Roland' });
+        database.failOn('profiles', 'transaction', new Error('database down'));
+
+        await expect(takeOverExisting(database)).rejects.toThrow('database down');
+        expect(database.read('profiles/u1')).toStrictEqual({ ...KEPT, firstname: 'Roland' });
+      });
     });
   });
 
