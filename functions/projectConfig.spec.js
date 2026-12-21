@@ -8,7 +8,9 @@ const path = require('path');
 const logger = require('firebase-functions/logger');
 const { loadProjectConfig, readDeployedFeatures } = require('./projectConfig');
 
-const DISABLED = { reportApiEnabled: false, movementDetectionEnabled: false };
+// Firebase Authentication stays on where the config is not used (FA3:
+// only firebaseAuth === false switches it off, see api/http/authMode.js)
+const DISABLED = { reportApiEnabled: false, movementDetectionEnabled: false, firebaseAuth: true };
 
 const CONFIG = {
   project: 'lsze',
@@ -119,6 +121,21 @@ describe('functions', () => {
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(detectionOnly);
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } })).toEqual(DISABLED);
       expect(logger.error).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps Firebase Authentication on when the config is not used', () => {
+      const disabled = loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } });
+      expect(disabled.firebaseAuth).toBe(true);
+      expect(Object.isFrozen(disabled)).toBe(true);
+      fs.writeFileSync(file, JSON.stringify({ ...CONFIG, firebaseAuth: false }));
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } }).firebaseAuth).toBe(true);
+    });
+
+    it('passes firebaseAuth of the generated config on as it is (only false switches it off)', () => {
+      for (const firebaseAuth of [false, true]) {
+        fs.writeFileSync(file, JSON.stringify({ ...CONFIG, firebaseAuth }));
+        expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } }).firebaseAuth).toBe(firebaseAuth);
+      }
     });
 
     describe('readDeployedFeatures', () => {

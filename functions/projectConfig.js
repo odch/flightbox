@@ -18,6 +18,9 @@ const CONFIG_FILE = path.join(__dirname, 'project-config.generated.json');
 const DISABLED = Object.freeze({
   reportApiEnabled: false,
   movementDetectionEnabled: false,
+  // Firebase Authentication stays on (api/http/authMode.js): only a
+  // generated config with firebaseAuth: false switches it off.
+  firebaseAuth: true,
 });
 
 function runtimeProjectId(env) {
