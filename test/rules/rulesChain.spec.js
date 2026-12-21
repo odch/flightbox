@@ -36,4 +36,8 @@ describe('test/rules emulator scripts', () => {
   it('runs the API\'s authentication with instance sessions on the emulator', () => {
     expect(scripts['test:rules']).toContain('node test/rules/sessionAuth.rules.js');
   });
+
+  it('runs the issuing, rotation, sign-out and cleanup of instance sessions on the emulator', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/sessionIssuing.rules.js');
+  });
 });
