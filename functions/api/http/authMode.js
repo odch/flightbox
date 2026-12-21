@@ -37,13 +37,28 @@ function requireAuthMode(authMode, owner) {
 }
 
 /**
- * The mode of the running project's config, only for the module-level
- * middlewares of fbAuth.js that code not yet given the composition's
- * ones still imports. Loaded on call, so a spec's mock of the config
- * counts.
+ * The mode of the deployed instance, for the composition roots that
+ * decide it once (api/index.js, auth/index.js, the rotation triggers,
+ * auth/createTestEmailToken.js) and the module-level middlewares of
+ * fbAuth.js. 'session' when either the generated file says firebaseAuth:
+ * false (readDeployedFeatures, without the project check, which also
+ * decides the exports of functions/index.js) or the project's config
+ * does (loadProjectConfig): so the handlers never run in Firebase mode
+ * where index.js exported the functions of session mode (a file
+ * generated for another project), and an instance deployed without
+ * Firebase Authentication never calls it (fail closed). `config`: the
+ * project config where the caller loaded it already. Loaded on call, so
+ * a spec's mock of the config counts.
  */
-function configuredAuthMode() {
-  const { loadProjectConfig } = require('../../projectConfig');
+function configuredAuthMode({ config } = {}) {
+  const { loadProjectConfig, readDeployedFeatures } = require('../../projectConfig');
+  const deployed = typeof readDeployedFeatures === 'function' ? readDeployedFeatures() : undefined;
+  if (isPlainObject(deployed) && deployed.firebaseAuth === false) {
+    return AUTH_MODES.SESSION;
+  }
+  if (config !== undefined) {
+    return authModeOf(config);
+  }
   return authModeOf(typeof loadProjectConfig === 'function' ? loadProjectConfig() : undefined);
 }
 

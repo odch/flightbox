@@ -9,6 +9,7 @@ jest.mock('firebase-functions/v2/https', () => ({
 }));
 jest.mock('../projectConfig', () => ({
   loadProjectConfig: jest.fn(),
+  readDeployedFeatures: jest.fn(() => ({ movementDetectionEnabled: false })),
 }));
 // The composition's createFbAuth hands out these mocks (and the mode it
 // was asked for), so the routes can be checked for them.
@@ -95,10 +96,14 @@ function globalTimeoutProblems(source) {
 // `spyMovementRoutes`: registerMovementRoutes of the movements module is
 // spied on (calling through) before index.js loads; index.js calls it
 // through the module object, so the spy sees how it is called.
-function loadApi(projectConfig, { pprEnabled = false, realAdminAuth = false, spyMovementRoutes = false } = {}) {
+function loadApi(projectConfig, {
+  pprEnabled = false, realAdminAuth = false, spyMovementRoutes = false,
+  deployedFeatures = { movementDetectionEnabled: false },
+} = {}) {
   let loaded;
   jest.isolateModules(() => {
     require('../projectConfig').loadProjectConfig.mockReturnValue(projectConfig);
+    require('../projectConfig').readDeployedFeatures.mockReturnValue(deployedFeatures);
     require('../ppr/enabled').isPprEnabled.mockReturnValue(pprEnabled);
     if (realAdminAuth) {
       require('./fbAuth').fbAdminAuth.mockImplementation(jest.requireActual('./fbAuth').fbAdminAuth);
@@ -531,6 +536,21 @@ describe('functions', () => {
       expect(authMode).toBe(mode);
       const [, , options] = loaded.registerMovementRoutes.mock.calls[0];
       expect(options.authMode).toBe(mode);
+      expect(options.sessions).toBe(sessions);
+    });
+
+    it('decides session mode where the exports are those of session mode, though the config is not for this project', () => {
+      // readDeployedFeatures (functions/index.js exports) says false,
+      // loadProjectConfig the disabled defaults (another project's file)
+      const loaded = loadApi(
+        { reportApiEnabled: false, movementDetectionEnabled: false, firebaseAuth: true },
+        { spyMovementRoutes: true, deployedFeatures: { movementDetectionEnabled: false, firebaseAuth: false } },
+      );
+
+      const [{ authMode, sessions }] = loaded.createFbAuth.mock.calls[0];
+      expect(authMode).toBe('session');
+      const [, , options] = loaded.registerMovementRoutes.mock.calls[0];
+      expect(options.authMode).toBe('session');
       expect(options.sessions).toBe(sessions);
     });
 

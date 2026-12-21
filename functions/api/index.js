@@ -19,7 +19,7 @@ const {registerReportDataRoutes} = require('../reports')
 const {createLoginTokenVerifier} = require('./http/loginTokens')
 const {noStore} = require('./http/noStore')
 const {GUEST_UID, KIOSK_UID} = require('./http/appAuth')
-const {authModeOf} = require('./http/authMode')
+const {configuredAuthMode} = require('./http/authMode')
 const {createRtdbSessionStore} = require('../sessions/adapters/rtdbSessionStore')
 
 const api = express()
@@ -38,7 +38,7 @@ const projectConfig = loadProjectConfig()
 // Firebase Authentication must not be used there. Every module gets the
 // mode and the store from here; the legacy routes get the middlewares of
 // fbAuth.js made for it.
-const authMode = authModeOf(projectConfig)
+const authMode = configuredAuthMode({config: projectConfig})
 const sessions = createRtdbSessionStore()
 const legacyAuth = createFbAuth({authMode, sessions})
 const {fbAuth, fbAdminAuth} = legacyAuth

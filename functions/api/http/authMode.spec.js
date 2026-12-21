@@ -61,5 +61,48 @@ describe('functions', () => {
         expect(authModeOf(disabled)).toBe('firebase');
       });
     });
+
+    describe('configuredAuthMode: one decision for the exports and the handlers (FA4)', () => {
+      const modeWith = (projectConfig) => {
+        let mode;
+        jest.isolateModules(() => {
+          jest.doMock('../../projectConfig', () => projectConfig);
+          mode = require('./authMode').configuredAuthMode();
+        });
+        jest.dontMock('../../projectConfig');
+        return mode;
+      };
+      const SESSION_CONFIG = { firebaseProjectId: 'lspl-test', firebaseAuth: false };
+      const DISABLED = { reportApiEnabled: false, movementDetectionEnabled: false, firebaseAuth: true };
+
+      it('is session where the generated file says false, though the config is not for this project', () => {
+        expect(modeWith({
+          readDeployedFeatures: () => ({ movementDetectionEnabled: false, firebaseAuth: false }),
+          loadProjectConfig: () => DISABLED,
+        })).toBe('session');
+      });
+
+      it('is session where the project config says false', () => {
+        expect(modeWith({
+          readDeployedFeatures: () => ({ movementDetectionEnabled: false }),
+          loadProjectConfig: () => SESSION_CONFIG,
+        })).toBe('session');
+      });
+
+      it('is firebase where neither says false', () => {
+        expect(modeWith({
+          readDeployedFeatures: () => ({ movementDetectionEnabled: true }),
+          loadProjectConfig: () => ({ firebaseProjectId: 'lszt-prod' }),
+        })).toBe('firebase');
+      });
+
+      it.each([
+        ['loadProjectConfig alone', { loadProjectConfig: () => SESSION_CONFIG }, 'session'],
+        ['readDeployedFeatures alone', { readDeployedFeatures: () => ({ firebaseAuth: false }) }, 'session'],
+        ['neither', {}, 'firebase'],
+      ])('takes a mock of the project config with %s', (_, projectConfig, mode) => {
+        expect(modeWith(projectConfig)).toBe(mode);
+      });
+    });
   });
 });
