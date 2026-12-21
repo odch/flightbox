@@ -428,11 +428,13 @@ The database triggers (fees, payment status, associated movements, lock date) ru
 
 ### `centralLogin`
 
-Lets the movement API (README, «Movement writes») and the pilot's profile (`GET /api/app/profile`, see «Pilot
-app» in the README) accept access tokens of the central login (the Flightbox account of the Flightbox pilot app,
-`odch/flightbox-app`), next to the Firebase ID tokens of the app. The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record
-departures and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login
-(token exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
+Lets the movement API (README, «Movement writes») and the pilot's profile (`GET /api/app/profile`, and with
+`profileUrl` also `PUT /api/app/profile`, see «Pilot app» in the README) accept access tokens of the central login
+(the Flightbox account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of the app.
+The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record departures
+and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login (token
+exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and
+`GET /api/app/movements?from=&to=` to list movements.
 
 ```json
 "centralLogin": {
@@ -521,28 +523,30 @@ continue as the token's address (read from the token without checking it; the fu
 redeems the token, «Abbrechen» shows the login page without redeeming it. Like Google's «Continue as», this asks
 once per browser (and instance: each has its own origin) and again only for another account.
 
-With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
-the ID token (which carries the verified address in that case), an access token for the pilot app's profile
-(5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name
-in the pilot app, it writes them, the phone, the pilot's aircraft (the app's favourites, up to 20) and the verified
-address to `profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the
-single-aircraft fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it;
-`/profiles` is locked for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in
-the app keeps theirs. Reading or writing the profile never fails the sign-in: the function logs a warning
-(`Central profile not taken over`, without token or profile) and signs the pilot in. LSZE and LSZM have it on test
-only (`https://app.dev.flightbox.aero/flightbox/profile`).
+With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to the
+ID token (which carries the verified address in that case), an access token for the pilot app's profile (5 minutes),
+and the function reads the profile at `profileUrl` with it: where the pilot has first and last name in the pilot app,
+it writes them, the phone, the pilot's aircraft (the app's favourites, up to 20) and the verified address to
+`profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the single-aircraft
+fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it; `/profiles` is
+locked for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app keeps
+theirs. Reading or writing the profile never fails the sign-in: the function logs a warning
+(`Central profile not taken over`, without token or profile) and signs the pilot in. LSZE, LSZM, LSPL, LSZO and LSZT
+have it on test only (`https://app.dev.flightbox.aero/flightbox/profile`).
 
-After that the pilot app keeps the profile the same: when the pilot changes name, phone or aircraft in the app, it
-sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README) to each instance whose
-`GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with `profileUrl`). The profile of the
-app user with the login's verified address follows (Firebase mode: the user with that address, if it is verified and
-the user neither disabled nor the guest or kiosk user; session mode: the address's key), also one the sign-in did not
-take over (kept here alone: entered after a sign-in with an e-mail code, or before the pilot had a profile in the
-pilot app): once the pilot has first and last name in the pilot app, the app's profile is the original, and the first
-request replaces name, phone and aircraft here with the app's and the e-mail address with the login's verified one,
-and sets `centralProfileSyncedAt`, as the sign-in does, without asking. A pilot without a profile here gets none.
-Where that fails, the next silent sign-in or link of the pilot app (below) takes the profile over again. The login
-must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`).
+After that the pilot app keeps the profile the same: when the pilot completes its welcome step with a new profile or
+changes name, phone or aircraft in the app, it sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the
+README) to each instance whose `GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with
+`profileUrl`; only they have the route, elsewhere the web app edits the profile itself and a `PUT` gets the HTML
+`404` of an unknown route, not a JSON error). The profile of the app user with the login's verified address follows
+(Firebase mode: the user with that address, if it is verified and the user neither disabled nor the guest or kiosk
+user; session mode: the address's key), also one the sign-in did not take over (kept here alone: entered after a
+sign-in with an e-mail code, or before the pilot had a profile in the pilot app): once the pilot has first and last
+name in the pilot app, the app's profile is the original, and the first request replaces name, phone and aircraft
+here with the app's and the e-mail address with the login's verified one, and sets `centralProfileSyncedAt`, as the
+sign-in does, without asking. A pilot without a profile here gets none. Where that fails, the next silent sign-in or
+link of the pilot app (below) takes the profile over again. The login must allow the scope `profile:write` for this
+instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`).
 
 A pilot the pilot app's link signs in (sign-in token, above) or finds signed in here has not passed the silent
 sign-in, so the link carries a profile token next to the sign-in token (`#signInToken=<jwt>&profileToken=<jwt>`)
@@ -571,13 +575,14 @@ signed in there (e.g. a shared computer where a pilot left the pilot app without
 here, admin rights included, on other instances and here through a link with `?signIn=central`. For the same reason, revoking a user's Firebase sessions does not lock them out while
 they are signed in to the login: disable their Firebase user (or their login account) instead.
 
-Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`,
-`email_verified`) and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to
-list) and `profile:read` (needed for the pilot's profile); a route answers `403` (`insufficient-scope`) to a token
-without the scope it needs, so a token with `profile:read` alone reaches no movement route. The caller is the pilot
-with that address: for writes and reads the movement API itself checks ownership exactly as for a pilot signed in to
-the app with the same address, so the pilot sees and edits the same movements either way. The uid is
-`login:<account id>`; for writes such callers are never admins, guests or kiosks.
+Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`, `email_verified`)
+and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to list), `profile:read`
+(needed for the pilot's profile) and `profile:write` (needed to send the pilot app's profile, only to the pilot app's
+own sign-in); a route answers `403` (`insufficient-scope`) to a token without the scope it needs, so a token with
+`profile:read` alone reaches no movement route. The caller is the pilot with that address: for writes and reads the
+movement API itself checks ownership exactly as for a pilot signed in to the app with the same address, so the pilot
+sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are never
+admins, guests or kiosks.
 
 Listing (`GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival]`, at most 31 days and 200 movements
 per type, `truncated` when there are more): the caller gets what the app shows them. Pilots get their own movements;
