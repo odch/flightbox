@@ -3,6 +3,7 @@
 const { normalizeEmail } = require('../../auth/signInEmail');
 const { CentralSignInRejected } = require('../domain/errors');
 const { centralProfileOf } = require('../domain/centralProfile');
+const { signInAccount } = require('./signInAccount');
 
 // The login's scope for the pilot app's profile endpoint (odch/flightbox-app,
 // services/login PILOT_PROFILE_SCOPE). With it the access token is for that
@@ -18,19 +19,27 @@ const hasScope = (scope, wanted) => String(scope || '').split(' ').includes(want
  *  3. takes the verified address from the ID token when the access token is
  *     for the pilot app's profile (pilot-profile:read), else from userinfo
  *     for the same account;
- *  4. returns a Firebase custom token for the user with that address
- *     (created if needed), as the e-mail code sign-in does;
+ *  4. signs the account with that address in by the port of the auth
+ *     mode (signInAccount.js): with `users`, a Firebase custom token for
+ *     the user with that address (created if needed), as the e-mail code
+ *     sign-in does; with `issuer` (firebaseAuth: false), a personal
+ *     instance session of the address and the login's sub;
  *  5. with the profile scope and `appProfiles`/`profiles`, takes over the
  *     pilot app's profile (name, phone, aircraft) into this instance's
- *     profile of the user. Its failure does not fail the sign-in: it is
- *     reported to `onProfileFailure` and the profile stays as it was.
- * Rejects with CentralSignInRejected when 1 to 3 do not hold.
+ *     profile of the user (the uid of 4). Its failure does not fail the
+ *     sign-in: it is reported to `onProfileFailure` and the profile stays
+ *     as it was. Only after 4: a sign-in that fails there changes no
+ *     profile.
+ * Resolves to the credential of 4 (the custom token, or {token, session}
+ * of the session). Rejects with CentralSignInRejected when 1 to 3 do not
+ * hold.
  */
 async function signInWithCentralLogin({
   request,
   login,
   idTokens,
   users,
+  issuer,
   appProfiles = null,
   profiles = null,
   aircraftCategories = [],
@@ -54,7 +63,7 @@ async function signInWithCentralLogin({
   if (!email) {
     throw new CentralSignInRejected('no usable e-mail');
   }
-  const { uid, token } = await users.signInFor(email);
+  const { uid, credential } = await signInAccount({ issuer, users }, { email, sub: claims.sub });
   if (withProfile && appProfiles && profiles) {
     try {
       const fields = centralProfileOf(await appProfiles.fetchProfile(accessToken), { aircraftCategories });
@@ -65,7 +74,7 @@ async function signInWithCentralLogin({
       onProfileFailure(error);
     }
   }
-  return token;
+  return credential;
 }
 
 module.exports = { signInWithCentralLogin, CentralSignInRejected, PILOT_PROFILE_SCOPE };
