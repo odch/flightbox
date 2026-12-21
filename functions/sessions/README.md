@@ -34,8 +34,10 @@ scheduled function runs the cleanup (FA4).
 - `application/`: one use case per file, `issueSession`, `verifySession`, `revokeSession` (sign-out),
   `revokeSessionsOfKind` (guest/kiosk token rotation) and `cleanupExpiredSessions`; the batches of the last two in
   `batches.js`.
-- `adapters/`: the store in memory (`memorySessionStore.js`) and the contract every store keeps
-  (`adapters/testing/sessionStoreContract.js`), run on it in the functions jest run.
+- `adapters/`: the store in the Realtime Database (`rtdbSessionStore.js`, Admin SDK; indexes `kind` and
+  `expiresAt` in `firebase-rules-template.json`, closed to every client) and in memory (`memorySessionStore.js`).
+  Both keep one contract (`adapters/testing/sessionStoreContract.js`), run in the functions jest run (memory) and on
+  the database emulator in `npm run test:rules` (`test/rules/sessionStore.rules.js`).
 
 ## Ports
 

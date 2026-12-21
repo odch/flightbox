@@ -52,6 +52,9 @@
         "negativeTimestamp",
         "createdBy"
       ]
+    },
+    "sessions": {
+      ".indexOn": ["kind", "expiresAt"]
     }
   }
 }

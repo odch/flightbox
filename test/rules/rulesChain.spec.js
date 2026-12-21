@@ -28,4 +28,8 @@ describe('test/rules emulator scripts', () => {
   it('runs the write cases of the API\'s movement writes with the Admin SDK', () => {
     expect(scripts['test:rules']).toContain('node test/rules/movementApiWriteCases.rules.js');
   });
+
+  it('runs the session store contract on the Realtime Database adapter', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/sessionStore.rules.js');
+  });
 });

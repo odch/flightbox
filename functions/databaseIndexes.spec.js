@@ -56,6 +56,13 @@ describe('database indexes', () => {
       expect(ppr).toEqual(['createdBy', 'negativeTimestamp']);
     });
 
+    it('finds the queries of the instance sessions (by kind and by expiry)', () => {
+      const sessions = queries.filter(query => query.path === 'sessions');
+      expect([...new Set(sessions.map(query => query.child))].sort()).toEqual(['expiresAt', 'kind']);
+      expect([...new Set(sessions.map(query => query.file))])
+        .toEqual(['sessions/adapters/rtdbSessionStore.js']);
+    });
+
     it('both queries of the movement list, whose child is a variable', () => {
       const list = queries.filter(query => query.file === 'movements/adapters/rtdbMovementList.js')
         .map(query => `${query.path} ${query.child}`).sort();

@@ -23,7 +23,9 @@
  *  - the Admin SDK (the emulator's owner) reads every node and runs every
  *    query of the functions (functions/testing/databaseQueries.js) and one
  *    on every index of the rules without the SDK's "Using an unspecified
- *    index" warning, which a query on a node without index does get.
+ *    index" warning, which a query on a node without index does get;
+ *    among them those of the instance sessions (/sessions by kind and by
+ *    expiresAt), whose records no client may read, list or write.
  */
 'use strict';
 
@@ -63,7 +65,22 @@ const NODES = Object.freeze([
   'settings', 'messages', 'logins', 'status', 'card-payments', 'signInCodes', 'signInRateLimits',
   'centralSignInTokens', 'staticAuthRateLimits', 'apiKeys', 'webauthnCredentials', 'webauthnChallenges',
   'webauthnCredentialOwners', 'profiles', 'movementDetections', 'admins', 'pprRequests',
-  'movementCounterpartRateLimits', 'serviceTokens', 'cypressDeployment',
+  'movementCounterpartRateLimits', 'serviceTokens', 'cypressDeployment', 'sessions',
+]);
+
+// The instance sessions (functions/sessions, PR FA2): keyed by the SHA-256
+// of the token in hex; no client may read, list or write one.
+const SESSION_KEY = 'ab'.repeat(32);
+const SESSION_RECORD = Object.freeze({
+  kind: 'guest', createdAt: 1, lastUsedAt: 1, expiresAt: 2,
+});
+
+// Queries the functions must be able to run on an index, whether or not
+// their code is found by the scan (the session store revokes by kind and
+// cleans up by expiry).
+const REQUIRED_QUERIES = Object.freeze([
+  ['sessions', 'kind'],
+  ['sessions', 'expiresAt'],
 ]);
 
 const MOVEMENT_TYPES = Object.freeze({ departures: 'departure', arrivals: 'arrival' });
@@ -119,6 +136,9 @@ function recordOf(node, caller) {
   if (node === 'admins') {
     return 'admins/admin-uid';
   }
+  if (node === 'sessions') {
+    return `sessions/${SESSION_KEY}`;
+  }
   return `${node}/record`;
 }
 
@@ -137,6 +157,7 @@ async function seed(env, policy) {
       data[node] = { record: { ...INDEXED_RECORD } };
     });
     data.admins = { 'admin-uid': true };
+    data.sessions = { [SESSION_KEY]: { ...SESSION_RECORD } };
     data.settings = { readAccess: { [emailKey(READER_EMAIL)]: true }, lockDate: null };
     data.movementDetections = {
       days: { [DETECTION_DAY]: { detections: { d1: { source: 'ogn' } } } },
@@ -285,6 +306,11 @@ async function checkAdmin(projectId, rules, name) {
       }
     });
     addIndexes(rules.rules, []);
+    REQUIRED_QUERIES.forEach(([at, child]) => {
+      if (!pairs.has(`${at} ${child}`)) {
+        fail(`${name}: neither the rules nor the functions query ${at} by ${child}`);
+      }
+    });
 
     const concrete = at => at.replace(/\$[A-Za-z_]+/g, DETECTION_DAY);
     const unindexed = [];
