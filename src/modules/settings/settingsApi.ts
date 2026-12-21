@@ -3,9 +3,10 @@
 // settings with one value (GET and PUT /settings/<name>, {value}) and the
 // lists, which change entry by entry and answer the whole list.
 import { noteRefusal } from '../../util/appApi';
+import {functionsUrl} from '../../util/functionsUrl';
 
 const settingsUrl = (path: string) =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/settings/${path}`;
+  functionsUrl(`api/settings/${path}`);
 
 // The path of a list entry: each segment URL-encoded
 export const entryPath = (...segments: string[]) => segments.map(encodeURIComponent).join('/');

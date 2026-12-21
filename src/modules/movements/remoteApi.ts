@@ -1,5 +1,6 @@
 import {getIdToken} from '../../util/firebase';
 import {noteRefusal} from '../../util/appApi';
+import {functionsUrl} from '../../util/functionsUrl';
 
 // Movement writes through the app API of the Cloud Functions, on every
 // project: POST /api/app/movements/<type> creates, PATCH
@@ -61,7 +62,7 @@ const MAX_FIELDS_IN_MESSAGE = 5;
 // only works behind Firebase Hosting. The function answers CORS requests
 // from any origin (functions/api/index.js).
 export const movementsApiUrl = (type: string, key?: string | null) => {
-  const base = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/app/movements/${type}`;
+  const base = functionsUrl(`api/app/movements/${type}`);
   return key ? `${base}/${encodeURIComponent(key)}` : base;
 };
 

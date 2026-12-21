@@ -57,6 +57,7 @@
 import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
 import {signInTokenOf} from './authMode'
 import {noteRefusal} from './appApi'
+import {functionsUrl} from './functionsUrl'
 
 export interface CentralSignInConfig {
   issuer: string
@@ -491,7 +492,7 @@ export function allowCentralSignIn(win: Window = window): void {
 }
 
 const apiUrl = (path: string): string =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api${path}`
+  functionsUrl(`api${path}`)
 
 // Posts to the api function's sign-in route; what the build's mode signs
 // in with (util/authMode.ts signInTokenOf): its Firebase custom token, or

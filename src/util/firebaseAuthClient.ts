@@ -13,6 +13,7 @@ import {
   browserSessionPersistence,
 } from 'firebase/auth';
 import type { AuthUser } from './authClient';
+import {functionsUrl} from './functionsUrl';
 
 function initialize() {
   if (getApps().length > 0) {
@@ -51,7 +52,7 @@ export function authenticate(token: string, shared = false) {
 export function requestSignInCode(email: string, airportName: string, themeColor: string, language: string) {
   initialize();
 
-  const functionUrl = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/generateSignInCode`;
+  const functionUrl = functionsUrl('generateSignInCode');
 
   return fetch(functionUrl, {
     method: 'POST',
@@ -73,7 +74,7 @@ export function requestSignInCode(email: string, airportName: string, themeColor
 export function verifyOtpCode(email: string, code: string) {
   initialize();
 
-  const functionUrl = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/verifySignInCode`;
+  const functionUrl = functionsUrl('verifySignInCode');
 
   return fetch(functionUrl, {
     method: 'POST',

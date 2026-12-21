@@ -4,9 +4,10 @@
 // included) reads them; the answers are compressed and may be cached by
 // the browser for an hour.
 import { noteRefusal } from './appApi';
+import {functionsUrl} from './functionsUrl';
 
 const apiUrl = (path: string) =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/${path}`;
+  functionsUrl(`api/${path}`);
 
 export interface RegisteredAircraft {
   registration: string;

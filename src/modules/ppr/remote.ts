@@ -1,10 +1,9 @@
 import type { PprClosure, PprRequestStatus, PprSubmitResult } from './actions';
 import { noteRefusal } from '../../util/appApi';
-
-declare var __FIREBASE_PROJECT_ID__: string;
+import {functionsUrl} from '../../util/functionsUrl';
 
 const baseUrl = () =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api`;
+  functionsUrl('api');
 
 export async function submitRequest(data: unknown, token: string) {
   const res = await fetch(`${baseUrl()}/ppr/requests`, {

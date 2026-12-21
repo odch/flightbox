@@ -8,6 +8,7 @@ import i18n from '../i18n';
 const t = i18n.getFixedT('de');
 
 import moment from 'moment';
+import {functionsUrl} from './functionsUrl';
 
 /**
  * Everything the invoice recipient reports need before rendering: fetching the
@@ -75,7 +76,7 @@ class InvoicesReportData {
 
   async fetchCustomsData(endpoint) {
     const idToken = await getIdToken()
-    const url = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/customs/${endpoint}?year=${this.year}&month=${this.month}`
+    const url = functionsUrl(`api/customs/${endpoint}?year=${this.year}&month=${this.month}`)
     const response = await fetch(url, {
       headers: {
         'Authorization': `Bearer ${idToken}`

@@ -3,7 +3,12 @@ const path = require('path');
 const webpack = require('webpack');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { GenerateSW } = require('workbox-webpack-plugin');
-const { buildCentralSignIn, buildCentralLoginOnly, buildFirebaseAuth } = require('./tasks/generateServerConfig');
+const {
+  buildCentralSignIn,
+  buildCentralLoginOnly,
+  buildFirebaseAuth,
+  buildFunctionsOrigin,
+} = require('./tasks/generateServerConfig');
 
 const projectName = process.env.npm_config_project || 'lszt';
 
@@ -22,6 +27,11 @@ const mergedConf = { ...projectConfWithoutEnvironments, ...env };
 // of session mode (false) holds no Firebase Authentication.
 buildCentralLoginOnly(projectName, envName, mergedConf);
 const firebaseAuth = buildFirebaseAuth(projectName, envName, mergedConf);
+// Where the app calls the Cloud Functions (src/util/functionsUrl.ts):
+// today's europe-west1 origin of the project, or for an emulator-only
+// demo-* project the functions emulator on this machine; any other
+// functionsOrigin fails the build.
+const functionsOrigin = buildFunctionsOrigin(projectName, envName, mergedConf);
 
 const globals = {
   __DEV__: process.env.DEV || false,
@@ -30,6 +40,7 @@ const globals = {
   __THEME__: JSON.stringify(projectConf.theme),
   __FIREBASE_PROJECT_ID__: JSON.stringify(env.firebaseProjectId),
   __FIREBASE_API_KEY__: JSON.stringify(env.firebaseApiKey),
+  __FUNCTIONS_ORIGIN__: JSON.stringify(functionsOrigin),
   __LANDING_FEES_STRATEGY__: JSON.stringify(projectConf.aerodrome.landingFeesStrategy),
   __LANDING_FEES__: JSON.stringify(projectConf.aerodrome.landingFees),
   __GO_AROUND_FEES__: JSON.stringify(projectConf.aerodrome.goAroundFees),

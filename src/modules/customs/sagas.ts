@@ -4,6 +4,7 @@ import {getIdToken} from '../../util/firebase'
 import {noteRefusal} from '../../util/appApi'
 import * as remote from '../movements/remote'
 import {refreshMovements} from '../movements/actions'
+import {functionsUrl} from '../../util/functionsUrl';
 
 // The customs payload is built server-side from the stored movement (see
 // functions/api/customs/buildCustomsPayload). The client only sends a reference
@@ -11,7 +12,7 @@ import {refreshMovements} from '../movements/actions'
 // customs integration.
 export const postPrepopulatedFormToCustoms = async (formData: unknown) => {
   const idToken = await getIdToken()
-  const url = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/customs/prepopulated-forms`
+  const url = functionsUrl('api/customs/prepopulated-forms')
 
   const response = await fetch(url, {
     method: 'POST',
@@ -116,7 +117,7 @@ export function* startCustoms(action: any) {
 export function* checkAvailability() {
   try {
     const idToken = yield call(getIdToken)
-    const url = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/customs/availability`
+    const url = functionsUrl('api/customs/availability')
     const response = yield call(fetch, url, {
       method: 'GET',
       headers: {
