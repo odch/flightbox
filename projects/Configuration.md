@@ -678,9 +678,9 @@ Example: `true` (in `environments.test`)
 Whether the instance signs pilots in with Firebase Authentication. Firebase Authentication runs globally, not in
 Europe; an instance with `false` is meant to run without it, with the central login alone (`centralLoginOnly`).
 
-**Only the functions follow it so far.** The functions get the switch as a boolean in their config
-(`tasks/generateServerConfig.js`), the app as a boolean in `__CONF__`. Each function decides the mode once, when it
-loads (the API where its routes are put together, `functions/api/index.js`, and hands it to every route), and
+The functions get the switch as a boolean in their config (`tasks/generateServerConfig.js`), the app as a boolean in
+`__CONF__` and as the build constant `__FIREBASE_AUTH__` (`webpack.config.js`). Each function decides the mode once,
+when it loads (the API where its routes are put together, `functions/api/index.js`, and hands it to every route), and
 `functions/index.js` exports the functions of the mode. Where the generated config says `false`, every function runs
 without Firebase Authentication even when the file was generated for another project (it fails closed). With `false` the
 functions issue, verify, end and clean up the instance's own sessions (`functions/sessions`, see its README) and nothing
@@ -730,10 +730,39 @@ detections, PPR) authenticates with these sessions:
   `invalid_token` as with `true`. Only a bearer of the shape of a session token goes to the admin check instead.
 - Admins are set by address: `/admins/pilot@example%2Ecom` `true`.
 
-Still missing, so an instance with `false` cannot be used yet: the app still signs in with Firebase Authentication
-(`src/util/firebase.ts`), expects custom tokens from the sign-ins and reads the database with it; it neither keeps nor
-sends nor signs out the sessions (FA5); the Cypress runs in this mode (FA6); the data of Firebase uids is not moved to
-the address keys (FA7).
+`GET /users/me/session` (also under `/api`) tells a session who it is: with `false` it answers
+`{session, identity: {uid, email|null, emailVerified, kind, expiresAt, absoluteExpiresAt}}`, the identity of the
+verified session (times in ms, after this use), never from query or body; with `true` it answers `{session}` as
+before. Central login tokens are refused there in both modes.
+
+The app (`src/util/firebase.ts`, the one facade of the sign-in) picks its implementation by `__FIREBASE_AUTH__` at
+build time: with `false` the build holds no code of `firebase/app` and `firebase/auth` at all (no Identity Toolkit, no
+Secure Token API; `test/sessionBundle.spec.js` compiles the whole app to check it), with `true` it is the Firebase
+Authentication of before (`src/util/firebaseAuthClient.ts`). With `false` (`src/util/sessionAuthClient.ts`):
+
+- The guest, kiosk and central sign-ins (`src/util/auth.ts`, `src/util/centralSignIn.ts`; which field of the answer
+  carries the token is known in `src/util/authMode.ts` alone) and Cypress' test e-mail sign-in take the
+  `sessionToken` of the answer. The app asks `GET /users/me/session` who it is and keeps it with that identity (uid,
+  address, kind; no secret): a personal session in `localStorage`, a guest or kiosk session in `sessionStorage` (it
+  ends with the browser session, as their Firebase sessions). A new sign-in replaces the session kept before and ends
+  that one at the server (`POST /auth/session/sign-out`, best effort), as it does with a new session it could not
+  take because the server failed. The token is never in the URL, never logged and never in a Redux action that the
+  DevTools record (`src/util/devToolsSanitizer.ts`).
+- At every start the app shows the kept identity at once (as Firebase its persisted user) and asks the server in the
+  background who the kept session is; the flags of the same answer serve the start (one request). A sign-in or
+  sign-out of a personal session in another tab is followed.
+- The token is the bearer of every request to the API. A 401 to any of them (session expired, revoked, its guest or
+  kiosk token rotated) signs the app out: the token is forgotten and the login page shows. `src/util/appApi.ts`
+  reports it for its own requests, and every module that sends the token with a `fetch` of its own calls its
+  `noteRefusal`. A 5xx, a timeout, a network error or an answer without `identity` is an outage, no sign-out: the
+  token stays, the app runs with the kept identity (its requests fail as long as the outage lasts) and asks again
+  (after 5, 10, 20 s, then every 30 s, at once when the browser is back online).
+- Signing out sends `POST /auth/session/sign-out` and forgets the token, also when that request fails.
+- The e-mail code and the passkeys are not available (hidden by `centralLoginOnly` and `passkeysEnabled: false`, which
+  `firebaseAuth: false` requires; they reject if called).
+
+Still missing, so an instance with `false` cannot be used yet: the Cypress runs in this mode (FA6); the configuration
+of `lspl` and the move of the data of Firebase uids to the address keys (FA7).
 
 **Switching a project**, in this order: the CI's `firebase deploy --only functions` runs without `--force` and
 non-interactive, so it **aborts** (and changes no function) when it would have to delete functions that are no
