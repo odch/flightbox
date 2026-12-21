@@ -4,9 +4,10 @@ const { InvalidSessionRequest } = require('../domain/errors');
 const { subjectOf, newRecord, sessionViewOf } = require('../domain/session');
 const { TOKEN_BYTES, tokenOf, sessionKeyOf } = require('../domain/sessionToken');
 
-// Use case: start an instance session (not wired yet; FA4's sign-ins will
-// call it). Ports (../README.md, Ports): store (create), now, randomBytes.
-// The plain token leaves here once and is never stored or logged.
+// Use case: start an instance session (the sign-ins of firebaseAuth:
+// false: functions/centralSignIn, functions/auth). Ports (../README.md,
+// Ports): store (create), now, randomBytes. The plain token leaves here
+// once and is never stored or logged.
 
 /**
  * Starts a session for a request {kind, email?, sub?} (domain/session.js
