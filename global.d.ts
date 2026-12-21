@@ -46,10 +46,16 @@ interface FlightboxConf {
   // Whether the instance signs in with Firebase Authentication. The build
   // always sets it (absent in the project means true, buildFirebaseAuth in
   // tasks/generateServerConfig.js), but specs stub __CONF__ without it:
-  // readers test `=== false` (absent means on). Not read yet.
+  // readers test `=== false` (absent means on). The code reads the
+  // constant __FIREBASE_AUTH__ below (src/util/authMode.ts).
   firebaseAuth?: boolean;
 }
 declare var __CONF__: FlightboxConf;
+// The same as __CONF__.firebaseAuth, as a constant of its own that webpack
+// evaluates at build time: false (session mode) drops Firebase
+// Authentication from the bundle (src/util/firebase.ts). Absent in specs
+// that do not set it (test/authMode.js): Firebase mode.
+declare var __FIREBASE_AUTH__: boolean;
 declare var __THEME__: string;
 declare var __FIREBASE_PROJECT_ID__: string;
 declare var __FIREBASE_API_KEY__: string;

@@ -2,6 +2,7 @@
 // nodes (/logins, /settings/readAccess, /webauthnCredentials) are locked for
 // the app. Server side see functions/account.
 import {appApiRequest} from '../../util/appApi';
+import {takeSessionAnswer} from '../../util/sessionAnswer';
 import {Passkey} from './actions';
 
 export interface SessionFlags {
@@ -23,11 +24,16 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const timeOf = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 
 // The flags of the signed-in user, each true only when the server says
-// true. Rejects on a malformed answer, a refusal or the timeout (AbortError).
+// true. Rejects on a malformed answer, a refusal or the timeout
+// (AbortError).
+//
+// In session mode the answer also names the session's identity, which
+// util/sessionAuthClient.ts asked for just before: its answer for the
+// same token is taken (util/sessionAnswer.ts) instead of a second request.
 export async function loadSession(token: string): Promise<SessionFlags> {
-  const {session} = await appApiRequest('GET', 'users/me/session', token, undefined, {
+  const {session} = await (takeSessionAnswer(token) || appApiRequest('GET', 'users/me/session', token, undefined, {
     timeoutMs: SESSION_TIMEOUT_MS,
-  });
+  }));
   if (!isObject(session)) {
     throw new Error('Malformed session answer');
   }

@@ -15,15 +15,18 @@ const env = projectConf.environments[envName];
 const { environments, ...projectConfWithoutEnvironments } = projectConf;
 const mergedConf = { ...projectConfWithoutEnvironments, ...env };
 
-// The app reads centralLoginOnly from __CONF__ and gets firebaseAuth there
-// (not read yet), always as a boolean like the functions' config; a flag
-// without what it needs (tasks/generateServerConfig.js) fails the build.
+// The app reads centralLoginOnly from __CONF__ and gets firebaseAuth there,
+// always as a boolean like the functions' config; a flag without what it
+// needs (tasks/generateServerConfig.js) fails the build. firebaseAuth is
+// also __FIREBASE_AUTH__, which src/util/firebase.ts tests so that a build
+// of session mode (false) holds no Firebase Authentication.
 buildCentralLoginOnly(projectName, envName, mergedConf);
 const firebaseAuth = buildFirebaseAuth(projectName, envName, mergedConf);
 
 const globals = {
   __DEV__: process.env.DEV || false,
   __CONF__: projects.packinize({ ...mergedConf, firebaseAuth }),
+  __FIREBASE_AUTH__: JSON.stringify(firebaseAuth),
   __THEME__: JSON.stringify(projectConf.theme),
   __FIREBASE_PROJECT_ID__: JSON.stringify(env.firebaseProjectId),
   __FIREBASE_API_KEY__: JSON.stringify(env.firebaseApiKey),
