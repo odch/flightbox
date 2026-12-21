@@ -2,6 +2,7 @@
 // nodes are locked for the app. Server side see functions/settings: the
 // settings with one value (GET and PUT /settings/<name>, {value}) and the
 // lists, which change entry by entry and answer the whole list.
+import { noteRefusal } from '../../util/appApi';
 
 const settingsUrl = (path: string) =>
   `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/settings/${path}`;
@@ -45,6 +46,7 @@ async function request(method: string, path: string, token: string | null, body?
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     throw new SettingsApiError(`Failed to ${method} the setting ${path}: ${res.status}`, res.status, await reasonOf(res));
   }

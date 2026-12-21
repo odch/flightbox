@@ -1,6 +1,7 @@
 // The help text through the app API of the Cloud Functions: every signed-in
 // user reads it, admins change it. Server side see
 // functions/settings/http/settingsRoutes.js.
+import { noteRefusal } from '../../../util/appApi';
 
 const helpTextUrl = () =>
   `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/settings/help-text`;
@@ -17,6 +18,7 @@ export async function loadHelpText(token: string): Promise<string | null> {
       'Authorization': `Bearer ${token}`,
     },
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     throw new Error(`Failed to load the help text: ${res.status}`);
   }
@@ -33,6 +35,7 @@ export async function saveHelpText(text: string | null, token: string): Promise<
     },
     body: JSON.stringify({ text }),
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     throw new Error(`Failed to save the help text: ${res.status}`);
   }

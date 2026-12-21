@@ -1,6 +1,7 @@
 import {all, call, put, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
 import {getIdToken} from '../../util/firebase'
+import {noteRefusal} from '../../util/appApi'
 import * as remote from '../movements/remote'
 import {refreshMovements} from '../movements/actions'
 
@@ -20,6 +21,7 @@ export const postPrepopulatedFormToCustoms = async (formData: unknown) => {
     },
     body: JSON.stringify(formData)
   })
+  noteRefusal(response.status, idToken)
 
   if (!response.ok) {
     throw new Error(`Failed to post prepopulated form: ${response.status} ${response.statusText}`)
@@ -121,6 +123,7 @@ export function* checkAvailability() {
         'Authorization': `Bearer ${idToken}`
       }
     })
+    noteRefusal(response.status, idToken)
 
     if (!response.ok) {
       throw new Error(`Failed to get customs availability: ${response.status} ${response.statusText}`)

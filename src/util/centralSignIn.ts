@@ -56,6 +56,7 @@
 
 import getAuthQueryToken, {getGuestOnly, getKioskAuthQueryToken} from './getAuthQueryToken'
 import {signInTokenOf} from './authMode'
+import {noteRefusal} from './appApi'
 
 export interface CentralSignInConfig {
   issuer: string
@@ -539,6 +540,7 @@ export async function takeOverCentralProfile(idToken: string, token: string): Pr
     headers: {'Content-Type': 'application/json', Authorization: `Bearer ${idToken}`},
     body: JSON.stringify({token}),
   })
+  noteRefusal(response.status, idToken)
   if (!response.ok) {
     throw new Error(`Profile take-over answered ${response.status}`)
   }
