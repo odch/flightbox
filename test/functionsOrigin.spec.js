@@ -13,7 +13,8 @@
 //   the same on localhost. Anything else fails the build loudly, naming
 //   project, environment and field: a production config can never point
 //   the app elsewhere.
-// - No file of the app builds a functions URL of its own.
+// - No file of the app or of the Cypress support builds a functions URL
+//   of its own.
 const fs = require('fs');
 const path = require('path');
 const projects = require('../projects');
@@ -219,12 +220,15 @@ describe('the origin of the Cloud Functions (FA6)', () => {
     const APP_SOURCES = filesUnder(path.join(ROOT, 'src'))
       .filter(file => !isSpec(file))
       .map(file => path.relative(ROOT, file));
+    const CYPRESS_SOURCES = filesUnder(path.join(ROOT, 'cypress'))
+      .map(file => path.relative(ROOT, file));
 
-    it('looks at the app', () => {
+    it('looks at the app and at Cypress', () => {
       expect(APP_SOURCES).toEqual(expect.arrayContaining([
         path.join('src', 'util', 'appApi.ts'),
         path.join('src', 'util', 'functionsUrl.ts'),
       ]));
+      expect(CYPRESS_SOURCES).toEqual(expect.arrayContaining([path.join('cypress', 'support', 'commands.js')]));
     });
 
     it.each(APP_SOURCES.filter(file => file !== path.join('src', 'util', 'functionsUrl.ts')))(
@@ -243,5 +247,11 @@ describe('the origin of the Cloud Functions (FA6)', () => {
 
         expect(source).not.toMatch(/\bfunctionsOrigin\b/);
       });
+
+    it.each(CYPRESS_SOURCES)('%s names no deployed functions host', (file) => {
+      const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+
+      expect(source).not.toMatch(/cloudfunctions\.net/);
+    });
   });
 });

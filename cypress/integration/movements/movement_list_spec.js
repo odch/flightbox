@@ -7,11 +7,13 @@
 // cypress-testing has shared access (loginForm usernamePassword) and masks
 // contact data (maskContactInformation): an e-mail login lists its own
 // movements only, the static logins without e-mail (foo) list all with the
-// contact data of others masked. See CYPRESS_TESTING_SETUP.md.
+// contact data of others masked. See CYPRESS_TESTING_SETUP.md. The session
+// run (cypress-sessions, loginForm email) has e-mail logins only: there
+// the pilot lists its own rows, the admin all.
 
-const AUTH_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/auth';
+import { guestTokenOrSkip, itInMode, PILOT_EMAIL } from '../../support/runConfig';
+
 const LIST_REQUEST = '**/api/app/movements/list*';
-const PILOT_EMAIL = 'cypress-pilot@example.com';
 
 // The app polls every 15 s: two ticks after the marker moved.
 const POLL_TIMEOUT_MS = 40000;
@@ -217,9 +219,9 @@ describe('movements', () => {
       });
     });
 
-    it('lists only own rows for e-mail logins and masks the contact data of others', () => {
+    it('lists only own rows for e-mail logins', () => {
       // A row of another login (the admin, signed in by beforeEach): the
-      // e-mail login must not get it, the static login must.
+      // e-mail login must not get it.
       createMovement('departure', -30).then(foreignKey => {
         cy.logout();
         cy.loginEmail();
@@ -240,35 +242,47 @@ describe('movements', () => {
             });
           });
 
+          // The other row is stored and listed: its absence above is the
+          // scope of the e-mail login.
           cy.logout();
-          cy.login();
-
+          cy.loginAdmin();
           listAs('app/movements/list?limit=100').then(answer => {
-            const keys = answer.movements.map(movement => movement.key);
-            // The other row is stored and listed: its absence above is the
-            // scope of the e-mail login.
-            expect(keys, 'keys of the static login').to.include(foreignKey);
-            const row = answer.movements.find(movement => movement.key === key);
-            expect(row, 'row of another login').to.exist;
-            expect(row.email).to.equal('t**t@e*****e.com');
-            expect(row.phone).to.equal('********00');
-            // Both were stored: their absence is the server's list view.
-            expect(row).not.to.have.property('createdBy');
-            expect(row).not.to.have.property('privacyPolicyAcceptedAt');
+            expect(answer.movements.map(movement => movement.key), 'keys of the admin').to.include(foreignKey);
           });
         });
       });
     });
 
+    itInMode('firebase', 'session mode has no login without an e-mail address (static logins are refused)',
+      'lists all rows to a static login and masks the contact data of others', () => {
+        createMovement('departure', -30).then(foreignKey => {
+          cy.logout();
+          cy.loginEmail();
+
+          createMovement('departure', 0).then(key => {
+            cy.logout();
+            cy.login();
+
+            listAs('app/movements/list?limit=100').then(answer => {
+              const keys = answer.movements.map(movement => movement.key);
+              expect(keys, 'keys of the static login').to.include(foreignKey);
+              const row = answer.movements.find(movement => movement.key === key);
+              expect(row, 'row of another login').to.exist;
+              expect(row.email).to.equal('t**t@e*****e.com');
+              expect(row.phone).to.equal('********00');
+              // Both were stored: their absence is the server's list view.
+              expect(row).not.to.have.property('createdBy');
+              expect(row).not.to.have.property('privacyPolicyAcceptedAt');
+            });
+          });
+        });
+      });
+
     it('refuses the guest', function () {
-      if (!guestToken) {
-        this.skip();
-      }
+      guestTokenOrSkip(this, guestToken);
 
       cy.logout();
-      cy.request('POST', AUTH_URL, { mode: 'guest_token', token: guestToken }).then(response => {
-        cy.window().then(win => win.firebase.authenticate(response.body.token, true));
-      });
+      cy.loginGuest(guestToken);
 
       ['app/movements/list?limit=20', 'app/movements/version', 'app/movements/frequent-aerodromes'].forEach(path => {
         cy.window()

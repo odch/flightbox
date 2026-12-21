@@ -13,7 +13,10 @@
 // (shared access: every user may pay every arrival there). Those are
 // covered by functions/movements/http/arrivalPaymentRoutes.spec.js and
 // test/rules/movementApiPayment.rules.js.
-const API_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/api';
+import { functionsUrl } from '../../../support/runConfig';
+
+// The app API of the run's functions (support/runConfig.js)
+const apiUrl = path => functionsUrl(`api/${path}`);
 const PAYMENT = '**/api/app/movements/arrivals/*/payment';
 const STATUS = '**/api/app/movements/arrivals/*/payment/*';
 const CANCEL = '**/api/app/movements/arrivals/*/payment/*/cancel';
@@ -227,7 +230,7 @@ describe('movements', () => {
         ['POST', `${paymentPath(key)}/${UNKNOWN_ID}/cancel`],
         ['GET', paymentPath(key)],
       ].forEach(([method, path]) => {
-        cy.request({ method, url: `${API_URL}/${path}`, failOnStatusCode: false }).then(response => {
+        cy.request({ method, url: apiUrl(path), failOnStatusCode: false }).then(response => {
           expect(response.status).to.equal(401);
           expect(response.body.error.code).to.equal('unauthenticated');
         });

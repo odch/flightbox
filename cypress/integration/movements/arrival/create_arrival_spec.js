@@ -39,7 +39,7 @@ describe('movements', () => {
 
         cy.get(`[data-cy=lastname]`).type('Muster');
         cy.get(`[data-cy=firstname]`).type('Max');
-        cy.get(`[data-cy=email]`).type('max@example.com');
+        cy.get(`[data-cy=email]`).clear().type('max@example.com');
         cy.get(`[data-cy=phone]`).type('0791234567');
         cy.get(`[data-cy=next-button]`).click();
 
