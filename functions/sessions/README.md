@@ -3,9 +3,11 @@
 Sessions this Flightbox instance issues itself, for instances that run without Firebase Authentication
 (`firebaseAuth: false`, see `projects/Configuration.md`): Firebase Authentication runs globally, not in Europe.
 
-**Not wired yet.** No route, no export in `functions/index.js` and no caller use this slice. Later steps: the API's
-authentication accepts these sessions when the switch is off (FA3), the sign-ins issue and revoke them, and a
-scheduled function runs the cleanup (FA4).
+**Verified, not issued yet.** Under `firebaseAuth: false` the API's authentication (`functions/api/http/appAuth.js`,
+`functions/api/fbAuth.js`) verifies these sessions with `verifySession` against the Realtime Database store
+(`functions/api/sessionIdentity.js`: a personal session is the uid of its e-mail key, guest and kiosk keep
+`guest` and `kiosk`). Nothing issues or revokes them yet, and no scheduled function runs the cleanup: the sign-ins,
+the sign-out, the token rotation and the cleanup follow (FA4).
 
 ## Model
 
