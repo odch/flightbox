@@ -761,9 +761,8 @@ describe('tasks/generateServerConfig', () => {
     });
 
     // Instances that run without Firebase Authentication (it runs globally,
-    // not in Europe): only the central login signs pilots in there. The
-    // switch only exists for now; nothing but the validation and the built
-    // configs reads it yet.
+    // not in Europe): only the central login signs pilots in there (lspl
+    // test since FA7).
     describe('Firebase Authentication (firebaseAuth)', () => {
       const centralLogin = {
         issuer: 'https://login.example.ch',
@@ -924,30 +923,42 @@ describe('tasks/generateServerConfig', () => {
       });
 
       describe('the projects', () => {
-        // Not set in any instance yet: every instance keeps Firebase
-        // Authentication (lspl switches in FA7). Only the session run of
-        // Cypress (FA6) turns it off, on the emulators.
-        const sessionMode = project => project === SESSION_RUN;
+        // lspl test runs without Firebase Authentication (FA7), lspl
+        // production not yet (it needs the production clients of the
+        // central login first); the session run of Cypress (FA6) on the
+        // emulators. Every other instance and environment keeps Firebase
+        // Authentication.
+        const SESSION_MODE = Object.freeze(['lspl/test', `${SESSION_RUN}/test`]);
+        const sessionMode = (project, env) => SESSION_MODE.includes(`${project}/${env}`);
 
-        it('is on for every project and environment but the session run of Cypress', () => {
+        it('is off for lspl test and the session run of Cypress only', () => {
           CASES.forEach(([project, env]) => {
-            const expected = !sessionMode(project);
+            const expected = !sessionMode(project, env);
             expect([project, env, buildServerConfigFor(project, env).firebaseAuth]).toEqual([project, env, expected]);
             expect([project, env, buildFirebaseAuth(project, env, mergeEnvironment(project, projects.load(project), env))])
               .toEqual([project, env, expected]);
           });
+          expect(CASES.filter(([project, env]) => sessionMode(project, env)).map(([project, env]) => `${project}/${env}`)
+            .sort()).toEqual([...SESSION_MODE].sort());
         });
 
-        it('is not set in any project file but the session run of Cypress', () => {
-          PROJECT_NAMES.filter(project => !sessionMode(project)).forEach(project => {
+        it('is set only in lspl\'s test environment and in the session run of Cypress', () => {
+          PROJECT_NAMES.filter(project => project !== SESSION_RUN).forEach(project => {
             const conf = projects.load(project);
             expect([project, Object.prototype.hasOwnProperty.call(conf, 'firebaseAuth')]).toEqual([project, false]);
             Object.keys(conf.environments).forEach(env => {
-              expect([project, env, Object.prototype.hasOwnProperty.call(conf.environments[env], 'firebaseAuth')])
-                .toEqual([project, env, false]);
+              const own = Object.prototype.hasOwnProperty.call(conf.environments[env], 'firebaseAuth')
+                ? conf.environments[env].firebaseAuth : undefined;
+              expect([project, env, own]).toEqual([project, env, sessionMode(project, env) ? false : undefined]);
             });
           });
           expect(Object.prototype.hasOwnProperty.call(defaultConf, 'firebaseAuth')).toBe(false);
+        });
+
+        it('keeps lspl production in Firebase mode, with its passkeys', () => {
+          const production = mergeEnvironment('lspl', projects.load('lspl'), 'production');
+          expect(buildServerConfigFor('lspl', 'production').firebaseAuth).toBe(true);
+          expect(production.passkeysEnabled).toBe(true);
         });
 
         it('is written by the deploy task as a boolean', () => {
@@ -957,7 +968,7 @@ describe('tasks/generateServerConfig', () => {
             CASES.forEach(([project, env]) => {
               expect(main([project, env, out])).toBe(0);
               expect([project, env, JSON.parse(fs.readFileSync(out, 'utf8')).firebaseAuth])
-                .toEqual([project, env, !sessionMode(project)]);
+                .toEqual([project, env, !sessionMode(project, env)]);
             });
           } finally {
             fs.rmSync(dir, { recursive: true, force: true });

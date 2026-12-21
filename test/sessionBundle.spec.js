@@ -28,42 +28,22 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const SESSION_PROJECT = 'lspl';
 
-// The project config as projects/index.js loads it; with mockFirebaseAuthOff
-// the test environment of the project sets firebaseAuth: false (lspl test
-// has centralLoginOnly, as the switch needs). No file is changed.
-let mockFirebaseAuthOff = false;
-jest.mock('../projects', () => {
-  const actual = jest.requireActual('../projects');
-  return {
-    ...actual,
-    load: (name) => {
-      const conf = actual.load(name);
-      if (!mockFirebaseAuthOff) {
-        return conf;
-      }
-      return {
-        ...conf,
-        environments: {
-          ...conf.environments,
-          test: { ...conf.environments.test, firebaseAuth: false },
-        },
-      };
-    },
-  };
-});
+// lspl test runs without Firebase Authentication (FA7: firebaseAuth false
+// in projects/lspl.json, with centralLoginOnly as the switch needs); the
+// build of its test environment is the session build of a real instance.
+// No project file is changed by this spec.
 
 // The config of `project` and the webpack it was made with (its own
 // module registry: its plugins are instances of that webpack)
-function loadWebpackConfig(project, firebaseAuthOff) {
-  return loadWebpack(project, firebaseAuthOff).config;
+function loadWebpackConfig(project) {
+  return loadWebpack(project).config;
 }
 
-function loadWebpack(project, firebaseAuthOff) {
+function loadWebpack(project) {
   const saved = { project: process.env.npm_config_project, env: process.env.ENV, dev: process.env.DEV };
   process.env.npm_config_project = project;
   delete process.env.ENV;
   delete process.env.DEV;
-  mockFirebaseAuthOff = firebaseAuthOff;
   let config;
   let webpackOfConfig;
   try {
@@ -72,7 +52,6 @@ function loadWebpack(project, firebaseAuthOff) {
       webpackOfConfig = require('webpack');
     });
   } finally {
-    mockFirebaseAuthOff = false;
     ['project', 'env', 'dev'].forEach((key) => {
       const name = { project: 'npm_config_project', env: 'ENV', dev: 'DEV' }[key];
       if (saved[key] === undefined) {
@@ -150,15 +129,22 @@ const LOADS_FIREBASE_AUTH = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['
 describe('a build of session mode (firebaseAuth: false)', () => {
   describe('webpack.config.js', () => {
     it('defines __FIREBASE_AUTH__ true for a project of Firebase mode', () => {
-      const definitions = definitionsOf(loadWebpackConfig('lszt', false));
+      const definitions = definitionsOf(loadWebpackConfig('lszt'));
 
       expect(Object.keys(definitions)).toContain('__FIREBASE_AUTH__');
       expect(valueOf(definitions.__FIREBASE_AUTH__)).toBe(true);
       expect(definitions.__CONF__.firebaseAuth).toBe(true);
     });
 
+    it('takes lspl test as it is: its project file sets firebaseAuth: false', () => {
+      const { environments } = require('../projects').load(SESSION_PROJECT);
+
+      expect(environments.test.firebaseAuth).toBe(false);
+      expect(environments.production).not.toHaveProperty('firebaseAuth');
+    });
+
     it('defines __FIREBASE_AUTH__ false where the project sets firebaseAuth: false', () => {
-      const definitions = definitionsOf(loadWebpackConfig(SESSION_PROJECT, true));
+      const definitions = definitionsOf(loadWebpackConfig(SESSION_PROJECT));
 
       expect(Object.keys(definitions)).toContain('__FIREBASE_AUTH__');
       expect(valueOf(definitions.__FIREBASE_AUTH__)).toBe(false);
@@ -172,7 +158,7 @@ describe('a build of session mode (firebaseAuth: false)', () => {
   });
 
   it('holds no Firebase Authentication in the whole app', async () => {
-    const { modules, chunks, sources } = await compile(loadWebpack(SESSION_PROJECT, true));
+    const { modules, chunks, sources } = await compile(loadWebpack(SESSION_PROJECT));
 
     expect(modules.filter(name => FIREBASE_MODULE.test(name))).toEqual([]);
     expect(chunks.filter(name => /firebase/i.test(name))).toEqual([]);
@@ -189,7 +175,7 @@ describe('a build of session mode (firebaseAuth: false)', () => {
   it('finds Firebase Authentication in a build of Firebase mode', async () => {
     // The facade alone with the config of Firebase mode: quicker, and
     // enough to show that the check finds it
-    const { modules, sources } = await compile(loadWebpack('lszt', false), path.join(ROOT, 'src/util/firebase.ts'));
+    const { modules, sources } = await compile(loadWebpack('lszt'), path.join(ROOT, 'src/util/firebase.ts'));
 
     expect(modules.some(name => FIREBASE_MODULE.test(name))).toBe(true);
     expect(Object.values(sources).some(source => source.includes('identitytoolkit'))).toBe(true);
