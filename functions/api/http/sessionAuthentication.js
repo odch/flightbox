@@ -8,25 +8,8 @@
 const { verifySession } = require('../../sessions/application/verifySession');
 const { isWellFormedToken } = require('../../sessions/domain/sessionToken');
 const { sessionIdentityOf } = require('../sessionIdentity');
-
-// A session key (SHA-256 in hex) as it could appear in a store error,
-// e.g. in a database path
-const SESSION_KEYS = /[0-9a-f]{64}/g;
-const redact = text => String(text).replace(SESSION_KEYS, '<session key>');
-
-/**
- * An error of the session store as it may be logged: message and stack
- * without session keys. The store only ever sees keys, never tokens.
- */
-function loggableStoreError(error) {
-  const message = error instanceof Error ? error.message : error;
-  const loggable = new Error(redact(message));
-  loggable.stack = redact(error instanceof Error && error.stack ? error.stack : loggable.stack);
-  if (error && typeof error.code === 'string') {
-    loggable.code = error.code;
-  }
-  return loggable;
-}
+// Re-exported for the callers of FA3
+const { loggableStoreError } = require('../../sessions/http/loggableStoreError');
 
 /**
  * Verifies `token` against the session store `sessions` at `now()`.
