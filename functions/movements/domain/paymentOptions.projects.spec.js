@@ -31,6 +31,7 @@ const all = methods => ({ pilot: methods, kiosk: methods, guest: methods, centra
 // The methods per caller (invoice: once per recipient, here one), with a
 // fee of 30, no home-base aircraft and the recipient listed for the caller.
 const EXPECTED = {
+  'cypress-sessions': { methods: all(['cash']), homebasePayment: false },
   'cypress-testing': { methods: all(['cash']), homebasePayment: false },
   'cypress-testing-api': { methods: all(['cash']), homebasePayment: false },
   lspl: {

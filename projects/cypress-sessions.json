@@ -1,0 +1,23 @@
+{
+  "extends": "cypress-testing",
+  "title": "Cypress Testing (sessions)",
+  "loginForm": "email",
+  "maskContactInformation": false,
+  "environments": {
+    "test": {
+      "firebaseProjectId": "demo-cypress-sessions",
+      "firebaseDatabaseUrl": "http://127.0.0.1:9000/?ns=demo-cypress-sessions-default-rtdb",
+      "firebaseApiKey": null,
+      "functionsOrigin": "http://127.0.0.1:5001/demo-cypress-sessions/europe-west1",
+      "firebaseAuth": false,
+      "centralLoginOnly": true,
+      "passkeysEnabled": false,
+      "centralLogin": {
+        "issuer": "https://login.invalid",
+        "jwksUri": "https://login.invalid/oidc/jwks",
+        "audience": "flightbox-cypress-sessions",
+        "webClientId": "flightbox-web-cypress-sessions"
+      }
+    }
+  }
+}

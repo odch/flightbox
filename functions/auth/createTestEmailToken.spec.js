@@ -108,6 +108,27 @@ describe('functions/auth/createTestEmailToken', () => {
       expect(res.json).toHaveBeenCalledWith({ error: 'Failed to create test email token' });
     });
 
+    // FA6: the admin test address is for session mode only (the session
+    // run of Cypress); in Firebase mode the specs have the static admin,
+    // and the test sign-in stays the pilot's alone.
+    it.each([[{ user: 'admin' }], [{ user: 'root' }]])('returns 400 and creates no token for %j', async (body) => {
+      const res = makeRes();
+      await handler(makeReq({ body }), res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mockGetUserByEmail).not.toHaveBeenCalled();
+      expect(mockCreateUser).not.toHaveBeenCalled();
+      expect(mockCreateCustomToken).not.toHaveBeenCalled();
+    });
+
+    it('takes {user: "pilot"} as the test pilot', async () => {
+      mockGetUserByEmail.mockResolvedValue({ uid: 'existing-uid' });
+      mockCreateCustomToken.mockResolvedValue('tok');
+      const res = makeRes();
+      await handler(makeReq({ body: { user: 'pilot' } }), res);
+      expect(mockCreateCustomToken).toHaveBeenCalledWith('existing-uid', { email: TEST_EMAIL });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
     it('returns 500 when createCustomToken rejects', async () => {
       mockGetUserByEmail.mockResolvedValue({ uid: 'u' });
       mockCreateCustomToken.mockRejectedValue(new Error('token kaboom'));

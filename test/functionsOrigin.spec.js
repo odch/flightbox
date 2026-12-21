@@ -32,8 +32,8 @@ const PROJECT_NAMES = fs.readdirSync(PROJECTS_DIR)
   .map(file => file.replace(/\.json$/, ''))
   .sort();
 
-// The projects that may set functionsOrigin: none yet
-const EMULATOR_PROJECTS = [];
+// The projects that may set functionsOrigin: the emulator run of Cypress
+const EMULATOR_PROJECTS = ['cypress-sessions'];
 
 const CASES = PROJECT_NAMES.flatMap(project =>
   Object.keys(projects.load(project).environments).map(env => [project, env]));
@@ -178,6 +178,11 @@ describe('the origin of the Cloud Functions (FA6)', () => {
       expect(Object.keys(definitions)).toContain('__FUNCTIONS_ORIGIN__');
       expect(valueOf(definitions.__FUNCTIONS_ORIGIN__))
         .toBe(defaultOrigin(projects.load(project).environments.test.firebaseProjectId));
+    });
+
+    it('defines the functions emulator for the session run of Cypress', () => {
+      expect(valueOf(definitionsOf('cypress-sessions').__FUNCTIONS_ORIGIN__))
+        .toBe(EMULATOR);
     });
 
     it('fails the build of a project that is no demo project but sets functionsOrigin', () => {
