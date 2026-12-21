@@ -15,7 +15,9 @@ calls Firebase Authentication:
   `token` key (`functions/sessions/http/sessionAnswer.js`).
 - **Verified** by the API's authentication (`functions/api/http/appAuth.js`, `functions/api/fbAuth.js`) with
   `verifySession` (`functions/api/sessionIdentity.js`: a personal session is the uid of its e-mail key, guest and
-  kiosk keep `guest` and `kiosk`).
+  kiosk keep `guest` and `kiosk`). `GET /users/me/session` (`functions/account`) tells the web app who its session
+  is: `identity: {uid, email|null, emailVerified, kind, expiresAt, absoluteExpiresAt}` from the verified session;
+  the web app keeps it with the token (`src/util/sessionAuthClient.ts`).
 - **Signed out** with `POST /auth/session/sign-out` (also under `/api`; `http/signOutRoutes.js`, registered only in
   this mode): the bearer's session alone, 204 also for an unknown or expired one. A sign-out at the central login
   ends no instance session (no back-channel).
