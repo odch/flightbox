@@ -9,13 +9,15 @@ const { CATEGORIES } = require('../../aircraftCategories');
 //
 // Stored keys: the texts memberNr, email, firstname, lastname, phone; the
 // language; privacyPolicyAcceptedAt (set by the server, once);
-// centralProfileSyncedAt (set by the central sign-in, never here); and the
-// favourite aircraft `aircrafts`, a list of {immatriculation, aircraftType?,
-// mtow?, aircraftCategory?}. The database returns a list with gaps as an
-// object. Profiles from before the list hold one aircraft in the top-level
-// fields immatriculation, aircraftType, mtow and aircraftCategory (the
-// single-aircraft shape); they are read as a list of one and migrated by the
-// next aircraft write. Keys the API does not know are kept as they are.
+// centralProfileSyncedAt (set by the central sign-in and by the pilot app's
+// PUT /app/profile, functions/pilotApp/application/updateOwnProfile.js;
+// never here); and the favourite aircraft `aircrafts`, a list of
+// {immatriculation, aircraftType?, mtow?, aircraftCategory?}. The database
+// returns a list with gaps as an object. Profiles from before the list hold
+// one aircraft in the top-level fields immatriculation, aircraftType, mtow
+// and aircraftCategory (the single-aircraft shape); they are read as a list
+// of one and migrated by the next aircraft write. Keys the API does not know
+// are kept as they are.
 
 const LIMITS = Object.freeze({
   memberNr: 50,

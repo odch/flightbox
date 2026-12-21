@@ -18,7 +18,9 @@ const { centralProfileOf } = require('../domain/centralProfile');
  *     name, phone, aircraft, the address and centralProfileSyncedAt).
  * `session`: {uid, email, emailVerified} of the Firebase ID token. Resolves
  * {applied: true}, or {applied: false, reason: 'no-profile'} when the pilot
- * app has no usable profile (the profile here stays). Rejects with
+ * app has no usable profile (the profile here stays; the pilot app's
+ * PUT /app/profile, functions/pilotApp, answers 'incomplete' for that, and
+ * its 'no-profile' means that there is no profile here). Rejects with
  * CentralSignInRejected when 1 or 2 do not hold, with another error when
  * the login's keys, the pilot app or the database fail.
  */

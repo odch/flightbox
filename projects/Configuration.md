@@ -524,20 +524,25 @@ once per browser (and instance: each has its own origin) and again only for anot
 With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
 the ID token (which carries the verified address in that case), an access token for the pilot app's profile
 (5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name
-in the pilot app, it writes them, the phone and the pilot's aircraft (the app's favourites, up to 20) to
-`profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the single-aircraft
-fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it; `/profiles` is locked
-for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app keeps theirs.
-Reading or writing the profile never fails the sign-in: the function logs a warning (`Central profile not taken over`,
-without token or profile) and signs the pilot in. LSZE and LSZM have it on test only
-(`https://app.dev.flightbox.aero/flightbox/profile`).
+in the pilot app, it writes them, the phone, the pilot's aircraft (the app's favourites, up to 20) and the verified
+address to `profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the
+single-aircraft fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it;
+`/profiles` is locked for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in
+the app keeps theirs. Reading or writing the profile never fails the sign-in: the function logs a warning
+(`Central profile not taken over`, without token or profile) and signs the pilot in. LSZE and LSZM have it on test
+only (`https://app.dev.flightbox.aero/flightbox/profile`).
 
 After that the pilot app keeps the profile the same: when the pilot changes name, phone or aircraft in the app, it
 sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README) to each instance whose
-`GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with `profileUrl`). Only profiles with
-`centralProfileSyncedAt` follow; where that fails, the next silent sign-in or link of the pilot app (below) takes
-the profile over again. The login must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in
-`odch/flightbox-app`).
+`GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with `profileUrl`). The profile of the
+app user with the login's verified address follows (Firebase mode: the user with that address, if it is verified and
+the user neither disabled nor the guest or kiosk user; session mode: the address's key), also one the sign-in did not
+take over (kept here alone: entered after a sign-in with an e-mail code, or before the pilot had a profile in the
+pilot app): once the pilot has first and last name in the pilot app, the app's profile is the original, and the first
+request replaces name, phone and aircraft here with the app's and the e-mail address with the login's verified one,
+and sets `centralProfileSyncedAt`, as the sign-in does, without asking. A pilot without a profile here gets none.
+Where that fails, the next silent sign-in or link of the pilot app (below) takes the profile over again. The login
+must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`).
 
 A pilot the pilot app's link signs in (sign-in token, above) or finds signed in here has not passed the silent
 sign-in, so the link carries a profile token next to the sign-in token (`#signInToken=<jwt>&profileToken=<jwt>`)

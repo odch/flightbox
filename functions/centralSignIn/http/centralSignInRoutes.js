@@ -232,7 +232,8 @@ function signInHandler(signIn, requestOf, answerOf) {
  * the pilot app's profile becomes the session user's profile, as with the
  * silent sign-in
  * (application/takeOverAppProfile.js). Answers {applied: true} or
- * {applied: false, reason: 'no-profile'}. 401 without a valid ID token, 403
+ * {applied: false, reason: 'no-profile'} (no usable profile in the pilot
+ * app). 401 without a valid ID token, 403
  * for guest and kiosk sessions and for a token that is not such a token,
  * has expired or names another address than the session's, 400 for a
  * malformed body, 500 when the login's keys, the pilot app or the database
