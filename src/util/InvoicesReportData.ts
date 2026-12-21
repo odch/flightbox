@@ -1,6 +1,6 @@
 import {getIdToken} from './firebase';
 import {loadInvoiceArrivals} from '../modules/reports/remote';
-import {AppApiError} from './appApi';
+import {AppApiError, noteRefusal} from './appApi';
 import {firebaseToLocal} from './movements';
 import {getFromItemKey} from './reference-number';
 import i18n from '../i18n';
@@ -81,6 +81,7 @@ class InvoicesReportData {
         'Authorization': `Bearer ${idToken}`
       }
     })
+    noteRefusal(response.status, idToken)
 
     if (!response.ok) {
       // With the status, so a refusal of the customs data is told like a

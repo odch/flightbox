@@ -1,4 +1,5 @@
 import type { PprClosure, PprRequestStatus, PprSubmitResult } from './actions';
+import { noteRefusal } from '../../util/appApi';
 
 declare var __FIREBASE_PROJECT_ID__: string;
 
@@ -14,6 +15,7 @@ export async function submitRequest(data: unknown, token: string) {
     },
     body: JSON.stringify(data),
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Request failed: ${res.status}`);
@@ -30,6 +32,7 @@ export async function loadRequests(token: string, scope: PprListScope = 'own') {
       'Authorization': `Bearer ${token}`,
     },
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     throw new Error(`Failed to load PPR requests: ${res.status}`);
   }
@@ -52,6 +55,7 @@ export async function loadSettings(token: string): Promise<PprSettings> {
       'Authorization': `Bearer ${token}`,
     },
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     throw new Error(`Failed to load PPR settings: ${res.status}`);
   }
@@ -68,6 +72,7 @@ export async function saveSettings(settings: Partial<PprSettings>, token: string
     },
     body: JSON.stringify(settings),
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Request failed: ${res.status}`);
@@ -84,6 +89,7 @@ export async function reviewRequest(key: string, status: string, remarks: string
     },
     body: JSON.stringify({ status, remarks }),
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Request failed: ${res.status}`);
@@ -101,6 +107,7 @@ export async function revokeApproval(key: string, remarks: string, token: string
     },
     body: JSON.stringify({ remarks }),
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Request failed: ${res.status}`);
@@ -115,6 +122,7 @@ export async function deleteRequest(key: string, token: string) {
       'Authorization': `Bearer ${token}`,
     },
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Request failed: ${res.status}`);
@@ -157,6 +165,7 @@ async function postWithoutLogin(path: string, data: unknown, idToken?: string) {
     headers,
     body: JSON.stringify(data),
   });
+  noteRefusal(res.status, idToken);
   if (!res.ok) {
     throw await apiError(res);
   }

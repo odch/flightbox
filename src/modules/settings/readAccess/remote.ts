@@ -1,5 +1,6 @@
 // The logins with read access through the app API of the Cloud Functions,
 // for admins only. Server side see functions/settings/http/readAccessRoutes.js.
+import { noteRefusal } from '../../../util/appApi';
 
 const readAccessUrl = (email?: string) => {
   const url = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/settings/read-access`;
@@ -49,6 +50,7 @@ async function request(method: string, token: string, email?: string): Promise<s
       'Authorization': `Bearer ${token}`,
     },
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     throw new ReadAccessError(`Failed to ${method} the read access list: ${res.status}`, await failureOf(res));
   }

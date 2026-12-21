@@ -1,4 +1,5 @@
 import {getIdToken} from '../../util/firebase';
+import {noteRefusal} from '../../util/appApi';
 
 // Movement writes through the app API of the Cloud Functions, on every
 // project: POST /api/app/movements/<type> creates, PATCH
@@ -260,6 +261,7 @@ async function sendWithin(
     body: JSON.stringify(movement),
     signal,
   });
+  noteRefusal(response.status, token);
 
   const body = await readJson(response);
   if (signal.aborted) {

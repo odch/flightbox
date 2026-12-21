@@ -9,7 +9,7 @@ import {FIREBASE_AUTHENTICATION_EVENT} from '../auth/actions';
 import {editTargetOf, rowSelector} from './selectors';
 import {ActionErrorCode, OPERATOR_CHECK_PATH, PerformActionPayload} from './types';
 import {getIdToken} from '../../util/firebase';
-import {AppApiError} from '../../util/appApi';
+import {AppApiError, noteRefusal} from '../../util/appApi';
 import {createVisibilityChannel, isDocumentHidden} from '../../util/visibilityChannel';
 import {error as logError} from '../../util/log';
 import {history} from '../../history';
@@ -211,6 +211,7 @@ export function* postAction(date: string, payload: PerformActionPayload) {
       },
       body: JSON.stringify(toRequestBody(payload)),
     });
+    noteRefusal(response.status, idToken);
     if (!response.ok) {
       logFailure('Movement detection action failed', response.status);
       return errorCode(response.status);
