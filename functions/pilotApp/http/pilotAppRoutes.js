@@ -11,7 +11,7 @@ const { createLoginTokenVerifier, PROFILE_READ_SCOPE, PROFILE_WRITE_SCOPE } = re
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError } = require('../../api/http/errors');
 const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
-const { appConfigOf } = require('../domain/appConfig');
+const { appConfigOf, profileSyncOf } = require('../domain/appConfig');
 const { getOwnProfile } = require('../application/getOwnProfile');
 const { updateOwnProfile } = require('../application/updateOwnProfile');
 const { createRtdbProfileStore } = require('../adapters/rtdbProfileStore');
@@ -89,7 +89,11 @@ function updateProfileHandler(store, aircraftCategories) {
  *    {applied: false, reason}. Only for access tokens of the central login
  *    with the scope profile:write: 403 to one without the scope and to a
  *    Firebase ID token (in session mode to a session token of this
- *    instance; a Firebase ID token is 401 there).
+ *    instance; a Firebase ID token is 401 there). Only on an instance that
+ *    keeps the profile the same as the pilot app (domain/appConfig.js
+ *    profileSyncOf, GET /app/config's centralLogin.profileSync): elsewhere
+ *    the web app edits the profile itself, there is no such route, and a
+ *    PUT gets the 404 of any unknown route.
  * Errors in the envelope of functions/api/http/errors.js.
  */
 function registerPilotAppRoutes(app, config, {
@@ -106,8 +110,10 @@ function registerPilotAppRoutes(app, config, {
   const authenticate = appAuth({ auth, db, loginTokens, authMode, sessions, now });
   app.get(CONFIG_PATHS, requestId, configHandler(config, settings));
   app.get(PROFILE_PATHS, requestId, authenticate, requireScope(PROFILE_READ_SCOPE), profileHandler(profileStore));
-  app.put(PROFILE_PATHS, requestId, authenticate, requireCentralLogin, requireScope(PROFILE_WRITE_SCOPE),
-    jsonBody({ limit: PROFILE_BODY_LIMIT_BYTES }), updateProfileHandler(profileStore, aircraftCategories));
+  if (profileSyncOf(config)) {
+    app.put(PROFILE_PATHS, requestId, authenticate, requireCentralLogin, requireScope(PROFILE_WRITE_SCOPE),
+      jsonBody({ limit: PROFILE_BODY_LIMIT_BYTES }), updateProfileHandler(profileStore, aircraftCategories));
+  }
 }
 
 module.exports = { registerPilotAppRoutes, CONFIG_PATHS, PROFILE_PATHS };

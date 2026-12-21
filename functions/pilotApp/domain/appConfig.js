@@ -94,6 +94,21 @@ function privacyPolicyUrlOf(value) {
 const route = (entry, field) => ({ name: string(entry.name, `${field}.name`), label: string(entry.label, `${field}.label`) });
 
 /**
+ * Pure. Whether this instance keeps the pilot's profile the same as the
+ * pilot app's: its web app's sign-in takes the profile over from the pilot
+ * app (centralSignIn.profileUrl) and hands its editing to the pilot app
+ * (src/util/centralSignIn.ts centralProfileEditUrl), which then sends its
+ * changes here. GET /app/config answers it as centralLogin.profileSync,
+ * and only then is PUT /app/profile there
+ * (functions/pilotApp/http/pilotAppRoutes.js): elsewhere the web app edits
+ * the profile itself, and the pilot app's profile would overwrite those
+ * edits.
+ */
+const profileSyncOf = config =>
+  isObject(config) && isObject(config.centralSignIn)
+  && typeof config.centralSignIn.profileUrl === 'string' && config.centralSignIn.profileUrl !== '';
+
+/**
  * Pure. The answer of GET /app/config for the generated project config and
  * the aerodrome's settings ({privacyPolicyUrl, aerodromeStatus}: the
  * stored values, any). Throws a TypeError when the config lacks a field
@@ -110,14 +125,14 @@ function appConfigOf(config, { privacyPolicyUrl = null, aerodromeStatus = null }
       // The web app's sign-in takes the pilot's profile over from the pilot
       // app (centralSignIn.profileUrl), which then sends its changes here
       // (PUT /app/profile).
-      profileSync: isObject(config.centralSignIn) && typeof config.centralSignIn.profileUrl === 'string',
+      profileSync: profileSyncOf(config),
       // The web app signs a pilot in with a sign-in token of the pilot app
       // (POST /auth/central/token, functions/centralSignIn): the pilot app
       // puts one into its link to the web app.
       signIn: isObject(config.centralSignIn),
       // The web app takes the pilot's profile over with a profile token of
       // the pilot app in the same link (POST /auth/central/profile).
-      profileToken: isObject(config.centralSignIn) && typeof config.centralSignIn.profileUrl === 'string',
+      profileToken: profileSyncOf(config),
     }
     : null;
   return {
@@ -157,4 +172,4 @@ function appConfigOf(config, { privacyPolicyUrl = null, aerodromeStatus = null }
   };
 }
 
-module.exports = { appConfigOf, privacyPolicyUrlOf, VERSION };
+module.exports = { appConfigOf, privacyPolicyUrlOf, profileSyncOf, VERSION };
