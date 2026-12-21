@@ -33,7 +33,7 @@ const mockAcquire = jest.fn()
 const mockRelease = jest.fn()
 jest.mock('./adapters/firebaseRateLimiter', () => ({ acquire: mockAcquire, release: mockRelease }))
 
-const router = require('./routes')
+const router = require('./routes').createPprRouter(require('../api/fbAuth').createFbAuth({ authMode: 'firebase' }))
 
 const STATUS_TOKEN = 'T'.repeat(43)
 

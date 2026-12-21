@@ -3,8 +3,9 @@
 const crypto = require('crypto');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
-const { fbAdminAuth } = require('./fbAuth');
 const { bearerToken, credentialsInUrl } = require('./apiKeyAuth');
+const { AUTH_MODES, requireAuthMode } = require('./http/authMode');
+const { isWellFormedToken } = require('../sessions/domain/sessionToken');
 
 // Service tokens are random secrets of Flightbox's own jobs (e.g. the
 // movement detection job), not API keys of the "API-Zugriff" tab: admins
@@ -35,8 +36,22 @@ const isJwt = token => token.split('.').length === 3;
  * For routes that a Flightbox job calls with its service token
  * (Authorization: Bearer <token>) and admins with their Firebase ID token.
  * On success with the service token, req.serviceCaller is `name`.
+ * `legacyAuth`: the middlewares of fbAuth.js createFbAuth (required), whose
+ * fbAdminAuth checks the admins and whose authMode says how, so the two
+ * never disagree.
+ *
+ * Under firebaseAuth: false (authMode 'session') admins call with an
+ * instance session, whose token has no dot either: a bearer that is not
+ * the service token but has the shape of a session token goes to
+ * fbAdminAuth instead of a 401. Any other bearer is refused as in Firebase
+ * mode (401 invalid_token), so a job's wrong token looks the same.
  */
-function serviceTokenOrAdminAuth(path, name, { db = getDatabase, adminAuth = fbAdminAuth } = {}) {
+function serviceTokenOrAdminAuth(path, name, { db = getDatabase, legacyAuth } = {}) {
+  if (!legacyAuth || typeof legacyAuth.fbAdminAuth !== 'function') {
+    throw new Error('serviceTokenOrAdminAuth needs legacyAuth (fbAuth.js createFbAuth)');
+  }
+  const authMode = requireAuthMode(legacyAuth.authMode, 'serviceTokenOrAdminAuth');
+  const adminAuth = legacyAuth.fbAdminAuth;
   return async (req, res, next) => {
     if (credentialsInUrl(req.query)) {
       return res.status(400).send({
@@ -59,6 +74,9 @@ function serviceTokenOrAdminAuth(path, name, { db = getDatabase, adminAuth = fbA
     }
 
     if (!tokenMatches(token, stored && stored.sha256)) {
+      if (authMode === AUTH_MODES.SESSION && isWellFormedToken(token)) {
+        return adminAuth(req, res, next);
+      }
       res.setHeader('WWW-Authenticate', 'Bearer error="invalid_token"');
       return res.status(401).send({ error: 'invalid_token' });
     }

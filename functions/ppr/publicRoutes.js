@@ -2,7 +2,7 @@
 
 const express = require('express')
 const cors = require('cors')
-const { fbAuth } = require('../api/fbAuth')
+const { AUTH_MODES, requireAuthMode } = require('../api/http/authMode')
 const { mailboxKey, normalizeEmail } = require('../auth/signInEmail')
 const submitRequest = require('./usecases/submitRequest')
 const getRequestStatus = require('./usecases/getRequestStatus')
@@ -25,8 +25,7 @@ const { STATUS_TOKEN_PATTERN } = require('./domain/pprStatusLink')
 // email address, the status page the pilot's emails link to and the
 // closures the request form shows, which need no login.
 // functions/api/index.js mounts them at /ppr only, ahead of the permissive
-// CORS of the other routes.
-const router = express.Router()
+// CORS of the other routes (createPublicPprRouter).
 
 // Pages of the app's dev server (npm start), on the developer's own machine
 const DEV_SERVER_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0):\d+$/
@@ -50,37 +49,48 @@ function requireJson(req, res, next) {
   next()
 }
 
-// A POST route for the app's pages, with its preflight
-function appPost(path, ...handlers) {
+// A POST route of `router` for the app's pages, with its preflight
+function appPost(router, path, ...handlers) {
   router.route(path)
     .options(allowAppOrigins)
     .post(allowAppOrigins, requireJson, ...handlers)
 }
 
-// A GET route for the app's pages. Their GET needs no preflight; the
-// preflights of other origins are answered here, without permission.
-function appGet(path, ...handlers) {
+// A GET route of `router` for the app's pages. Their GET needs no
+// preflight; the preflights of other origins are answered here, without
+// permission.
+function appGet(router, path, ...handlers) {
   router.route(path)
     .options(allowAppOrigins)
     .get(allowAppOrigins, ...handlers)
 }
 
 // Requests without login come from the sessions the app starts with its own
-// tokens (sign-in provider 'custom'), apart from a login with an email
-// address, which requests with it (routes.js): the guest session (started
+// tokens (sign-in provider 'custom' of the Firebase custom tokens; where
+// Firebase Authentication is off, 'session' of the instance's own sessions,
+// see api/fbAuth.js; each only in its mode), apart from a login with an
+// email address, which requests with it (routes.js): the guest session (started
 // with the guest access token, so renewing it stops them) and logins without
 // an email address (username/password). All guest sessions share the user
 // 'guest', so an email address set on that user must not shut every guest
 // out. The kiosk never requests PPR, and sessions of other providers (e.g. a
 // password set on the 'guest' user) are not the app's. Runs after fbAuth,
 // which rejects missing, invalid and revoked ID tokens.
-function requireSessionWithoutEmail(req, res, next) {
-  const appSession = req.fbSignInProvider === 'custom'
-  const guest = req.fbUserId === 'guest'
-  if (!appSession || req.fbUserId === 'kiosk' || (!guest && req.fbUserEmail)) {
-    return res.status(403).json({ error: 'Not available to this session' })
+const APP_SIGN_IN_PROVIDERS = Object.freeze({
+  [AUTH_MODES.FIREBASE]: 'custom',
+  [AUTH_MODES.SESSION]: 'session'
+})
+
+function requireSessionWithoutEmail(authMode) {
+  const appProvider = APP_SIGN_IN_PROVIDERS[authMode]
+  return (req, res, next) => {
+    const appSession = req.fbSignInProvider === appProvider
+    const guest = req.fbUserId === 'guest'
+    if (!appSession || req.fbUserId === 'kiosk' || (!guest && req.fbUserEmail)) {
+      return res.status(403).json({ error: 'Not available to this session' })
+    }
+    next()
   }
-  next()
 }
 
 // The slots a submission without login holds: one of the limit per client,
@@ -220,13 +230,28 @@ async function listClosures(req, res) {
   }
 }
 
-// Like the status and closures routes, the route without login exists
-// wherever PPR is on (functions/api/index.js mounts this router only there).
-// Guests reach it only with a guest session, which needs the guest access
-// token: without the token, or after it was renewed, they have none.
-appPost('/guest-requests', fbAuth, requireSessionWithoutEmail, submitWithoutLogin)
-appPost('/status/:key', showStatus)
-appPost('/status/:key/withdraw', withdraw)
-appGet('/closures', listClosures)
+/**
+ * The router of these routes. `legacyAuth` (required): fbAuth.js
+ * createFbAuth of the composition (functions/api/index.js); its fbAuth
+ * guards the submission and its authMode says which sign-in provider is
+ * the app's own.
+ *
+ * Like the status and closures routes, the route without login exists
+ * wherever PPR is on (functions/api/index.js mounts this router only
+ * there). Guests reach it only with a guest session, which needs the guest
+ * access token: without the token, or after it was renewed, they have none.
+ */
+function createPublicPprRouter(legacyAuth) {
+  if (!legacyAuth || typeof legacyAuth.fbAuth !== 'function') {
+    throw new Error('createPublicPprRouter needs legacyAuth (fbAuth.js createFbAuth)')
+  }
+  const authMode = requireAuthMode(legacyAuth.authMode, 'createPublicPprRouter')
+  const router = express.Router()
+  appPost(router, '/guest-requests', legacyAuth.fbAuth, requireSessionWithoutEmail(authMode), submitWithoutLogin)
+  appPost(router, '/status/:key', showStatus)
+  appPost(router, '/status/:key/withdraw', withdraw)
+  appGet(router, '/closures', listClosures)
+  return router
+}
 
-module.exports = router
+module.exports = { createPublicPprRouter }

@@ -1,7 +1,6 @@
 'use strict';
 
 const { getDatabase } = require('firebase-admin/database');
-const { appUserUid } = require('../../api/appUser');
 const { LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createRtdbProfiles } = require('../../centralSignIn/adapters/rtdbProfiles');
 
@@ -15,15 +14,23 @@ const { createRtdbProfiles } = require('../../centralSignIn/adapters/rtdbProfile
 // Characters that are not allowed in a Realtime Database key.
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
 
-// Loaded on first use, like the movement repository's.
-const defaultAuth = () => require('firebase-admin/auth').getAuth();
+// Without appUsers: refuses to resolve a caller of the central login
+// rather than guessing how (the mode is the composition's to decide).
+const NO_APP_USERS = Object.freeze({
+  uidOf: async () => {
+    throw new Error('createRtdbProfileStore needs appUsers for a caller of the central login');
+  },
+});
 
-function createRtdbProfileStore({ db = getDatabase, auth = defaultAuth } = {}) {
+// appUsers: {uidOf(email)}, the app user of a central login caller's
+// e-mail (api/appUser.js createAppUsers, made by pilotAppRoutes.js for the
+// composition's authMode); needed for such callers.
+function createRtdbProfileStore({ db = getDatabase, appUsers = NO_APP_USERS } = {}) {
   const profiles = createRtdbProfiles({ db });
   return {
     async appUserUidOf(actor) {
       if (actor.uid.startsWith(LOGIN_UID_PREFIX)) {
-        return appUserUid(auth(), actor.email);
+        return appUsers.uidOf(actor.email);
       }
       return actor.uid;
     },

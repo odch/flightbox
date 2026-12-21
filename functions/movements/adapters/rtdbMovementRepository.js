@@ -6,8 +6,6 @@ const { refId } = require('../domain/associatedMovementView');
 const { setOwn } = require('../domain/normalize');
 const fetchUserInvoiceRecipients = require('../../api/fetchUserInvoiceRecipients');
 const { hasReadAccess } = require('../../settings/adapters/rtdbReadAccessStore');
-// The app's Firebase user of a verified e-mail, or null
-const { appUserUid } = require('../../api/appUser');
 const { isSharedUid } = require('../../auth/sharedSessions');
 const { expectedFeeTotalGross, isFeeStrategy } = require('../../fees/serverFees');
 
@@ -241,17 +239,22 @@ function updateAttempt(current, decide) {
   }
 }
 
+// Without appUsers: refuses to resolve a caller of the central login
+// rather than guessing how (the mode is the composition's to decide).
+const NO_APP_USERS = Object.freeze({
+  uidOf: async () => {
+    throw new Error('createRtdbMovementRepository needs appUsers for a caller of the central login');
+  },
+});
+
 /**
  * db:   () => Admin SDK database (every read and write);
- * auth: () => Admin SDK auth (the central login's app user).
+ * appUsers: {uidOf(email)}, the app user of a central login caller's
+ *       e-mail (api/appUser.js createAppUsers, made by the route modules
+ *       for the composition's authMode); needed for such callers, without
+ *       it their reads fail.
  */
-// Loaded on first use: firebase-admin/auth is only needed to list movements
-// for callers of the central login.
-const defaultAuth = () => require('firebase-admin/auth').getAuth();
-
-function createRtdbMovementRepository({
-  db = getDatabase, auth = defaultAuth,
-} = {}) {
+function createRtdbMovementRepository({ db = getDatabase, appUsers = NO_APP_USERS } = {}) {
   return {
     /**
      * What decides how the actor may pay an arrival (domain/paymentOptions.js):
@@ -305,9 +308,10 @@ function createRtdbMovementRepository({
 
     /**
      * What decides which movements the actor may list (domain/readAccess.js):
-     * {appUid, admin, onReadAccessList}. appUid: the actor's Firebase uid;
-     * for a caller of the central login the app user with the same verified
-     * e-mail, or null. admin: that user's /admins/<uid> entry.
+     * {appUid, admin, onReadAccessList}. appUid: the actor's uid (Firebase,
+     * or the e-mail key of an instance session); for a caller of the
+     * central login the app user with the same verified e-mail
+     * (appUsers), or null. admin: that user's /admins/<uid> entry.
      * onReadAccessList: whether the actor's e-mail is on the list of the
      * logins with read access (/settings/readAccess); whether it counts is
      * the domain's decision (domain/readAccess.js).
@@ -315,7 +319,7 @@ function createRtdbMovementRepository({
     async loadReaderFacts(actor) {
       const database = db();
       const [appUid, onReadAccessList] = await Promise.all([
-        actor.uid.startsWith(LOGIN_UID_PREFIX) ? appUserUid(auth(), actor.email) : actor.uid,
+        actor.uid.startsWith(LOGIN_UID_PREFIX) ? appUsers.uidOf(actor.email) : actor.uid,
         hasReadAccess(database, actor.email),
       ]);
       if (!appUid || INVALID_KEY_CHARS.test(appUid)) {

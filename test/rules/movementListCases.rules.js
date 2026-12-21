@@ -208,7 +208,7 @@ async function runVariant(variantName) {
   const app = initializeApp({ projectId, databaseURL: `https://${projectId}.firebaseio.com`, credential }, projectId);
   const adminDb = getDatabase(app);
   const deps = {
-    repository: createRtdbMovementRepository({ db: () => adminDb, auth: () => ({}) }),
+    repository: createRtdbMovementRepository({ db: () => adminDb }),
     listStore: createRtdbMovementList({ db: () => adminDb }),
     changeMarker: createRtdbMovementChangeMarker({ db: () => adminDb }),
     policy,

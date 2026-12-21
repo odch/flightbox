@@ -42,6 +42,7 @@ const { registerMovementRoutes } = require('../../functions/movements');
 const { listMovements } = require('../../functions/movements/application/listMovements');
 const { loginActor } = require('../../functions/api/http/appAuth');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
+const { createAppUsers } = require('../../functions/api/appUser');
 const { listen } = require('../../functions/api/http/testing/listen');
 
 const NAMESPACE = 'demo-movement-api';
@@ -160,7 +161,7 @@ async function main() {
     },
   });
 
-  const repository = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
+  const repository = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
   const api = express();
   registerMovementRoutes(api, serverConfig, { auth: fakeAuth, db: () => db, repository });
   const server = await listen(api);
@@ -269,13 +270,13 @@ async function main() {
   });
 
   await check('the server reads the times of associated movements, whoever created them', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
+    const repo = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
     const times = await repo.findMovementTimes([{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'gone' }]);
     assert.deepStrictEqual([...times], [['arrival/otherArr', Date.parse('2026-11-21T09:00:00.000Z')]]);
   });
 
   await check('the server reads the owners of associated movements', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
+    const repo = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
     // With the Admin SDK, whoever created them; the API names only the
     // pilot's own (checked on the lists above).
     const owners = await repo.findMovementOwners(
@@ -287,7 +288,7 @@ async function main() {
   });
 
   await check('the server reads the associations', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth });
+    const repo = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
     // The server reads them with the Admin SDK, without the caller.
     const associations = await repo.loadMovementAssociations(
       [{ type: 'departure', key: 'otherDep' }, { type: 'departure', key: 'pilotOld' }]);

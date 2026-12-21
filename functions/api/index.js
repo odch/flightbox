@@ -6,7 +6,7 @@ const fetchAerodromeStatus = require('./fetchAerodromeStatus')
 const {fetchInvoices, fetchCheckouts, isCustomsDeclarationAppAvailable} = require('./customs/fetchFromCustoms')
 const {registerPrepopulatedFormRoute} = require('./customs/prepopulatedFormRoute')
 const {reportQueryOf} = require('../reports/domain/reportQuery')
-const {fbAuth, fbAdminAuth} = require('./fbAuth')
+const {createFbAuth} = require('./fbAuth')
 const {loadProjectConfig} = require('../projectConfig')
 const {SCOPES, availableScopes} = require('../apiKeys/scopes')
 const {isPprEnabled} = require('../ppr/enabled')
@@ -19,6 +19,8 @@ const {registerReportDataRoutes} = require('../reports')
 const {createLoginTokenVerifier} = require('./http/loginTokens')
 const {noStore} = require('./http/noStore')
 const {GUEST_UID, KIOSK_UID} = require('./http/appAuth')
+const {authModeOf} = require('./http/authMode')
+const {createRtdbSessionStore} = require('../sessions/adapters/rtdbSessionStore')
 
 const api = express()
 
@@ -30,18 +32,30 @@ const pprEnabled = isPprEnabled()
 // projects/<name>.json, see functions/projectConfig.js).
 const projectConfig = loadProjectConfig()
 
+// How every route authenticates, decided here once from the config's
+// firebaseAuth (http/authMode.js): Firebase ID tokens, or where it is false
+// the instance's own sessions (functions/sessions, one store for all), as
+// Firebase Authentication must not be used there. Every module gets the
+// mode and the store from here; the legacy routes get the middlewares of
+// fbAuth.js made for it.
+const authMode = authModeOf(projectConfig)
+const sessions = createRtdbSessionStore()
+const legacyAuth = createFbAuth({authMode, sessions})
+const {fbAuth, fbAdminAuth} = legacyAuth
+const sessionOptions = {authMode, sessions}
+
 // The PPR routes without login allow only the app's origins, so they come
 // before the permissive CORS below, which would answer their preflights. They
 // are served on the function's own URL only, not through Firebase Hosting
 // (/api/ppr), whose CDN would hide the client's address from their limits.
 if (pprEnabled) {
-  api.use('/ppr', require('../ppr/publicRoutes'))
+  api.use('/ppr', require('../ppr/publicRoutes').createPublicPprRouter(legacyAuth))
 }
 
 api.use(cors)
 
 if (pprEnabled) {
-  api.use(['/ppr', '/api/ppr'], require('../ppr/routes'))
+  api.use(['/ppr', '/api/ppr'], require('../ppr/routes').createPprRouter(legacyAuth))
 }
 
 // Public. /v1 is the documented path; the unversioned one stays for
@@ -111,7 +125,7 @@ api.get(['/customs/checkouts', '/api/customs/checkouts'], ...CUSTOMS_REPORT_AUTH
 
 // The customs form of a stored movement, for its owner or an admin
 // (functions/api/customs/prepopulatedFormRoute.js).
-registerPrepopulatedFormRoute(api, projectConfig)
+registerPrepopulatedFormRoute(api, projectConfig, {legacyAuth})
 
 api.get(['/customs/availability', '/api/customs/availability'], fbAuth, async (req, res) => {
   try {
@@ -126,27 +140,27 @@ api.get(['/customs/availability', '/api/customs/availability'], fbAuth, async (r
 
 // Settings the web app reads and admins change through the API; their
 // database nodes are locked for clients (functions/settings).
-registerSettingsRoutes(api)
+registerSettingsRoutes(api, sessionOptions)
 
 // The aircraft register and the aerodromes the web app reads through the
 // API; their database nodes are locked for clients (functions/referenceData).
-registerReferenceDataRoutes(api)
+registerReferenceDataRoutes(api, sessionOptions)
 
 // The messages of the contact form and the admins' changes of the aerodrome
 // status; their database nodes are locked for clients (functions/messages,
 // functions/aerodromeStatus).
-registerMessageRoutes(api)
-registerAerodromeStatusRoutes(api)
+registerMessageRoutes(api, sessionOptions)
+registerAerodromeStatusRoutes(api, sessionOptions)
 
 // The session flags, the own profile and the own passkeys of the web app;
 // their database nodes are locked for clients (functions/account). Always
 // on; they need loginForm of the config for the read-access flag.
-registerAccountRoutes(api, projectConfig)
+registerAccountRoutes(api, projectConfig, sessionOptions)
 // The data of the admin area's reports (airstat, landings, yearly summary,
 // invoice recipients) for admins, on every project (functions/reports): the
 // airstat CSV comes from the engine; for the others the app builds the files
 // and each route answers only the fields its report prints.
-registerReportDataRoutes(api, projectConfig)
+registerReportDataRoutes(api, projectConfig, sessionOptions)
 
 // External programs call the API features with API keys that admins
 // manage; admins can call them too.
@@ -156,7 +170,7 @@ if (apiKeyScopes.length > 0) {
 }
 if (projectConfig.reportApiEnabled === true) {
   const {apiKeyOrAdminAuth} = require('./apiKeyAuth')
-  require('./reports').registerReportRoutes(api, projectConfig, apiKeyOrAdminAuth(SCOPES.REPORTS_AIRSTAT))
+  require('./reports').registerReportRoutes(api, projectConfig, apiKeyOrAdminAuth(SCOPES.REPORTS_AIRSTAT, {adminAuth: fbAdminAuth}))
 }
 // Access tokens of the central login (centralLogin), for the movement and
 // pilot app routes; null without it. One verifier, so they share the keys.
@@ -171,16 +185,16 @@ const loginTokens = createLoginTokenVerifier(projectConfig.centralLogin)
 // accepted only where centralLogin is set, which alone also adds the
 // pilot app's counterpart check.
 const movements = require('../movements')
-movements.registerMovementRoutes(api, projectConfig, {loginTokens})
+movements.registerMovementRoutes(api, projectConfig, {loginTokens, ...sessionOptions})
 // The pilot app's routes (functions/pilotApp), on every instance with a
 // generated config: the instance's configuration and the caller's profile.
 if (typeof projectConfig.firebaseProjectId === 'string') {
-  require('../pilotApp').registerPilotAppRoutes(api, projectConfig, {loginTokens})
+  require('../pilotApp').registerPilotAppRoutes(api, projectConfig, {loginTokens, ...sessionOptions})
 }
 // The web app's silent sign-in through the central login, where the
 // environment names its client there (centralLogin.webClientId).
 if (projectConfig.centralSignIn) {
-  require('../centralSignIn').registerCentralSignInRoutes(api, projectConfig)
+  require('../centralSignIn').registerCentralSignInRoutes(api, projectConfig, sessionOptions)
 }
 // The detection job uploads with its service token (functions/api/
 // serviceTokenAuth.js), not with an API key of the admins. The operator
@@ -190,11 +204,11 @@ if (projectConfig.movementDetectionEnabled === true) {
   const {serviceTokenOrAdminAuth} = require('./serviceTokenAuth')
   const operatorCheck = require('../movementDetections')
   require('./movementDetections').registerMovementDetectionRoutes(api, projectConfig, {
-    ingestAuth: serviceTokenOrAdminAuth('/serviceTokens/movementDetection', 'movement-detection'),
+    ingestAuth: serviceTokenOrAdminAuth('/serviceTokens/movementDetection', 'movement-detection', {legacyAuth}),
     adminAuth: fbAdminAuth,
     actionGate: operatorCheck.requireOperatorCheckForActions(),
   })
-  operatorCheck.registerOperatorCheckRoutes(api, projectConfig)
+  operatorCheck.registerOperatorCheckRoutes(api, projectConfig, sessionOptions)
 }
 
 module.exports = onRequest({ region: 'europe-west1' }, api)

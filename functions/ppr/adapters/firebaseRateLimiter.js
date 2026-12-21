@@ -89,12 +89,19 @@ function createRateLimiter({ path, windowMs, maxPerWindow, keyFor, db = getDatab
   return { acquire, release, retryAfterMs, pruneExpired }
 }
 
+// The key of a login: a Firebase uid escaped, as always. Where Firebase
+// Authentication is off (firebaseAuth: false) a personal session's uid is
+// the e-mail key of its address (api/sessionIdentity.js), which is
+// personal data and hashed like the mailboxes; Firebase uids never
+// contain '@', so their keys stay as they are.
+const loginKey = uid => (String(uid).includes('@') ? hashedKey(uid) : escapedKey(uid))
+
 // Accepted submissions per login (uid) and hour
 const submissionLimiter = createRateLimiter({
   path: '/pprRateLimits',
   windowMs: WINDOW_MS,
   maxPerWindow: MAX_PER_WINDOW,
-  keyFor: escapedKey
+  keyFor: loginKey
 })
 
 // Accepted submissions without login per client (clientIp.js) and hour,

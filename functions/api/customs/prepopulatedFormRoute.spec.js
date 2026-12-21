@@ -297,10 +297,15 @@ describe('functions', () => {
     });
 
     describe('registerPrepopulatedFormRoute', () => {
+      it('needs the composition\'s legacyAuth', () => {
+        expect(() => registerPrepopulatedFormRoute(express(), PERSONAL, { db: () => database, post }))
+          .toThrow('registerPrepopulatedFormRoute needs legacyAuth');
+      });
+
       it('registers the handler behind fbAuthExcludingShared on both paths', async () => {
         const app = express();
         app.use(express.json());
-        registerPrepopulatedFormRoute(app, PERSONAL, { db: () => database, post });
+        registerPrepopulatedFormRoute(app, PERSONAL, { legacyAuth: { fbAuthExcludingShared }, db: () => database, post });
         const layers = app.router.stack.filter(layer => layer.route);
 
         expect(layers).toHaveLength(1);

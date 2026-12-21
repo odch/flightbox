@@ -55,6 +55,7 @@ describe('functions', () => {
     beforeAll(async () => {
       const app = express();
       registerAerodromeStatusRoutes(app, {
+        authMode: 'firebase',
         auth: fakeAuth,
         db: fakeDb,
         store: { latest: count => store.latest(count), add: record => store.add(record) },

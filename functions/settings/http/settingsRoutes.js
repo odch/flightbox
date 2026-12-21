@@ -15,6 +15,7 @@ const { createRtdbSettingStore } = require('../adapters/rtdbSettingStore');
 const { registerReadAccessRoutes } = require('./readAccessRoutes');
 const { registerSingleSettingRoutes } = require('./singleSettingRoutes');
 const { registerSettingListRoutes } = require('./settingListRoutes');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const HELP_TEXT_PATHS = ['/settings/help-text', '/api/settings/help-text'];
 
@@ -42,7 +43,7 @@ function putHelpText(store) {
     await store.saveHelpText(text);
     logger.info(text === null ? 'Help text removed' : 'Help text saved', {
       requestId: req.requestId,
-      uid: req.actor.uid,
+      uid: loggableUid(req.actor.uid),
     });
     res.set('Cache-Control', 'no-store');
     res.status(200).json({ text });
@@ -63,11 +64,14 @@ function putHelpText(store) {
 function registerSettingsRoutes(app, {
   auth = getAuth,
   db = getDatabase,
+  authMode,
+  sessions,
+  now,
   helpTextStore = createRtdbHelpTextStore({ db }),
   readAccessStore = createRtdbReadAccessStore({ db }),
   settingStore = createRtdbSettingStore({ db }),
 } = {}) {
-  const authenticate = appAuth({ auth, db });
+  const authenticate = appAuth({ auth, db, authMode, sessions, now });
   app.get(HELP_TEXT_PATHS, requestId, authenticate, getHelpText(helpTextStore));
   app.put(HELP_TEXT_PATHS, requestId, authenticate, requireAdmin,
     jsonBody({ limit: BODY_LIMIT_BYTES }), putHelpText(helpTextStore));

@@ -4,6 +4,8 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
+const { authModeOf } = require('../../api/http/authMode');
+const { createAppUsers } = require('../../api/appUser');
 const { appAuth } = require('../../api/http/appAuth');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
@@ -17,6 +19,7 @@ const { listFrequentAerodromes } = require('../application/listFrequentAerodrome
 const { createRtdbMovementRepository } = require('../adapters/rtdbMovementRepository');
 const { createRtdbMovementList } = require('../adapters/rtdbMovementList');
 const { createRtdbMovementChangeMarker } = require('../adapters/rtdbMovementChangeMarker');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 // The web app's movement list on every project, for Firebase ID tokens only
 // (tokens of the central login get 401; their list is GET /app/movements):
@@ -62,7 +65,7 @@ function parsedOrThrow(parsed) {
 }
 
 function refuse(message, req, result) {
-  logger.info(message, { requestId: req.requestId, uid: req.actor.uid, reason: result.reason });
+  logger.info(message, { requestId: req.requestId, uid: loggableUid(req.actor.uid), reason: result.reason });
   throw refusal(result.reason);
 }
 
@@ -76,7 +79,7 @@ function logListRead(req, mode, result) {
   result.tieCuts.forEach(({ type, ms }) => logger.warn('Movement list tie truncated', { ...context, type, ms }));
   logger.info('Movement list read', {
     ...context,
-    uid: req.actor.uid,
+    uid: loggableUid(req.actor.uid),
     mode,
     count: result.movements.length,
     next: result.next,
@@ -136,14 +139,17 @@ function frequentHandler({ listStore, policy, limits }) {
 function registerMovementListRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
-  repository = createRtdbMovementRepository({ db, auth }),
+  authMode = authModeOf(config),
+  sessions,
+  now,
+  repository = createRtdbMovementRepository({ db, appUsers: createAppUsers({ authMode, auth }) }),
   listStore = createRtdbMovementList({ db }),
   changeMarker = createRtdbMovementChangeMarker({ db }),
   policy = lazy(() => buildMovementPolicy(config)),
   viewPolicy = lazy(() => buildListViewPolicy(config)),
   limits = LIST_LIMITS,
 } = {}) {
-  const authenticate = () => appAuth({ auth, db });
+  const authenticate = () => appAuth({ auth, db, authMode, sessions, now });
   app.get(PATHS.list, requestId, authenticate(),
     listHandler({ repository, listStore, changeMarker, policy, viewPolicy, limits }));
   app.get(PATHS.version, requestId, authenticate(), versionHandler({ changeMarker }));

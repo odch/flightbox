@@ -10,12 +10,17 @@ jest.mock('firebase-functions/v2/https', () => ({
 jest.mock('../projectConfig', () => ({
   loadProjectConfig: jest.fn(),
 }));
-jest.mock('./fbAuth', () => ({
-  fbAuth: jest.fn(),
-  fbAdminAuth: jest.fn((req, res, next) => next()),
-  fbAuthExcludingShared: jest.fn(),
-  fbAdminOrReadAccessAuth: jest.fn(),
-}));
+// The composition's createFbAuth hands out these mocks (and the mode it
+// was asked for), so the routes can be checked for them.
+jest.mock('./fbAuth', () => {
+  const middlewares = {
+    fbAuth: jest.fn(),
+    fbAdminAuth: jest.fn((req, res, next) => next()),
+    fbAuthExcludingShared: jest.fn(),
+    fbAdminOrReadAccessAuth: jest.fn(),
+  };
+  return { ...middlewares, createFbAuth: jest.fn(({ authMode }) => ({ authMode, ...middlewares })) };
+});
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 jest.mock('../ppr/enabled', () => ({
   isPprEnabled: jest.fn(),
@@ -101,15 +106,21 @@ function loadApi(projectConfig, { pprEnabled = false, realAdminAuth = false, spy
     const registerMovementRoutes = spyMovementRoutes
       ? jest.spyOn(require('../movements'), 'registerMovementRoutes')
       : undefined;
+    // The routers index.js makes (undefined where it makes none)
+    const pprRouters = jest.spyOn(require('../ppr/routes'), 'createPprRouter');
+    const publicPprRouters = jest.spyOn(require('../ppr/publicRoutes'), 'createPublicPprRouter');
+    const api = require('./index');
     loaded = {
+      createFbAuth: require('./fbAuth').createFbAuth,
+      loadProjectConfig: require('../projectConfig').loadProjectConfig,
       registerMovementRoutes,
-      api: require('./index'),
+      api,
       fbAdminAuth: require('./fbAuth').fbAdminAuth,
       fbAuthExcludingShared: require('./fbAuth').fbAuthExcludingShared,
       getDatabase: require('firebase-admin/database').getDatabase,
       getAuth: require('firebase-admin/auth').getAuth,
-      pprRoutes: require('../ppr/routes'),
-      publicPprRoutes: require('../ppr/publicRoutes'),
+      pprRoutes: pprRouters.mock.results.length > 0 ? pprRouters.mock.results[0].value : undefined,
+      publicPprRoutes: publicPprRouters.mock.results.length > 0 ? publicPprRouters.mock.results[0].value : undefined,
     };
   });
   return loaded;
@@ -507,12 +518,30 @@ describe('functions', () => {
       listLayers.forEach(layer => expect(layer.route.stack[0].name).toBe('requestId'));
     });
 
+    it.each([
+      ['firebaseAuth: false', { firebaseAuth: false }, 'session'],
+      ['firebaseAuth: true', { firebaseAuth: true }, 'firebase'],
+      ['no firebaseAuth', {}, 'firebase'],
+    ])('decides the mode once from %s and hands it, with one session store, to every module', (_, switchOf, mode) => {
+      const loaded = loadApi({ reportApiEnabled: false, ...switchOf }, { spyMovementRoutes: true });
+
+      expect(loaded.loadProjectConfig).toHaveBeenCalledTimes(1);
+      expect(loaded.createFbAuth).toHaveBeenCalledTimes(1);
+      const [{ authMode, sessions }] = loaded.createFbAuth.mock.calls[0];
+      expect(authMode).toBe(mode);
+      const [, , options] = loaded.registerMovementRoutes.mock.calls[0];
+      expect(options.authMode).toBe(mode);
+      expect(options.sessions).toBe(sessions);
+    });
+
     it('hands the movement routes a verifier for tokens of the central login only where the project sets centralLogin', () => {
       const centralLogin = { issuer: 'https://login.example.com', jwksUri: 'https://login.example.com/jwks', audience: 'flightbox-test' };
 
       const without = loadApi({ reportApiEnabled: false }, { spyMovementRoutes: true });
       expect(without.registerMovementRoutes).toHaveBeenCalledTimes(1);
-      expect(without.registerMovementRoutes).toHaveBeenCalledWith(without.api, { reportApiEnabled: false }, { loginTokens: null });
+      expect(without.registerMovementRoutes).toHaveBeenCalledWith(without.api, { reportApiEnabled: false }, {
+        loginTokens: null, authMode: 'firebase', sessions: expect.any(Object),
+      });
 
       const withLogin = loadApi({ reportApiEnabled: false, centralLogin }, { spyMovementRoutes: true });
       expect(withLogin.registerMovementRoutes).toHaveBeenCalledTimes(1);

@@ -12,6 +12,7 @@ const logger = require('firebase-functions/logger');
 const { registerPilotAppRoutes } = require('./pilotAppRoutes');
 const { appConfigOf } = require('../domain/appConfig');
 const { createRtdbProfileStore } = require('../adapters/rtdbProfileStore');
+const { createAppUsers } = require('../../api/appUser');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { listen } = require('../../api/http/testing/listen');
 
@@ -136,7 +137,7 @@ describe('functions', () => {
         registerPilotAppRoutes(app, config, {
           auth: authProxy,
           db: fakeDb,
-          profileStore: createRtdbProfileStore({ db: fakeDb, auth: authProxy }),
+          profileStore: createRtdbProfileStore({ db: fakeDb, appUsers: createAppUsers({ authMode: 'firebase', auth: authProxy }) }),
           ...options,
         });
         return listen(app);

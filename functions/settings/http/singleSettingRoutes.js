@@ -6,6 +6,7 @@ const { asyncRoute } = require('../../api/http/asyncRoute');
 const { validationError } = require('../../api/http/errors');
 const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
 const { READERS, SINGLE_SETTINGS, settingValueOf } = require('../domain/singleSettings');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 // A value is a URL, a number, a flag or a token: well below 4 KB in JSON
 const BODY_LIMIT_BYTES = 4 * 1024;
@@ -34,7 +35,7 @@ function putSetting(setting, store) {
     }
     await store.save(setting.node, value);
     // Without the value: some are personal or secret
-    logger.info('Setting saved', { requestId: req.requestId, uid: req.actor.uid, setting: setting.name });
+    logger.info('Setting saved', { requestId: req.requestId, uid: loggableUid(req.actor.uid), setting: setting.name });
     sendValue(res, setting.fromStore(value));
   });
 }

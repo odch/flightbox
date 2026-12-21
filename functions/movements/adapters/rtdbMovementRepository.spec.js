@@ -8,6 +8,7 @@ const { FeeNotComputableError } = require('../../fees');
 const fs = require('fs');
 const path = require('path');
 const { createRtdbMovementRepository } = require('./rtdbMovementRepository');
+const { createAppUsers } = require('../../api/appUser');
 const { recordingDb, children, chainOf } = require('./testing/recordingDb');
 
 function fakeDb(data) {
@@ -835,7 +836,7 @@ describe('functions', () => {
       }
 
       const reader = (data, users = {}) => createRtdbMovementRepository({
-        db: () => fakeDb(data), auth: () => fakeAuth(users),
+        db: () => fakeDb(data), appUsers: createAppUsers({ authMode: 'firebase', auth: () => fakeAuth(users) }),
       });
 
       it('loads the /admins entry and the read access list entry of a Firebase actor', async () => {
@@ -894,7 +895,8 @@ describe('functions', () => {
       it('passes other failures of the user lookup on', async () => {
         const failure = Object.assign(new Error('quota'), { code: 'auth/quota-exceeded' });
         const repository = createRtdbMovementRepository({
-          db: () => fakeDb({}), auth: () => ({ getUserByEmail: async () => { throw failure; } }),
+          db: () => fakeDb({}),
+          appUsers: createAppUsers({ authMode: 'firebase', auth: () => ({ getUserByEmail: async () => { throw failure; } }) }),
         });
 
         await expect(repository.loadReaderFacts(LOGIN_ADMIN)).rejects.toBe(failure);

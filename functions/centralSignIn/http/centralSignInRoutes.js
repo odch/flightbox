@@ -7,6 +7,7 @@ const { requestId } = require('../../api/http/requestId');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { jsonBody } = require('../../api/http/jsonBody');
 const { ApiError } = require('../../api/http/errors');
+const { authModeOf } = require('../../api/http/authMode');
 const { appAuth } = require('../../api/http/appAuth');
 const { validateCentralLogin } = require('../../api/http/centralLoginConfig');
 const { signInRequestOf } = require('../domain/signInRequest');
@@ -23,6 +24,7 @@ const { createIdTokenVerifier } = require('../adapters/idTokens');
 const { createFirebaseUsers } = require('../adapters/firebaseUsers');
 const { createAppProfiles } = require('../adapters/appProfiles');
 const { createRtdbProfiles } = require('../adapters/rtdbProfiles');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const PATHS = ['/auth/central', '/api/auth/central'];
 const TOKEN_PATHS = ['/auth/central/token', '/api/auth/central/token'];
@@ -145,7 +147,7 @@ function profileHandler(takeOver) {
     }
     logger.info(result.applied ? 'Profile taken over from the pilot app' : 'Pilot app has no profile to take over', {
       requestId: req.requestId,
-      uid: actor.uid,
+      uid: loggableUid(actor.uid),
     });
     res.status(200).json(result);
   });
@@ -224,7 +226,13 @@ function registerCentralSignInRoutes(app, projectConfig, options = {}) {
       signInHandler(tokenSignIn, signInTokenRequestOf));
     if (config.profileUrl) {
       const takeOver = options.profileTakeOver || createProfileTakeOver(config, loginConfig, { aircraftCategories, ...options });
-      const authenticate = appAuth({ ...(options.auth ? { auth: options.auth } : {}), ...(options.db ? { db: options.db } : {}) });
+      const authenticate = appAuth({
+        ...(options.auth ? { auth: options.auth } : {}),
+        ...(options.db ? { db: options.db } : {}),
+        ...(options.sessions ? { sessions: options.sessions } : {}),
+        ...(options.now ? { now: options.now } : {}),
+        authMode: options.authMode || authModeOf(projectConfig),
+      });
       app.post(PROFILE_PATHS, requestId, authenticate, jsonBody({ limit: TOKEN_BODY_LIMIT_BYTES }), profileHandler(takeOver));
     }
   }

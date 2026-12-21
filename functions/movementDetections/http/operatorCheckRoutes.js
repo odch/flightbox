@@ -5,6 +5,7 @@ const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
 const { noStore } = require('../../api/http/noStore');
+const { authModeOf } = require('../../api/http/authMode');
 const { appAuth, requireAdmin } = require('../../api/http/appAuth');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
@@ -18,6 +19,7 @@ const { createRtdbOperatorFlags } = require('../adapters/rtdbOperatorFlags');
 const { createRtdbDetectionDayStore } = require('../adapters/rtdbDetectionDayStore');
 const { createRtdbDetectionMovementStore } = require('../adapters/rtdbDetectionMovementStore');
 const { lazy } = require('./lazy');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 // The reads of the operator check ("Abgleich", admin page), registered by
 // functions/api/index.js only where movementDetectionEnabled is set:
@@ -123,7 +125,7 @@ async function runUseCase({ route, useCase, ports, logFailure }, req, res, parse
   } catch (error) {
     logger.error('Operator check failed', {
       requestId: req.requestId,
-      uid: req.actor.uid,
+      uid: loggableUid(req.actor.uid),
       route,
       ...logFailure(parsed),
       error: error instanceof Error ? error.name : typeof error,
@@ -142,7 +144,7 @@ function readHandler(options) {
     if (result === null) {
       return;
     }
-    const context = { requestId: req.requestId, uid: req.actor.uid };
+    const context = { requestId: req.requestId, uid: loggableUid(req.actor.uid) };
     if (!result.ok) {
       logger.info('Operator check refused', { ...context, route, reason: result.reason });
       throw refusalError(result);
@@ -162,6 +164,9 @@ function readHandler(options) {
 function registerOperatorCheckRoutes(app, projectConfig, {
   auth = getAuth,
   db = getDatabase,
+  authMode = authModeOf(projectConfig),
+  sessions,
+  now,
   operatorFlags,
   dayStore,
   movementStore,
@@ -173,7 +178,7 @@ function registerOperatorCheckRoutes(app, projectConfig, {
   const ports = () => ({
     enabled, operatorFlags: flagsPort(), dayStore: dayPort(), movementStore: movementPort(),
   });
-  const gate = [requestId, noStore, appAuth({ auth, db }), requireAdmin];
+  const gate = [requestId, noStore, appAuth({ auth, db, authMode, sessions, now }), requireAdmin];
 
   app.get(PATHS.day, ...gate, readHandler({
     route: 'day',
