@@ -100,6 +100,15 @@ describe('util/centralSignIn', () => {
       expect(centralProfileEditUrl(SYNCED, null)).toBeNull()
       expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'http://app.example.ch/flightbox/profile'})).toBeNull()
       expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'not a url'})).toBeNull()
+      expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'http://localhost.example.ch/flightbox/profile'}))
+        .toBeNull()
+    })
+
+    it('opens a pilot app on this machine over http, as the functions take it (local development)', () => {
+      expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'http://localhost:3000/flightbox/profile'}))
+        .toBe('http://localhost:3000/profile')
+      expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'http://127.0.0.1:3000/flightbox/profile'}))
+        .toBe('http://127.0.0.1:3000/profile')
     })
   })
 
