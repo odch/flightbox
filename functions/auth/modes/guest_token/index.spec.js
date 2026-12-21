@@ -54,6 +54,23 @@ describe('functions', () => {
       expect(result).toBeNull();
     });
 
+    it('throws the ClientError of a missing token synchronously, so the dispatcher answers 400', () => {
+      const { ClientError } = jest.requireActual('../../util/errors');
+      mockRequestHelper.requireBodyProperty.mockImplementation(() => {
+        throw new ClientError('Required property `token` missing in request body.');
+      });
+
+      expect(() => handler({ body: {} })).toThrow(ClientError);
+      expect(mockAdmin.getDatabase().ref().once).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the token cannot be read, instead of never settling', async () => {
+      mockRequestHelper.requireBodyProperty.mockReturnValue('token');
+      mockAdmin.getDatabase().ref().once.mockRejectedValue(new Error('database offline'));
+
+      await expect(handler({ body: { token: 'token' } })).rejects.toThrow('database offline');
+    });
+
     it('reads from /settings/guestAccessToken path', async () => {
       mockRequestHelper.requireBodyProperty.mockReturnValue('token');
       mockAdmin.getDatabase().ref().once.mockResolvedValue({ val: () => 'token' });

@@ -5,8 +5,9 @@ const { sharedKindRefusal } = require('../domain/session');
 const { BATCH_SIZE, removeInBatches } = require('./batches');
 
 // Use case: end every guest or every kiosk session, when the sign-in
-// token of that kind is rotated (not wired yet; FA4). Port (../README.md,
-// Ports): store (listKeysOfKind, removeAll).
+// token of that kind is rotated (functions/auth/
+// revokeSharedSessionsOnTokenRotation.js). Port (../README.md, Ports):
+// store (listKeysOfKind, removeAll).
 
 /**
  * Ends every session of a shared kind (guest or kiosk). Resolves to
