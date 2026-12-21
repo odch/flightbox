@@ -51,6 +51,9 @@ const INDEXES = Object.freeze({
   centralSignInTokens: ['expiry'],
   webauthnChallenges: ['expiry'],
   pprRequests: ['createdBy', 'negativeTimestamp'],
+  // the instance sessions (functions/sessions, PR FA2): revoking the
+  // guest or kiosk sessions by kind, the cleanup by expiry
+  sessions: ['expiresAt', 'kind'],
 });
 
 // Where movementDetectionEnabled is on, also these

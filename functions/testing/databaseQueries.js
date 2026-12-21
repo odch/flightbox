@@ -65,6 +65,9 @@ const DYNAMIC_QUERIES = Object.freeze([
   // pprRef(): db.ref('/pprRequests')
   { file: 'ppr/adapters/firebasePprRepository.js', arg: "'negativeTimestamp'", paths: ['pprRequests'] },
   { file: 'ppr/adapters/firebasePprRepository.js', arg: "'createdBy'", paths: ['pprRequests'] },
+  // const PATH = 'sessions' (revoking by kind, the cleanup by expiry)
+  { file: 'sessions/adapters/rtdbSessionStore.js', arg: "'kind'", paths: ['sessions'] },
+  { file: 'sessions/adapters/rtdbSessionStore.js', arg: "'expiresAt'", paths: ['sessions'] },
   // NODES[type]: '/departures' | '/arrivals'
   { file: 'reports/adapters/rtdbReportMovementStore.js', arg: "'dateTime'", paths: MOVEMENT_NODES },
   // `/${list}`, list 'departures' | 'arrivals'
