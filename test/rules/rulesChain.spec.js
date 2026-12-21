@@ -32,4 +32,8 @@ describe('test/rules emulator scripts', () => {
   it('runs the session store contract on the Realtime Database adapter', () => {
     expect(scripts['test:rules']).toContain('node test/rules/sessionStore.rules.js');
   });
+
+  it('runs the API\'s authentication with instance sessions on the emulator', () => {
+    expect(scripts['test:rules']).toContain('node test/rules/sessionAuth.rules.js');
+  });
 });
