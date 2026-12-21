@@ -141,6 +141,15 @@ export function centralLoginOnly(config: CentralSignInConfig | null = centralSig
 // The pilot app's profile page (odch/flightbox-app, apps/web /profile).
 const APP_PROFILE_PATH = '/profile'
 
+// As the functions take the pilot app's URLs (functions/api/http/
+// centralLoginConfig.js isHttpsUrl): https, or http on this machine for
+// local development. So the web app hands a profile's editing to the pilot
+// app wherever the functions keep it the same as the pilot app's
+// (functions/pilotApp/domain/appConfig.js profileSyncOf).
+const isPilotAppUrl = (url: URL): boolean =>
+  url.protocol === 'https:' ||
+  (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))
+
 /**
  * Where the pilot changes a profile taken over from the pilot app
  * (centralProfileSyncedAt, set by the silent sign-in and the link,
@@ -160,7 +169,7 @@ export function centralProfileEditUrl(
   }
   try {
     const url = new URL(APP_PROFILE_PATH, config.profileUrl)
-    return url.protocol === 'https:' ? url.toString() : null
+    return isPilotAppUrl(url) ? url.toString() : null
   } catch (e) {
     return null
   }
