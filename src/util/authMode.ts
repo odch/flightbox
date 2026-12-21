@@ -11,3 +11,15 @@ export function isSessionAuth(): boolean {
   return typeof __FIREBASE_AUTH__ !== 'undefined' && __FIREBASE_AUTH__ === false;
 }
 
+// The token a sign-in's answer carries for util/firebase.ts authenticate
+// in the build's mode: the Firebase custom token ({token}), or in session
+// mode the session ({sessionToken, expiresAt, absoluteExpiresAt, kind}).
+// undefined for an answer without it (also one of the other mode): no
+// sign-in. The one place that knows the field; never logged.
+export function signInTokenOf(answer: unknown): string | undefined {
+  if (answer === null || typeof answer !== 'object') {
+    return undefined;
+  }
+  const value = (answer as Record<string, unknown>)[isSessionAuth() ? 'sessionToken' : 'token'];
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}

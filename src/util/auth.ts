@@ -1,4 +1,9 @@
+import { signInTokenOf } from './authMode';
 
+// The `auth` function's sign-ins answer what the build's mode signs in
+// with (util/authMode.ts signInTokenOf): a Firebase custom token, or a
+// session in session mode (firebaseAuth: false). Anything else gives
+// undefined: no sign-in. Never logged.
 const post = (data?: object): Promise<string> =>
   new Promise((resolve, reject) => {
     fetch(`https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/auth`, {
@@ -8,7 +13,7 @@ const post = (data?: object): Promise<string> =>
       }),
       body: data ? JSON.stringify(data) : null
     }).then(response => {
-      response.json().then(json => resolve(json.token));
+      response.json().then(json => resolve(signInTokenOf(json) as string));
     }).catch(e => {
       reject(e);
     });
