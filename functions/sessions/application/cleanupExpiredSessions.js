@@ -2,9 +2,9 @@
 
 const { BATCH_SIZE, removeInBatches } = require('./batches');
 
-// Use case: remove the expired sessions (not wired yet; FA4 runs it from
-// a scheduled function). Ports (../README.md, Ports): store
-// (listExpiredKeys, removeAll), now.
+// Use case: remove the expired sessions (the scheduled
+// cleanupExpiredSessions, functions/auth/cleanupExpiredSessions.js).
+// Ports (../README.md, Ports): store (listExpiredKeys, removeAll), now.
 //
 // Accepted race: a key listed here is removed unconditionally. A verify
 // that read the session just before its end and writes its touch after
