@@ -2,7 +2,7 @@
 
 const { isWellFormedToken, sessionKeyOf } = require('../domain/sessionToken');
 
-// Use case: sign-out (not wired yet; FA4). Port (../README.md, Ports):
+// Use case: sign-out (../http/signOutRoutes.js). Port (../README.md, Ports):
 // store (remove).
 
 /**

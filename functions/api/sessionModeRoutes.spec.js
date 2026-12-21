@@ -78,8 +78,10 @@ const CONFIG = Object.freeze({
 //            an instance session is no service token, though it has no
 //            dot either: see serviceTokenAuth.sessionMode.spec.js);
 //  public:   no login;
-//  issuer:   the sign-ins that hand out Firebase custom tokens; FA4 issues
-//            instance sessions there and hides these under the switch.
+//  issuer:   the sign-ins of the central login; under firebaseAuth: false
+//            they issue instance sessions (FA4), without Firebase;
+//  signOut:  ends the session of its bearer (FA4); only in session mode,
+//            and not called with the sessions the other cases use.
 const ROUTES = Object.freeze({
   // PPR without login (router at /ppr)
   'POST /ppr/guest-requests': 'session',
@@ -184,6 +186,8 @@ const ROUTES = Object.freeze({
   'POST /auth/central': 'issuer',
   'POST /auth/central/token': 'issuer',
   'POST /auth/central/profile': 'session',
+  // the sign-out of an instance session (FA4)
+  'POST /auth/session/sign-out': 'signOut',
   // functions/movementDetections (api and operator check)
   'POST /v1/movement-detections/:date/actions': 'session',
   'PUT /v1/movement-detections/:date/:source': 'apiKey',
@@ -338,7 +342,6 @@ describe('functions', () => {
       };
 
       const authenticated = () => Object.keys(ROUTES).filter(name => ['session', 'apiKey'].includes(ROUTES[name]));
-      const notIssuers = () => Object.keys(ROUTES).filter(name => ROUTES[name] !== 'issuer');
 
       it.each(['admin', 'guest', 'kiosk'])('lets the %s session in on every authenticated route', async (who) => {
         const refused = [];
@@ -381,7 +384,8 @@ describe('functions', () => {
         ['a token of the central login', LOGIN_TOKEN],
         ['no token', undefined],
       ])('never touches Firebase Authentication with %s, on any route', async (_, token) => {
-        for (const name of notIssuers()) {
+        // Since FA4 also the sign-ins and the sign-out
+        for (const name of Object.keys(ROUTES)) {
           await request(name, token);
         }
 

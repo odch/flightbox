@@ -196,6 +196,10 @@ if (typeof projectConfig.firebaseProjectId === 'string') {
 if (projectConfig.centralSignIn) {
   require('../centralSignIn').registerCentralSignInRoutes(api, projectConfig, sessionOptions)
 }
+// The sign-out of an instance session (POST /auth/session/sign-out),
+// only where the API authenticates with them (firebaseAuth: false); with
+// Firebase Authentication the web app signs out with its SDK.
+require('../sessions/http/signOutRoutes').registerSignOutRoutes(api, sessionOptions)
 // The detection job uploads with its service token (functions/api/
 // serviceTokenAuth.js), not with an API key of the admins. The operator
 // check reads its day, rows, pilot hints and link candidates through
