@@ -9,8 +9,10 @@
 // app/movements/<type>; no client writes their paymentMethod: the cash
 // payment is recorded through the payment API) and deleted again through
 // the API after the last test.
-const AUTH_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/auth';
-const API_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/api';
+import { functionsUrl, guestTokenOrSkip } from '../../support/runConfig';
+
+// The app API of the run's functions (support/runConfig.js)
+const apiUrl = path => functionsUrl(`api/${path}`);
 
 // The 1st of last month, as the forms preselect it
 const now = new Date();
@@ -380,14 +382,10 @@ describe('reports', () => {
     });
 
     it('refuses the report data to the guest session', function () {
-      if (!guestToken) {
-        this.skip();
-      }
+      guestTokenOrSkip(this, guestToken);
 
       cy.logout();
-      cy.request('POST', AUTH_URL, {mode: 'guest_token', token: guestToken}).then(response => {
-        cy.window().then(win => win.firebase.authenticate(response.body.token, true));
-      });
+      cy.loginGuest(guestToken);
 
       expectAllRefused();
     });
@@ -396,7 +394,7 @@ describe('reports', () => {
       cy.logout();
 
       REPORT_PATHS.forEach(path => {
-        cy.request({url: `${API_URL}/${path}`, failOnStatusCode: false}).then(response => {
+        cy.request({url: apiUrl(path), failOnStatusCode: false}).then(response => {
           expect(response.status).to.equal(401);
           expect(response.headers['cache-control']).to.equal('no-store');
           expect(response.body.error.code).to.equal('unauthenticated');

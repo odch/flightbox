@@ -1,3 +1,5 @@
+import { functionsUrl } from '../../support/runConfig';
+
 // The admin page of the aerodrome status reads the last changes and makes a
 // new one through the API (functions/aerodromeStatus); the database rules
 // lock /status. Everybody reads the current status through the public API.
@@ -54,7 +56,7 @@ describe('settings', () => {
       cy.reload();
       cy.get('[data-cy=aerodrome-status-details]').should('have.value', DETAILS);
 
-      cy.request('https://europe-west1-cypress-testing.cloudfunctions.net/api/aerodrome/status')
+      cy.request(functionsUrl('api/aerodrome/status'))
         .its('body')
         .should('include', { status: 'open', message: DETAILS });
     });

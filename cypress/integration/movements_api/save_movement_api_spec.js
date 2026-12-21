@@ -1,11 +1,14 @@
 // Saving movements through the app API: what the UI does with the API's
-// answers. Runs in both Cypress runs.
+// answers. Runs in all Cypress runs.
+
+import { isSessionMode, PILOT_EMAIL } from '../../support/runConfig';
 
 const CREATE_DEPARTURE = '**/api/app/movements/departures';
 const UPDATE_DEPARTURE = '**/api/app/movements/departures/*';
 
 // The keys of the stored departures, through the list API (all times; the
-// static login foo lists every movement here)
+// static login foo lists every movement here, the test pilot of the
+// session run its own, which after the reset are all)
 const storedDepartureKeys = () =>
   cy.listStoredMovements('departure').then(departures => departures.map(departure => departure.key));
 
@@ -53,7 +56,7 @@ const fillNewDeparture = remarks => {
 
   cy.get('[data-cy=lastname]').type('Muster');
   cy.get('[data-cy=firstname]').type('Max');
-  cy.get('[data-cy=email]').type('max@example.com');
+  cy.get('[data-cy=email]').clear().type('max@example.com');
   cy.get('[data-cy=phone]').type('0791234567');
   cy.get('[data-cy=next-button]').click();
 
@@ -109,10 +112,16 @@ describe('movements_api', () => {
           // departure by negativeTimestamp at exactly its dateTime
           listedAt(key, Date.parse(stored.dateTime)).should('equal', true);
           // The static Cypress login has no e-mail, so the movement is
-          // ownerless. The API never delivers the order key (internal to the
-          // database's queries); that it exists exactly when createdBy does
-          // is covered by functions/movements/domain/prepareWrite.spec.js.
-          expect(stored).not.to.have.property('createdBy');
+          // ownerless; in session mode cy.login() is the test pilot's
+          // address, which owns it. The API never delivers the order key
+          // (internal to the database's queries); that it exists exactly
+          // when createdBy does is covered by
+          // functions/movements/domain/prepareWrite.spec.js.
+          if (isSessionMode()) {
+            expect(stored.createdBy).to.equal(PILOT_EMAIL);
+          } else {
+            expect(stored).not.to.have.property('createdBy');
+          }
         });
       });
 

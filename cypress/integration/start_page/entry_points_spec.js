@@ -1,16 +1,15 @@
 describe('start_page', () => {
   describe('entry_points', () => {
-    before(() => {
+    // Signed in for each test: the test isolation of Cypress clears
+    // localStorage, where session mode keeps the session (Firebase keeps
+    // its own in IndexedDB, which outlived a sign-in in before())
+    beforeEach(() => {
       cy.visit('#');
       cy.login();
     });
 
-    after(() => {
+    afterEach(() => {
       cy.logout();
-    });
-
-    beforeEach(() => {
-      cy.visit('#');
     });
 
     const expectLinkClick = (identifier, hash) => {

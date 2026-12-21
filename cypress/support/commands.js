@@ -1,37 +1,72 @@
-const login = (username, password) => {
-  cy.request('POST', 'https://europe-west1-cypress-testing.cloudfunctions.net/auth', {
-    mode: 'static',
-    username,
-    password
-  }).then((response) => {
-    cy.window().then(win => {
-      return win.firebase.authenticate(response.body.token);
-    })
-  });
+import { functionsUrl, isSessionMode } from './runConfig';
+
+// The sign-ins of the specs, by the mode of the run (support/runConfig.js):
+//
+// - Firebase mode: the static logins foo and admin (the `auth` function,
+//   mode static) and the test pilot (createTestEmailToken), each a custom
+//   token for win.firebase.authenticate.
+// - Session mode (firebaseAuth: false): the `auth` function refuses static
+//   logins, so the pilot and the admin sign in through createTestEmailToken
+//   (exported only on the emulator run's functions, answering only with
+//   TESTING_ENABLED=true), which answers a personal session
+//   ({sessionToken, ...}). An answer without one fails the sign-in.
+//
+// The app's bridge (window.firebase, src/util/firebase.ts) signs in with
+// either; `shared` marks a guest or kiosk session.
+const tokenOf = body => {
+  const sessionMode = isSessionMode();
+  const token = body && (sessionMode ? body.sessionToken : body.token);
+  if (typeof token !== 'string' || token === '') {
+    throw new Error(`The sign-in answered no ${sessionMode ? 'session' : 'token'}`);
+  }
+  return token;
 };
 
-Cypress.Commands.add('login', () => login('foo', 'bar'));
+const authenticate = (response, shared = false) =>
+  cy.window().then(win => win.firebase.authenticate(tokenOf(response.body), shared));
 
-Cypress.Commands.add('loginAdmin', () => login('admin', '12345'));
+const staticLogin = (username, password) =>
+  cy.request('POST', functionsUrl('auth'), { mode: 'static', username, password })
+    .then(response => authenticate(response));
+
+// The test addresses (support/runConfig.js): the pilot without a body, as
+// in Firebase mode, the admin by name (session mode only)
+const testEmailLogin = user =>
+  cy.request({
+    method: 'POST',
+    url: functionsUrl('createTestEmailToken'),
+    ...(user === undefined ? {} : { body: { user } }),
+  }).then(response => authenticate(response));
+
+Cypress.Commands.add('login', () => (isSessionMode() ? testEmailLogin() : staticLogin('foo', 'bar')));
+
+Cypress.Commands.add('loginAdmin', () => (isSessionMode() ? testEmailLogin('admin') : staticLogin('admin', '12345')));
 
 // The test e-mail's sign-in answers a custom token ({token}) in Firebase
-// mode and a personal session ({sessionToken, ...}) in session mode
-// (firebaseAuth: false); the app's bridge signs in with either.
-Cypress.Commands.add('loginEmail', () => {
-  cy.request('POST', 'https://europe-west1-cypress-testing.cloudfunctions.net/createTestEmailToken')
-    .then((response) => {
-      const { sessionToken, token } = response.body;
-      cy.window().then(win => {
-        return win.firebase.authenticate(typeof sessionToken === 'string' ? sessionToken : token);
-      });
-    });
-});
+// mode and a personal session ({sessionToken, ...}) in session mode.
+Cypress.Commands.add('loginEmail', () => testEmailLogin());
+
+// The guest session of an access token (/settings/guestAccessToken, read
+// as admin through the settings API), as the app signs in with a guest
+// link: a shared session, kept in sessionStorage in session mode.
+Cypress.Commands.add('loginGuest', guestToken =>
+  cy.request('POST', functionsUrl('auth'), { mode: 'guest_token', token: guestToken })
+    .then(response => authenticate(response, true)));
 
 // Waits for the sign-out: Firebase keeps the session in IndexedDB, which
 // the test isolation does not clear, so a sign-out still running when the
-// next test visits the app would restore the old session there.
+// next test visits the app would restore the old session there. In
+// session mode the bridge ends the session at the server
+// (POST /auth/session/sign-out) and forgets it.
 Cypress.Commands.add('logout', () => {
   cy.window().then(win => win.firebase.unauth());
+});
+
+// The login page of the run: the username and password form of
+// cypress-testing, or the central login alone in session mode
+// (centralLoginOnly, which firebaseAuth: false requires)
+Cypress.Commands.add('expectLoginPage', () => {
+  cy.get(isSessionMode() ? '[data-cy=central-login]' : '[data-cy=login-form]').should('be.visible');
 });
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -178,30 +213,44 @@ Cypress.Commands.add('resetMovementsTestData', () => {
 });
 
 // The URL of a node in the REST API of the Realtime Database. Each segment
-// is encoded, so a key is sent as it is (e.g. a % in it).
+// is encoded, so a key is sent as it is (e.g. a % in it). The query of the
+// database URL stays: the database emulator of the session run names its
+// namespace there (?ns=<project>-default-rtdb).
 const databaseUrl = path => {
   const base = Cypress.expose('databaseUrl');
   if (typeof base !== 'string' || base === '') {
     throw new Error('databaseUrl is not set (cypress.config.js)');
   }
+  const queryAt = base.indexOf('?');
+  const location = queryAt === -1 ? base : base.slice(0, queryAt);
+  const query = queryAt === -1 ? '' : base.slice(queryAt);
   const segments = path.split('/').filter(segment => segment !== '').map(encodeURIComponent);
-  return `${base.replace(/\/+$/, '')}/${segments.join('/')}.json`;
+  return `${location.replace(/\/+$/, '')}/${segments.join('/')}.json${query}`;
 };
 
-// A request to the Realtime Database itself (its REST API) with the ID token
-// of the signed-in user, as a client that went around the app API would
-// send it: GET reads, PUT/PATCH/POST/DELETE write as set/update/push/
-// remove. Meant only for checking that the rules refuse it, not for
-// seeding or reading test data. Yields the response (any status). Not logged
-// by cy.request, as its URL carries the token; should the request fail at
-// the network level, support/e2e.js takes the token out of the error.
+// What a client that went around the app API could send the database as
+// the signed-in user: the ID token (?auth=) in Firebase mode. In session
+// mode the user has no credential of the database at all (the session is
+// the instance's own, not Firebase's), so the request goes without one;
+// the session token is never sent to the database.
+const databaseCredential = win => (isSessionMode()
+  ? Promise.resolve({})
+  : win.firebase.getIdToken().then(token => ({ qs: { auth: token } })));
+
+// A request to the Realtime Database itself (its REST API) as the signed-in
+// user, as a client that went around the app API would send it: GET reads,
+// PUT/PATCH/POST/DELETE write as set/update/push/remove. Meant only for
+// checking that the rules refuse it, not for seeding or reading test data.
+// Yields the response (any status). Not logged by cy.request, as its URL
+// carries the token in Firebase mode; should the request fail at the
+// network level, support/e2e.js takes the token out of the error.
 Cypress.Commands.add('databaseRequest', (method, path, body) =>
   cy.window()
-    .then({ timeout: API_TIMEOUT }, win => win.firebase.getIdToken())
-    .then(token => cy.request({
+    .then({ timeout: API_TIMEOUT }, win => databaseCredential(win))
+    .then(credential => cy.request({
       method,
       url: databaseUrl(path),
-      qs: { auth: token },
+      ...credential,
       ...(body === undefined ? {} : { body }),
       failOnStatusCode: false,
       log: false,

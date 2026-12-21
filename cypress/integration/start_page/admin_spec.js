@@ -1,3 +1,5 @@
+import { adminUid, pilotLoginName } from '../../support/runConfig';
+
 describe('start_page', () => {
   describe('admin', () => {
     beforeEach(() => {
@@ -26,14 +28,15 @@ describe('start_page', () => {
     it('has no admin entry point if not admin', () => {
       cy.login();
       sessionFlags().its('session.admin').should('eq', false);
-      cy.get('[data-cy=login-info]').contains('foo'); // wait for home screen to be loaded
+      cy.get('[data-cy=login-info]').contains(pilotLoginName()); // wait for home screen to be loaded
       cy.get('[data-cy=admin]').should('not.exist');
     });
 
     it('cannot read its login record in the database', () => {
       cy.loginAdmin();
-      // A read of the database's REST API with the admin's ID token
-      cy.expectDatabaseRefusal('GET', '/logins/admin');
+      // A read of the database's REST API as the admin (its ID token; in
+      // session mode without a credential of the database at all)
+      cy.expectDatabaseRefusal('GET', `/logins/${adminUid()}`);
     });
   });
 });
