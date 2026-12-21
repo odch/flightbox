@@ -682,7 +682,8 @@ Europe; an instance with `false` is meant to run without it, with the central lo
 their config (`tasks/generateServerConfig.js`), the app as a boolean in `__CONF__`. Later steps wire it: sessions of the instance
 issued by the functions (in place of the Firebase ID token), the API's authentication, the sign-in of the central
 login, guests and kiosks, the app's sign-in (`src/util/firebase.ts`) and admins, logins and profiles keyed by the
-verified e-mail address. Until then an instance with `false` still signs in with Firebase Authentication.
+verified e-mail address. The sessions themselves exist (`functions/sessions`, see its README) but nothing uses them
+yet. Until then an instance with `false` still signs in with Firebase Authentication.
 
 Absent means `true` (today's behaviour); only the boolean `false` turns it off, any other value (also `null` or
 `"false"`) is a config error. Set it per environment (a top-level value applies to every environment that does not set
