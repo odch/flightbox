@@ -8,7 +8,8 @@ project.
 A project can extend another one with `"extends": "<project>"`: its top-level properties replace those of the
 base project as a whole, and each of its environments is merged into the base project's environment of the same
 name. This is meant for build variants of one Firebase project, such as `cypress-testing-api` (the second Cypress
-run, the same configuration under another title). The deploy workflows read `privacySettings` from the project file directly, so a
+run, the same configuration under another title), and for `cypress-sessions` (the session run of Cypress on the
+emulators, see `cypress/CYPRESS_TESTING_SETUP.md`). The deploy workflows read `privacySettings` from the project file directly, so a
 deployed tenant should not use `extends`.
 
 ## Properties
@@ -250,6 +251,14 @@ Description of the environments. Each environment description consists of the fo
 * `firebaseProjectId`: The Firebase project. Required: the functions deploy fails without it.
 * `firebaseDatabaseUrl`: The URL of the Realtime Database.
 * `firebaseApiKey`: The Firebase web API key.
+* `functionsOrigin`: Where the app calls the Cloud Functions (`src/util/functionsUrl.ts`, the build constant
+  `__FUNCTIONS_ORIGIN__`). Leave it out: the app then calls
+  `https://europe-west1-<firebaseProjectId>.cloudfunctions.net`, as always. Only an emulator-only project
+  (`firebaseProjectId` `demo-*`) may set it, and only to the functions emulator on the same machine,
+  `http://127.0.0.1:<port>/<firebaseProjectId>/europe-west1` (or `localhost`), as `cypress-sessions` does (the
+  session run of Cypress). Any other value fails the build of the app and the functions deploy
+  (`buildFunctionsOrigin` of `tasks/generateServerConfig.js`), so the config of a deployed project can never point
+  the app elsewhere.
 * `appUrl`: The https origin the app is served from, e.g. `https://lspl-test.web.app` (no path, query or fragment).
   The production instances are served at `https://<project>.flightbox.aero`, e.g. `https://lspl.flightbox.aero`.
   The aerodrome's e-mail about an open PPR request links to the request in the admin area, and the pilot's PPR e-mails
@@ -697,7 +706,10 @@ Authentication cannot take it for a custom token), never cached:
   check of the access token, bound to that token (`/settings/guestAccessToken`, `/settings/kioskAccessToken`); a
   wrong token gets 401 and no session, a missing one 400. `static` (the operator logins of
   `AUTH_STATIC_CREDENTIALS`) is not available: it is refused with 400 before the credentials are looked at.
-- The Cypress test sign-in (`createTestEmailToken`, `cypress-testing` only): a personal session of its test address.
+- The Cypress test sign-in (`createTestEmailToken`, Cypress projects only): a personal session of its test address,
+  the pilot `cypress-pilot@example.com` without a body or with `{user: 'pilot'}`, the admin
+  `cypress-admin@example.com` with `{user: 'admin'}` (only with `false`; it is admin only where `/admins` says so);
+  anything else is refused with 400.
 - `POST /auth/session/sign-out` (also under `/api`; only with `false`) ends the session of its bearer and no other:
   204, also for an unknown or expired one; 401 without a bearer or for a malformed one. A sign-out at the central login
   ends no instance session.
@@ -761,8 +773,13 @@ Authentication of before (`src/util/firebaseAuthClient.ts`). With `false` (`src/
 - The e-mail code and the passkeys are not available (hidden by `centralLoginOnly` and `passkeysEnabled: false`, which
   `firebaseAuth: false` requires; they reject if called).
 
-Still missing, so an instance with `false` cannot be used yet: the Cypress runs in this mode (FA6); the configuration
-of `lspl` and the move of the data of Firebase uids to the address keys (FA7).
+The Cypress specs run in this mode as well (FA6): `npm run cy:test:sessions` builds the app from
+`projects/cypress-sessions.json` (`firebaseAuth: false`) and runs them on the functions and database emulators, hermetic,
+in a CI job of its own (`cypress/CYPRESS_TESTING_SETUP.md`, «The session run»). There `createTestEmailToken` also
+signs in the admin test address (`{user: 'admin'}`, only with `false`), as the static logins are refused.
+
+Still missing, so an instance with `false` cannot be used yet: the configuration of `lspl` and the move of the data of
+Firebase uids to the address keys (FA7).
 
 **Switching a project**, in this order: the CI's `firebase deploy --only functions` runs without `--force` and
 non-interactive, so it **aborts** (and changes no function) when it would have to delete functions that are no
@@ -783,7 +800,7 @@ its own, and each of them then needs `centralLoginOnly`). `false` needs `central
 that needs (`centralLogin.webClientId`, so `loginForm` `email`, and `passkeysEnabled` off): the e-mail code, the
 passkeys of this instance and the username/password login all sign in with Firebase Authentication. Guests (`?t=`, `guestOnly`,
 PPR requests without login) and kiosks stay possible. The functions deploy and the build of the app fail otherwise.
-Set in no project yet.
+Set in no deployed project yet; `cypress-sessions` (the session run of Cypress, emulators only) sets it.
 
 Example: `false` (in `environments.test`, with `centralLoginOnly`)
 
