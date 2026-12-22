@@ -11,9 +11,11 @@ import {error} from '../../util/log';
 import dates from '../../util/dates';
 import ImmutableItemsArray from '../../util/ImmutableItemsArray';
 import {loadRemote} from '../profile'
-import {toAircraftsArray} from '../profile/migration'
+import {profileLoaded} from '../profile/actions'
+import {migrateProfile, toAircraftsArray} from '../profile/migration'
 import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {history} from '../../history'
+import {centralProfileEditUrl} from '../../util/centralSignIn'
 import {getIdToken} from '../../util/firebase'
 import {setPendingRecord} from '../movementDetections/actions'
 import * as detectionsRemote from '../movementDetections/remote'
@@ -62,6 +64,13 @@ export function* getProfileDefaultValues() {
     p = answer || {};
   } catch (e) {
     error('Failed to load the profile for the defaults', e);
+  }
+  // A profile kept in the pilot app changes while this page is open. In the
+  // store, the aircraft step offers its aircraft and the save prompt after
+  // the wizard saves there. Any other profile changes on this page, whose
+  // request queue keeps the answers in order (profile/sagas.ts).
+  if (centralProfileEditUrl(p) !== null) {
+    yield put(profileLoaded(migrateProfile(p).profile, auth.uid));
   }
   const result: Record<string, any> = {};
   for (const key of ['memberNr', 'email', 'firstname', 'lastname', 'phone']) {

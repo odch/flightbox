@@ -1,3 +1,4 @@
+import {combineReducers, createStore} from 'redux';
 import {call, cancelled, put, select, takeLatest} from 'redux-saga/effects';
 import {runSaga, stdChannel} from 'redux-saga';
 import dates from '../../util/dates';
@@ -6,9 +7,14 @@ import * as actions from './actions';
 import * as sagas from './sagas';
 import * as remote from './remote';
 import {toOrderKey} from './pagination';
-import {loadRemote} from '../profile'
+import authReducer from '../auth'
+import {firebaseAuthenticationEvent} from '../auth/actions'
+import profileReducer, {loadRemote} from '../profile'
+import {profileLoaded} from '../profile/actions'
+import * as profileRemote from '../profile/remote'
 import {compareDescending, firebaseToLocal} from '../../util/movements'
 import {history} from '../../history'
+import * as firebase from '../../util/firebase'
 import {getIdToken} from '../../util/firebase'
 import * as log from '../../util/log'
 import {AppApiError} from '../../util/appApi'
@@ -1316,6 +1322,52 @@ describe('modules', () => {
             expect(next.value).toEqual({});
             expect(next.done).toEqual(true);
             expect(logError).toHaveBeenCalledWith('Failed to load the profile for the defaults', failure);
+          });
+        });
+
+        // The page loads the profile once; the pilot app may link it while
+        // the tab stays open. The save prompt after the movement decides by
+        // the profile in the store (SaveProfilePrompt): with the one from
+        // before, it would save the aircraft here, and the pilot app's next
+        // change would remove it. Run with the real reducers.
+        describe('with the profile the page loaded before', () => {
+          const AUTH = {uid: 'user-123', email: 'auth@example.com', guest: false, kiosk: false};
+          const NAME = {firstname: 'John', lastname: 'Doe'};
+
+          beforeEach(() => {
+            (global as any).__CENTRAL_SIGN_IN__ = {profileUrl: 'https://app.example.com/flightbox/profile'};
+            jest.spyOn(firebase, 'getIdToken').mockResolvedValue('token');
+          });
+
+          afterEach(() => {
+            delete (global as any).__CENTRAL_SIGN_IN__;
+            jest.restoreAllMocks();
+          });
+
+          const run = async (loaded: Record<string, unknown>, answer: Record<string, unknown>) => {
+            jest.spyOn(profileRemote, 'load').mockResolvedValue(answer);
+            const store = createStore(combineReducers({auth: authReducer, profile: profileReducer}));
+            store.dispatch(firebaseAuthenticationEvent(AUTH));
+            store.dispatch(profileLoaded(loaded, AUTH.uid));
+            const defaults = await runSaga(store, sagas.getProfileDefaultValues).toPromise();
+            return {defaults, shown: store.getState().profile.profile};
+          };
+
+          it('should replace it by one linked to the pilot app since, with the same defaults', async () => {
+            const linked = {...NAME, centralProfileSyncedAt: '2026-12-13T10:00:00.000Z'};
+
+            expect(await run({...NAME, aircrafts: []}, linked)).toEqual({
+              defaults: {...NAME, email: AUTH.email},
+              shown: {...linked, aircrafts: []},
+            });
+          });
+
+          // Such a profile is changed on this page, whose request queue keeps
+          // the answers in order: this one may be older than the one shown.
+          it('should leave it where the pilot app does not keep the profile', async () => {
+            const loaded = {...NAME, aircrafts: [{immatriculation: 'HBABC'}]};
+
+            expect((await run(loaded, NAME)).shown).toEqual(loaded);
           });
         });
       });
