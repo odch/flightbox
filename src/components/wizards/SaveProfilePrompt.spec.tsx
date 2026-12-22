@@ -251,6 +251,26 @@ describe('SaveProfilePrompt', () => {
     }
   });
 
+  // Before the profile is loaded the page cannot know what it holds, nor
+  // whether it comes from the pilot app: a save would overwrite it.
+  it.each([
+    ['a profile changed here', PROFILE, 'button'],
+    ['a profile from the pilot app', LINKED, 'link'],
+  ])('asks nothing before the profile is loaded, then as for %s', (label, profile, role) => {
+    const { container, dispatched, setProfile } = renderWithStore(undefined);
+    expect(container.textContent).toBe('');
+
+    setProfile(profile);
+    expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+    expect(screen.getByRole(role, { name: 'common.save' })).toBeTruthy();
+    expect(dispatched).toEqual([]);
+  });
+
+  it('offers to save the pilot\'s details for a profile loaded with nothing in it yet', () => {
+    renderWith({});
+    expect(screen.getByText('profile.saveDetailsPrompt')).toBeTruthy();
+  });
+
   it('follows the profile as it changes', () => {
     const { container, setProfile } = renderWithStore(PROFILE);
     expect(screen.getByRole('button', { name: 'common.save' })).toBeTruthy();

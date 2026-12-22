@@ -76,6 +76,11 @@ const SavedMessage = styled(SuccessMessage)`
 
 interface SaveProfilePromptProps {
   wizardValues: Record<string, any>;
+  /**
+   * Until the profile is loaded, the page knows neither what it holds nor
+   * whether it comes from the pilot app: a save would overwrite it.
+   */
+  profileLoaded: boolean;
   profileAircrafts: Aircraft[];
   profileHasPersonalData: boolean;
   /**
@@ -94,6 +99,7 @@ interface SaveProfilePromptProps {
 
 const SaveProfilePrompt: React.FC<SaveProfilePromptProps> = ({
   wizardValues,
+  profileLoaded,
   profileAircrafts,
   profileHasPersonalData,
   appAircraftUrl = null,
@@ -132,7 +138,7 @@ const SaveProfilePrompt: React.FC<SaveProfilePromptProps> = ({
     return null;
   }
 
-  if (state === 'dismissed' || !wizardValues?.immatriculation) {
+  if (!profileLoaded || state === 'dismissed' || !wizardValues?.immatriculation) {
     return null;
   }
 
@@ -233,6 +239,7 @@ const mapStateToProps = (state: any) => {
   const values = state.ui.wizard.values;
   return {
     wizardValues: values,
+    profileLoaded: profile !== undefined,
     profileAircrafts: aircrafts,
     profileHasPersonalData: !!(profile?.firstname && profile?.lastname),
     appAircraftUrl: centralProfileAircraftUrl(profile, {
