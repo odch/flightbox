@@ -35,6 +35,7 @@ const {
   poisonedAuth, issueTestSession, personalRequest, leaksOf, loggedTexts,
 } = require('../../api/http/testing/sessionAuth');
 const { createMemoryDb } = require('../../apiKeys/testing/memoryDb');
+const { createMemoryRtdb } = require('../../testing/memoryRtdb');
 const { createMemorySessionStore } = require('../../sessions/adapters/memorySessionStore');
 const { revokeSession } = require('../../sessions/application/revokeSession');
 const { ABSOLUTE_LIFETIME_MS, IDLE_LIFETIME_MS } = require('../../sessions/domain/session');
@@ -184,6 +185,76 @@ describe('functions', () => {
           expiresAt: T0 + IDLE_LIFETIME_MS,
           absoluteExpiresAt: T0 + ABSOLUTE_LIFETIME_MS,
         },
+      });
+    });
+
+    // Whether the web app asks for the pilot app's profile when it opens:
+    // the profile is the one of the session's address.
+    describe('centralProfileWanted, where the instance takes the pilot app\'s profile over', () => {
+      const TAKES_PROFILE = Object.freeze({
+        ...CONFIG,
+        centralSignIn: {
+          issuer: 'https://app.example.ch',
+          jwksUri: 'https://app.example.ch/oidc/jwks',
+          clientId: 'flightbox-web-lsxy-test',
+          redirectUri: 'https://lsxy-test.web.app/central-sign-in',
+          profileUrl: 'https://app.example.ch/flightbox/profile',
+        },
+        centralLogin: {
+          issuer: 'https://app.example.ch',
+          jwksUri: 'https://app.example.ch/oidc/jwks',
+          audience: 'flightbox-lsxy-test',
+        },
+      });
+      let profileServer;
+      let profileDb;
+
+      const sessionWith = async (kind, profiles) => {
+        profileDb = createMemoryRtdb({ profiles });
+        const app = express();
+        registerAccountRoutes(app, TAKES_PROFILE, {
+          auth: poisoned.auth, db: () => profileDb, authMode: 'session', sessions, now: () => now,
+        });
+        profileServer = await listen(app);
+        const response = await profileServer.request('/users/me/session', { headers: { Authorization: `Bearer ${tokens[kind]}` } });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+
+      afterEach(async () => {
+        await profileServer.close();
+        expect(poisoned.touched).toEqual([]);
+        expect(allLogs().filter(text => text.includes(PERSONAL_EMAIL) || text.includes(PERSONAL_KEY))).toEqual([]);
+      });
+
+      it.each([
+        ['no profile', undefined, true],
+        ['an empty one', { language: 'de' }, true],
+        ['a phone', { language: 'de', phone: '+41 79 000 00 00' }, false],
+        ['the pilot app\'s profile', { language: 'de', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' }, false],
+      ])('goes by the profile of the session\'s address: %s', async (label, profile, wanted) => {
+        const body = await sessionWith('personal', {
+          [PERSONAL_KEY]: profile, [ADMIN_KEY]: wanted ? { phone: '+41 79 111 11 11' } : { language: 'de' },
+        });
+
+        expect(body).toEqual({
+          session: { ...DEFAULT_SESSION, centralProfileWanted: wanted },
+          identity: {
+            uid: PERSONAL_KEY,
+            email: PERSONAL_EMAIL,
+            emailVerified: true,
+            kind: 'personal',
+            expiresAt: T0 + IDLE_LIFETIME_MS,
+            absoluteExpiresAt: T0 + ABSOLUTE_LIFETIME_MS,
+          },
+        });
+      });
+
+      it.each(['guest', 'kiosk'])('is false for the %s session, whose profile is not read', async kind => {
+        const { session } = await sessionWith(kind, { [kind]: { language: 'de' } });
+
+        expect(session).toEqual({ ...DEFAULT_SESSION, centralProfileWanted: false });
+        expect(profileDb.paths().filter(path => path.startsWith('profiles'))).toEqual([]);
       });
     });
 
