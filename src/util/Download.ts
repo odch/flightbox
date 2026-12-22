@@ -11,7 +11,8 @@ class Download {
   }
 
   start() {
-    const encodedUri = encodeURI(this.content);
+    // encodeURI leaves a # as it is, where the browser takes the data to end
+    const encodedUri = encodeURI(this.content).replace(/#/g, '%23');
 
     if ((window.navigator as any).msSaveOrOpenBlob) {
       const blob = new Blob([decodeURIComponent(encodedUri)], {
