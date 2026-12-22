@@ -919,7 +919,7 @@ What the app knows of its own login, its profile and its passkeys. The database 
 are never cached (`Cache-Control: no-store`). Guest and kiosk get the session flags, but no profile and no
 passkeys: `403 permission-denied` with the reason `shared-session`, and nothing is read for them.
 
-`GET /api/users/me/session` (user, also guest and kiosk): the flags of the session, always all five, as booleans:
+`GET /api/users/me/session` (user, also guest and kiosk): the flags of the session, always these five, as booleans:
 
 ```
 {"session": {"admin": false, "readAccess": false, "links": true, "hintsDismissable": true,
@@ -936,6 +936,10 @@ passkeys: `403 permission-denied` with the reason `shared-session`, and nothing 
 * `readAccess`: whether the login has [read access](#read-access): only where logins are personal (`loginForm`
   `email`), for a verified address of a login other than guest and kiosk. The address is that of the token, never
   one of the request.
+* `centralProfileWanted`, a sixth one only on an instance that takes the pilot app's profile over
+  (`centralLogin.profileUrl`): `true` for a verified address of a login other than guest and kiosk whose profile here
+  is empty (no name, phone or aircraft) and not the pilot app's. The web app then asks for that one before it starts
+  (`projects/Configuration.md`, «Sign-in tokens of the pilot app»).
 
 `GET /api/users/me/profile`: `200 {"profile": {...}}`, `{"profile": {}}` without one. Only these keys, each where it
 is set: `memberNr`, `email`, `firstname`, `lastname`, `phone` (as stored), `language` (`de` or `en`),

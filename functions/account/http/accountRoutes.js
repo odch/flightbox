@@ -9,6 +9,7 @@ const { appAuth } = require('../../api/http/appAuth');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
 const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
+const { takesAppProfile } = require('../../centralSignIn/http/centralSignInConfig');
 const { personalLoginsOf } = require('../domain/sessionFlags');
 const {
   REASONS,
@@ -99,9 +100,9 @@ const identityOf = (actor, session) => ({
 });
 
 // The uid and the address are the actor's: query and body are not read
-function getSessionFlags(loginStore, readAccessList, policy, authMode) {
+function getSessionFlags({ loginStore, readAccessList, profileStore, policy, authMode }) {
   return asyncRoute(async (req, res) => {
-    const result = await getSession({ actor: req.actor, policy, loginStore, readAccessList });
+    const result = await getSession({ actor: req.actor, policy, loginStore, readAccessList, profileStore });
     res.set('Cache-Control', 'no-store');
     const withIdentity = authMode === AUTH_MODES.SESSION && req.instanceSession;
     res.status(200).json(withIdentity
@@ -207,6 +208,11 @@ function getPasskeys(passkeyStore) {
  *   movementDetectionVisible}}. admin is the UI flag of /logins/<uid>
  *   (rights come from /admins/<uid>); readAccess only for a verified
  *   personal login (loginForm 'email' in `config`) on the read-access list.
+ *   Where the instance takes the pilot app's profile over (centralLogin
+ *   and centralSignIn.profileUrl in `config`), also centralProfileWanted:
+ *   a verified personal login whose profile here is empty (no name, phone
+ *   or aircraft, and not the pilot app's); the web app then asks for that
+ *   one (POST /auth/central/profile, functions/centralSignIn).
  *   In session mode (firebaseAuth: false) also the session's identity,
  *   {identity: {uid, email|null, emailVerified, kind, expiresAt,
  *   absoluteExpiresAt}}: the web app has only the opaque token and
@@ -247,11 +253,12 @@ function registerAccountRoutes(app, config, {
   now = Date.now,
 } = {}) {
   const authenticate = appAuth({ auth, db, authMode, sessions, now });
-  const policy = { personalLogins: personalLoginsOf(config) };
+  const policy = { personalLogins: personalLoginsOf(config), takesAppProfile: takesAppProfile(config) };
   const profileBody = jsonBody({ limit: PROFILE_BODY_LIMIT_BYTES });
   const aircraftJson = jsonBody({ limit: AIRCRAFT_BODY_LIMIT_BYTES });
 
-  app.get(SESSION_PATHS, requestId, authenticate, getSessionFlags(loginStore, readAccessList, policy, authMode));
+  app.get(SESSION_PATHS, requestId, authenticate,
+    getSessionFlags({ loginStore, readAccessList, profileStore, policy, authMode }));
   app.get(PROFILE_PATHS, requestId, authenticate, getProfile(profileStore));
   app.patch(PROFILE_PATHS, requestId, authenticate, profileBody, patchProfile(profileStore));
   app.post(PRIVACY_PATHS, requestId, authenticate, postPrivacyPolicyAcceptance(profileStore, now));

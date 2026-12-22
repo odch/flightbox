@@ -9,7 +9,9 @@ const http = require('node:http');
 const express = require('express');
 const logger = require('firebase-functions/logger');
 const { registerAccountRoutes } = require('./accountRoutes');
+const { registerCentralSignInRoutes } = require('../../centralSignIn');
 const { listen } = require('../../api/http/testing/listen');
+const { createMemoryRtdb } = require('../../testing/memoryRtdb');
 
 const NOW = Date.UTC(2026, 11, 16, 9, 30);
 const NOW_ISO = '2026-12-16T09:30:00.000Z';
@@ -446,6 +448,123 @@ describe('functions', () => {
 
         expect(response.status).toBe(500);
         expect(await response.json()).toEqual({ error: { code: 'internal', message: 'Internal error' } });
+      });
+
+      // Whether the web app asks for the pilot app's profile when it opens
+      // (src/modules/auth/sagas.ts): where the instance takes it over
+      // (POST /auth/central/profile), for a pilot whose profile is empty.
+      // What a pilot saved here is not replaced without a word.
+      describe('centralProfileWanted', () => {
+        const SIGN_IN = Object.freeze({
+          issuer: 'https://app.example.ch',
+          jwksUri: 'https://app.example.ch/oidc/jwks',
+          clientId: 'flightbox-web-lsxy-test',
+          redirectUri: 'https://lsxy-test.web.app/central-sign-in',
+          profileUrl: 'https://app.example.ch/flightbox/profile',
+        });
+        const LOGIN = Object.freeze({
+          issuer: 'https://app.example.ch',
+          jwksUri: 'https://app.example.ch/oidc/jwks',
+          audience: 'flightbox-lsxy-test',
+        });
+        const TAKES_PROFILE = Object.freeze({ loginForm: 'email', centralSignIn: SIGN_IN, centralLogin: LOGIN });
+        const SYNCED_AT = '2026-12-13T10:00:00.000Z';
+        let server;
+        let db;
+
+        // The routes of `config` over a database with `data`
+        const start = async (data, config = TAKES_PROFILE) => {
+          db = createMemoryRtdb(data);
+          const app = express();
+          const options = { auth: () => authClient, db: () => db };
+          registerAccountRoutes(app, config, options);
+          registerCentralSignInRoutes(app, config, options);
+          server = await listen(app);
+        };
+
+        afterEach(async () => {
+          await server.close();
+          expect(allLogs()).not.toMatch(/example\.com|Bob/);
+        });
+
+        // The takeover leaves these fields (centralSignIn/adapters/rtdbProfiles.js)
+        const KEPT = Object.freeze({
+          memberNr: '42', email: 'bob@example.com', language: 'en', privacyPolicyAcceptedAt: '2026-03-01T10:00:00.000Z',
+        });
+
+        it.each([
+          ['no profile', null],
+          ['nothing but the language', { language: 'en' }],
+          ['nothing but the member number', { memberNr: '42' }],
+          ['nothing but the address', { email: 'bob@example.com' }],
+          ['nothing but the consent to the privacy policy', { privacyPolicyAcceptedAt: '2026-03-01T10:00:00.000Z' }],
+          ['all that does not count', KEPT],
+          ['blank texts', { ...KEPT, firstname: ' ', lastname: '', phone: '  ' }],
+          ['texts that are none', { ...KEPT, firstname: 1, lastname: true, phone: 791234567 }],
+          ['aircraft without a registration', { ...KEPT, aircrafts: [null, { aircraftType: 'C172' }, { immatriculation: '' }] }],
+          ['a list with gaps without a registration', { ...KEPT, aircrafts: { 1: { aircraftType: 'C172' }, 4: { mtow: 1043 } } }],
+          ['the single-aircraft fields without a registration', { ...KEPT, aircraftType: 'C172', mtow: 1043 }],
+        ])('is true for a pilot with %s', async (label, profile) => {
+          await start({ profiles: { 'bob-uid': profile, 'alice-uid': ALICE_PROFILE } });
+
+          expect(await sessionOf('bob-uid', server)).toEqual({ session: { ...DEFAULT_SESSION, centralProfileWanted: true } });
+        });
+
+        it.each([
+          ['first and last name', { firstname: 'Bob', lastname: 'Example' }],
+          ['a first name alone', { firstname: 'Bob' }],
+          ['a last name alone', { lastname: 'Example' }],
+          ['a phone alone', { phone: '+41 79 000 00 00' }],
+          ['an aircraft alone', { aircrafts: [{ immatriculation: 'HBABC' }] }],
+          ['an aircraft after an empty entry', { aircrafts: [null, { aircraftType: 'C172' }, { immatriculation: 'HBABC' }] }],
+          ['an aircraft in a list with gaps', { aircrafts: { 1: { aircraftType: 'C172' }, 4: { immatriculation: 'HBABC' } } }],
+          ['an aircraft of the single-aircraft shape', { immatriculation: 'HBABC', aircraftType: 'C172', mtow: 1043 }],
+          ['the pilot app\'s profile', { firstname: 'Bob', lastname: 'Example', centralProfileSyncedAt: SYNCED_AT }],
+          ['the pilot app\'s profile without a name', { language: 'de', centralProfileSyncedAt: SYNCED_AT }],
+        ])('is false for a pilot with %s', async (label, profile) => {
+          await start({ profiles: { 'bob-uid': profile, 'alice-uid': { language: 'de' } } });
+
+          expect(await sessionOf('bob-uid', server)).toEqual({ session: { ...DEFAULT_SESSION, centralProfileWanted: false } });
+        });
+
+        it('leaves the other flags as they are', async () => {
+          await start({ logins: { 'bob-uid': { admin: true, links: false, movementDetectionVisible: true } } });
+
+          expect(await sessionOf('bob-uid', server)).toEqual({
+            session: { ...DEFAULT_SESSION, admin: true, links: false, movementDetectionVisible: true, centralProfileWanted: true },
+          });
+        });
+
+        it.each([
+          ['whose address is not verified', 'unverified-uid'],
+          ['without an address', 'foo-uid'],
+        ])('is false for a login %s', async (label, uid) => {
+          await start({});
+
+          expect(await sessionOf(uid, server)).toEqual({ session: { ...DEFAULT_SESSION, centralProfileWanted: false } });
+        });
+
+        // Both carry a verified address here (TOKEN_CLAIMS)
+        it.each(['guest', 'kiosk'])('is false for the %s session, whose profile is not read', async uid => {
+          await start({ profiles: { [uid]: { language: 'de' } } });
+
+          expect(await sessionOf(uid, server)).toEqual({ session: { ...DEFAULT_SESSION, centralProfileWanted: false } });
+          expect(db.paths().filter(path => path.startsWith('profiles'))).toEqual([]);
+        });
+
+        it.each([
+          ['no central sign-in', { centralSignIn: undefined }],
+          ['a central sign-in without the pilot app\'s profile', { centralSignIn: { ...SIGN_IN, profileUrl: undefined } }],
+          ['an incomplete central sign-in', { centralSignIn: { ...SIGN_IN, clientId: '' } }],
+          ['no central login', { centralLogin: undefined }],
+          ['an invalid central login', { centralLogin: { ...LOGIN, audience: 'X' } }],
+        ])('is not answered where the instance takes no profile over: %s', async (label, config) => {
+          await start({}, { ...TAKES_PROFILE, ...config });
+
+          expect(await sessionOf('bob-uid', server)).toEqual({ session: DEFAULT_SESSION });
+          const takeOver = await request('POST', 'auth/central/profile', { uid: 'bob-uid', body: {}, server });
+          expect(takeOver.status).toBe(404);
+        });
       });
     });
 

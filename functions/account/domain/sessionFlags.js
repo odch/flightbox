@@ -1,8 +1,10 @@
 'use strict';
 
 // The flags the web app needs at sign-in (GET /users/me/session), from the
-// login record /logins/<uid>, which is set by hand in the console, and from
-// the read-access list /settings/readAccess.
+// login record /logins/<uid>, which is set by hand in the console, from
+// the read-access list /settings/readAccess, and where the instance takes
+// the pilot app's profile over, from the own profile /profiles/<uid>
+// (domain/profile.js wantsCentralProfile).
 //
 // `admin` is the flag the app shows its admin UI by (/logins/<uid>/admin).
 // The rights of the functions come from /admins/<uid> instead
@@ -22,17 +24,24 @@ function personalLoginsOf(config) {
 }
 
 /**
- * Pure. Whether the read-access list is to be checked for the actor (of
- * appAuth): a personal login with a verified address, never the shared
- * guest or kiosk session, whatever address its user carries.
+ * Pure. Whether the actor (of appAuth) is one person: a verified address,
+ * never the shared guest or kiosk session, whatever address its user
+ * carries.
  */
-function mayHaveReadAccess(actor, personalLogins) {
-  return personalLogins === true
-    && actor.emailVerified === true
+function isVerifiedPerson(actor) {
+  return actor.emailVerified === true
     && actor.isGuest !== true
     && actor.isKiosk !== true
     && typeof actor.email === 'string'
     && actor.email !== '';
+}
+
+/**
+ * Pure. Whether the read-access list is to be checked for the actor: a
+ * personal login with a verified address.
+ */
+function mayHaveReadAccess(actor, personalLogins) {
+  return personalLogins === true && isVerifiedPerson(actor);
 }
 
 /**
@@ -54,4 +63,4 @@ function sessionFlagsOf(storedLogin, listed) {
   };
 }
 
-module.exports = { personalLoginsOf, mayHaveReadAccess, sessionFlagsOf };
+module.exports = { personalLoginsOf, isVerifiedPerson, mayHaveReadAccess, sessionFlagsOf };
