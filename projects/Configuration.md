@@ -565,10 +565,20 @@ loads the profile only after that. A link of one pilot thus never changes anothe
 within its 2 minutes it reads the same pilot's profile again, no more.
 
 In the web app, for such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) «Profil» opens
-the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. The question after
-a departure or arrival whether to save the aircraft (or the pilot's details) in the profile is not asked, nor, after
-the sign-in, whether to add a passkey (`passkeysEnabled`): the pilot signs in with the pilot app's account, which has
-its passkeys. Passkeys added here before keep working at the login page here.
+the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. After a departure
+or arrival with an aircraft the profile lacks, it asks as for any profile («HBXYZ im Profil speichern?») but saves
+nothing here: «Speichern» opens the pilot app's aircraft page in a new tab, its add form filled with the movement's
+aircraft, each value only when the movement has it
+(`/profile/aircraft?immatriculation=HBXYZ&aircraftType=C172&mtow=1043&aircraftCategory=Flugzeug#add-aircraft`). The
+pilot adds it there, and the pilot app sends the profile to every instance that takes it (above). The web app reads
+the profile again each time the pilot comes back to its tab and says that the aircraft is saved once it is there. It
+also takes the profile it reads at the start of each departure or arrival, so a page opened before a change in the
+pilot app has it from then on. An aircraft the pilot app has but the profile here lacks (added through an MCP client,
+which sends nothing, or after a send that failed) comes here in the same way, or with the next change in the pilot
+app or the next sign-in here. Until the profile is loaded, the question is not asked at all, for any profile: the
+page does not know yet what it holds. Nor does the web app ask, after the sign-in, whether to add a passkey
+(`passkeysEnabled`): the pilot signs in with the pilot app's account, which has its passkeys. Passkeys added here
+before keep working at the login page here.
 
 Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
 signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot
