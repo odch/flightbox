@@ -138,8 +138,10 @@ export function centralLoginOnly(config: CentralSignInConfig | null = centralSig
   return config !== null && typeof __CONF__ !== 'undefined' && !!__CONF__ && __CONF__.centralLoginOnly === true
 }
 
-// The pilot app's profile page (odch/flightbox-app, apps/web /profile).
+// The pilot app's profile page and its aircraft page (odch/flightbox-app,
+// apps/web /profile and /profile/aircraft).
 const APP_PROFILE_PATH = '/profile'
+const APP_AIRCRAFT_PATH = '/profile/aircraft'
 
 // As the functions take the pilot app's URLs (functions/api/http/
 // centralLoginConfig.js isHttpsUrl): https, or http on this machine for
@@ -164,11 +166,69 @@ export function centralProfileEditUrl(
   profile: Record<string, unknown> | null | undefined,
   config: CentralSignInConfig | null = centralSignInConfig()
 ): string | null {
+  return pilotAppPageUrl(APP_PROFILE_PATH, profile, config)
+}
+
+/** The movement's aircraft that the wizards' save prompt offers to save. */
+export interface AircraftToSave {
+  immatriculation: string | null
+  aircraftType?: string | null
+  mtow?: number | null
+  aircraftCategory?: string | null
+}
+
+// The id of the add form's heading on the pilot app's aircraft page: the
+// browser scrolls there.
+const APP_ADD_AIRCRAFT_SECTION = 'add-aircraft'
+
+/**
+ * Where «Speichern» of the wizards' save prompt (SaveProfilePrompt) takes
+ * the pilot for a profile taken over from the pilot app: the pilot app's
+ * aircraft page, its add form filled with the movement's aircraft
+ * (?immatriculation=&aircraftType=&mtow=&aircraftCategory=, each value
+ * only when the movement has it; odch/flightbox-app, apps/web
+ * adapters/inbound/web/ui/profileForm.ts favoritePrefill). The pilot adds
+ * it there, and the pilot app sends the profile back. Null wherever
+ * centralProfileEditUrl is null, and without an immatriculation; such a
+ * profile takes the aircraft here.
+ */
+export function centralProfileAircraftUrl(
+  profile: Record<string, unknown> | null | undefined,
+  aircraft: AircraftToSave,
+  config: CentralSignInConfig | null = centralSignInConfig()
+): string | null {
+  if (!aircraft.immatriculation) {
+    return null
+  }
+  const page = pilotAppPageUrl(APP_AIRCRAFT_PATH, profile, config)
+  if (page === null) {
+    return null
+  }
+  const url = new URL(page)
+  url.searchParams.append('immatriculation', aircraft.immatriculation)
+  if (aircraft.aircraftType) {
+    url.searchParams.append('aircraftType', aircraft.aircraftType)
+  }
+  if (typeof aircraft.mtow === 'number' && Number.isFinite(aircraft.mtow) && aircraft.mtow > 0) {
+    url.searchParams.append('mtow', String(aircraft.mtow))
+  }
+  if (aircraft.aircraftCategory) {
+    url.searchParams.append('aircraftCategory', aircraft.aircraftCategory)
+  }
+  url.hash = APP_ADD_AIRCRAFT_SECTION
+  return url.toString()
+}
+
+function pilotAppPageUrl(
+  path: string,
+  profile: Record<string, unknown> | null | undefined,
+  config: CentralSignInConfig | null
+): string | null {
   if (!config || !config.profileUrl || !profile || typeof profile.centralProfileSyncedAt !== 'string') {
     return null
   }
   try {
-    const url = new URL(APP_PROFILE_PATH, config.profileUrl)
+    const url = new URL(path, config.profileUrl)
     return isPilotAppUrl(url) ? url.toString() : null
   } catch (e) {
     return null

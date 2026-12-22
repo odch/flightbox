@@ -4,6 +4,7 @@ import {
   askCentralSignIn,
   captureCentralSignInCallback,
   captureCentralSignInRequest,
+  centralProfileAircraftUrl,
   centralProfileEditUrl,
   CentralSignInConfig,
   exchangeCentralSignInCode,
@@ -109,6 +110,93 @@ describe('util/centralSignIn', () => {
         .toBe('http://localhost:3000/profile')
       expect(centralProfileEditUrl(SYNCED, {...CONFIG, profileUrl: 'http://127.0.0.1:3000/flightbox/profile'}))
         .toBe('http://127.0.0.1:3000/profile')
+    })
+  })
+
+  // The save prompt's «Speichern» for a profile taken over from the pilot
+  // app (SaveProfilePrompt): its aircraft page, the form «Flugzeug
+  // hinzufügen» filled with the movement's aircraft, where the pilot adds
+  // it; the pilot app then sends the profile to every instance.
+  describe('centralProfileAircraftUrl', () => {
+    const WITH_PROFILE = {...CONFIG, profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'}
+    const SYNCED = {firstname: 'Erika', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z'}
+    // The movement's aircraft.
+    const AIRCRAFT = {immatriculation: 'HBXYZ', aircraftType: 'C172', mtow: 1043, aircraftCategory: 'Flugzeug'}
+    const PAGE = 'https://app.dev.flightbox.aero/profile/aircraft'
+    // The fragment is the id of the form's heading: the browser scrolls there.
+    const FILLED = `${PAGE}?immatriculation=HBXYZ&aircraftType=C172&mtow=1043&aircraftCategory=Flugzeug#add-aircraft`
+
+    afterEach(() => {
+      delete (global as any).__CENTRAL_SIGN_IN__
+    })
+
+    it('opens the pilot app\'s aircraft form filled with the movement\'s aircraft for a profile taken over from it', () => {
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT, WITH_PROFILE)).toBe(FILLED)
+    })
+
+    it('names the values in this order, whatever the order of the aircraft\'s fields', () => {
+      const shuffled = {aircraftCategory: 'Flugzeug', mtow: 1043, aircraftType: 'C172', immatriculation: 'HBXYZ'}
+      expect(centralProfileAircraftUrl(SYNCED, shuffled, WITH_PROFILE)).toBe(FILLED)
+    })
+
+    // Each value only when the movement has it: not null, not empty, the
+    // MTOW a number above 0 (the wizard's number field takes 0, which is no
+    // MTOW: the pilot fills it in there).
+    it.each([
+      ['the immatriculation alone', {immatriculation: 'HBXYZ'}, 'immatriculation=HBXYZ'],
+      ['null values', {immatriculation: 'HBXYZ', aircraftType: null, mtow: null, aircraftCategory: null},
+        'immatriculation=HBXYZ'],
+      ['empty values', {immatriculation: 'HBXYZ', aircraftType: '', aircraftCategory: ''}, 'immatriculation=HBXYZ'],
+      ['no MTOW', {immatriculation: 'HBXYZ', aircraftType: 'C172', aircraftCategory: 'Flugzeug'},
+        'immatriculation=HBXYZ&aircraftType=C172&aircraftCategory=Flugzeug'],
+      ['an MTOW of 0', {...AIRCRAFT, mtow: 0}, 'immatriculation=HBXYZ&aircraftType=C172&aircraftCategory=Flugzeug'],
+      ['the MTOW alone', {immatriculation: 'HBXYZ', mtow: 1043}, 'immatriculation=HBXYZ&mtow=1043'],
+    ])('names only the values the movement has: %s', (label, aircraft, query) => {
+      expect(centralProfileAircraftUrl(SYNCED, aircraft, WITH_PROFILE)).toBe(`${PAGE}?${query}#add-aircraft`)
+    })
+
+    it('encodes the values (URLSearchParams)', () => {
+      const aircraft = {
+        immatriculation: 'HBXYZ',
+        aircraftType: 'C 172/B&x',
+        aircraftCategory: 'Ultraleichtflugzeug (3-Achsen gesteuert)',
+      }
+      expect(centralProfileAircraftUrl(SYNCED, aircraft, WITH_PROFILE)).toBe(`${PAGE}?immatriculation=HBXYZ`
+        + '&aircraftType=C+172%2FB%26x&aircraftCategory=Ultraleichtflugzeug+%283-Achsen+gesteuert%29#add-aircraft')
+    })
+
+    it('is null without an immatriculation', () => {
+      expect(centralProfileAircraftUrl(SYNCED, {...AIRCRAFT, immatriculation: ''}, WITH_PROFILE)).toBeNull()
+      expect(centralProfileAircraftUrl(SYNCED, {...AIRCRAFT, immatriculation: null}, WITH_PROFILE)).toBeNull()
+    })
+
+    it('is null for any other profile, and where the instance takes no profile over', () => {
+      expect(centralProfileAircraftUrl({firstname: 'Erika'}, AIRCRAFT, WITH_PROFILE)).toBeNull()
+      expect(centralProfileAircraftUrl({centralProfileSyncedAt: 1}, AIRCRAFT, WITH_PROFILE)).toBeNull()
+      expect(centralProfileAircraftUrl(undefined, AIRCRAFT, WITH_PROFILE)).toBeNull()
+      expect(centralProfileAircraftUrl(null, AIRCRAFT, WITH_PROFILE)).toBeNull()
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT, CONFIG)).toBeNull()
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT, null)).toBeNull()
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT,
+        {...CONFIG, profileUrl: 'http://app.example.ch/flightbox/profile'})).toBeNull()
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT, {...CONFIG, profileUrl: 'not a url'})).toBeNull()
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT, {...CONFIG, profileUrl: 'javascript:alert(1)'})).toBeNull()
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT,
+        {...CONFIG, profileUrl: 'http://localhost.example.ch/flightbox/profile'})).toBeNull()
+    })
+
+    it('opens a pilot app on this machine over http, as the functions take it (local development)', () => {
+      const query = '?immatriculation=HBXYZ&aircraftType=C172&mtow=1043&aircraftCategory=Flugzeug#add-aircraft'
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT, {...CONFIG, profileUrl: 'http://localhost:3000/flightbox/profile'}))
+        .toBe(`http://localhost:3000/profile/aircraft${query}`)
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT, {...CONFIG, profileUrl: 'http://127.0.0.1:3000/flightbox/profile'}))
+        .toBe(`http://127.0.0.1:3000/profile/aircraft${query}`)
+    })
+
+    it('reads the instance\'s configuration (__CENTRAL_SIGN_IN__) by default', () => {
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT)).toBeNull();
+      (global as any).__CENTRAL_SIGN_IN__ = WITH_PROFILE
+      expect(centralProfileAircraftUrl(SYNCED, AIRCRAFT)).toBe(FILLED)
     })
   })
 
