@@ -42,6 +42,15 @@
 // sign-in does: changed in the pilot app from then on, whose profile page
 // opens in place of the one here (centralProfileEditUrl).
 //
+// A pilot who is signed in here already comes by neither way. Where their
+// profile here is empty, the page asks for the pilot app's before it shows
+// anything (askForCentralProfile, modules/auth/sagas.ts): the silent
+// sign-in's request once more, whose code signs no one in; the api
+// function redeems it for the pilot signed in here (POST
+// /auth/central/profile), and writes only into a profile that is still
+// empty. So does «Profil» before it shows the form. A few times a day at
+// most: a pilot who has no profile anywhere has none after asking either.
+//
 // Where the environment sets centralLoginOnly (tasks/generateServerConfig.js),
 // the login page offers this login alone: its button sends the request as
 // ?signIn=central does (askCentralSignIn), in place of the e-mail code and
@@ -82,6 +91,8 @@ interface StoredRequest {
   verifier: string
   returnTo: string
   at: number
+  /** Of askForCentralProfile: its answer signs no one in. */
+  forProfile?: true
 }
 
 interface CallbackParams {
@@ -102,6 +113,16 @@ const REQUEST_KEY = 'flightbox_centralSignIn'
 const TRIED_KEY = 'flightbox_centralSignIn_tried'
 // localStorage: the pilot signed out here.
 const OFF_KEY = 'flightbox_centralSignIn_off'
+// localStorage: when this browser last asked the login for the pilot app's
+// profile (a list of times in ms), and how often it may.
+const PROFILE_ASKED_KEY = 'flightbox_centralProfile_asked'
+const PROFILE_ASK_INTERVAL_MS = 60 * 1000
+const PROFILE_ASKS_PER_DAY = 3
+const DAY_MS = 24 * 60 * 60 * 1000
+// What the login answers without a session; any origin may read it. One
+// that nobody used for a while takes some seconds to start.
+const DISCOVERY_PATH = '/.well-known/openid-configuration'
+const LOGIN_ANSWER_TIMEOUT_MS = 10 * 1000
 // ?signIn=central: the visitor asks to be signed in with the account.
 const REQUEST_PARAM = 'signIn'
 const REQUEST_VALUE = 'central'
@@ -167,6 +188,29 @@ export function centralProfileEditUrl(
   config: CentralSignInConfig | null = centralSignInConfig()
 ): string | null {
   return pilotAppPageUrl(APP_PROFILE_PATH, profile, config)
+}
+
+const isBlank = (value: unknown): boolean => typeof value !== 'string' || value.trim() === ''
+
+const hasRegistration = (aircraft: unknown): boolean =>
+  !isBlank((aircraft as { immatriculation?: unknown } | null)?.immatriculation)
+
+/**
+ * Whether the pilot app's profile is to take the place of the one here:
+ * loaded and empty, so nothing the pilot saved here alone gets lost: no
+ * name, phone or aircraft, and not the pilot app's already
+ * (centralProfileSyncedAt). As the session flag centralProfileWanted
+ * (functions/account/domain/profile.js wantsCentralProfile). False where
+ * the instance takes no profile over.
+ */
+export function wantsCentralProfile(
+  profile: Record<string, unknown> | null | undefined,
+  config: CentralSignInConfig | null = centralSignInConfig()
+): boolean {
+  return Boolean(config && config.profileUrl) && Boolean(profile)
+    && typeof profile!.centralProfileSyncedAt !== 'string'
+    && [profile!.firstname, profile!.lastname, profile!.phone].every(isBlank)
+    && !(Array.isArray(profile!.aircrafts) && profile!.aircrafts.some(hasRegistration))
 }
 
 /** The movement's aircraft that the wizards' save prompt offers to save. */
@@ -293,9 +337,9 @@ export function captureCentralSignInRequest(win: Window = window): void {
   win.history.replaceState(win.history.state, '', `${win.location.pathname}${search ? `?${search}` : ''}${hash}`)
 }
 
-// Whether the link's tokens count on this page: with config, on the
-// configured origin, not on kiosk, guest and on-site links.
-function takesLinkTokens(win: Window, config: CentralSignInConfig | null): config is CentralSignInConfig {
+// Whether this page takes part in the central sign-in: with config, on the
+// origin the login sends back to, not on kiosk, guest and on-site links.
+function takesPart(win: Window, config: CentralSignInConfig | null): config is CentralSignInConfig {
   if (!config) {
     return false
   }
@@ -321,7 +365,7 @@ export function takeCentralSignInToken(
 ): string | null {
   const token = signInToken
   signInToken = null
-  return token && takesLinkTokens(win, config) ? token : null
+  return token && takesPart(win, config) ? token : null
 }
 
 /**
@@ -335,7 +379,7 @@ export function takeCentralProfileToken(
 ): string | null {
   const token = profileToken
   profileToken = null
-  return token && takesLinkTokens(win, config) && config.profileUrl ? token : null
+  return token && takesPart(win, config) && config.profileUrl ? token : null
 }
 
 function normalizeEmail(value: unknown): string | null {
@@ -425,8 +469,9 @@ export function captureCentralSignInCallback(win: Window = window): void {
 }
 
 /**
- * The login's answer for this tab's request, once; null when the page was
- * not opened by the login. {error} when the login signed no one in or the
+ * The login's answer to this tab's request to sign in, once; null when the
+ * page was not opened by the login, or by its answer to
+ * askForCentralProfile. {error} when the login signed no one in or the
  * answer does not match the request (state, issuer, age).
  */
 export function takeCentralSignInCallback(
@@ -434,12 +479,40 @@ export function takeCentralSignInCallback(
   config: CentralSignInConfig | null = centralSignInConfig(),
   now: number = Date.now()
 ): CentralSignInResult | null {
+  return takeCallback(false, win, config, now)
+}
+
+/**
+ * The login's answer to askForCentralProfile, once, for
+ * takeOverCentralProfile; null for any other page. {error} as
+ * takeCentralSignInCallback.
+ */
+export function takeCentralProfileCallback(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig(),
+  now: number = Date.now()
+): CentralSignInResult | null {
+  return takeCallback(true, win, config, now)
+}
+
+// The answer to the request of the one kind; one to the other kind stays
+// for its own function. Without a request (another tab's, or the storage
+// was cleared) it is taken for a sign-in's, which it then does not match.
+function takeCallback(
+  forProfile: boolean,
+  win: Window,
+  config: CentralSignInConfig | null,
+  now: number
+): CentralSignInResult | null {
   const callback = captured
-  captured = null
   if (!callback) {
     return null
   }
   const request = readRequest(win)
+  if ((request !== null && request.forProfile === true) !== forProfile) {
+    return null
+  }
+  captured = null
   removeRequest(win)
   if (!config || !request || !callback.state || callback.state !== request.state
     || now - request.at > MAX_REQUEST_AGE_MS || now < request.at) {
@@ -464,24 +537,74 @@ export function shouldStartCentralSignIn(
   config: CentralSignInConfig | null = centralSignInConfig(),
   asked: boolean = requested
 ): boolean {
-  if (!config) {
+  if (!takesPart(win, config) || !canAskLogin(win)) {
     return false
   }
   try {
     const tried = win.sessionStorage.getItem(TRIED_KEY) !== null
     const off = win.localStorage.getItem(OFF_KEY) !== null
-    if (win.location.origin !== new URL(config.redirectUri).origin
-      || win.navigator.onLine === false
-      || !win.crypto || !win.crypto.subtle
-      || (!asked && (tried || off))) {
-      return false
-    }
+    return asked || !(tried || off)
   } catch (e) {
     // Storage blocked: the answer could not be matched.
     return false
   }
-  const location = win.location
-  return !getKioskAuthQueryToken(location) && !getAuthQueryToken(location) && !getGuestOnly(location)
+}
+
+// Online, and able to make a request (PKCE).
+const canAskLogin = (win: Window): boolean =>
+  win.navigator.onLine !== false && Boolean(win.crypto && win.crypto.subtle)
+
+// When this browser asked for the pilot app's profile in the last day.
+// Throws where the storage is blocked; what it cannot read counts as none.
+function profileAsks(win: Window, now: number): number[] {
+  const stored = win.localStorage.getItem(PROFILE_ASKED_KEY)
+  let times: unknown = null
+  try {
+    times = JSON.parse(stored || '[]')
+  } catch (e) {
+    // Garbled: none.
+  }
+  return Array.isArray(times)
+    ? times.filter(at => typeof at === 'number' && at <= now && now - at < DAY_MS)
+    : []
+}
+
+// Notes that the browser asks now. Throws where it cannot be stored.
+function noteProfileAsk(win: Window, now: number): void {
+  const times = [...profileAsks(win, now), now].slice(-PROFILE_ASKS_PER_DAY)
+  win.localStorage.setItem(PROFILE_ASKED_KEY, JSON.stringify(times))
+}
+
+/**
+ * Whether to ask for the pilot app's profile (askForCentralProfile) for a
+ * pilot signed in here whose profile is empty: where the instance takes it
+ * over and the silent sign-in could run, but also in a tab that
+ * tried that already. Not after a sign-out here, nor while the link's
+ * profile token waits (takeCentralProfileToken), which brings the profile
+ * itself. In one browser at most once a minute and three times a day, the
+ * sign-in's requests included, which bring the profile too; with `opened`
+ * (the pilot opened «Profil») only the minute counts.
+ */
+export function shouldAskForCentralProfile(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig(),
+  now: number = Date.now(),
+  opened = false
+): boolean {
+  if (!takesPart(win, config) || !config.profileUrl || !canAskLogin(win) || profileToken !== null
+    || (typeof __CONF__ !== 'undefined' && __CONF__.profileEnabled === false)) {
+    return false
+  }
+  try {
+    // Where the request is kept for the answer; throws where it is blocked.
+    win.sessionStorage.getItem(REQUEST_KEY)
+    const asks = profileAsks(win, now)
+    return win.localStorage.getItem(OFF_KEY) === null
+      && asks.every(at => now - at >= PROFILE_ASK_INTERVAL_MS)
+      && (opened || asks.length < PROFILE_ASKS_PER_DAY)
+  } catch (e) {
+    return false
+  }
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -494,11 +617,42 @@ function base64url(bytes: Uint8Array): string {
 
 const randomString = (win: Window): string => base64url(win.crypto.getRandomValues(new Uint8Array(32)))
 
+// A request to the login: its URL (`silent`: with prompt=none), and what
+// this tab keeps of it for the answer: state, nonce, the PKCE verifier and
+// the current route.
+async function newRequest(
+  win: Window,
+  config: CentralSignInConfig,
+  now: number,
+  silent: boolean
+): Promise<{ url: string; request: StoredRequest }> {
+  const state = randomString(win)
+  const nonce = randomString(win)
+  const verifier = randomString(win)
+  const digest = await win.crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  const url = new URL(`${config.issuer}${AUTHORIZATION_PATH}`)
+  url.search = new URLSearchParams({
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    response_type: 'code',
+    scope: config.profileUrl ? `openid email ${PILOT_PROFILE_SCOPE}` : 'openid email',
+    ...(silent ? {prompt: 'none'} : {}),
+    state,
+    nonce,
+    code_challenge: base64url(new Uint8Array(digest)),
+    code_challenge_method: 'S256',
+  }).toString()
+  return {
+    url: url.toString(),
+    request: {state, nonce, verifier, returnTo: hashRoute(win.location.hash), at: now},
+  }
+}
+
 /**
  * Sends the visitor to the login (prompt=none unless `asked`: then the
- * login shows its page to a visitor not signed in there), keeping state,
- * nonce, the PKCE verifier and the current route for the answer. Marks the
- * tab as tried first, so a failing login cannot loop.
+ * login shows its page to a visitor not signed in there), keeping the
+ * request for the answer. Marks the tab as tried first, so a failing login
+ * cannot loop.
  */
 export async function startCentralSignIn(
   win: Window = window,
@@ -509,26 +663,72 @@ export async function startCentralSignIn(
   if (!config) {
     throw new Error('No central sign-in configured')
   }
-  const state = randomString(win)
-  const nonce = randomString(win)
-  const verifier = randomString(win)
-  const digest = await win.crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
-  const request: StoredRequest = {state, nonce, verifier, returnTo: hashRoute(win.location.hash), at: now}
+  const {url, request} = await newRequest(win, config, now, !asked)
   win.sessionStorage.setItem(TRIED_KEY, '1')
   win.sessionStorage.setItem(REQUEST_KEY, JSON.stringify(request))
-  const url = new URL(`${config.issuer}${AUTHORIZATION_PATH}`)
-  url.search = new URLSearchParams({
-    client_id: config.clientId,
-    redirect_uri: config.redirectUri,
-    response_type: 'code',
-    scope: config.profileUrl ? `openid email ${PILOT_PROFILE_SCOPE}` : 'openid email',
-    ...(asked ? {} : {prompt: 'none'}),
-    state,
-    nonce,
-    code_challenge: base64url(new Uint8Array(digest)),
-    code_challenge_method: 'S256',
-  }).toString()
-  win.location.assign(url.toString())
+  if (config.profileUrl) {
+    try {
+      noteProfileAsk(win, now)
+    } catch (e) {
+      // Not stored: askForCentralProfile cannot store its own then either.
+    }
+  }
+  win.location.assign(url)
+}
+
+// Whether the login answers. The page shows nothing yet when it leaves for
+// it: with the login down, the pilot would end on the browser's error page.
+function loginAnswers(config: CentralSignInConfig): Promise<boolean> {
+  return new Promise(resolve => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      resolve(false)
+      controller.abort()
+    }, LOGIN_ANSWER_TIMEOUT_MS)
+    fetch(`${config.issuer}${DISCOVERY_PATH}`, {
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: controller.signal,
+    }).then(response => response.ok, () => false).then(answers => {
+      clearTimeout(timer)
+      resolve(answers)
+    })
+  })
+}
+
+/**
+ * Asks the login for the pilot app's profile of the pilot signed in here
+ * (shouldAskForCentralProfile) with the silent sign-in's request: leaves
+ * the page (true); the login sends the pilot back at once, with a code for
+ * takeOverCentralProfile (takeCentralProfileCallback) or an error, to the
+ * route they were on. In place of this page, so back does not lead to the
+ * login. False when the login does not answer, or when leaving would lose
+ * what the pilot enters: they went to another route meanwhile, or `open`
+ * says that what asked was closed (and opened again, perhaps). The page
+ * then stays. Notes the time first, so nothing can loop; rejects when it
+ * cannot.
+ */
+export async function askForCentralProfile(
+  win: Window = window,
+  config: CentralSignInConfig | null = centralSignInConfig(),
+  now: number = Date.now(),
+  open: () => boolean = () => true
+): Promise<boolean> {
+  if (!config) {
+    throw new Error('No central sign-in configured')
+  }
+  noteProfileAsk(win, now)
+  const route = win.location.hash
+  if (!(await loginAnswers(config))) {
+    return false
+  }
+  const {url, request} = await newRequest(win, config, now, true)
+  if (win.location.hash !== route || !open()) {
+    return false
+  }
+  win.sessionStorage.setItem(REQUEST_KEY, JSON.stringify({...request, forProfile: true}))
+  win.location.replace(url)
+  return true
 }
 
 /**
@@ -600,17 +800,18 @@ export function redeemCentralSignInToken(token: string): Promise<string> {
 }
 
 /**
- * Takes the pilot app's profile over for the pilot signed in here with
- * the profile token of the link (POST /auth/central/profile, with the
- * session's Firebase ID token): whether the profile is the pilot app's now.
- * Rejects when the function refuses or cannot be reached; the message
- * names the answer, never a token.
+ * Takes the pilot app's profile over for the pilot signed in here (POST
+ * /auth/central/profile, with the session's token): with the profile token
+ * of the link, or the login's code of takeCentralProfileCallback. Whether
+ * the profile is the pilot app's now. Rejects when the function refuses
+ * (also another account's token or code) or cannot be reached; the message
+ * names the answer, never what was sent.
  */
-export async function takeOverCentralProfile(idToken: string, token: string): Promise<boolean> {
+export async function takeOverCentralProfile(idToken: string, proof: string | CentralSignInCode): Promise<boolean> {
   const response = await fetch(apiUrl('/auth/central/profile'), {
     method: 'POST',
     headers: {'Content-Type': 'application/json', Authorization: `Bearer ${idToken}`},
-    body: JSON.stringify({token}),
+    body: JSON.stringify(typeof proof === 'string' ? {token: proof} : proof),
   })
   noteRefusal(response.status, idToken)
   if (!response.ok) {

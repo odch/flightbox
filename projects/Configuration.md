@@ -572,6 +572,20 @@ does (`{applied: true}`; `{applied: false}` where the pilot has no profile in th
 loads the profile only after that. A link of one pilot thus never changes another's profile. The token is not redeemed once:
 within its 2 minutes it reads the same pilot's profile again, no more.
 
+A pilot who is signed in here already and comes without such a link passes neither. Where their profile here is empty
+(no name, phone or aircraft) and not the pilot app's, `GET /api/users/me/session` answers
+`centralProfileWanted: true` (only on an instance with `profileUrl`, never for guest and kiosk), and the web app asks
+for the pilot app's profile when it opens, before it shows anything. It checks that the login answers (its discovery
+document, at most 10 s), goes there as the silent sign-in does (`prompt=none`, the same client and scopes) and comes
+back to the same page with a code, which it sends with the session's token to `POST /api/auth/central/profile`
+(`{code, codeVerifier, nonce}`). The function redeems the code as at the sign-in but signs no one in: it takes the
+profile over, as with the profile token, only where the address of the account signed in at the login is the
+session's verified one (`403` otherwise), and only while the profile here is still empty (`{applied: false}`
+otherwise), so it never replaces what the pilot saved here. The page starts once that is done; it waits for the
+function at most 15 s, and starts as before when anything fails. A browser asks at most once a minute and three times
+a day, the silent sign-in's requests included, and not after the pilot signed out here. «Profil» asks in the same way
+before it shows the form, at most once a minute, for a pilot who saved their data at another aerodrome meanwhile.
+
 In the web app, for such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) «Profil» opens
 the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. After a departure
 or arrival with an aircraft the profile lacks, it asks as for any profile («HBXYZ im Profil speichern?») but saves

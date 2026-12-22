@@ -11,6 +11,9 @@ export interface SessionFlags {
   links: boolean;
   hintsDismissable: boolean;
   movementDetectionVisible: boolean;
+  // Set only when true: the profile here is empty, and this instance takes
+  // the pilot app's over (sagas.ts bringCentralProfile)
+  centralProfileWanted?: boolean;
 }
 
 // The first render waits for the flags: a cold start of the function and
@@ -43,6 +46,7 @@ export async function loadSession(token: string): Promise<SessionFlags> {
     links: session.links === true,
     hintsDismissable: session.hintsDismissable === true,
     movementDetectionVisible: session.movementDetectionVisible === true,
+    ...(session.centralProfileWanted === true ? {centralProfileWanted: true} : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-import {all, call, cancel, fork, join, put, race, select, take, takeEvery, takeLeading} from 'redux-saga/effects'
+import {all, call, cancel, delay, fork, join, put, race, select, take, takeEvery, takeLeading} from 'redux-saga/effects'
 import * as actions from './actions';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
 import createChannel from '../../util/createChannel';
@@ -24,16 +24,21 @@ import {getKioskAuthQueryToken} from '../../util/getAuthQueryToken'
 import {
   allowCentralSignIn,
   askCentralSignIn,
+  askForCentralProfile,
+  CentralSignInCode,
   CentralSignInResult,
   exchangeCentralSignInCode,
   isRememberedAccount,
   redeemCentralSignInToken,
   rememberSignedInAccount,
+  shouldAskForCentralProfile,
   shouldStartCentralSignIn,
   startCentralSignIn,
+  takeCentralProfileCallback,
   takeCentralSignInCallback,
   linkTokenEmail,
   takeCentralSignInToken,
+  takeOverCentralProfile,
   turnOffCentralSignIn,
   centralLoginOnly
 } from '../../util/centralSignIn'
@@ -210,6 +215,8 @@ export function* doFirebaseAuthentication(action: any) {
 }
 
 export const authDataSelector = (state: any) => state.auth && state.auth.data;
+// Whether the page shows more than its loading state
+export const initializedSelector = (state: any) => Boolean(state.auth) && state.auth.initialized === true;
 
 export function* doLoginWithPasskey(action: any) {
   try {
@@ -456,6 +463,45 @@ export function* signInWithoutSession() {
   yield put(actions.markAuthenticationInitialized());
 }
 
+// The start of the page waits at most this long for the pilot app's
+// profile. It takes a second or two, longer the first time, when the pilot
+// app makes it of the pilot's profiles at the aerodromes.
+export const CENTRAL_PROFILE_TIMEOUT_MS = 15000;
+
+export function* takeOverAnsweredProfile(code: CentralSignInCode) {
+  const idToken = yield call(getIdToken);
+  yield call(takeOverCentralProfile, idToken, code);
+}
+
+/**
+ * A pilot signed in here whose profile is empty, before the page shows
+ * anything (util/centralSignIn askForCentralProfile): asks the login for
+ * the pilot app's profile, which leaves the page, or takes it over when the
+ * page is the login's answer. Whether it leaves. A failure is logged only,
+ * and the page starts with the profile as it is; the function, when it was
+ * not waited for, still takes the profile over only if it is empty by then.
+ */
+export function* bringCentralProfile() {
+  try {
+    const answer: CentralSignInResult | null = yield call(takeCentralProfileCallback);
+    if (answer === null) {
+      return (yield call(shouldAskForCentralProfile)) && (yield call(askForCentralProfile));
+    }
+    if ('code' in answer) {
+      const {late} = yield race({
+        taken: call(takeOverAnsweredProfile, answer),
+        late: delay(CENTRAL_PROFILE_TIMEOUT_MS),
+      });
+      if (late) {
+        logError('Taking the pilot app\'s profile over takes long: not waited for');
+      }
+    }
+  } catch (e) {
+    logError('Taking the pilot app\'s profile over failed', e);
+  }
+  return false;
+}
+
 export function* doListenFirebaseAuthentication(action: any) {
   const authenticated = !!action.payload.authData;
 
@@ -472,6 +518,14 @@ export function* doListenFirebaseAuthentication(action: any) {
     }
     const guest = uid === 'guest'
     const kiosk = uid === 'kiosk'
+    if (flags.centralProfileWanted && !guest && !kiosk && !(yield select(initializedSelector))) {
+      // Before the auth event: the page then loads the profile taken over
+      const leaves = yield call(bringCentralProfile);
+      if (leaves || (yield call(currentUid)) !== uid) {
+        // Overtaken while it waited: as above
+        return
+      }
+    }
     const local = guest || kiosk || window.localStorage.getItem('isLocalSignIn') === 'true'
     authData = {
       uid,
