@@ -1,15 +1,20 @@
 import React from 'react';
 import { Provider } from 'react-redux';
-import { renderWithTheme, screen } from '../../../test/renderWithTheme';
+import { createStore } from 'redux';
+import { renderWithTheme, screen, fireEvent, act } from '../../../test/renderWithTheme';
+
+// Answers the key, and keeps the values it was called with.
+const mockT = jest.fn((key: string) => key);
 
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: mockT }),
   initReactI18next: { type: '3rdParty', init: () => undefined },
 }));
 
 jest.mock('../MaterialIcon', () => () => null);
 
 import SaveProfilePrompt from './SaveProfilePrompt';
+import { addAircraft, loadProfile } from '../../modules/profile';
 
 const CENTRAL_SIGN_IN = {
   issuer: 'https://app.dev.flightbox.aero',
@@ -19,22 +24,80 @@ const CENTRAL_SIGN_IN = {
   profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile',
 };
 
-const stateWith = (profile: Record<string, unknown>) => ({
-  auth: { data: { uid: 'u1', email: 'erika@example.ch', guest: false, kiosk: false } },
+const AUTH = { uid: 'u1', email: 'erika@example.ch', guest: false, kiosk: false };
+const VALUES = { immatriculation: 'HBXYZ', aircraftType: 'C172', mtow: 1043 };
+
+interface Options {
+  auth?: Record<string, unknown>;
+  values?: Record<string, unknown>;
+}
+
+// The profile is undefined until it is loaded (profile/reducer.ts).
+type Profile = Record<string, unknown> | undefined;
+
+const stateWith = (profile: Profile, { auth = AUTH, values = VALUES }: Options = {}) => ({
+  auth: { data: auth },
   profile: { profile },
-  ui: { wizard: { values: { immatriculation: 'HBXYZ', aircraftType: 'C172', mtow: 1043 } } },
+  ui: { wizard: { values } },
 });
 
-const renderWith = (profile: Record<string, unknown>) => {
-  const state = stateWith(profile);
+const renderWith = (profile: Profile, options: Options = {}) => {
+  const state = stateWith(profile, options);
   const store = { getState: () => state, subscribe: () => () => undefined, dispatch: jest.fn() };
-  return renderWithTheme(<Provider store={store as any}><SaveProfilePrompt/></Provider>);
+  return { store, ...renderWithTheme(<Provider store={store as any}><SaveProfilePrompt/></Provider>) };
 };
 
 const PROFILE = { firstname: 'Erika', lastname: 'Muster', aircrafts: [{ immatriculation: 'HBABC' }] };
+// Taken over from the pilot app: changed there, which sends it to every
+// instance.
+const SYNCED_AT = '2026-12-13T10:00:00.000Z';
+const LINKED = { ...PROFILE, centralProfileSyncedAt: SYNCED_AT };
+// The movement's aircraft (VALUES) as the profile keeps it.
+const HBXYZ = { immatriculation: 'HBXYZ', aircraftType: 'C172', mtow: 1043, aircraftCategory: null };
+// The pilot app's aircraft page, on the origin of profileUrl.
+const APP_AIRCRAFT_PAGE = 'https://app.dev.flightbox.aero/profile/aircraft';
+// Its form «Flugzeug hinzufügen», filled with the movement's aircraft
+// (VALUES); the fragment is the id of the form's heading, so the browser
+// scrolls there.
+const SAVE_HBXYZ_URL = `${APP_AIRCRAFT_PAGE}?immatriculation=HBXYZ&aircraftType=C172&mtow=1043#add-aircraft`;
+
+const relOf = (element: HTMLElement) => (element.getAttribute('rel') || '').split(/\s+/);
+
+// A store whose profile changes as the page's does (loaded, or changed in
+// the pilot app and read again); it keeps the actions the prompt
+// dispatches.
+const SET_PROFILE = 'TEST_SET_PROFILE';
+
+const renderWithStore = (profile: Profile, options: Options = {}) => {
+  const dispatched: Array<{ type: string }> = [];
+  const store = createStore((state: any = stateWith(profile, options), action: any) => {
+    if (action.type === SET_PROFILE) {
+      return stateWith(action.profile, options);
+    }
+    if (!action.type.startsWith('@@redux/')) {
+      dispatched.push(action);
+    }
+    return state;
+  });
+  const view = renderWithTheme(<Provider store={store}><SaveProfilePrompt/></Provider>);
+  const setProfile = (next: Profile) => act(() => {
+    store.dispatch({ type: SET_PROFILE, profile: next });
+  });
+  return { ...view, dispatched, setProfile };
+};
+
+// The pilot switches to another tab (the pilot app's) and back.
+const showTab = (visibility: 'hidden' | 'visible') => act(() => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  document.dispatchEvent(new Event('visibilitychange'));
+});
+
+// The pilot follows the prompt's link (its «Speichern», specified below).
+const followLink = () => fireEvent.click(screen.getByRole('link'));
 
 describe('SaveProfilePrompt', () => {
   beforeEach(() => {
+    mockT.mockClear();
     (global as any).__CONF__ = { profileEnabled: true };
     (global as any).__CENTRAL_SIGN_IN__ = CENTRAL_SIGN_IN;
   });
@@ -42,21 +105,220 @@ describe('SaveProfilePrompt', () => {
   afterEach(() => {
     delete (global as any).__CONF__;
     delete (global as any).__CENTRAL_SIGN_IN__;
+    delete (document as any).visibilityState;
   });
 
   it('offers to save a new aircraft to the profile', () => {
     renderWith(PROFILE);
     expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeTruthy();
   });
 
-  it('asks nothing where the profile comes from the pilot app', () => {
-    const { container } = renderWith({ ...PROFILE, centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' });
+  // A profile taken over from the pilot app is changed there, which sends
+  // it to every instance: «Speichern» opens the profile there, the aircraft
+  // filled in its form, where the pilot adds it. The prompt reads as for
+  // any profile; it does not tell the pilot where the profile is kept.
+  it('asks to save a new aircraft to a profile from the pilot app as to any profile', () => {
+    renderWith(LINKED);
+    expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+    expect(mockT).toHaveBeenCalledWith(
+      'profile.saveAircraftPrompt', expect.objectContaining({ immatriculation: 'HBXYZ' }));
+  });
+
+  it('saves the aircraft of a profile from the pilot app there: «Speichern» opens its form in a new tab', () => {
+    renderWith(LINKED);
+    const save = screen.getByRole('link', { name: 'common.save' });
+    expect(save).toHaveAttribute('href', SAVE_HBXYZ_URL);
+    expect(save).toHaveAttribute('target', '_blank');
+    expect(relOf(save)).toEqual(expect.arrayContaining(['noopener', 'noreferrer']));
+    // Saved there, not here: no button that saves here.
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+  });
+
+  it.each([
+    ['no aircraft', { firstname: 'Erika', lastname: 'Muster', centralProfileSyncedAt: SYNCED_AT }],
+    ['no name', { aircrafts: PROFILE.aircrafts, centralProfileSyncedAt: SYNCED_AT }],
+  ])('asks the same where the profile from the pilot app has %s', (label, profile) => {
+    renderWith(profile);
+    expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'common.save' })).toHaveAttribute('href', SAVE_HBXYZ_URL);
+    expect(screen.queryByText('profile.saveDetailsPrompt')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+  });
+
+  // The link fills the form with the values the movement has: each only
+  // when the movement has it (not null, not empty, the MTOW a number
+  // above 0), always in this order, URL-encoded. The wizard's MTOW field
+  // takes 0, which is no MTOW: the pilot fills it in there.
+  it.each([
+    ['its immatriculation alone', { immatriculation: 'HBXYZ' }, 'immatriculation=HBXYZ'],
+    ['all its values, in a fixed order',
+      { aircraftCategory: 'Flugzeug', mtow: 1043, aircraftType: 'C172', immatriculation: 'HBXYZ' },
+      'immatriculation=HBXYZ&aircraftType=C172&mtow=1043&aircraftCategory=Flugzeug'],
+    ['no empty values', { immatriculation: 'HBXYZ', aircraftType: '', mtow: null, aircraftCategory: '' },
+      'immatriculation=HBXYZ'],
+    ['no MTOW of 0', { immatriculation: 'HBXYZ', aircraftType: 'C172', mtow: 0, aircraftCategory: 'Flugzeug' },
+      'immatriculation=HBXYZ&aircraftType=C172&aircraftCategory=Flugzeug'],
+    ['no MTOW that is not a number', { immatriculation: 'HBXYZ', mtow: '1043' }, 'immatriculation=HBXYZ'],
+    ['values that need encoding',
+      { immatriculation: 'HBXYZ', aircraftType: 'C 172/B&x', aircraftCategory: 'Ballon (Heissluft)' },
+      'immatriculation=HBXYZ&aircraftType=C+172%2FB%26x&aircraftCategory=Ballon+%28Heissluft%29'],
+  ])('fills the form with what the movement has: %s', (label, values, query) => {
+    renderWith(LINKED, { values });
+    expect(screen.getByRole('link', { name: 'common.save' }))
+      .toHaveAttribute('href', `${APP_AIRCRAFT_PAGE}?${query}#add-aircraft`);
+  });
+
+  it.each([
+    ['as flown', { ...LINKED, aircrafts: [HBXYZ] }],
+    ['with another type, MTOW and category', {
+      ...LINKED,
+      aircrafts: [
+        { immatriculation: 'HBABC' },
+        { immatriculation: 'HBXYZ', aircraftType: 'C182', mtow: 1406, aircraftCategory: 'Flugzeug' },
+      ],
+    }],
+    ['without a name', { aircrafts: [HBXYZ], centralProfileSyncedAt: SYNCED_AT }],
+  ])('asks nothing where the profile from the pilot app has the aircraft (%s)', (label, profile) => {
+    const { container, store } = renderWith(profile);
     expect(container.textContent).toBe('');
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing to the profile here, also not when the pilot follows «Speichern»', () => {
+    const { store } = renderWith(LINKED);
+    fireEvent.click(screen.getByRole('link', { name: 'common.save' }));
+    expect(store.dispatch).not.toHaveBeenCalled();
+    expect(screen.queryByText('common.saved')).toBeNull();
+  });
+
+  it('lets the pilot dismiss the prompt', () => {
+    const { container, store } = renderWith(LINKED);
+    fireEvent.click(screen.getByRole('button', { name: 'dismiss' }));
+    expect(container.textContent).toBe('');
+    expect(store.dispatch).not.toHaveBeenCalled();
   });
 
   it('asks as before where the instance takes no profile over', () => {
     (global as any).__CENTRAL_SIGN_IN__ = { ...CENTRAL_SIGN_IN, profileUrl: undefined };
     renderWith({ ...PROFILE, centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' });
     expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+  });
+
+  it.each([
+    ['a profile changed here', PROFILE, CENTRAL_SIGN_IN],
+    ['an instance without the central login', LINKED, undefined],
+    ['an instance that takes no profile over', LINKED, { ...CENTRAL_SIGN_IN, profileUrl: undefined }],
+    ['a pilot app on an address that is not https', LINKED,
+      { ...CENTRAL_SIGN_IN, profileUrl: 'http://app.example.ch/flightbox/profile' }],
+  ])('offers to save here and links to no pilot app for %s', (label, profile, config) => {
+    (global as any).__CENTRAL_SIGN_IN__ = config;
+    renderWith(profile);
+    expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    ['the pilot\'s details', { aircrafts: PROFILE.aircrafts }, 'profile.saveDetailsPrompt'],
+    ['the aircraft\'s new details', { ...PROFILE, aircrafts: [{ ...HBXYZ, aircraftType: 'C182' }] },
+      'profile.updateAircraftPrompt'],
+  ])('offers to save %s where the profile is changed here', (label, profile, key) => {
+    renderWith(profile);
+    expect(screen.getByText(key)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('saves a new aircraft to the profile here when the pilot accepts', () => {
+    const { store } = renderWith(PROFILE);
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(store.dispatch).toHaveBeenCalledWith(addAircraft(HBXYZ));
+    expect(screen.getByText('common.saved')).toBeTruthy();
+  });
+
+  it.each([
+    ['for a guest', { auth: { ...AUTH, guest: true } }, true],
+    ['for a kiosk', { auth: { ...AUTH, kiosk: true } }, true],
+    ['where the instance keeps no profiles', {}, false],
+    ['without an immatriculation', { values: { aircraftType: 'C172', mtow: 1043 } }, true],
+  ])('shows nothing %s, also where the profile comes from the pilot app', (label, options, profileEnabled) => {
+    (global as any).__CONF__ = { profileEnabled };
+    for (const profile of [PROFILE, LINKED]) {
+      const { container, unmount } = renderWith(profile, options);
+      expect(container.textContent).toBe('');
+      unmount();
+    }
+  });
+
+  it('follows the profile as it changes', () => {
+    const { container, setProfile } = renderWithStore(PROFILE);
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeTruthy();
+
+    setProfile(LINKED);
+    expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'common.save' })).toHaveAttribute('href', SAVE_HBXYZ_URL);
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+
+    setProfile({ ...LINKED, aircrafts: [HBXYZ] });
+    expect(container.textContent).toBe('');
+  });
+
+  it('keeps a dismissed prompt dismissed while the profile changes', () => {
+    const { container, setProfile } = renderWithStore(LINKED);
+    fireEvent.click(screen.getByRole('button', { name: 'dismiss' }));
+
+    setProfile({ ...LINKED, phone: '+41 79 000 00 00' });
+    expect(container.textContent).toBe('');
+  });
+
+  // The pilot app sends the profile to the instance before it shows the
+  // added aircraft: read again, the profile here has it. The prompt says so
+  // as after a save here: the pilot chose «Speichern» here too.
+  it('reads the profile again each time the pilot comes back from the pilot app, and says when it has the aircraft', () => {
+    const { container, dispatched, setProfile } = renderWithStore(LINKED);
+    followLink();
+    showTab('hidden');
+    expect(dispatched).toEqual([]);
+
+    // Back without having added the aircraft: still asked.
+    showTab('visible');
+    expect(dispatched).toEqual([loadProfile()]);
+    setProfile({ ...LINKED, phone: '+41 79 000 00 00' });
+    expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'common.save' })).toHaveAttribute('href', SAVE_HBXYZ_URL);
+
+    showTab('hidden');
+    showTab('visible');
+    expect(dispatched).toEqual([loadProfile(), loadProfile()]);
+
+    setProfile({ ...LINKED, aircrafts: [HBXYZ] });
+    expect(container.textContent).toBe('common.saved');
+  });
+
+  it('keeps a dismissed prompt dismissed when the pilot comes back with the aircraft saved', () => {
+    const { container, setProfile } = renderWithStore(LINKED);
+    followLink();
+    fireEvent.click(screen.getByRole('button', { name: 'dismiss' }));
+    showTab('hidden');
+    showTab('visible');
+    setProfile({ ...LINKED, aircrafts: [HBXYZ] });
+    expect(container.textContent).toBe('');
+  });
+
+  it('reads nothing again where the pilot did not follow the link', () => {
+    const { dispatched } = renderWithStore(LINKED);
+    showTab('hidden');
+    showTab('visible');
+    expect(dispatched).toEqual([]);
+  });
+
+  it('reads nothing again once the prompt is gone', () => {
+    const { dispatched, unmount } = renderWithStore(LINKED);
+    followLink();
+    unmount();
+    showTab('hidden');
+    showTab('visible');
+    expect(dispatched).toEqual([]);
   });
 });
