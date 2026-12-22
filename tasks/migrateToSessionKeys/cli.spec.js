@@ -238,9 +238,9 @@ describe('tasks/migrateToSessionKeys cli', () => {
       expect(result.stderr).toMatch(/--allow-production/);
     });
 
-    it('refuses lspl production also with --allow-production: it keeps Firebase Authentication', async () => {
-      const result = await run(['copy', '--project', 'lspl', '--env', 'production',
-        '--database-url', LSPL_PROD_URL, '--users', usersFile, '--report', reportFile, '--allow-production']);
+    it('refuses lsze production also with --allow-production: it keeps Firebase Authentication', async () => {
+      const result = await run(['copy', '--project', 'lsze', '--env', 'production',
+        '--database-url', 'https://lsze-prod-default-rtdb.europe-west1.firebasedatabase.app', '--users', usersFile, '--report', reportFile, '--allow-production']);
 
       expect(result.code).toBe(2);
       expect(result.opened).toEqual([]);
@@ -612,8 +612,8 @@ describe('tasks/migrateToSessionKeys cli', () => {
   });
 
   describe('a production environment', () => {
-    // A project whose production runs without Firebase Authentication (no
-    // real one does yet): lspl's test environment as its production
+    // A project whose production runs without Firebase Authentication:
+    // lspl's test environment as its production
     const loadProject = (name) => {
       const conf = projects.load(name);
       if (name !== 'lspl') {

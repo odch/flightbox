@@ -466,8 +466,8 @@ sign-in does (an address on the shared guest or kiosk user: below). Not for kios
 `t`, `guestOnly`), not offline, only on the origin of `appUrl`, and not after the pilot signed out of this web app
 (until their next sign-in here). Needs `loginForm` `email`. The login must register the client with this redirect
 URI (`FLIGHTBOX_WEB_CLIENTS` in `odch/flightbox-app`, services/login), e.g.
-`flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`; LSZE, LSZM, LSPL, LSZO and LSZT have it on test
-only.
+`flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`; LSZE, LSZM, LSPL, LSZO and LSZT have it on test,
+LSPL in production too.
 
 An address that is set on the shared guest or kiosk user (their sessions can set one with the public API key) never
 signs in as that session: here or with an e-mail code it is moved off the shared user, which gets a random
@@ -532,7 +532,8 @@ fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the fun
 locked for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app gets
 one first (below) or keeps theirs. Reading or writing the profile never fails the sign-in: the function logs a warning
 (`Central profile not taken over`, without token or profile) and signs the pilot in. LSZE, LSZM, LSPL, LSZO and LSZT
-have it on test only (`https://app.dev.flightbox.aero/flightbox/profile`).
+have it on test (`https://app.dev.flightbox.aero/flightbox/profile`), LSPL in production too
+(`https://app.flightbox.aero/flightbox/profile`).
 
 The app's profile comes into being by itself: asked for the profile of a pilot who has none there, or none with first
 and last name, the pilot app makes it of what the pilot saved at the aerodromes (`GET /api/app/profile` of every
@@ -725,7 +726,7 @@ the footer of the pages after it.
 Set it per environment. Needs `centralLogin.webClientId` (the silent sign-in, so `loginForm` `email` too) and
 `passkeysEnabled` off: the login keeps the pilots' passkeys. The functions deploy and the build of the app fail
 otherwise (`tasks/generateServerConfig.js`). The functions keep answering the e-mail code and passkey sign-in of this
-instance; only the page no longer offers them. Disabled by default. Enabled on `lspl` test.
+instance; only the page no longer offers them. Disabled by default. Enabled on `lspl`, in test and production.
 
 Example: `true` (in `environments.test`)
 
@@ -825,8 +826,8 @@ The Cypress specs run in this mode as well (FA6): `npm run cy:test:sessions` bui
 in a CI job of its own (`cypress/CYPRESS_TESTING_SETUP.md`, «The session run»). There `createTestEmailToken` also
 signs in the admin test address (`{user: 'admin'}`, only with `false`), as the static logins are refused.
 
-`lspl` sets it in its test environment (lspl test, FA7); its production keeps Firebase Authentication for now (it
-needs production clients of the central login first). The data of the Firebase uids is moved to the e-mail keys by
+`lspl` sets it in both environments (lspl test since FA7, production before its go-live with the central login
+alone); production needs its clients at the central login of `app.flightbox.aero` deployed first. The data of the Firebase uids is moved to the e-mail keys by
 `tasks/migrateToSessionKeys` (see its README and the runbook below).
 
 **Switching a project**, in this order: the CI's `firebase deploy --only functions` runs without `--force` and

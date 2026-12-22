@@ -28,8 +28,8 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const SESSION_PROJECT = 'lspl';
 
-// lspl test runs without Firebase Authentication (FA7: firebaseAuth false
-// in projects/lspl.json, with centralLoginOnly as the switch needs); the
+// lspl runs without Firebase Authentication (FA7: firebaseAuth false in
+// both environments of projects/lspl.json, with centralLoginOnly as the switch needs); the
 // build of its test environment is the session build of a real instance.
 // No project file is changed by this spec.
 
@@ -136,11 +136,11 @@ describe('a build of session mode (firebaseAuth: false)', () => {
       expect(definitions.__CONF__.firebaseAuth).toBe(true);
     });
 
-    it('takes lspl test as it is: its project file sets firebaseAuth: false', () => {
+    it('takes lspl as it is: its project file sets firebaseAuth: false', () => {
       const { environments } = require('../projects').load(SESSION_PROJECT);
 
       expect(environments.test.firebaseAuth).toBe(false);
-      expect(environments.production).not.toHaveProperty('firebaseAuth');
+      expect(environments.production.firebaseAuth).toBe(false);
     });
 
     it('defines __FIREBASE_AUTH__ false where the project sets firebaseAuth: false', () => {

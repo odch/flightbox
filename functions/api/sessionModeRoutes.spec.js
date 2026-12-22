@@ -62,7 +62,7 @@ const { createMemorySessionStore } = require('../sessions/adapters/memorySession
 const LOGIN_TOKEN = 'login.eyJzdWIiOiJzdWItMSJ9.signature';
 
 // lspl test with every feature of the api function on, without Firebase
-// Authentication (as lspl production will start).
+// Authentication (as lspl production starts).
 const CONFIG = Object.freeze({
   ...buildServerConfig('lspl', projects.load('lspl'), 'test'),
   firebaseAuth: false,
