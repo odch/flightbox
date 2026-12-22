@@ -256,7 +256,7 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
 | `POST` | `/api/auth/central` | anyone with the login's code | The app's silent sign-in through the central login: `{code, codeVerifier, nonce}` → `{token}`, a Firebase custom token; with `centralLogin.profileUrl` it takes the pilot's profile over from the pilot app (`projects/Configuration.md`, `centralLogin.webClientId`) |
 | `POST` | `/api/auth/central/token` | anyone with a sign-in token of the pilot app | The app's sign-in from the pilot app's link: `{token}` (for this instance, scope `sign-in`, once) → `{token}`, a Firebase custom token (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
-| `POST` | `/api/auth/central/profile` | user (not guest or kiosk) with a profile token of the pilot app for their verified address | Takes the pilot's profile over from the pilot app with the profile token of the pilot app's link: `{token}` (for `centralLogin.profileUrl`, scope `pilot-profile:read`) → `{applied}` (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
+| `POST` | `/api/auth/central/profile` | user (not guest or kiosk) with a profile token of the pilot app or the login's code, for their verified address | Takes the pilot's profile over from the pilot app: with the profile token of the pilot app's link, `{token}` (for `centralLogin.profileUrl`, scope `pilot-profile:read`), or the login's answer to the web app, `{code, codeVerifier, nonce}`, which signs no one in → `{applied}` (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
 
 *Anyone* needs no authentication, *user* the Firebase ID token of a logged-in user, *admin* that of an admin,
 *central login* an access token of the Flightbox account where the project sets `centralLogin`
@@ -835,11 +835,12 @@ language or privacy settings. Errors are JSON as for the [movement writes](#move
 `shared-session` (guest and kiosk), `500 internal`.
 
 `PUT /api/app/profile` (only an access token of the central login with the scope `profile:write`, which the login
-gives the pilot app's own sign-in, not AI clients; only on an instance with `centralLogin.profileUrl`, which keeps
+gives the pilot app alone, not AI clients; only on an instance with `centralLogin.profileUrl`, which keeps
 the profile the same as the pilot app and answers `centralLogin.profileSync: true` in `GET /api/app/config`:
 elsewhere the web app edits the profile itself, the route does not exist and a `PUT` gets the HTML `404` of an
 unknown route, not a JSON error): the pilot app sends the pilot's profile after the pilot changed it there or
-completed its welcome step with a new profile, `{"profile": {"givenName", "familyName", "phone", "aircraft"}}` as its
+completed its welcome step with a new profile, or after the app made it itself of the pilot's profiles at the
+aerodromes, `{"profile": {"givenName", "familyName", "phone", "aircraft"}}` as its
 profile endpoint for Flightbox answers it. It is taken over into the profile of the app's user with the token's
 verified e-mail address (as for `GET`: a user whose address is not verified, or disabled, counts as none, and so do
 the shared guest and kiosk users; in session mode the e-mail key of the address) as the silent sign-in takes it over

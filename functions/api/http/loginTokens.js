@@ -26,7 +26,7 @@ const MOVEMENT_SCOPES = Object.freeze(['movements:write', 'movements:read']);
 const PROFILE_READ_SCOPE = 'profile:read';
 // The pilot app's profile of the pilot, to keep this instance's the same
 // (PUT /app/profile, functions/pilotApp); the login grants it to the pilot
-// app's own sign-in only, never to an MCP client.
+// app alone, never to an MCP client.
 const PROFILE_WRITE_SCOPE = 'profile:write';
 const ACCEPTED_SCOPES = Object.freeze([...MOVEMENT_SCOPES, PROFILE_READ_SCOPE, PROFILE_WRITE_SCOPE]);
 const CLOCK_TOLERANCE_SECONDS = 30;

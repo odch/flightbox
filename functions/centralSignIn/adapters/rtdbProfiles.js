@@ -1,5 +1,7 @@
 'use strict';
 
+const { wantsCentralProfile } = require('../../account/domain/profile');
+
 // The pilot's profile in the Realtime Database (/profiles/<uid>), as the
 // silent sign-in and the pilot app's PUT /app/profile (functions/pilotApp)
 // take it over from the pilot app. Written with the Admin SDK; the web app
@@ -63,6 +65,11 @@ function withValues(profile, values) {
  * profile removed meanwhile does not come into being again. Resolves true
  * when it took the profile over, false when there is none (no value, or
  * one that is no object), which it leaves as it is.
+ *
+ * takeOverEmpty(uid, fields, {email, now}): the same, but only where the
+ * pilot saved nothing yet (account/domain/profile.js wantsCentralProfile;
+ * also without a profile), in one transaction too. Resolves true when it
+ * took the profile over, false when there is something, which stays.
  */
 function createRtdbProfiles({ db }) {
   return {
@@ -81,6 +88,18 @@ function createRtdbProfiles({ db }) {
       const { committed, snapshot } = await db().ref(path)
         .transaction(current => (isProfile(current) ? withValues(current, values) : current));
       return committed === true && isProfile(snapshot.val());
+    },
+
+    async takeOverEmpty(uid, fields, options) {
+      const path = profilePath(uid);
+      const values = takeOverValues(fields, options);
+      // Of the last run, the one with the stored value (as above)
+      let empty = false;
+      await db().ref(path).transaction(current => {
+        empty = wantsCentralProfile(current);
+        return empty ? withValues(isProfile(current) ? current : {}, values) : current;
+      });
+      return empty;
     },
   };
 }

@@ -11,6 +11,7 @@ const { AUTH_MODES, authModeOf } = require('../../api/http/authMode');
 const { sessionAnswerOf } = require('../../sessions/http/sessionAnswer');
 const { appAuth } = require('../../api/http/appAuth');
 const { validateCentralLogin } = require('../../api/http/centralLoginConfig');
+const { centralSignInConfigOf, takesAppProfile } = require('./centralSignInConfig');
 const { signInRequestOf } = require('../domain/signInRequest');
 const { signInTokenRequestOf, MAX_LENGTH: MAX_TOKEN_LENGTH } = require('../domain/signInTokenRequest');
 const { CentralSignInRejected } = require('../domain/errors');
@@ -35,23 +36,6 @@ const TOKEN_PATHS = ['/auth/central/token', '/api/auth/central/token'];
 const PROFILE_PATHS = ['/auth/central/profile', '/api/auth/central/profile'];
 const BODY_LIMIT_BYTES = 2048;
 const TOKEN_BODY_LIMIT_BYTES = MAX_TOKEN_LENGTH + 64;
-
-/**
- * Returns `config` (the generated config's centralSignIn, see
- * tasks/generateServerConfig.js buildCentralSignIn) when it has the four
- * fields (and profileUrl, if any, is a string), else null. The deploy
- * checked it; a broken file disables the route instead of breaking the api
- * function.
- */
-function centralSignInConfigOf(config) {
-  const fields = ['issuer', 'jwksUri', 'clientId', 'redirectUri'];
-  if (config === null || typeof config !== 'object'
-    || !fields.every(field => typeof config[field] === 'string' && config[field] !== '')
-    || (config.profileUrl !== undefined && (typeof config.profileUrl !== 'string' || config.profileUrl === ''))) {
-    return null;
-  }
-  return config;
-}
 
 /**
  * The sign-in port of the auth mode (application/signInAccount.js), chosen
@@ -133,17 +117,27 @@ function createProfileTakeOver(config, loginConfig, { db = getDatabase, fetchImp
     profileUrl: config.profileUrl,
     ...(fetchImpl ? { fetchImpl } : {}),
   });
+  const login = createLoginClient({ ...config, fetchImpl });
+  const idTokens = createIdTokenVerifier({ ...config, fetchImpl });
   const appProfiles = createAppProfiles({ profileUrl: config.profileUrl, ...(fetchImpl ? { fetchImpl } : {}) });
   const profiles = createRtdbProfiles({ db });
   return (request, session) => takeOverAppProfile({
     request,
     session,
     profileTokens,
+    login,
+    idTokens,
     appProfiles,
     profiles,
     aircraftCategories,
   });
 }
+
+// Why nothing was taken over (takeOverAppProfile), for the log
+const NOT_TAKEN_OVER = Object.freeze({
+  'no-profile': 'Pilot app has no profile to take over',
+  'not-empty': 'Profile not taken over from the pilot app: not empty here meanwhile',
+});
 
 function profileHandler(takeOver) {
   return asyncRoute(async (req, res) => {
@@ -152,7 +146,7 @@ function profileHandler(takeOver) {
     if (!actor || actor.isGuest || actor.isKiosk) {
       throw new ApiError('permission-denied', 'Personal sessions only', { reason: 'personal-session-required' });
     }
-    const request = signInTokenRequestOf(req.body);
+    const request = signInTokenRequestOf(req.body) || signInRequestOf(req.body);
     if (!request) {
       throw new ApiError('invalid-argument', 'Invalid profile request', { reason: 'invalid-body' });
     }
@@ -161,13 +155,13 @@ function profileHandler(takeOver) {
       result = await takeOver(request, { uid: actor.uid, email: actor.email, emailVerified: actor.emailVerified });
     } catch (error) {
       if (error instanceof CentralSignInRejected) {
-        // The reason names the check, never the token or an address.
+        // The reason names the check, never the token, the code or an address.
         logger.warn('Profile token rejected', { requestId: req.requestId, reason: error.message });
         throw new ApiError('permission-denied', 'Profile not taken over', { reason: 'profile-token-rejected' });
       }
       throw error;
     }
-    logger.info(result.applied ? 'Profile taken over from the pilot app' : 'Pilot app has no profile to take over', {
+    logger.info(result.applied ? 'Profile taken over from the pilot app' : NOT_TAKEN_OVER[result.reason], {
       requestId: req.requestId,
       uid: loggableUid(actor.uid),
     });
@@ -225,19 +219,22 @@ function signInHandler(signIn, requestOf, answerOf) {
  * reached.
  *
  * POST /auth/central/profile (also under /api), where centralLogin is valid
- * and centralSignIn has a profileUrl: the pilot app's link also carries a
- * profile token (adapters/profileTokens.js); once the pilot is signed in
- * here, the web app sends it ({token}) with the session's Firebase ID token
- * or, in session mode, its session token (`Authorization: Bearer`), and
- * the pilot app's profile becomes the session user's profile, as with the
- * silent sign-in
- * (application/takeOverAppProfile.js). Answers {applied: true} or
- * {applied: false, reason: 'no-profile'} (no usable profile in the pilot
- * app). 401 without a valid ID token, 403
- * for guest and kiosk sessions and for a token that is not such a token,
- * has expired or names another address than the session's, 400 for a
- * malformed body, 500 when the login's keys, the pilot app or the database
- * fail.
+ * and centralSignIn has a profileUrl (centralSignInConfig.js
+ * takesAppProfile): the pilot app's profile becomes the profile of the
+ * pilot signed in here, as with the silent sign-in
+ * (application/takeOverAppProfile.js). With the session's Firebase ID token
+ * or, in session mode, its session token (`Authorization: Bearer`), the web
+ * app sends either {token}, the profile token of the pilot app's link
+ * (adapters/profileTokens.js), or {code, codeVerifier, nonce}, the login's
+ * answer to its request in the background, as POST /auth/central takes it,
+ * where the profile here is empty (GET /users/me/session
+ * centralProfileWanted, functions/account). Signs no one in. Answers
+ * {applied: true} or {applied: false, reason}: 'no-profile' (no usable
+ * profile in the pilot app), or with a code 'not-empty' (something saved
+ * here meanwhile, which stays). 401 without a valid session, 403 for guest and
+ * kiosk sessions and where token or code do not hold, have expired or are
+ * for another address than the session's, 400 for a malformed body, 500
+ * when the login, the pilot app or the database fail.
  *
  * `options`: {authMode, sessions, auth, db, fetchImpl, now} of the
  * composition (functions/api/index.js decides the mode once); without
@@ -266,7 +263,7 @@ function registerCentralSignInRoutes(app, projectConfig, options = {}) {
     const tokenSignIn = options.tokenSignIn || createTokenSignIn(loginConfig, { ...options, signInPort });
     app.post(TOKEN_PATHS, requestId, jsonBody({ limit: TOKEN_BODY_LIMIT_BYTES }),
       signInHandler(tokenSignIn, signInTokenRequestOf, answerOf));
-    if (config.profileUrl) {
+    if (takesAppProfile(projectConfig)) {
       const takeOver = options.profileTakeOver || createProfileTakeOver(config, loginConfig, { aircraftCategories, ...options });
       const authenticate = appAuth({
         ...(options.auth ? { auth: options.auth } : {}),

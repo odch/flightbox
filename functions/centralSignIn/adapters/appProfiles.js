@@ -5,7 +5,10 @@
 // and aircraft, for the login's access token of the silent sign-in (scope
 // pilot-profile:read).
 
-const FETCH_TIMEOUT_MS = 5000;
+// The pilot waits meanwhile. For a pilot without a profile there the pilot
+// app makes one first, of the pilot's profiles at the aerodromes, which
+// takes it up to 16 s (apps/web application/profileCompletion.ts there).
+const FETCH_TIMEOUT_MS = 20000;
 
 /**
  * fetchProfile(accessToken) → the pilot app's profile of the token's pilot

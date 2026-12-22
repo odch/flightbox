@@ -3,19 +3,14 @@
 const { normalizeEmail } = require('../../auth/signInEmail');
 const { CentralSignInRejected } = require('../domain/errors');
 const { centralProfileOf } = require('../domain/centralProfile');
+const { redeemLoginAnswer } = require('./redeemLoginAnswer');
 const { signInAccount } = require('./signInAccount');
-
-// The login's scope for the pilot app's profile endpoint (odch/flightbox-app,
-// services/login PILOT_PROFILE_SCOPE). With it the access token is for that
-// endpoint, and the ID token carries the e-mail claims.
-const PILOT_PROFILE_SCOPE = 'pilot-profile:read';
-
-const hasScope = (scope, wanted) => String(scope || '').split(' ').includes(wanted);
 
 /**
  * Signs the pilot the login sent back in to this instance:
- *  1. redeems the code with the PKCE verifier (login.redeemCode);
- *  2. checks the ID token (signature, issuer, this client, nonce);
+ *  1. redeems the code with the PKCE verifier, and
+ *  2. checks the ID token (signature, issuer, this client, nonce;
+ *     redeemLoginAnswer.js);
  *  3. takes the verified address from the ID token when the access token is
  *     for the pilot app's profile (pilot-profile:read), else from userinfo
  *     for the same account;
@@ -46,13 +41,8 @@ async function signInWithCentralLogin({
   now = () => new Date(),
   onProfileFailure = () => {},
 }) {
-  const { idToken, accessToken, scope } = await login.redeemCode({
-    code: request.code,
-    codeVerifier: request.codeVerifier,
-  });
-  const claims = await idTokens.verify(idToken, { nonce: request.nonce });
-  const withProfile = hasScope(scope, PILOT_PROFILE_SCOPE);
-  const identity = withProfile ? claims : await login.userinfo(accessToken);
+  const { claims, accessToken, forProfile } = await redeemLoginAnswer({ request, login, idTokens });
+  const identity = forProfile ? claims : await login.userinfo(accessToken);
   if (identity.sub !== claims.sub) {
     throw new CentralSignInRejected('userinfo of another account');
   }
@@ -64,7 +54,7 @@ async function signInWithCentralLogin({
     throw new CentralSignInRejected('no usable e-mail');
   }
   const { uid, credential } = await signInAccount({ issuer, users }, { email, sub: claims.sub });
-  if (withProfile && appProfiles && profiles) {
+  if (forProfile && appProfiles && profiles) {
     try {
       const fields = centralProfileOf(await appProfiles.fetchProfile(accessToken), { aircraftCategories });
       if (fields) {
@@ -77,4 +67,4 @@ async function signInWithCentralLogin({
   return credential;
 }
 
-module.exports = { signInWithCentralLogin, CentralSignInRejected, PILOT_PROFILE_SCOPE };
+module.exports = { signInWithCentralLogin };

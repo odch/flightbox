@@ -1,5 +1,6 @@
 'use strict';
 
+const { PILOT_PROFILE_SCOPE } = require('../domain/pilotProfileScope');
 const { createLinkTokenVerifier } = require('./linkTokens');
 
 // Profile tokens of the pilot app ("Flightbox … öffnen", odch/flightbox-app):
@@ -10,8 +11,6 @@ const { createLinkTokenVerifier } = require('./linkTokens');
 // endpoint checks it again. This check accepts no other token of the
 // login: not the web client's own (no act), nor one with further scopes,
 // nor one for another audience.
-
-const PILOT_PROFILE_SCOPE = 'pilot-profile:read';
 
 /**
  * verify(token) → {sub, email, jti, exp} for a profile token of the pilot
@@ -30,4 +29,4 @@ function createProfileTokenVerifier({ issuer, jwksUri, profileUrl, fetchImpl, no
   });
 }
 
-module.exports = { createProfileTokenVerifier, PILOT_PROFILE_SCOPE };
+module.exports = { createProfileTokenVerifier };
