@@ -8,6 +8,7 @@ import VerticalHeaderLayout from '../VerticalHeaderLayout'
 import ProfileForm from './ProfileForm'
 import AircraftList from './AircraftList'
 import PasskeyManager from './PasskeyManager'
+import useCentralProfile from './useCentralProfile'
 import type { Aircraft } from '../../modules/profile/migration'
 import type { Passkey } from '../../modules/auth'
 import { openCentralProfile } from '../../util/centralSignIn'
@@ -32,6 +33,11 @@ interface ProfilePageProps {
    * opens instead of this one.
    */
   centralEditUrl?: string | null;
+  /**
+   * An empty profile: the pilot app's, if there is one now, is to take its
+   * place before the form shows (useCentralProfile).
+   */
+  centralProfileWanted?: boolean;
   loadProfile: () => void;
   saveProfile: (values: Record<string, unknown>) => void;
   addAircraft: (aircraft: Aircraft) => void;
@@ -54,6 +60,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
   saving,
   savedCount,
   centralEditUrl = null,
+  centralProfileWanted = false,
   loadProfile,
   saveProfile,
   addAircraft,
@@ -71,6 +78,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
   removePasskey,
 }) => {
   const { t } = useTranslation();
+  const asking = useCentralProfile(profile, centralProfileWanted);
 
   useEffect(() => {
     loadProfile();
@@ -82,7 +90,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
     }
   }, [centralEditUrl]);
 
-  if (!profile || centralEditUrl) {
+  if (!profile || centralEditUrl || asking) {
     return <Centered><MaterialIcon icon="sync" rotate="left"/> {t('profile.loading')}</Centered>;
   }
 
