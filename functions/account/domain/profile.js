@@ -8,8 +8,9 @@ const { EMAIL_PATTERN } = require('../../auth/signInEmail');
 // below it). The database rules lock the node for clients, so the checks
 // here are the only gate for what a user writes into it.
 //
-// Stored keys: the texts memberNr, email, firstname, lastname, phone; the
-// language; privacyPolicyAcceptedAt (set by the server, once);
+// Stored keys: the texts memberNr, email (on some instances the address of
+// the sign-in, signInEmailOf), firstname, lastname, phone; the language;
+// privacyPolicyAcceptedAt (set by the server, once);
 // centralProfileSyncedAt (set by the central sign-in and by the pilot app's
 // PUT /app/profile, functions/pilotApp/application/updateOwnProfile.js;
 // never here); and the favourite aircraft `aircrafts`, a list of
@@ -127,12 +128,15 @@ function storedAircraft(entry) {
  * `aircrafts` when at least one aircraft has a registration, each exactly
  * {immatriculation, aircraftType, mtow, aircraftCategory} with null for what
  * is not set or of another type. Never the fields of the single-aircraft
- * shape nor any other key.
+ * shape nor any other key. With a `signInEmail` (signInEmailOf) `email` is
+ * that address, whatever is stored, also without a profile.
  */
-function profileView(stored) {
-  if (!isObject(stored)) {
-    return {};
-  }
+function profileView(stored, signInEmail = null) {
+  const view = storedView(isObject(stored) ? stored : {});
+  return signInEmail === null ? view : { ...view, email: signInEmail };
+}
+
+function storedView(stored) {
   const view = {};
   TEXT_FIELDS.filter(field => typeof stored[field] === 'string').forEach(field => {
     view[field] = stored[field];
@@ -148,6 +152,16 @@ function profileView(stored) {
     view.aircrafts = aircrafts;
   }
   return view;
+}
+
+/**
+ * Pure. The address the actor (of appAuth) signs in with where the profile
+ * has no other: on an instance that takes the pilot app's profile over
+ * (`policy.takesAppProfile`), as the pilot app has none and the takeover
+ * writes this one. Null elsewhere, where a pilot may enter any.
+ */
+function signInEmailOf(actor, policy) {
+  return policy.takesAppProfile === true && !isBlank(actor.email) ? actor.email : null;
 }
 
 const isBlank = value => typeof value !== 'string' || value.trim() === '';
@@ -308,10 +322,16 @@ function parseFields(body, parsers) {
  * field as a trimmed text, or null to remove it (null or blank), or
  * {validationErrors: [{field, reason}]}. Any other field, also the ones only
  * the server writes (privacyPolicyAcceptedAt, centralProfileSyncedAt) and
- * the aircraft, is an unknown-field.
+ * the aircraft, is an unknown-field. With a `signInEmail` (signInEmailOf)
+ * that address takes the place of an email in the body, which counts for
+ * nothing: it is the locked one of the profile page, or one entered for a
+ * movement whose details the web app offers to save.
  */
-function profileChangesOf(body) {
-  const { values, validationErrors } = parseFields(body, PROFILE_FIELDS);
+function profileChangesOf(body, signInEmail = null) {
+  const parsers = signInEmail === null
+    ? PROFILE_FIELDS
+    : new Map([...PROFILE_FIELDS, ['email', () => accepted(signInEmail)]]);
+  const { values, validationErrors } = parseFields(body, parsers);
   return validationErrors.length > 0 ? { validationErrors } : { changes: values };
 }
 
@@ -515,6 +535,7 @@ module.exports = {
   LIMITS,
   REASONS,
   profileView,
+  signInEmailOf,
   wantsCentralProfile,
   profileChangesOf,
   aircraftOf,

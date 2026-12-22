@@ -360,6 +360,7 @@
     "removeAircraft": "Remove",
     "noAircraft": "No aircraft saved.",
     "saveDetailsPrompt": "Save pilot info and aircraft so they're prefilled next time?",
+    "saveNameAndPhonePrompt": "Save name, phone and aircraft so they're prefilled next time?",
     "saveAircraftPrompt": "Save {{immatriculation}} to your profile?",
     "updateAircraftPrompt": "Update {{immatriculation}} in your profile?",
     "passkeysTitle": "Passkeys",

@@ -586,6 +586,11 @@ function at most 15 s, and starts as before when anything fails. A browser asks 
 a day, the silent sign-in's requests included, and not after the pilot signed out here. «Profil» asks in the same way
 before it shows the form, at most once a minute, for a pilot who saved their data at another aerodrome meanwhile.
 
+On an instance with `profileUrl` the e-mail address of a profile is the one the pilot signs in with, also of a profile
+kept here alone: the profile page shows it read-only, as the pilot app does. A pilot who wants another one for a
+movement or a message enters it there; the profile does not keep it. Only in a session without an address (sign-in
+with user name and password) it stays the pilot's to change.
+
 In the web app, for such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) «Profil» opens
 the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. After a departure
 or arrival with an aircraft the profile lacks, it asks as for any profile («HBXYZ im Profil speichern?») but saves

@@ -360,6 +360,7 @@
     "removeAircraft": "Entfernen",
     "noAircraft": "Noch keine Flugzeuge gespeichert.",
     "saveDetailsPrompt": "Pilotendaten und Flugzeug speichern für das nächste Mal?",
+    "saveNameAndPhonePrompt": "Name, Telefon und Flugzeug speichern für das nächste Mal?",
     "saveAircraftPrompt": "{{immatriculation}} im Profil speichern?",
     "updateAircraftPrompt": "{{immatriculation}} im Profil aktualisieren?",
     "passkeysTitle": "Passkeys",

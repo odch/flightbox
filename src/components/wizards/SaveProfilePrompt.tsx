@@ -6,7 +6,7 @@ import MaterialIcon from '../MaterialIcon';
 import SuccessMessage from '../SuccessMessage';
 import { addAircraft, updateAircraft, saveProfile, loadProfile } from '../../modules/profile';
 import { toAircraftsArray, Aircraft } from '../../modules/profile/migration';
-import { centralProfileAircraftUrl } from '../../util/centralSignIn';
+import { centralProfileAircraftUrl, hasSignInEmail } from '../../util/centralSignIn';
 
 const Bar = styled.div`
   display: inline-flex;
@@ -191,7 +191,9 @@ const SaveProfilePrompt: React.FC<SaveProfilePromptProps> = ({
   let onConfirm: () => void;
 
   if (!profileHasPersonalData) {
-    promptKey = 'profile.saveDetailsPrompt';
+    // Where the profile has the address of the sign-in, one entered for this
+    // movement is not kept
+    promptKey = hasSignInEmail(auth) ? 'profile.saveNameAndPhonePrompt' : 'profile.saveDetailsPrompt';
     onConfirm = () => {
       saveProfile({
         firstname: wizardValues.firstname || null,
