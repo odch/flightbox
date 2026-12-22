@@ -6,8 +6,11 @@ const MAX_EMAIL_LENGTH = 254;
 // brackets. The address is handed to nodemailer, which would parse e.g.
 // 'a1,victim@example.com' as several recipients, each variation of the filler
 // getting its own rate limit. The pattern also cannot backtrack, so a huge
-// input cannot tie up the function.
-const EMAIL_PATTERN = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@([a-z0-9-]+\.)+[a-z]{2,}$/;
+// input cannot tie up the function. A movement and the profile take the same
+// addresses, also written with capitals (movements/domain/validateMovement.js,
+// account/domain/profile.js), and so does the web app's form for a movement
+// (src/util/emails.ts).
+const EMAIL_PATTERN = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@([a-z0-9-]+\.)+[a-z]{2,}$/i;
 
 /**
  * Returns the trimmed, lower-cased email, or null if it is not a valid
@@ -46,6 +49,7 @@ const mailboxKey = (email) => {
 };
 
 module.exports = {
+  EMAIL_PATTERN,
   mailboxKey,
   normalizeEmail,
 };

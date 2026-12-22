@@ -1,21 +1,9 @@
 global.__FIREBASE_API_KEY__ = 'test-api-key';
-global.__FIREBASE_DATABASE_URL__ = 'https://test-db.firebaseio.com';
-global.__FIREBASE_DATABASE_NAME__ = 'test-db';
 global.__FIREBASE_PROJECT_ID__ = 'test-project';
 
 jest.mock('firebase/app', () => ({
   initializeApp: jest.fn(),
   getApps: jest.fn(() => []),
-}));
-
-jest.mock('firebase/database', () => ({
-  getDatabase: jest.fn(),
-  ref: jest.fn(),
-  query: jest.fn(),
-  orderByKey: jest.fn(),
-  get: jest.fn(),
-  push: jest.fn(),
-  remove: jest.fn(),
 }));
 
 jest.mock('firebase/auth', () => ({
@@ -29,7 +17,6 @@ jest.mock('firebase/auth', () => ({
 }));
 
 import { initializeApp, getApps } from 'firebase/app';
-import { getDatabase, ref, query, orderByKey, get } from 'firebase/database';
 import {
   getAuth,
   onAuthStateChanged,
@@ -37,71 +24,115 @@ import {
   signOut,
   setPersistence,
 } from 'firebase/auth';
-import firebaseDefault, {
+import {
   watchAuthState,
   authenticate,
   requestSignInCode,
   verifyOtpCode,
   unauth,
-  loadValue,
   getIdToken,
   isSignedIn,
   currentUid,
 } from './firebase';
+import * as firebaseModule from './firebase';
 
 describe('util/firebase', () => {
-  let mockDb;
-  let mockRef;
-  let mockQueryRef;
   let mockAuth;
 
   beforeEach(() => {
-    mockDb = { _type: 'db' };
-    mockRef = { _type: 'ref' };
-    mockQueryRef = { _type: 'queryRef' };
     mockAuth = {
       currentUser: { getIdToken: jest.fn() },
     };
 
     jest.clearAllMocks();
     (getApps as jest.Mock).mockReturnValue([]);
-    (getDatabase as jest.Mock).mockReturnValue(mockDb);
-    (ref as jest.Mock).mockReturnValue(mockRef);
-    (query as jest.Mock).mockReturnValue(mockQueryRef);
-    (orderByKey as jest.Mock).mockReturnValue('orderByKey_constraint');
     (getAuth as jest.Mock).mockReturnValue(mockAuth);
   });
 
-  describe('default export (firebase function)', () => {
-    it('returns a ref when called with a path', () => {
-      const result = firebaseDefault('/test');
-      expect(ref).toHaveBeenCalledWith(mockDb, '/test');
-      expect(result).toBe(mockRef);
-    });
-
-    it('returns root ref when called without path', () => {
-      const result = (firebaseDefault as any)();
-      expect(ref).toHaveBeenCalledWith(mockDb, '/');
-      expect(result).toBe(mockRef);
-    });
-
-    it('returns root ref when null path provided', () => {
-      const result = firebaseDefault(null);
-      expect(ref).toHaveBeenCalledWith(mockDb, '/');
-      expect(result).toBe(mockRef);
-    });
-
+  describe('initialization', () => {
     it('calls initializeApp when apps list is empty', () => {
       (getApps as jest.Mock).mockReturnValue([]);
-      firebaseDefault('/test');
+      watchAuthState(jest.fn());
       expect(initializeApp).toHaveBeenCalled();
     });
 
     it('does not call initializeApp when already initialized', () => {
       (getApps as jest.Mock).mockReturnValue([{}]);
-      firebaseDefault('/test');
+      watchAuthState(jest.fn());
       expect(initializeApp).not.toHaveBeenCalled();
     });
+
+    // Firebase Auth needs the API key only: the client reaches its data
+    // through the app API and knows no database URL.
+    it('passes initializeApp the API key and no database URL', () => {
+      watchAuthState(jest.fn());
+
+      expect(initializeApp).toHaveBeenCalledTimes(1);
+      expect(initializeApp).toHaveBeenCalledWith({ apiKey: 'test-api-key' });
+      expect((initializeApp as jest.Mock).mock.calls[0][0]).not.toHaveProperty('databaseURL');
+    });
+  });
+
+  // The Cypress specs reach the app through window.firebase: they sign in
+  // and out, and go through the app API for their data. No database
+  // reference is handed out (getRef is gone).
+  describe('Cypress bridge', () => {
+    const BRIDGE = [
+      'apiRequest',
+      'authenticate',
+      'changeSettingList',
+      'getIdToken',
+      'loadSetting',
+      'loadSettingList',
+      'saveSetting',
+      'unauth',
+    ];
+
+    const loadFreshModule = () => {
+      jest.isolateModules(() => {
+        require('./firebase');
+      });
+    };
+
+    afterEach(() => {
+      delete (window as any).Cypress;
+      delete (window as any).firebase;
+    });
+
+    it('has exactly the sign-in and app API members under Cypress', () => {
+      (window as any).Cypress = {};
+      delete (window as any).firebase;
+
+      loadFreshModule();
+
+      const bridge = (window as any).firebase;
+      expect(Object.keys(bridge).sort()).toEqual(BRIDGE);
+      BRIDGE.forEach(name => expect(typeof bridge[name]).toBe('function'));
+    });
+
+    it('hands out no database reference', () => {
+      (window as any).Cypress = {};
+      delete (window as any).firebase;
+
+      loadFreshModule();
+
+      expect((window as any).firebase.getRef).toBeUndefined();
+    });
+
+    it('is not set up outside Cypress', () => {
+      delete (window as any).Cypress;
+      delete (window as any).firebase;
+
+      loadFreshModule();
+
+      expect((window as any).firebase).toBeUndefined();
+    });
+  });
+
+  // The database reference helper was the direct write path of the
+  // movements; the app now saves them through the API.
+  it('has no default export', () => {
+    expect((firebaseModule as any).default).toBeUndefined();
   });
 
   describe('watchAuthState', () => {
@@ -285,17 +316,11 @@ describe('util/firebase', () => {
     });
   });
 
+  // The last database read of the operator check (a row by path) goes
+  // through the app API: no generic value loader is left.
   describe('loadValue', () => {
-    it('resolves with snapshot from firebase ref', async () => {
-      const mockSnapshot = { val: () => ({ data: 'test' }) };
-      (get as jest.Mock).mockResolvedValue(mockSnapshot);
-
-      const result = await loadValue('/some/path');
-      expect(result).toBe(mockSnapshot);
-      expect(ref).toHaveBeenCalledWith(mockDb, '/some/path');
-      expect(orderByKey).toHaveBeenCalled();
-      expect(query).toHaveBeenCalledWith(mockRef, 'orderByKey_constraint');
-      expect(get).toHaveBeenCalledWith(mockQueryRef);
+    it('is gone', () => {
+      expect((firebaseModule as any).loadValue).toBeUndefined();
     });
   });
 

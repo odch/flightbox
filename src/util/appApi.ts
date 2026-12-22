@@ -1,11 +1,15 @@
 // Requests to the app API of the Cloud Functions (functions/api) with the
-// user's Firebase ID token. Errors come in the envelope of
-// functions/api/http/errors.js: {error: {code, message, details: {reason}}}.
+// user's bearer token: the Firebase ID token, or in session mode
+// (firebaseAuth: false) the session token (util/sessionAuthClient.ts).
+// Errors come in the envelope of functions/api/http/errors.js:
+// {error: {code, message, details: {reason}}}.
 // Most routes answer JSON (appApiRequest); a file such as a CSV report is
 // read as text (appApiText).
 
+import {functionsUrl} from './functionsUrl';
+
 const apiUrl = (path: string) =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/${path}`;
+  functionsUrl(`api/${path}`);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -48,6 +52,33 @@ async function answerOf(res: Response): Promise<Record<string, any>> {
   return answer !== null && typeof answer === 'object' && !Array.isArray(answer) ? answer : {};
 }
 
+// Session mode: hears of every 401 with the token it was sent with, so
+// that the session client forgets a session the server ended (expired,
+// revoked). Set by util/sessionAuthClient.ts alone; none in Firebase mode,
+// where Firebase refreshes its own tokens.
+type UnauthorizedListener = (token: string) => void;
+let unauthorizedListener: UnauthorizedListener | null = null;
+
+export function setUnauthorizedListener(listener: UnauthorizedListener | null): void {
+  unauthorizedListener = listener;
+}
+
+// The status of any request to the functions with the user's `token` as
+// its bearer: a 401 is reported to the session client (session mode).
+// Every module that sends the token with a fetch of its own calls it, so
+// that every refusal of the session signs the app out, not only those of
+// appApiRequest and appApiText. Nothing in Firebase mode.
+export function noteRefusal(status: number, token: string | null | undefined): void {
+  if (status !== 401 || typeof token !== 'string' || token === '' || !unauthorizedListener) {
+    return;
+  }
+  try {
+    unauthorizedListener(token);
+  } catch (e) {
+    // The request rejects with its own error either way
+  }
+}
+
 export type AppApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface AppApiOptions {
@@ -82,6 +113,7 @@ async function send<T>(
       ...(controller ? { signal: controller.signal } : {}),
     });
     if (!res.ok) {
+      noteRefusal(res.status, token);
       const { reason, details } = await refusalOf(res);
       throw new AppApiError(`Failed to ${method} ${path}: ${res.status}`, res.status, reason, details);
     }

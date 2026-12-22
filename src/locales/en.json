@@ -62,6 +62,7 @@
     "otpChangeEmail": "Wrong email address? Change it here",
     "signInWithPasskey": "Sign in with passkey",
     "passkeyFailure": "Passkey sign-in failed",
+    "passkeyEmailNotVerified": "Your email address is not confirmed yet. Sign in once with a code sent by email above; after that your passkey works again.",
     "useEmailCodeInstead": "Use email code instead",
     "centralConfirmTitle": "Sign in with the Flightbox app",
     "centralConfirmText": "You will be signed in as <bold>{{email}}</bold>.",
@@ -70,6 +71,10 @@
     "centralText": "With your Flightbox account you sign in at every aerodrome with Flightbox, with a passkey or a code by email.",
     "centralHint": "No account yet? It is created when you first sign in.",
     "centralGuestHint": "As a guest, you only record your arrival and departure. You will not see the recorded movements afterwards."
+  },
+  "emailConfirmation": {
+    "text": "Your email address is not confirmed yet. Until you confirm it with a code sent by email, you cannot see or record your movements. You will be signed out and receive the code by email.",
+    "button": "Confirm with a code"
   },
   "hints": {
     "departureBeforeStart_text": "departure before takeoff",
@@ -116,6 +121,7 @@
     "noMovements": "No movements found.",
     "loading": "Loading movements ...",
     "loadingFailed": "Failed to load movements.",
+    "listTruncated": "The period holds more movements than can be shown; only the newest are shown. Please narrow the period.",
     "groups": {
       "tomorrow": "From tomorrow",
       "today": "Today",
@@ -206,13 +212,23 @@
   "commitFailure": {
     "heading": "Save failed",
     "message": "The data could not be saved.",
-    "closeButton": "Close"
+    "closeButton": "Close",
+    "notSent": "No connection: the movement was not sent. Your entries are kept; save again once the connection is back.",
+    "unknownOutcome": "It is not known whether the movement was saved. Check the movement list before saving again, or it may be recorded twice.",
+    "unknownOutcomeShared": "It is not known whether the movement was saved. Your entries are kept; save again. If the movement is then recorded twice, the aerodrome staff will remove the duplicate.",
+    "retry": "The change could not be confirmed. Your entries are kept; you can save again.",
+    "signIn": "Your sign-in is no longer valid. Note your entries and sign in again.",
+    "notAllowed": "You may not save this movement.",
+    "notFound": "This movement no longer exists; it was probably deleted.",
+    "locked": "The movement lies in a locked period and can no longer be saved.",
+    "invalid": "These entries were not accepted:"
   },
   "wizard": {
     "next": "Next",
     "back": "Back",
     "cancel": "Cancel",
     "loading": "Please wait ...",
+    "saving": "Saving ...",
     "aircraftListsFailed": "The aircraft lists could not be loaded.",
     "retry": "Try again",
     "save": "Save",
@@ -286,7 +302,20 @@
       "checkoutCta": "Pay now",
       "twintMessage": "Please transfer the landing fee due via the displayed TWINT QR code.",
       "cardExternalMessage": "Please pay the landing fee due via the card reader.",
-      "cashMessage": "Please deposit the landing fee due in the letterbox in front of the office and label the envelope with the reference number {{referenceNumber}}."
+      "cashMessage": "Please deposit the landing fee due in the letterbox in front of the office and label the envelope with the reference number {{referenceNumber}}.",
+      "loadFailed": "The payment options could not be loaded.",
+      "retry": "Try again",
+      "noAnswer": "The card reader does not answer. The payment was cancelled, please try again.",
+      "cancelFailed": "The cancellation could not be confirmed. Please check the card reader.",
+      "chooseFailed": "The payment method could not be saved. Please try again.",
+      "locked": "This arrival is locked, its payment method can no longer be chosen.",
+      "alreadySettled": "The landing fee is already paid or its payment arranged.",
+      "amountDue": "Landing fee due: {{amount}}",
+      "unknown": "No answer received. Please check whether the card reader shows a payment before you choose again.",
+      "unknownChoice": "No answer received. The page shows what is recorded. Please check it before you choose again.",
+      "feeNotComputable": "This payment method is currently not possible for this arrival. Please choose another one.",
+      "unavailable": "The landing fee of this arrival cannot be paid here.",
+      "checkoutCancelled": "The payment was cancelled. You can choose a payment method again."
     }
   },
   "message": {
@@ -331,6 +360,7 @@
     "removeAircraft": "Remove",
     "noAircraft": "No aircraft saved.",
     "saveDetailsPrompt": "Save pilot info and aircraft so they're prefilled next time?",
+    "saveNameAndPhonePrompt": "Save name, phone and aircraft so they're prefilled next time?",
     "saveAircraftPrompt": "Save {{immatriculation}} to your profile?",
     "updateAircraftPrompt": "Update {{immatriculation}} in your profile?",
     "passkeysTitle": "Passkeys",

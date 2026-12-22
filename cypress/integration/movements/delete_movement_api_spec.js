@@ -3,12 +3,15 @@
 // shared access (loginForm usernamePassword, see CYPRESS_TESTING_SETUP.md):
 // every signed-in user may delete any unlocked movement there, so the
 // refusal of a foreign user (404) is covered by the unit tests on lsze
-// (functions/movements/http/movementRoutes.spec.js) and the rules parity
-// test; here: the API path, 404 for what is gone or of another type, the
-// refusal of a guest (403 shared-session) and the lock (409, shown in the
-// dialog).
-const AUTH_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/auth';
-const API_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/api';
+// (functions/movements/http/movementRoutes.spec.js) and the domain's
+// delete cases (functions/movements/domain/testing/readCases.js,
+// decideDelete.spec.js); here: the API path, 404 for what is gone or of
+// another type, the refusal of a guest (403 shared-session) and the lock
+// (409, shown in the dialog).
+import { functionsUrl, guestTokenOrSkip } from '../../support/runConfig';
+
+// The app API of the run's functions (support/runConfig.js)
+const apiUrl = path => functionsUrl(`api/${path}`);
 const DELETE_DEPARTURE = '**/api/app/movements/departures/*';
 const apiStatus = (win, method, path) =>
   win.firebase.apiRequest(method, path).then(() => 200, e => e.status);
@@ -33,7 +36,6 @@ describe('movements', () => {
     const departure = {
       immatriculation: 'HBKOF',
       dateTime,
-      negativeTimestamp: -now.getTime(),
       departureRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -61,13 +63,10 @@ describe('movements', () => {
 
     before(() => {
       signInAsAdmin();
-      // Seeded directly in the database (an admin may still write
-      // /departures and /arrivals there)
-      cy.window().then(win =>
-        win.firebase.getRef('/departures').push(departure).then(ref => {
-          departureKey = ref.key;
-        })
-      );
+      // Seeded through the app API, as the app saves a movement
+      cy.createMovement('departure', departure).then(ref => {
+        departureKey = ref.key;
+      });
       // Read only, never written or rotated: the token is the shared
       // project's, and a rotation revokes the guest sessions there.
       cy.window().then(win =>
@@ -109,14 +108,10 @@ describe('movements', () => {
     });
 
     it('refuses a guest with 403 shared-session', function () {
-      if (!guestToken) {
-        this.skip();
-      }
+      guestTokenOrSkip(this, guestToken);
 
       cy.logout();
-      cy.request('POST', AUTH_URL, { mode: 'guest_token', token: guestToken }).then(response => {
-        cy.window().then(win => win.firebase.authenticate(response.body.token, true));
-      });
+      cy.loginGuest(guestToken);
 
       cy.window()
         .then(win => apiRefusal(win, 'DELETE', departurePath()))
@@ -132,7 +127,7 @@ describe('movements', () => {
 
     it('answers 401 without a token and keeps the movement', () => {
       ['GET', 'DELETE'].forEach(method => {
-        cy.request({ method, url: `${API_URL}/${departurePath()}`, failOnStatusCode: false }).then(response => {
+        cy.request({ method, url: apiUrl(departurePath()), failOnStatusCode: false }).then(response => {
           expect(response.status).to.equal(401);
           expect(response.body.error.code).to.equal('unauthenticated');
         });

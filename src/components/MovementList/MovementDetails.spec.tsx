@@ -239,6 +239,42 @@ describe('MovementDetails', () => {
     expect(labels).toContain('movement.details.paymentMethod');
   });
 
+  it('shows an admin the stored payment method', () => {
+    renderWithTheme(
+      <MovementDetails
+        data={{
+          ...baseArrivalData,
+          landingFeeTotal: 50,
+          paymentMethod: { method: 'cash' },
+        }}
+        isHomeBase={false}
+        isAdmin={true}
+      />
+    );
+    const labels = screen.getAllByTestId('movement-field').map(f => f.getAttribute('data-label'));
+    expect(labels).toContain('movement.details.paymentMethod');
+    expect(screen.getByText(JSON.stringify({ method: 'cash' }))).toBeInTheDocument();
+  });
+
+  // The list view of others' arrivals reduces a settled payment to {} (the
+  // method withheld): an admin of the UI without the full row sees no
+  // empty payment method field.
+  it('shows an admin no payment method field for a payment reduced to {}', () => {
+    renderWithTheme(
+      <MovementDetails
+        data={{
+          ...baseArrivalData,
+          landingFeeTotal: 50,
+          paymentMethod: {},
+        }}
+        isHomeBase={false}
+        isAdmin={true}
+      />
+    );
+    const labels = screen.getAllByTestId('movement-field').map(f => f.getAttribute('data-label'));
+    expect(labels).not.toContain('movement.details.paymentMethod');
+  });
+
   it('shows memberNr when memberManagement is enabled', () => {
     global.__CONF__ = {
       ...global.__CONF__,

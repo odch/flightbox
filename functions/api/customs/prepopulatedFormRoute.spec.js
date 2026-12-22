@@ -13,6 +13,7 @@ jest.mock('../fbAuth', () => ({
   fbAuthExcludingShared: jest.fn((req, res, next) => {
     req.fbUserId = req.get('x-test-uid');
     req.fbUserEmail = req.get('x-test-email') || undefined;
+    req.fbUserEmailVerified = req.get('x-test-email-verified') === 'true';
     next();
   }),
 }));
@@ -107,13 +108,16 @@ describe('functions', () => {
       console.error.mockRestore();
     });
 
-    const request = (body, { uid = 'pilot-uid', email = 'pilot@example.com', path = PATHS[1] } = {}) =>
+    // An address is verified unless said otherwise (pilots sign in with an
+    // e-mail code, which proves it).
+    const request = (body, { uid = 'pilot-uid', email = 'pilot@example.com', verified = true, path = PATHS[1] } = {}) =>
       server.request(path, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(uid ? { 'x-test-uid': uid } : {}),
           ...(email ? { 'x-test-email': email } : {}),
+          ...(email && verified ? { 'x-test-email-verified': 'true' } : {}),
         },
         body: JSON.stringify(body),
       });
@@ -186,6 +190,23 @@ describe('functions', () => {
       expect(refPaths().filter(path => path.startsWith('/aerodromes') || path.startsWith('/settings'))).toEqual([]);
     });
 
+    it('answers 404 to another account with the owner\'s address unverified, without posting', async () => {
+      const response = await request({ movementType: 'departure', movementKey: 'k1' },
+        { uid: 'unverified-pilot-uid', email: 'pilot@example.com', verified: false });
+
+      await expectAnswer(response, 404, NOT_FOUND);
+      expect(post).not.toHaveBeenCalled();
+      expect(console.info).not.toHaveBeenCalled();
+    });
+
+    it('lets the owner with a verified address post the form', async () => {
+      const response = await request({ movementType: 'departure', movementKey: 'k1' },
+        { uid: 'pilot-uid', email: 'pilot@example.com', verified: true });
+
+      expect(response.status).toBe(200);
+      expect(post.mock.calls[0][1]).toEqual(DEPARTURE_PAYLOAD);
+    });
+
     it('answers 404 when nothing is stored', async () => {
       await expectAnswer(await request({ movementType: 'departure', movementKey: 'none' }), 404, NOT_FOUND);
       await expectAnswer(await request({ movementType: 'arrival', movementKey: 'k1' }), 404, NOT_FOUND);
@@ -220,6 +241,15 @@ describe('functions', () => {
 
       const withoutEmail = await request({ movementType: 'departure', movementKey: 'k1' }, { uid: 'static-uid', email: null });
       expect(withoutEmail.status).toBe(200);
+    });
+
+    it('lets a login with an unverified address post the form where access is shared', async () => {
+      config = SHARED;
+
+      const response = await request({ movementType: 'departure', movementKey: 'k1' },
+        { uid: 'other-uid', email: 'other@example.com', verified: false });
+      expect(response.status).toBe(200);
+      expect(post.mock.calls[0][1]).toEqual(DEPARTURE_PAYLOAD);
     });
 
     it('answers 404 for none also where access is shared', async () => {
@@ -267,10 +297,15 @@ describe('functions', () => {
     });
 
     describe('registerPrepopulatedFormRoute', () => {
+      it('needs the composition\'s legacyAuth', () => {
+        expect(() => registerPrepopulatedFormRoute(express(), PERSONAL, { db: () => database, post }))
+          .toThrow('registerPrepopulatedFormRoute needs legacyAuth');
+      });
+
       it('registers the handler behind fbAuthExcludingShared on both paths', async () => {
         const app = express();
         app.use(express.json());
-        registerPrepopulatedFormRoute(app, PERSONAL, { db: () => database, post });
+        registerPrepopulatedFormRoute(app, PERSONAL, { legacyAuth: { fbAuthExcludingShared }, db: () => database, post });
         const layers = app.router.stack.filter(layer => layer.route);
 
         expect(layers).toHaveLength(1);
@@ -283,13 +318,13 @@ describe('functions', () => {
         try {
           const own = await registered.request(PATHS[1], {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-test-uid': 'pilot-uid', 'x-test-email': 'pilot@example.com' },
+            headers: { 'Content-Type': 'application/json', 'x-test-uid': 'pilot-uid', 'x-test-email': 'pilot@example.com', 'x-test-email-verified': 'true' },
             body: JSON.stringify({ movementType: 'departure', movementKey: 'k1' }),
           });
           expect(own.status).toBe(200);
           const foreign = await registered.request(PATHS[0], {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-test-uid': 'other-uid', 'x-test-email': 'other@example.com' },
+            headers: { 'Content-Type': 'application/json', 'x-test-uid': 'other-uid', 'x-test-email': 'other@example.com', 'x-test-email-verified': 'true' },
             body: JSON.stringify({ movementType: 'departure', movementKey: 'k1' }),
           });
           expect(foreign.status).toBe(404);

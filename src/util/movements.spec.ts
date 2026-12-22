@@ -185,7 +185,7 @@ describe('util', () => {
           expect(mayChangeMovement(PILOT, own)).toBe(true);
           expect(mayChangeMovement(PILOT, foreign)).toBe(false);
           expect(mayChangeMovement(PILOT, ownerless)).toBe(false);
-          // As the rules: the address as it is, no case folding
+          // As the API: the address as it is, no case folding
           expect(mayChangeMovement(PILOT, { createdBy: 'Pilot@example.com' })).toBe(false);
         });
 

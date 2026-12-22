@@ -1,7 +1,6 @@
 import {applyMiddleware, combineReducers, createStore} from 'redux';
 import createSagaMiddleware, {runSaga, stdChannel} from 'redux-saga';
 import {all, takeEvery} from 'redux-saga/effects';
-import * as database from 'firebase/database';
 import * as sagas from './sagas';
 import * as actions from './actions';
 import movementsReducer from './reducer';
@@ -16,11 +15,6 @@ import autoRestart from '../../util/autoRestartSaga';
 
 jest.mock('./remote');
 jest.mock('../../util/log', () => ({error: jest.fn()}));
-jest.mock('firebase/database', () => ({
-  onChildAdded: jest.fn(() => jest.fn()),
-  onChildChanged: jest.fn(() => jest.fn()),
-  onChildRemoved: jest.fn(() => jest.fn()),
-}));
 
 /**
  * Integration coverage for the wizard prefill, complementing the effect-level
@@ -98,7 +92,7 @@ describe('modules', () => {
 
       // The kiosk happy path: the arrival was just recorded, so its values are
       // still in the store and the departure form comes up prefilled — without
-      // a read that the movement rules would reject anyway.
+      // a read that the movement API would refuse anyway.
       //
       // This also pins the reducer -> selector -> saga seam, because the cached
       // movement here is the reducer's own output rather than a fixture: if
@@ -140,7 +134,7 @@ describe('modules', () => {
       });
 
       // The reported bug. Without a cached movement the read is attempted and
-      // the rules reject it; the wizard must still initialize on plain defaults.
+      // the API refuses it; the wizard must still initialize on plain defaults.
       // Both assertions matter: dispatching WIZARD_INITIALIZED is what keeps the
       // pilot off the endless spinner, and not pushing '/' is what keeps them on
       // the form instead of bounced to the start page.
@@ -190,20 +184,31 @@ describe('modules', () => {
         });
       });
 
-      // 'Abflug erfassen' on an arrival of the list: the arrival is in the
-      // state (the list reducer's own output), so the wizard opens prefilled
-      // without an API round trip, as the database read used to answer from
-      // the list's cache. The kiosk auth only keeps the profile out.
-      it('should prefill a departure from an arrival of the list without reading it', async () => {
-        const listed = {...arrivalValues, key: 'arrival-key', negativeTimestamp: -1476021600000};
+      // 'Abflug erfassen' on an arrival of the list: the row may be a list
+      // view (masked contact data, no createdBy) and must never prefill a
+      // form that is saved, so the arrival is read in full through the API.
+      // The kiosk auth only keeps the profile out.
+      it('should prefill a departure from an arrival of the list read in full through the API', async () => {
+        const listed = {
+          ...arrivalValues,
+          key: 'arrival-key',
+          email: 'm*x@e*****e.com',
+          phone: '**********67',
+        };
         const movementsState = movementsReducer(
           undefined,
           actions.setMovements(new ImmutableItemsArray([listed]))
         );
+        const {type, date, time, ...stored} = arrivalValues;
+        (remote.loadMovementByKey as jest.Mock).mockResolvedValue({
+          ...stored,
+          dateTime: '2016-10-09T14:00:00.000Z',
+        });
 
         const dispatched = await runInitMovement(movementsState);
 
-        expect(remote.loadMovementByKey).not.toHaveBeenCalled();
+        expect(remote.loadMovementByKey).toHaveBeenCalledTimes(1);
+        expect(remote.loadMovementByKey).toHaveBeenCalledWith('arrival', 'arrival-key');
         expect(dispatched.map(a => a.type)).toEqual([
           actions.START_INITIALIZE_WIZARD,
           actions.WIZARD_INITIALIZED,
@@ -300,9 +305,6 @@ describe('modules', () => {
           uiActions.showDeleteConfirmationDialog(MOVEMENT),
           deleteAction,
         ].reduce(uiMovementsReducer as any, uiMovementsReducer(undefined, {type: '@@INIT'} as any));
-        const channel = {put: jest.fn((action: any) => {
-          movements = movementsReducer(movements, action);
-        })};
         const state = () => ({
           movements,
           ui: {movements: uiMovements},
@@ -318,10 +320,9 @@ describe('modules', () => {
             getState: state,
           },
           sagas.deleteMovement as any,
-          channel,
           deleteAction
         );
-        return task.toPromise().then(() => ({dispatched, channel, state: state()}));
+        return task.toPromise().then(() => ({dispatched, state: state()}));
       };
 
       // The ui state after the given actions, starting from the initial one.
@@ -338,26 +339,24 @@ describe('modules', () => {
         (remote.deleteMovementByKey as jest.Mock)
           .mockRejectedValue(new AppApiError('Movement is locked', 409, 'movement-locked'));
 
-        const {dispatched, channel, state} = await runDelete();
+        const {dispatched, state} = await runDelete();
 
         expect(remote.deleteMovementByKey).toHaveBeenCalledWith('departure', 'movement-key');
         expect(keysOf(state)).toEqual(['movement-key', 'other-key']);
         expect(state.ui.movements.deleteFailure).toEqual('locked');
         expect(state.ui.movements.deleting).toBeNull();
         expect(dispatched.map(a => a.type)).toEqual(['DELETE_MOVEMENT_FAILED']);
-        expect(channel.put).not.toHaveBeenCalled();
       });
 
       it('keeps the movement on any other refusal and tells the dialog it failed', async () => {
         (remote.deleteMovementByKey as jest.Mock)
           .mockRejectedValue(new AppApiError('Not allowed to delete this movement', 403, 'not-owner'));
 
-        const {dispatched, channel, state} = await runDelete();
+        const {dispatched, state} = await runDelete();
 
         expect(keysOf(state)).toEqual(['movement-key', 'other-key']);
         expect(state.ui.movements.deleteFailure).toEqual('failed');
         expect(dispatched.map(a => a.type)).toEqual(['DELETE_MOVEMENT_FAILED']);
-        expect(channel.put).not.toHaveBeenCalled();
       });
 
       it('removes the deleted movement from the list and calls the success action', async () => {
@@ -369,7 +368,14 @@ describe('modules', () => {
         expect(keysOf(state)).toEqual(['other-key']);
         expect(state.ui.movements.deleteFailure).toBeNull();
         expect(state.ui.movements.deleting).toBeNull();
-        expect(dispatched).toEqual([uiActions.deleteMovementSucceeded('movement-key'), SUCCESS]);
+        // The row goes at once, the window is read again (others may have
+        // changed it too), then the dialog closes.
+        expect(dispatched).toEqual([
+          actions.setMovements(new ImmutableItemsArray([OTHER])),
+          actions.refreshMovements(),
+          uiActions.deleteMovementSucceeded('movement-key'),
+          SUCCESS,
+        ]);
       });
 
       it('marks the movement as being deleted until the answer arrives', async () => {
@@ -408,7 +414,11 @@ describe('modules', () => {
           expect(state.ui.movements.deleteConfirmation).toEqual(OTHER);
           expect(state.ui.movements.deleteFailure).toBeNull();
           expect(state.ui.movements.deleting).toBeNull();
-          expect(dispatched).toEqual([uiActions.deleteMovementSucceeded('movement-key')]);
+          expect(dispatched).toEqual([
+            actions.setMovements(new ImmutableItemsArray([OTHER])),
+            actions.refreshMovements(),
+            uiActions.deleteMovementSucceeded('movement-key'),
+          ]);
           expect(remote.deleteMovementByKey).toHaveBeenCalledTimes(1);
         });
 
@@ -452,9 +462,6 @@ describe('modules', () => {
       it('keeps the dialog open on a refusal and closes it when a retry succeeds', async () => {
         let uiMovements = uiMovementsReducer(undefined, uiActions.showDeleteConfirmationDialog(MOVEMENT));
         let movements = movementsReducer(undefined, actions.setMovements(new ImmutableItemsArray([MOVEMENT, OTHER])));
-        const channel = {put: jest.fn((action: any) => {
-          movements = movementsReducer(movements, action);
-        })};
         const io = {
           dispatch: (action: any) => {
             movements = movementsReducer(movements, action);
@@ -462,7 +469,7 @@ describe('modules', () => {
           },
           getState: () => ({movements, ui: {movements: uiMovements}, auth: {data: ADMIN_AUTH}}),
         };
-        const confirm = () => runSaga(io, sagas.deleteMovement as any, channel,
+        const confirm = () => runSaga(io, sagas.deleteMovement as any,
           actions.deleteMovement('departure', 'movement-key', uiActions.hideDeleteConfirmationDialog)).toPromise();
 
         (remote.deleteMovementByKey as jest.Mock)
@@ -498,12 +505,9 @@ describe('modules', () => {
           uiMovements = uiMovementsReducer(uiMovements, action);
           sagaChannel.put(action);
         };
-        const channel = {put: jest.fn((action: any) => {
-          movements = movementsReducer(movements, action);
-        })};
         function* root() {
           yield all([
-            takeEvery(actions.DELETE_MOVEMENT, sagas.deleteMovement, channel),
+            takeEvery(actions.DELETE_MOVEMENT, sagas.deleteMovement),
             takeEvery(OTHER_WATCHER_THROWS, function* () {
               throw new Error('other watcher');
             }),
@@ -563,49 +567,52 @@ describe('modules', () => {
 
         expect(keysOf(state)).toEqual(['other-key']);
         expect(state.ui.movements.deleteFailure).toBeNull();
-        expect(dispatched).toEqual([uiActions.deleteMovementSucceeded('movement-key'), SUCCESS]);
+        expect(dispatched).toEqual([
+          actions.setMovements(new ImmutableItemsArray([OTHER])),
+          actions.refreshMovements(),
+          uiActions.deleteMovementSucceeded('movement-key'),
+          SUCCESS,
+        ]);
       });
     });
 
-    // The list hears about movements from the database listeners (one
-    // callback per added, changed and removed child), whose events reach the
-    // sagas through a channel, while the delete goes through the API. The
-    // listener of the list can report a movement again after the API has
-    // deleted it: an event it raises from a stale view, a change it delivers
-    // late, or a load whose answer was read before the delete. These tests
-    // run the movements sagas as in the app (store, channel, listeners) and
-    // mock only the database listeners and the API.
-    describe('delete while the list listens (integration)', () => {
+    // The list reads the loaded window again through the API (a forced
+    // refetch right after the delete, later ones when the change marker
+    // moved), while the delete goes through the API too. A refetch or a page
+    // load can still contain a movement the API has deleted: an answer read
+    // before the delete, or a load that raced it. These tests run the
+    // movements sagas as in the app (store, polling loop) and mock only the
+    // API.
+    describe('delete while the list is polled (integration)', () => {
       const ADMIN_AUTH = {uid: 'admin-uid', email: 'admin@example.com', admin: true};
 
-      const departure = (key: string, dateTime: string, values: any = {}) => ({
-        key,
-        val: () => ({
-          immatriculation: 'HBKOF',
-          dateTime,
-          negativeTimestamp: -Date.parse(dateTime),
-          ...values,
-        }),
+      const departure = (key: string, time: string, values: any = {}) => ({
+        key, type: 'departure', date: '2026-12-17', time, immatriculation: 'HBKOF', ...values,
       });
-      const snapshotOf = (children: any[]) => ({forEach: (fn: any) => children.forEach(fn)});
+      const answerOf = (movements: any[]) => {
+        const associatedMovements: any = {departures: {}, arrivals: {}};
+        movements.forEach(m => {
+          associatedMovements.departures[m.key] = {type: 'none'};
+        });
+        return {version: 1, movements, associatedMovements, next: null, truncated: false};
+      };
+      const listMock = remote.loadMovementList as jest.Mock;
+      // Every later list request answers with these rows.
+      const listAnswers = (movements: any[]) => listMock.mockResolvedValue(answerOf(movements));
 
-      const DELETED = departure('deleted-key', '2026-12-17T09:00:00.000Z');
-      const OLDER = departure('older-key', '2026-12-17T08:00:00.000Z');
-      const OLDEST = departure('oldest-key', '2026-12-17T07:00:00.000Z');
+      const DELETED = departure('deleted-key', '10:00');
+      const OLDER = departure('older-key', '09:00');
+      const OLDEST = departure('oldest-key', '08:00');
 
-      // Lets the channel, the sagas and the reducers finish their work.
+      // Lets the sagas and the reducers finish their work.
       const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
       let stop: () => void = () => undefined;
 
       // The app's store with the movements sagas, the list loaded with the
-      // given departures (no arrivals) and the callbacks the list registered
-      // on the departures.
+      // given departures (no arrivals) and its polling loop started.
       const openList = async (departures: any[]) => {
-        (remote.loadLimited as jest.Mock).mockImplementation((path: string) => Promise.resolve({
-          ref: path,
-          snapshot: snapshotOf(path === '/departures' ? departures : []),
-        }));
+        listAnswers(departures);
         const sagaMiddleware = createSagaMiddleware();
         const store = createStore(combineReducers({
           movements: movementsReducer as any,
@@ -616,15 +623,10 @@ describe('modules', () => {
         stop = () => task.cancel();
         store.dispatch(actions.loadMovements(true));
         await settle();
-        const callbackOn = (register: any) => {
-          const calls = (register as jest.Mock).mock.calls.filter((c: any) => c[0] === '/departures');
-          return calls[calls.length - 1][1];
-        };
+        store.dispatch(actions.startMovementPolling());
+        await settle();
         return {
           store,
-          childAdded: callbackOn(database.onChildAdded),
-          childChanged: callbackOn(database.onChildChanged),
-          childRemoved: callbackOn(database.onChildRemoved),
           keys: () => (store.getState() as any).movements.data.array.map((m: any) => m.key),
           movement: (key: string) => (store.getState() as any).movements.data.getByKey(key),
         };
@@ -645,6 +647,7 @@ describe('modules', () => {
 
       beforeEach(() => {
         jest.clearAllMocks();
+        listMock.mockReset();
         (remote.isMovementNotFound as jest.Mock).mockImplementation(
           (e: unknown) => e instanceof AppApiError && e.status === 404 && e.reason === 'not-found'
         );
@@ -660,53 +663,54 @@ describe('modules', () => {
         expect(list.keys()).toEqual(['deleted-key', 'older-key', 'oldest-key']);
       });
 
-      it('removes the deleted movement when the listener reports the removal before the answer', async () => {
+      it('removes the deleted movement and reads the window again after the answer', async () => {
         const list = await openList([DELETED, OLDER, OLDEST]);
         const answer = confirmDelete(list.store, DELETED);
+        listAnswers([OLDER, OLDEST]);
+        const loadsBefore = listMock.mock.calls.length;
 
-        list.childRemoved(DELETED);
-        await settle();
         answer();
+        await settle();
         await settle();
 
         expect(list.keys()).toEqual(['older-key', 'oldest-key']);
+        expect(listMock.mock.calls.length).toBeGreaterThan(loadsBefore);
       });
 
-      it('removes the deleted movement when its removal and a change of another one arrive together', async () => {
+      it('removes the deleted movement and keeps a change of another one the refetch brings', async () => {
         const list = await openList([DELETED, OLDER, OLDEST]);
         const answer = confirmDelete(list.store, DELETED);
+        listAnswers([departure('older-key', '09:00', {remarks: 'changed'}), OLDEST]);
 
-        list.childRemoved(DELETED);
-        list.childChanged(departure('older-key', '2026-12-17T08:00:00.000Z', {remarks: 'changed'}));
-        await settle();
         answer();
+        await settle();
         await settle();
 
         expect(list.keys()).toEqual(['older-key', 'oldest-key']);
         expect(list.movement('older-key').remarks).toEqual('changed');
       });
 
-      it('does not list the deleted movement again when the listener adds it after the answer', async () => {
+      it('does not list the deleted movement again when the refetch still contains it', async () => {
         const list = await openList([DELETED, OLDER, OLDEST]);
         const answer = confirmDelete(list.store, DELETED);
-        list.childRemoved(DELETED);
-        await settle();
+
         answer();
         await settle();
-
-        list.childAdded(DELETED);
         await settle();
 
         expect(list.keys()).toEqual(['older-key', 'oldest-key']);
       });
 
-      it('does not list the deleted movement again when a change of it arrives after the answer', async () => {
+      it('does not list the deleted movement again when a later refetch contains it changed', async () => {
         const list = await openList([DELETED, OLDER, OLDEST]);
         const answer = confirmDelete(list.store, DELETED);
         answer();
         await settle();
+        await settle();
+        listAnswers([departure('deleted-key', '10:00', {remarks: 'late'}), OLDER, OLDEST]);
 
-        list.childChanged(departure('deleted-key', '2026-12-17T09:00:00.000Z', {remarks: 'late'}));
+        list.store.dispatch(actions.refreshMovements());
+        await settle();
         await settle();
 
         expect(list.keys()).toEqual(['older-key', 'oldest-key']);
@@ -716,6 +720,7 @@ describe('modules', () => {
         const list = await openList([DELETED, OLDER, OLDEST]);
         const answer = confirmDelete(list.store, DELETED);
         answer();
+        await settle();
         await settle();
 
         list.store.dispatch(actions.loadMovements(true));
@@ -729,8 +734,10 @@ describe('modules', () => {
         const answer = confirmDelete(list.store, DELETED);
         answer(new AppApiError('Movement not found', 404, 'not-found'));
         await settle();
+        await settle();
 
-        list.childAdded(DELETED);
+        list.store.dispatch(actions.refreshMovements());
+        await settle();
         await settle();
 
         expect(list.keys()).toEqual(['older-key', 'oldest-key']);
@@ -741,28 +748,30 @@ describe('modules', () => {
         const answer = confirmDelete(list.store, DELETED);
         answer(new AppApiError('Movement is locked', 409, 'movement-locked'));
         await settle();
+        listAnswers([departure('deleted-key', '10:00', {remarks: 'still here'}), OLDER, OLDEST]);
 
-        list.childChanged(departure('deleted-key', '2026-12-17T09:00:00.000Z', {remarks: 'still here'}));
+        list.store.dispatch(actions.refreshMovements());
+        await settle();
         await settle();
 
         expect(list.keys()).toEqual(['deleted-key', 'older-key', 'oldest-key']);
         expect(list.movement('deleted-key').remarks).toEqual('still here');
       });
 
-      it('lists other movements the listener adds or changes after a delete', async () => {
+      it('lists other movements a refetch adds or changes after a delete', async () => {
         const list = await openList([DELETED, OLDER, OLDEST]);
         const answer = confirmDelete(list.store, DELETED);
-        list.childRemoved(DELETED);
-        await settle();
         answer();
         await settle();
-
-        // One at a time: two events of one batch can overwrite each other
-        // (each saga writes the list it read, through the channel), a race of
-        // the listener sagas older than the delete through the API.
-        list.childAdded(departure('newer-key', '2026-12-17T10:00:00.000Z'));
         await settle();
-        list.childChanged(departure('oldest-key', '2026-12-17T07:00:00.000Z', {remarks: 'changed'}));
+        listAnswers([
+          departure('newer-key', '11:00'),
+          OLDER,
+          departure('oldest-key', '08:00', {remarks: 'changed'}),
+        ]);
+
+        list.store.dispatch(actions.refreshMovements());
+        await settle();
         await settle();
 
         expect(list.keys()).toEqual(['newer-key', 'older-key', 'oldest-key']);

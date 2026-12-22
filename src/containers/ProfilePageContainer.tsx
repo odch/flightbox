@@ -2,14 +2,21 @@ import {connect} from 'react-redux';
 import {loadProfile, saveProfile, addAircraft, updateAircraft, removeAircraft} from '../modules/profile';
 import {loadPasskeys, registerPasskey, removePasskey} from '../modules/auth';
 import ProfilePage from '../components/ProfilePage';
-import {centralProfileEditUrl} from '../util/centralSignIn';
+import {centralProfileEditUrl, hasSignInEmail, wantsCentralProfile} from '../util/centralSignIn';
 import {RootState} from '../modules';
+
+// The function takes the pilot app's profile over for a verified address
+// only (POST /auth/central/profile)
+const hasVerifiedEmail = (state: RootState): boolean =>
+  (state.auth?.data as {emailVerified?: boolean} | undefined)?.emailVerified === true;
 
 const mapStateToProps = (state: RootState) => ({
   profile: state.profile.profile,
   saving: state.profile.saving,
   savedCount: state.profile.savedCount,
   centralEditUrl: centralProfileEditUrl(state.profile.profile),
+  centralProfileWanted: hasVerifiedEmail(state) && wantsCentralProfile(state.profile.profile),
+  emailLocked: hasSignInEmail(state.auth?.data),
   passkeysEnabled: __CONF__.passkeysEnabled === true,
   passkeys: (state.auth && state.auth.passkeys) || [],
   passkeyRegistrationSubmitting: (state.auth && state.auth.passkeyRegistration && state.auth.passkeyRegistration.submitting) || false,

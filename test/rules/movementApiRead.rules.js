@@ -1,25 +1,27 @@
 /**
  * Emulator test: movement lists through the app API (GET /app/movements,
- * functions/movements) against the built database rules of lsze.
+ * functions/movements) with the real RTDB adapter (Admin SDK), on the
+ * built database rules of lsze (which lock every client out; the Admin
+ * SDK is not bound by them).
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
- * The API reads as the caller (REST API with auth_variable_override), so the
- * rules decide as for the web client. This checks, with the real RTDB adapter:
+ * The API reads the movements with the Admin SDK and decides itself what
+ * the caller gets (movementApiReadCases.rules.js checks the read cases
+ * for every reader and project). This checks, with the real RTDB adapter:
  *  - pilots get their own movements, also with a token of the central login;
  *  - admins and the logins with read access (a verified e-mail on the list
  *    of /settings/readAccess) get all, those of others without personal
  *    data; a caller of the central login with the admin rights of the app
  *    user of the same verified e-mail; a listed address that is not
  *    verified, or the former allMovements flag, give no more than the own;
- *  - queries the API would never make for a pilot (unbounded, another
- *    pilot's index), sent straight through the adapter, are denied by the
- *    rules;
- *  - the associated movement (from /movementAssociations) comes with its
- *    key to a pilot only when it is their own (also outside the period,
- *    read as the pilot), otherwise with its type only; admins get every
- *    key; 'none' as stored, nothing while not determined; with whether it
- *    lies before or after (its time read by the server, for anyone's).
+ *  - the associated movement (from /movementAssociations, read by the
+ *    server with the Admin SDK) comes with its key to a pilot only when it is their own (also
+ *    outside the period; its owner read by the server), otherwise with its
+ *    type only; admins get every key; 'none' as stored, nothing while not
+ *    determined; with whether it lies before or after (its time read by
+ *    the server, for anyone's).
+ * That no client reads anything itself: lockedDatabase.rules.js.
  * Only ID token verification and the app user lookup are faked.
  */
 'use strict';
@@ -40,7 +42,7 @@ const { registerMovementRoutes } = require('../../functions/movements');
 const { listMovements } = require('../../functions/movements/application/listMovements');
 const { loginActor } = require('../../functions/api/http/appAuth');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
-const { RulesRejectedError, createDatabaseRestClient } = require('../../functions/movements/adapters/databaseRest');
+const { createAppUsers } = require('../../functions/api/appUser');
 const { listen } = require('../../functions/api/http/testing/listen');
 
 const NAMESPACE = 'demo-movement-api';
@@ -85,11 +87,6 @@ async function check(label, test) {
     failures++;
     console.error(`  ✗ ${label} — ${e.message}`);
   }
-}
-
-async function rejectedByRules(promise) {
-  const error = await promise.then(() => null, e => e);
-  assert.ok(error instanceof RulesRejectedError, `expected a rules rejection, got ${error ? error.stack : 'success'}`);
 }
 
 async function loadRules(rulesConfig) {
@@ -164,11 +161,7 @@ async function main() {
     },
   });
 
-  const repository = createRtdbMovementRepository({
-    db: () => db,
-    auth: fakeAuth,
-    rest: createDatabaseRestClient({ app: () => app }),
-  });
+  const repository = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
   const api = express();
   registerMovementRoutes(api, serverConfig, { auth: fakeAuth, db: () => db, repository });
   const server = await listen(api);
@@ -185,7 +178,7 @@ async function main() {
   const keys = movements => movements.map(m => m.key);
   const login = (sub, email) => loginActor({ sub, email, scopes: ['movements:read'] });
 
-  console.log('movement API lists (rules of lsze, as the caller)');
+  console.log('movement API lists (rules of lsze)');
 
   await check('a pilot gets the own movements of the period, with all fields', async () => {
     const movements = await get('pilot-uid');
@@ -223,25 +216,10 @@ async function main() {
     assert.deepStrictEqual(keys(await get('flagged-uid')), []);
   });
 
-  await check('the rules deny all to a listed address that is not verified, and to the guest session', async () => {
-    const rest = createDatabaseRestClient({ app: () => app });
-    const all = { orderBy: 'negativeTimestamp', startAt: -Date.parse(TO), endAt: -Date.parse(FROM) };
-    await rejectedByRules(rest.read('departures', all,
-      { uid: 'unverified-uid', token: { email: 'unverified@example.com', email_verified: false } }));
-    await rejectedByRules(rest.read('departures', all,
-      { uid: 'guest', token: { email: 'op@example.com', email_verified: true } }));
-  });
-
   await check('a caller of the central login has the rights of the app user of the e-mail', async () => {
     assert.deepStrictEqual(keys(await listFor(login('sub-2', 'admin@example.com'))), ['pilotArr', 'otherDep', 'pilotDep']);
     assert.deepStrictEqual(keys(await listFor(login('sub-3', 'unverified-admin@example.com'))), []);
     assert.deepStrictEqual(keys(await listFor(login('sub-4', 'nobody@example.com'))), []);
-  });
-
-  await check('the rules deny an unbounded query to a pilot', async () => {
-    const rest = createDatabaseRestClient({ app: () => app });
-    await rejectedByRules(rest.read('departures', { orderBy: 'negativeTimestamp', startAt: -Date.parse(TO), endAt: -Date.parse(FROM) },
-      { uid: 'login:sub-1', token: { email: 'pilot@example.com' } }));
   });
 
   const associated = movements => movements.map(m => [m.key, m.associatedMovement]);
@@ -292,42 +270,29 @@ async function main() {
   });
 
   await check('the server reads the times of associated movements, whoever created them', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+    const repo = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
     const times = await repo.findMovementTimes([{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'gone' }]);
     assert.deepStrictEqual([...times], [['arrival/otherArr', Date.parse('2026-11-21T09:00:00.000Z')]]);
   });
 
-  await check('the rules deny a pilot the owner of another pilot\'s movement', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+  await check('the server reads the owners of associated movements', async () => {
+    const repo = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
+    // With the Admin SDK, whoever created them; the API names only the
+    // pilot's own (checked on the lists above).
     const owners = await repo.findMovementOwners(
-      [{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'pilotOld' }],
-      { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true });
-    assert.deepStrictEqual([...owners], [['departure/pilotOld', 'pilot@example.com']]);
-    const rest = createDatabaseRestClient({ app: () => app });
-    await rejectedByRules(rest.read('arrivals/otherArr/createdBy', null,
-      { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } }));
+      [{ type: 'arrival', key: 'otherArr' }, { type: 'departure', key: 'pilotOld' }]);
+    assert.deepStrictEqual(new Map(owners), new Map([
+      ['arrival/otherArr', 'other@example.com'],
+      ['departure/pilotOld', 'pilot@example.com'],
+    ]));
   });
 
-  await check('the key range query of the associations is allowed to a pilot', async () => {
-    const repo = createRtdbMovementRepository({ db: () => db, auth: fakeAuth, rest: createDatabaseRestClient({ app: () => app }) });
+  await check('the server reads the associations', async () => {
+    const repo = createRtdbMovementRepository({ db: () => db, appUsers: createAppUsers({ authMode: 'firebase', auth: fakeAuth }) });
+    // The server reads them with the Admin SDK, without the caller.
     const associations = await repo.loadMovementAssociations(
-      [{ type: 'departure', key: 'otherDep' }, { type: 'departure', key: 'pilotOld' }],
-      { uid: 'login:sub-1', email: 'pilot@example.com', emailVerified: true });
+      [{ type: 'departure', key: 'otherDep' }, { type: 'departure', key: 'pilotOld' }]);
     assert.deepStrictEqual([...associations.keys()], ['departure/otherDep', 'departure/pilotOld']);
-    const rest = createDatabaseRestClient({ app: () => app });
-    const range = await rest.read('movementAssociations/departures',
-      { orderBy: '$key', startAt: 'otherDep', endAt: 'pilotOld', limitToFirst: 10 },
-      { uid: 'login:sub-1', token: { email: 'pilot@example.com', email_verified: true } });
-    assert.deepStrictEqual(Object.keys(range).sort(), ['otherDep', 'pilotDep', 'pilotOld']);
-  });
-
-  await check('the rules deny a pilot the index of another pilot', async () => {
-    const rest = createDatabaseRestClient({ app: () => app });
-    await rejectedByRules(rest.read('departures', {
-      orderBy: 'createdBy_orderKey',
-      startAt: toOrderKey('other@example.com', -Date.parse(TO)),
-      endAt: toOrderKey('other@example.com', -Date.parse(FROM)),
-    }, { uid: 'login:sub-1', token: { email: 'pilot@example.com' } }));
   });
 
   await server.close();

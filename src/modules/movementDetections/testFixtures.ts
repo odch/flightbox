@@ -221,13 +221,10 @@ export const rows: Record<string, MatchRow> = {
 export const dayData: DayData = {
   sources: {
     adsb: {
-      ingestedAt: Date.parse('2026-07-15T05:40:00.000Z'),
-      schemaVersion: 1,
       count: 47,
       coverage: {
         startAt: '2026-07-14T00:00:00.000Z',
         endAt: '2026-07-14T21:59:59.999Z',
-        complete: true,
       },
     },
   },
@@ -245,6 +242,5 @@ export const dayData: DayData = {
       done: 2,
       coverage: {recorded: 4, withDetection: 3},
     },
-    computedAt: Date.parse('2026-07-15T08:00:00.000Z'),
   },
 };

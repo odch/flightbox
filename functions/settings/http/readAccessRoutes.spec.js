@@ -64,6 +64,7 @@ describe('functions', () => {
       const app = express();
       // Each request uses the current store.
       registerSettingsRoutes(app, {
+        authMode: 'firebase',
         auth: fakeAuth,
         db: fakeDb,
         readAccessStore: new Proxy({}, { get: (_, method) => store[method] }),

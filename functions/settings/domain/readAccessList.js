@@ -5,7 +5,7 @@ const { emailKey, emailOfKey } = require('./emailKey');
 
 // The logins with read access («Leserechte» in the admin area), by e-mail
 // address: they see every movement, as admins do, but change only their
-// own. The database rules, the app and the movement API check the verified
+// own. The app and the movement API check the verified
 // address of a login against the list, stored as
 // /settings/readAccess/<emailKey(address)>: true.
 
@@ -31,8 +31,8 @@ function readAccessEmailOf(value) {
 }
 
 /**
- * The addresses of the stored list ({key: true}), sorted. Entries the rules
- * never match are left out, e.g. ones changed in the console to another
+ * The addresses of the stored list ({key: true}), sorted. Entries no check
+ * ever matches are left out, e.g. ones changed in the console to another
  * value or under a key that is not the one of a normalized address.
  */
 function emailsFromStore(stored) {

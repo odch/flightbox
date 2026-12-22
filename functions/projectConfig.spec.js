@@ -8,14 +8,15 @@ const path = require('path');
 const logger = require('firebase-functions/logger');
 const { loadProjectConfig, readDeployedFeatures } = require('./projectConfig');
 
-const DISABLED = { reportApiEnabled: false, movementWritesViaApi: false, movementDetectionEnabled: false };
+// Firebase Authentication stays on where the config is not used (FA3:
+// only firebaseAuth === false switches it off, see api/http/authMode.js)
+const DISABLED = { reportApiEnabled: false, movementDetectionEnabled: false, firebaseAuth: true };
 
 const CONFIG = {
   project: 'lsze',
   env: 'test',
   firebaseProjectId: 'lsze-test',
   reportApiEnabled: true,
-  movementWritesViaApi: false,
   memberManagement: false,
   aerodrome: { ICAO: 'LSZE', runways: [{ name: '12', type: 'A' }] },
 };
@@ -42,31 +43,31 @@ describe('functions', () => {
       expect(logger.error).not.toHaveBeenCalled();
     });
 
-    it('returns a config that enables only movement writes via the API for the running project', () => {
-      const writesOnly = { ...CONFIG, reportApiEnabled: false, movementWritesViaApi: true };
-      fs.writeFileSync(file, JSON.stringify(writesOnly));
-      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(writesOnly);
+    it('returns the config generated for the running project without any feature flag', () => {
+      const withoutFlags = { ...CONFIG, reportApiEnabled: false };
+      fs.writeFileSync(file, JSON.stringify(withoutFlags));
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(withoutFlags);
       expect(logger.error).not.toHaveBeenCalled();
     });
 
-    it('disables movement writes via the API for a config generated for another project', () => {
-      fs.writeFileSync(file, JSON.stringify({ ...CONFIG, reportApiEnabled: false, movementWritesViaApi: true }));
+    it('disables the features for a config generated for another project without any feature flag', () => {
+      fs.writeFileSync(file, JSON.stringify({ ...CONFIG, reportApiEnabled: false }));
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } })).toEqual(DISABLED);
       expect(logger.error).toHaveBeenCalledTimes(1);
     });
 
     it('returns a config without any feature flag, e.g. with centralLogin only', () => {
       const centralLogin = { issuer: 'https://app.example.ch', jwksUri: 'https://app.example.ch/jwks', audience: 'flightbox-lszm-test' };
-      const loginOnly = { ...CONFIG, reportApiEnabled: false, movementWritesViaApi: false, centralLogin };
+      const loginOnly = { ...CONFIG, reportApiEnabled: false, centralLogin };
       fs.writeFileSync(file, JSON.stringify(loginOnly));
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(loginOnly);
       expect(logger.error).not.toHaveBeenCalled();
     });
 
     it('passes a non-true flag on as it is (the features check for true)', () => {
-      const config = { ...CONFIG, reportApiEnabled: false, movementWritesViaApi: 'true' };
+      const config = { ...CONFIG, reportApiEnabled: 'true' };
       fs.writeFileSync(file, JSON.stringify(config));
-      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } }).movementWritesViaApi).toBe('true');
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } }).reportApiEnabled).toBe('true');
     });
 
     it('disables the features for a config generated for another project', () => {
@@ -101,7 +102,7 @@ describe('functions', () => {
     });
 
     it('checks the project also when no feature is enabled', () => {
-      const config = { ...CONFIG, reportApiEnabled: false, movementWritesViaApi: false };
+      const config = { ...CONFIG, reportApiEnabled: false };
       fs.writeFileSync(file, JSON.stringify(config));
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } })).toEqual(DISABLED);
       expect(logger.error).toHaveBeenCalledTimes(1);
@@ -120,6 +121,21 @@ describe('functions', () => {
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } })).toEqual(detectionOnly);
       expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } })).toEqual(DISABLED);
       expect(logger.error).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps Firebase Authentication on when the config is not used', () => {
+      const disabled = loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } });
+      expect(disabled.firebaseAuth).toBe(true);
+      expect(Object.isFrozen(disabled)).toBe(true);
+      fs.writeFileSync(file, JSON.stringify({ ...CONFIG, firebaseAuth: false }));
+      expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-prod' } }).firebaseAuth).toBe(true);
+    });
+
+    it('passes firebaseAuth of the generated config on as it is (only false switches it off)', () => {
+      for (const firebaseAuth of [false, true]) {
+        fs.writeFileSync(file, JSON.stringify({ ...CONFIG, firebaseAuth }));
+        expect(loadProjectConfig({ file, env: { GCLOUD_PROJECT: 'lsze-test' } }).firebaseAuth).toBe(firebaseAuth);
+      }
     });
 
     describe('readDeployedFeatures', () => {

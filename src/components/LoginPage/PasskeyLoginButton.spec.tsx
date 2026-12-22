@@ -63,4 +63,10 @@ describe('PasskeyLoginButton', () => {
     renderWithTheme(<PasskeyLoginButton {...baseProps} failure />);
     expect(screen.getByText('login.passkeyFailure')).toBeInTheDocument();
   });
+
+  it('asks to sign in with an e-mail code when the address was never verified', () => {
+    renderWithTheme(<PasskeyLoginButton {...baseProps} failure emailNotVerified />);
+    expect(screen.getByText('login.passkeyEmailNotVerified')).toBeInTheDocument();
+    expect(screen.queryByText('login.passkeyFailure')).not.toBeInTheDocument();
+  });
 });

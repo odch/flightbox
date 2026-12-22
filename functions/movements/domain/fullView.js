@@ -4,10 +4,10 @@ const { movementFieldNames } = require('./validateMovement');
 const { isPlainObject, ownValue, hasOwn } = require('./normalize');
 
 // The full view of one movement for the web app (GET
-// /app/movements/<type>/<key> with a Firebase ID token): what the database
-// rules let the caller read today (`departures/$id/.read`,
-// tasks/processFirebaseRules.js processMovementItemRead), with exactly the
-// fields the rules allow to be stored.
+// /app/movements/<type>/<key> with a Firebase ID token): what the caller may
+// read in full (as the item read rule allowed it while the app read the
+// database itself, until PR I3c), with exactly the fields a movement may
+// store (validateMovement.js).
 
 // As LOGIN_UID_PREFIX in api/http/appAuth.js (a test asserts they agree).
 // Tokens of the central login get the view of application/getMovement.js.
@@ -39,8 +39,9 @@ const isFirebaseActor = actor =>
 
 /**
  * Pure. Whether `actor` (a Firebase actor of appAuth) may read `movement` in
- * full: as the rule, `reader.all` (shared access; admin; read access, see
- * readAccess.js) or own (createdBy === the token's e-mail, exact case).
+ * full: `reader.all` (shared access; admin; read access, see
+ * readAccess.js) or own (createdBy === the token's verified e-mail, exact
+ * case; an unverified address may be another pilot's, see listScope.js).
  * Never for a token of the central login, nor for anything but a stored
  * movement (a plain object).
  */
@@ -51,7 +52,8 @@ function mayReadInFull(actor, reader, movement) {
   if (reader && reader.all === true) {
     return true;
   }
-  return typeof actor.email === 'string'
+  return actor.emailVerified === true
+    && typeof actor.email === 'string'
     && actor.email !== ''
     && ownValue(movement, 'createdBy') === actor.email;
 }

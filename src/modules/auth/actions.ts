@@ -31,6 +31,7 @@ export const CONFIRM_CENTRAL_SIGN_IN = 'CONFIRM_CENTRAL_SIGN_IN' as const;
 export const DECLINE_CENTRAL_SIGN_IN = 'DECLINE_CENTRAL_SIGN_IN' as const;
 export const REQUEST_CENTRAL_SIGN_IN = 'REQUEST_CENTRAL_SIGN_IN' as const;
 export const CENTRAL_SIGN_IN_FAILURE = 'CENTRAL_SIGN_IN_FAILURE' as const;
+export const CONFIRM_EMAIL_WITH_CODE = 'CONFIRM_EMAIL_WITH_CODE' as const;
 
 export interface Passkey {
   credentialId: string;
@@ -61,7 +62,7 @@ export type AuthAction =
   | { type: typeof REGISTER_PASSKEY_SUCCESS }
   | { type: typeof REGISTER_PASSKEY_FAILURE; payload: { message?: string } }
   | { type: typeof LOGIN_WITH_PASSKEY; payload: { email?: string } }
-  | { type: typeof LOGIN_WITH_PASSKEY_FAILURE }
+  | { type: typeof LOGIN_WITH_PASSKEY_FAILURE; payload?: { emailNotVerified: true } }
   | { type: typeof LOAD_PASSKEYS }
   | { type: typeof LOAD_PASSKEYS_SUCCESS; payload: { passkeys: Passkey[] } }
   | { type: typeof REMOVE_PASSKEY; payload: { credentialId: string } }
@@ -71,7 +72,8 @@ export type AuthAction =
   | { type: typeof CONFIRM_CENTRAL_SIGN_IN }
   | { type: typeof DECLINE_CENTRAL_SIGN_IN }
   | { type: typeof REQUEST_CENTRAL_SIGN_IN }
-  | { type: typeof CENTRAL_SIGN_IN_FAILURE };
+  | { type: typeof CENTRAL_SIGN_IN_FAILURE }
+  | { type: typeof CONFIRM_EMAIL_WITH_CODE };
 
 export function markAuthenticationInitialized() {
   return {
@@ -229,8 +231,12 @@ export function loginWithPasskey(email?: string) {
   };
 }
 
-export function loginWithPasskeyFailure() {
-  return { type: LOGIN_WITH_PASSKEY_FAILURE };
+// emailNotVerified: the account's address was never verified; the pilot
+// signs in with an e-mail code instead, which verifies it.
+export function loginWithPasskeyFailure(emailNotVerified = false) {
+  return emailNotVerified
+    ? { type: LOGIN_WITH_PASSKEY_FAILURE, payload: { emailNotVerified: true as const } }
+    : { type: LOGIN_WITH_PASSKEY_FAILURE };
 }
 
 export function loadPasskeys() {
@@ -308,4 +314,10 @@ export function centralSignInFailure() {
   return {
     type: CENTRAL_SIGN_IN_FAILURE,
   };
+}
+
+// The session's address is not verified where logins are personal: sign
+// out and confirm it with a code sent to it (util/emailConfirmation).
+export function confirmEmailWithCode() {
+  return { type: CONFIRM_EMAIL_WITH_CODE };
 }

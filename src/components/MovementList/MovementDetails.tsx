@@ -47,7 +47,12 @@ const MovementDetails = ({ className, data, locked, isHomeBase, isAdmin }: any) 
   const date = dates.formatDate(data.date);
   const time = dates.formatTime(data.date, data.time);
 
-  const showPaymentMethod = (isAdmin || !data.paymentMethod || data.paymentMethod.status === 'pending')
+  const {paymentMethod} = data;
+  const pending = !!paymentMethod && paymentMethod.status === 'pending';
+  // The list view of others' arrivals reduces a settled payment to {}: the
+  // method is withheld, so there is nothing to label, also for an admin.
+  const withheld = !!paymentMethod && !pending && !paymentMethod.method;
+  const showPaymentMethod = ((isAdmin && !withheld) || !paymentMethod || pending)
     && (isHomeBase === false || __CONF__.homebasePayment)
 
   return (

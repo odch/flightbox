@@ -21,9 +21,11 @@ const ENVS = ['test', 'production'];
 
 const ICAO_RE = /^[A-Z0-9]{4}$/;
 
-// The database rules (tasks/processFirebaseRules.js, gulpfile.js) are built
-// from the top-level project config only. The movement domain in functions/
-// mirrors those rules, so these fields must not differ per environment.
+// Who may read and write which movement (functions/movements/domain) is
+// decided by these fields, one value per project for every environment.
+// Until PR I3c the database rules read them from the top level only; the
+// restriction is kept as it was (no project sets them per environment),
+// lifting it is a decision of its own.
 const TOP_LEVEL_ONLY = ['enabledFlightTypes', 'loginForm', 'lockOnDateTime'];
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -56,7 +58,7 @@ function mergeEnvironment(project, conf, env) {
   TOP_LEVEL_ONLY.forEach(key => {
     if (hasOwn(environments[env], key)) {
       throw configError(project, env, `environments.${env}.${key}`,
-        'is not supported: the database rules read it from the top level only');
+        'is not supported: set it at the top level of the project, for every environment');
     }
   });
   return { ...rest, ...environments[env] };
@@ -94,9 +96,9 @@ function buildRunways(project, env, runways) {
 }
 
 // Departure/arrival routes: the name (what the movements store and the
-// rules check) and the label (display text, for the pilot app). Same order
+// movement API checks) and the label (display text, for the pilot app). Same order
 // as the client reads them; an empty list is allowed (only 'circuits'
-// remains, see processFirebaseRules.js processRoute).
+// remains, see validateMovement.js).
 function buildRoutes(project, env, routes, field) {
   if (!Array.isArray(routes)) {
     throw configError(project, env, field, 'must be an array');
@@ -120,7 +122,7 @@ function buildRoutes(project, env, routes, field) {
 // projects.load() merges projects/default.json, so the default only applies
 // to a conf passed in directly; it is the client's default either way. In
 // the configured order, which the pilot app shows (GET /app/config): the
-// rules and the movement domain treat the list as a set, and the web app
+// movement domain treats the list as a set, and the web app
 // shows its own order (src/util/flightTypes.ts).
 function buildFlightTypes(project, env, merged) {
   const flightTypes = hasOwn(merged, 'enabledFlightTypes')
@@ -190,34 +192,33 @@ function buildAerodrome(project, env, aerodrome, field = 'aerodrome') {
     runways: buildRunways(project, env, aerodrome.runways),
     departureRoutes: buildRoutes(project, env, aerodrome.departureRoutes, `${field}.departureRoutes`),
     arrivalRoutes: buildRoutes(project, env, aerodrome.arrivalRoutes, `${field}.arrivalRoutes`),
-    // Not in the database rules: the app's wizard asks for no runway for
-    // helicopters, and the movement API checks the same (checkAppRules.js).
+    // The app's wizard asks for no runway for helicopters, and the movement
+    // API checks the same (checkAppRules.js).
     noRunwayIfHelicopter
   };
 }
 
-// What the movement rules read from the aerodrome: ICAO (circuits), runway
-// and route names (as sets, order does not matter to the rules).
-const movementRuleView = aerodrome => JSON.stringify({
+// What the movement API checks of the aerodrome: ICAO (circuits), runway
+// and route names (as sets, order does not matter to the checks).
+const movementCheckView = aerodrome => JSON.stringify({
   ICAO: aerodrome.ICAO,
   runways: aerodrome.runways.map(({ name }) => name).sort(),
   departureRoutes: aerodrome.departureRoutes.map(({ name }) => name).sort(),
   arrivalRoutes: aerodrome.arrivalRoutes.map(({ name }) => name).sort()
 });
 
-// The database rules are built from the top-level aerodrome only. With the
-// movement API (movementWritesViaApi or centralLogin), an environment-level
-// aerodrome must not change what the movement rules read, or the API would
-// accept runways or routes the rules reject (and the other way round).
-function assertMovementAerodromeMatchesRules(project, env, conf, aerodrome) {
+// An environment-level aerodrome must not change what the movement API
+// checks: until PR I3c the database rules read it from the top level only,
+// and the restriction is kept as it was (see TOP_LEVEL_ONLY).
+function assertMovementAerodromeIsTopLevel(project, env, conf, aerodrome) {
   if (!hasOwn(conf.environments[env], 'aerodrome')) {
     return;
   }
   const topLevel = buildAerodrome(project, env, conf.aerodrome);
-  if (movementRuleView(topLevel) !== movementRuleView(aerodrome)) {
+  if (movementCheckView(topLevel) !== movementCheckView(aerodrome)) {
     throw configError(project, env, `environments.${env}.aerodrome`,
-      'must not change ICAO, runway or route names while the movement API is on: '
-      + 'the database rules read them from the top level only');
+      'must not change ICAO, runway or route names: the movement API checks them, '
+      + 'set them at the top level of the project, for every environment');
   }
 }
 
@@ -296,6 +297,78 @@ function buildCentralLoginOnly(project, env, merged) {
     throw configError(project, env, 'centralLoginOnly', 'needs passkeysEnabled off: the login keeps the passkeys');
   }
   return true;
+}
+
+/**
+ * Whether the instance signs pilots in with Firebase Authentication
+ * (`firebaseAuth`). Firebase Authentication runs globally, not in Europe;
+ * instances that turn it off (`false`) sign pilots in with the central
+ * login alone. Absent means true (today's behaviour); only the boolean
+ * false turns it off, any other value is refused (null too: a switch that
+ * turns off the authentication must be explicit). False needs the central
+ * login alone (`centralLoginOnly` and what it needs): the e-mail code, this
+ * instance's passkeys and the username/password login all end in a Firebase
+ * custom token. Pure; the web app's build (webpack.config.js) checks the
+ * same. Nothing reads the switch yet but the validation and the built
+ * configs: later steps switch the functions and the app to the instance's
+ * own sessions.
+ */
+function buildFirebaseAuth(project, env, merged) {
+  if (!hasOwn(merged, 'firebaseAuth')) {
+    return true;
+  }
+  const value = merged.firebaseAuth;
+  if (typeof value !== 'boolean') {
+    throw configError(project, env, 'firebaseAuth', `must be a boolean: ${JSON.stringify(value)}`);
+  }
+  if (value) {
+    return true;
+  }
+  if (!buildCentralLoginOnly(project, env, merged)) {
+    throw configError(project, env, 'firebaseAuth',
+      'false needs centralLoginOnly true: only the central login signs in without Firebase Authentication');
+  }
+  return false;
+}
+
+const FUNCTIONS_REGION = 'europe-west1';
+const DEMO_PROJECT_RE = /^demo-[a-z0-9-]+$/;
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The origin of the Cloud Functions the web app calls (`functionsOrigin`,
+ * __FUNCTIONS_ORIGIN__ of webpack.config.js, src/util/functionsUrl.ts).
+ * Absent means exactly today's https://europe-west1-<firebaseProjectId>.cloudfunctions.net.
+ * Set, it is allowed only for an emulator-only demo-* project and only as
+ * the functions emulator on this machine:
+ * http://(127.0.0.1|localhost):<port>/<firebaseProjectId>/europe-west1.
+ * Anything else fails loudly, so a config of a deployed project can never
+ * point the app elsewhere. Pure; the functions deploy checks it as well
+ * (buildServerConfig).
+ */
+function buildFunctionsOrigin(project, env, merged) {
+  const { firebaseProjectId } = merged;
+  if (!isNonEmptyString(firebaseProjectId)) {
+    throw configError(project, env, 'firebaseProjectId', `must be a non-empty string: ${JSON.stringify(firebaseProjectId)}`);
+  }
+  if (!hasOwn(merged, 'functionsOrigin')) {
+    return `https://${FUNCTIONS_REGION}-${firebaseProjectId}.cloudfunctions.net`;
+  }
+  const value = merged.functionsOrigin;
+  if (!DEMO_PROJECT_RE.test(firebaseProjectId)) {
+    throw configError(project, env, 'functionsOrigin',
+      `is allowed only for an emulator-only demo-* project, not "${firebaseProjectId}"`);
+  }
+  const emulator = new RegExp(
+    `^http://(?:127\\.0\\.0\\.1|localhost):([0-9]{1,5})/${escapeRegExp(firebaseProjectId)}/${FUNCTIONS_REGION}$`);
+  const match = typeof value === 'string' ? emulator.exec(value) : null;
+  const port = match ? Number(match[1]) : 0;
+  if (!match || port < 1 || port > 65535) {
+    throw configError(project, env, 'functionsOrigin',
+      `must be the functions emulator, http://127.0.0.1:<port>/${firebaseProjectId}/${FUNCTIONS_REGION} `
+      + `(or localhost): ${JSON.stringify(value)}`);
+  }
+  return value;
 }
 
 // --- the pilot app (GET /app/config, functions/pilotApp) --------------------
@@ -831,15 +904,21 @@ function buildServerConfig(project, conf, env) {
   if (typeof firebaseProjectId !== 'string' || firebaseProjectId === '') {
     throw configError(project, env, 'firebaseProjectId', `must be a non-empty string: ${JSON.stringify(firebaseProjectId)}`);
   }
+  // The app writes movements through the API on every project; a leftover
+  // switch would suggest it still turns something on or off.
+  if (hasOwn(merged, 'movementWritesViaApi')) {
+    throw configError(project, env, 'movementWritesViaApi',
+      'was removed: the app writes movements through the API on every project');
+  }
   const { ICAO, name, ...aerodromeRest } = buildAerodrome(project, env, merged.aerodrome);
-  const movementWritesViaApi = readFlag(project, env, merged, 'movementWritesViaApi');
   const centralLogin = buildCentralLogin(project, env, merged);
   const centralSignIn = buildCentralSignIn(project, env, merged);
   // Validated only: the functions do not need it.
   buildCentralLoginOnly(project, env, merged);
-  if (movementWritesViaApi || centralLogin.centralLogin) {
-    assertMovementAerodromeMatchesRules(project, env, conf, { ICAO, ...aerodromeRest });
-  }
+  const firebaseAuth = buildFirebaseAuth(project, env, merged);
+  // Validated only: the app calls the functions there (webpack.config.js)
+  buildFunctionsOrigin(project, env, merged);
+  assertMovementAerodromeIsTopLevel(project, env, conf, { ICAO, ...aerodromeRest });
 
   const movementDetectionEnabled = readFlag(project, env, merged, 'movementDetectionEnabled');
   const movementDetection = buildMovementDetection(project, env, merged);
@@ -861,11 +940,14 @@ function buildServerConfig(project, conf, env) {
     reportApiEnabled: readFlag(project, env, merged, 'reportApiEnabled'),
     memberManagement: readFlag(project, env, merged, 'memberManagement'),
     movementDetectionEnabled,
-    movementWritesViaApi,
     lockOnDateTime: readFlag(project, env, merged, 'lockOnDateTime'),
     loginForm: buildLoginForm(project, env, merged),
+    // The movement list masks the contact data of others for non-admins
+    // (as the app's list did).
+    maskContactInformation: readFlag(project, env, merged, 'maskContactInformation'),
     enabledFlightTypes: buildFlightTypes(project, env, merged),
-    // Not per project: the list the database rules accept (aircraftCategory).
+    // Not per project: the categories the movement API accepts
+    // (aircraftCategory).
     aircraftCategories: aircraftCategoriesData.map(category => category.name),
     aerodrome,
     // What the arrival wizard offers for paying the landing fee.
@@ -876,6 +958,11 @@ function buildServerConfig(project, conf, env) {
     themeColor: buildThemeColor(project, env, merged),
     appUrl: buildAppUrl(project, env, merged, firebaseProjectId),
     departureCommitRequirements: buildCommitRequirements(project, env, merged),
+    // Whether the instance signs in with Firebase Authentication; always a
+    // boolean here. The functions' fallback (functions/projectConfig.js,
+    // DISABLED) lacks it, so readers treat only false as off. Not read by
+    // the functions yet (later steps).
+    firebaseAuth,
     ...buildFeeTables(project, env, conf.aerodrome),
     ...centralLogin,
     ...(centralSignIn ? { centralSignIn } : {})
@@ -926,6 +1013,8 @@ module.exports = {
   buildServerConfigFor,
   buildCentralSignIn,
   buildCentralLoginOnly,
+  buildFirebaseAuth,
+  buildFunctionsOrigin,
   CENTRAL_SIGN_IN_PATH,
   buildMovementDetection,
   mergeEnvironment,

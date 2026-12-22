@@ -1,121 +1,119 @@
 name: Movement detection
 
-run-name: Movement detection ${{ github.event_name == 'workflow_dispatch' && inputs.source || (github.event.schedule == '7 21 * * *' && 'ogn' || 'adsb') }}
+run-name: Movement detection ${{ github.event_name == 'workflow_dispatch' && format('{0} {1}', inputs.source, inputs.date) || 'scheduled' }}
 
+# GitHub starts scheduled runs late (in practice up to ~17 h) or not at
+# all, so no run stands for a day: the job plan works out what is due when
+# the run starts (tasks/movementDetection/plan.js).
+# - ADS-B: of the last 3 UTC days, those whose adsb.lol archive is published
+#   and that no earlier run uploaded to every target. The job adsb-done
+#   marks a day with the artifact movement-detection-adsb-done-<date>.
+# - OGN: each run fetches yesterday and today. The API keeps what earlier
+#   fetches found outside a fetch's window, so a day is complete once any
+#   run fetched it within 24 h after its end.
 'on':
   schedule:
-    - cron: '37 5 * * *'    # ADS-B: previous UTC day (archive ~03:30 UTC)
-    - cron: '17 9 * * *'    # ADS-B retry: skipped when today's 05:37 run succeeded
-    - cron: '7 21 * * *'    # OGN: same local day (< 24h old); 23:07 CEST / 22:07 CET
+    - cron: '41 1,7,13,19 * * *'
   workflow_dispatch:
     inputs:
       source:
         description: Data source
         type: choice
-        options: [adsb, ogn]
+        options: [both, adsb, ogn]
+        default: both
         required: true
       date:
-        description: 'YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD (empty: default day)'
+        description: 'YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD (empty: what is due)'
         type: string
         required: false
         default: ''
 
 permissions:
   contents: read
-  actions: read     # the retry schedule lists earlier runs
+  actions: read     # plan lists the done markers
+
+# One run at a time: a run plans only after the one before it marked its
+# days done.
+concurrency:
+  group: movement-detection
+  cancel-in-progress: false
 
 jobs:
-  # One download of the ADS-B archive (~3.5 GB) for every project/env that
-  # has movement detection enabled; one payload file per project/env.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      adsb_dates: ${{ steps.plan.outputs.adsb_dates }}
+      adsb_targets: ${{ steps.plan.outputs.adsb_targets }}
+      ogn_targets: ${{ steps.plan.outputs.ogn_targets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Plan the days and targets
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCES: ${{ (github.event_name != 'workflow_dispatch' || inputs.source == 'both') && 'adsb,ogn' || inputs.source }}
+          DATE: ${{ inputs.date }}
+        run: node tasks/movementDetection/plan.js --sources "$SOURCES" ${DATE:+--date "$DATE"}
+
+  # One download of the ADS-B archive (~3.5 GB) per due day for every
+  # project/env that has movement detection enabled; one payload file per
+  # project/env.
   adsb:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.source == 'adsb')
-      || (github.event_name == 'schedule' && github.event.schedule != '7 21 * * *')
+    needs: plan
+    if: needs.plan.outputs.adsb_dates != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    concurrency:
-      group: movement-detection-adsb
-      cancel-in-progress: false
-    outputs:
-      skip: ${{ steps.skip.outputs.skip }}
     steps:
-      - name: Skip the ADS-B retry when today's run succeeded
-        id: skip
-        if: github.event.schedule == '17 9 * * *'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          today=$(date -u +%F)
-          ok=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow movement-detection.yml \
-            --event schedule --status success --created ">=$today" \
-            --json displayTitle --jq '[.[] | select(.displayTitle == "Movement detection adsb")] | length')
-          if [ "$ok" -gt 0 ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: steps.skip.outputs.skip != 'true'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: steps.skip.outputs.skip != 'true'
         with:
           node-version: 24
       - name: Detect the ADS-B movements of all aerodromes
-        if: steps.skip.outputs.skip != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DATE: ${{ inputs.date }}
+          DATES: ${{ join(fromJSON(needs.plan.outputs.adsb_dates), ',') }}
         run: >-
           node tasks/movementDetection/run.js --all --source adsb
-          --out-dir payloads ${DATE:+--date "$DATE"}
+          --date "$DATES" --out-dir payloads
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: steps.skip.outputs.skip != 'true'
         with:
           name: adsb-payloads
           path: payloads/
           retention-days: 1
-          if-no-files-found: ignore
+          if-no-files-found: error
 
-  # Per GitHub environment (one Firebase project each): stores the hash of
-  # the service token and uploads the ADS-B payload, or fetches and uploads
-  # the OGN day.
-  upload:
-    needs: adsb
-    if: >-
-      !cancelled() && (
-        (needs.adsb.result == 'success' && needs.adsb.outputs.skip != 'true')
-        || (needs.adsb.result == 'skipped' && (
-          (github.event_name == 'workflow_dispatch' && inputs.source == 'ogn')
-          || github.event.schedule == '7 21 * * *')))
+  # The upload jobs run per project/env of the source (the matrix comes from
+  # the config, see plan) in the environment movement-detection. It has no
+  # required reviewers (the scheduled runs must not wait for an approval)
+  # and holds nothing but the service tokens, one secret per project/env
+  # (plan.js tokenSecretName); it has no Firebase credentials. The SHA-256
+  # of each token is set once by hand in the target's database
+  # (projects/Configuration.md). The token is given only to the step that
+  # uses it (not to the actions); the first step sees only whether it is
+  # set.
+  upload-adsb:
+    name: upload adsb ${{ matrix.key }}
+    needs: [plan, adsb]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - environment: lsze_test
-            env: test
-          - environment: lsze_prod
-            env: production
-          - environment: lszt_test
-            env: test
-          - environment: lszt_prod
-            env: production
-    environment: ${{ matrix.environment }}
-    concurrency:
-      group: movement-detection-${{ matrix.environment }}
-      cancel-in-progress: false
-    env:
-      SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.source || (github.event.schedule == '7 21 * * *' && 'ogn' || 'adsb') }}
-      TARGET_ENV: ${{ matrix.env }}
-      PROJECT: ${{ vars.PROJECT }}
-      FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
-    # The service token is given only to the steps that use it (not to the
-    # actions or to firebase-tools); the first step sees only whether it is set.
+        include: ${{ fromJSON(needs.plan.outputs.adsb_targets) }}
+    environment: movement-detection
     steps:
-      - name: Skip environments without a service token
+      - name: Skip targets without a service token
         id: token
         env:
-          HAS_TOKEN: ${{ secrets.MOVEMENT_DETECTION_TOKEN != '' }}
+          HAS_TOKEN: ${{ secrets[matrix.secret] != '' }}
+          SECRET_NAME: ${{ matrix.secret }}
         run: |
           if [ "$HAS_TOKEN" != true ]; then
-            echo "::notice::MOVEMENT_DETECTION_TOKEN is not set for ${{ matrix.environment }}; skipped"
+            echo "::notice::$SECRET_NAME is not set; skipped"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -125,41 +123,89 @@ jobs:
         with:
           node-version: 24
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: steps.token.outputs.skip != 'true' && env.SOURCE == 'adsb'
+        if: steps.token.outputs.skip != 'true'
         with:
           name: adsb-payloads
           path: payloads/
-      # The API only stores the SHA-256 of the token. Writing it on every
-      # run makes a rotated secret effective without a functions deploy.
-      - name: Store the token hash in the database
-        if: steps.token.outputs.skip != 'true'
-        env:
-          MOVEMENT_DETECTION_TOKEN: ${{ secrets.MOVEMENT_DETECTION_TOKEN }}
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-          RTDB_NAME: ${{ vars.FIREBASE_RTDB_NAME }}
-        run: |
-          if [ "${#MOVEMENT_DETECTION_TOKEN}" -lt 32 ]; then
-            echo "::error::MOVEMENT_DETECTION_TOKEN must be at least 32 characters"
-            exit 1
-          fi
-          hash=$(printf '%s' "$MOVEMENT_DETECTION_TOKEN" | sha256sum | cut -d' ' -f1)
-          unset MOVEMENT_DETECTION_TOKEN  # firebase-tools needs only the hash
-          printf '{"sha256":"%s"}' "$hash" > token-hash.json
-          npx --yes firebase-tools@14.27.0 database:set /serviceTokens/movementDetection token-hash.json \
-            --project "$FIREBASE_PROJECT" --instance "$RTDB_NAME" --force
-          rm token-hash.json
       - name: Upload the detected movements
         if: steps.token.outputs.skip != 'true'
         env:
-          MOVEMENT_DETECTION_TOKEN: ${{ secrets.MOVEMENT_DETECTION_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MOVEMENT_DETECTION_TOKEN: ${{ secrets[matrix.secret] }}
+          SECRET_NAME: ${{ matrix.secret }}
+          PROJECT: ${{ matrix.project }}
+          TARGET_ENV: ${{ matrix.env }}
+          KEY: ${{ matrix.key }}
+        run: |
+          if [ "${#MOVEMENT_DETECTION_TOKEN}" -lt 32 ]; then
+            echo "::error::$SECRET_NAME must be at least 32 characters"
+            exit 1
+          fi
+          node tasks/movementDetection/run.js --project "$PROJECT" --env "$TARGET_ENV" \
+            --source adsb --in "payloads/$KEY.json"
+
+  # Marks each day done once every target has it (a skipped target counts:
+  # it cannot get the day later either). Days that failed stay due for the
+  # next runs while they are among the last 3.
+  adsb-done:
+    name: adsb done ${{ matrix.date }}
+    needs: [plan, upload-adsb]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        date: ${{ fromJSON(needs.plan.outputs.adsb_dates) }}
+    steps:
+      - name: Write the marker
+        env:
+          DATE: ${{ matrix.date }}
+        run: mkdir done && echo "$DATE" > done/date
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: movement-detection-adsb-done-${{ matrix.date }}
+          path: done/
+          retention-days: 7
+          if-no-files-found: error
+
+  upload-ogn:
+    name: upload ogn ${{ matrix.key }}
+    needs: plan
+    if: needs.plan.outputs.ogn_targets != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.ogn_targets) }}
+    environment: movement-detection
+    steps:
+      - name: Skip targets without a service token
+        id: token
+        env:
+          HAS_TOKEN: ${{ secrets[matrix.secret] != '' }}
+          SECRET_NAME: ${{ matrix.secret }}
+        run: |
+          if [ "$HAS_TOKEN" != true ]; then
+            echo "::notice::$SECRET_NAME is not set; skipped"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.token.outputs.skip != 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.token.outputs.skip != 'true'
+        with:
+          node-version: 24
+      - name: Fetch and upload the OGN days
+        if: steps.token.outputs.skip != 'true'
+        env:
+          MOVEMENT_DETECTION_TOKEN: ${{ secrets[matrix.secret] }}
+          SECRET_NAME: ${{ matrix.secret }}
+          PROJECT: ${{ matrix.project }}
+          TARGET_ENV: ${{ matrix.env }}
           DATE: ${{ inputs.date }}
         run: |
-          args=(--project "$PROJECT" --env "$TARGET_ENV" --source "$SOURCE"
-            --expect-firebase-project "$FIREBASE_PROJECT")
-          if [ "$SOURCE" = adsb ]; then
-            args+=(--in "payloads/${PROJECT}_${TARGET_ENV}.json")
-          elif [ -n "$DATE" ]; then
-            args+=(--date "$DATE")
+          if [ "${#MOVEMENT_DETECTION_TOKEN}" -lt 32 ]; then
+            echo "::error::$SECRET_NAME must be at least 32 characters"
+            exit 1
           fi
-          node tasks/movementDetection/run.js "${args[@]}"
+          node tasks/movementDetection/run.js --project "$PROJECT" --env "$TARGET_ENV" \
+            --source ogn ${DATE:+--date "$DATE"}

@@ -1,7 +1,10 @@
 import {all, call, put, takeEvery} from 'redux-saga/effects';
 import * as actions from './actions';
 import {getIdToken} from '../../util/firebase'
+import {noteRefusal} from '../../util/appApi'
 import * as remote from '../movements/remote'
+import {refreshMovements} from '../movements/actions'
+import {functionsUrl} from '../../util/functionsUrl';
 
 // The customs payload is built server-side from the stored movement (see
 // functions/api/customs/buildCustomsPayload). The client only sends a reference
@@ -9,7 +12,7 @@ import * as remote from '../movements/remote'
 // customs integration.
 export const postPrepopulatedFormToCustoms = async (formData: unknown) => {
   const idToken = await getIdToken()
-  const url = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/customs/prepopulated-forms`
+  const url = functionsUrl('api/customs/prepopulated-forms')
 
   const response = await fetch(url, {
     method: 'POST',
@@ -19,6 +22,7 @@ export const postPrepopulatedFormToCustoms = async (formData: unknown) => {
     },
     body: JSON.stringify(formData)
   })
+  noteRefusal(response.status, idToken)
 
   if (!response.ok) {
     throw new Error(`Failed to post prepopulated form: ${response.status} ${response.statusText}`)
@@ -84,16 +88,23 @@ export function* startCustoms(action: any) {
       movementKey: movementData.key,
     })
 
+    // Open the form first: browsers allow a popup only shortly after the
+    // click, and storing the link takes another round trip to the functions.
+    if (result && result.completionUrl) {
+      openCompletionUrl(result.completionUrl)
+    }
+
+    // Stored before the loading state ends, so the customs button stays
+    // disabled and a second click cannot start a second form.
     if (result && result.id && result.completionUrl) {
       try {
         yield call(saveCustomsFormData, movementData, result.id, result.completionUrl)
+        // The list shows the stored form at once (its footer action), not
+        // only after the next poll.
+        yield put(refreshMovements())
       } catch (error) {
         console.error('Failed to save customs form data:', error)
       }
-    }
-
-    if (result && result.completionUrl) {
-      openCompletionUrl(result.completionUrl)
     }
 
     yield put(actions.setStartCustomsSuccess())
@@ -106,13 +117,14 @@ export function* startCustoms(action: any) {
 export function* checkAvailability() {
   try {
     const idToken = yield call(getIdToken)
-    const url = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/customs/availability`
+    const url = functionsUrl('api/customs/availability')
     const response = yield call(fetch, url, {
       method: 'GET',
       headers: {
         'Authorization': `Bearer ${idToken}`
       }
     })
+    noteRefusal(response.status, idToken)
 
     if (!response.ok) {
       throw new Error(`Failed to get customs availability: ${response.status} ${response.statusText}`)

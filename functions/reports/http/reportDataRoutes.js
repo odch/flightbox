@@ -5,6 +5,7 @@ const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
 const { noStore } = require('../../api/http/noStore');
+const { authModeOf } = require('../../api/http/authMode');
 const { appAuth, requireAdmin } = require('../../api/http/appAuth');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
@@ -14,6 +15,7 @@ const { reportQueryOf } = require('../domain/reportQuery');
 const { generateAirstatCsv, loadLandingArrivals, loadInvoiceArrivals } = require('../application/reportData');
 const { createRtdbReportMovementStore } = require('../adapters/rtdbReportMovementStore');
 const { createEngineAirstatReports } = require('../adapters/engineAirstatReports');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const withApi = path => [path, `/api${path}`];
 
@@ -35,7 +37,7 @@ function queryOf(req, options) {
 // A refusal of a use case as a 403, logged without personal data.
 function refusalOf(req, report, result) {
   logger.info('Report data refused', {
-    requestId: req.requestId, uid: req.actor.uid, report, reason: result.reason,
+    requestId: req.requestId, uid: loggableUid(req.actor.uid), report, reason: result.reason,
   });
   return new ApiError(result.code, 'Admins only', { reason: result.reason });
 }
@@ -57,7 +59,7 @@ function reportRoute({ report, flags, load, lists }) {
       counts[list] = result[list].length;
     });
     logger.info('Report data served', {
-      requestId: req.requestId, uid: req.actor.uid, report, ...query, ...counts,
+      requestId: req.requestId, uid: loggableUid(req.actor.uid), report, ...query, ...counts,
     });
     await sendCompressedJson(req, res, body);
   });
@@ -68,7 +70,7 @@ function reportRoute({ report, flags, load, lists }) {
 // and the problems themselves stay out of the log.
 function invalidMovementsOf(req, query, error) {
   logger.warn('Report data not generated: invalid movement data', {
-    requestId: req.requestId, uid: req.actor.uid, report: 'airstat', year: query.year, month: query.month,
+    requestId: req.requestId, uid: loggableUid(req.actor.uid), report: 'airstat', year: query.year, month: query.month,
     internal: query.internal, problemCount: error.problems.length,
   });
   return new ApiError('unprocessable-entity', INVALID_MOVEMENTS_MESSAGE, {
@@ -92,7 +94,7 @@ function airstatRoute(airstatReports) {
       throw refusalOf(req, 'airstat', result);
     }
     logger.info('Report data served', {
-      requestId: req.requestId, uid: req.actor.uid, report: 'airstat', year: query.year, month: query.month,
+      requestId: req.requestId, uid: loggableUid(req.actor.uid), report: 'airstat', year: query.year, month: query.month,
       internal: query.internal, rowCount: result.rowCount,
     });
     res.set('Content-Type', 'text/csv; charset=utf-8');
@@ -134,10 +136,13 @@ function airstatRoute(airstatReports) {
 function registerReportDataRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
+  authMode = authModeOf(config),
+  sessions,
+  now,
   store = createRtdbReportMovementStore({ db }),
   airstatReports = createEngineAirstatReports({ db, config }),
 } = {}) {
-  const authenticate = appAuth({ auth, db });
+  const authenticate = appAuth({ auth, db, authMode, sessions, now });
   app.get(AIRSTAT_PATHS, requestId, noStore, authenticate, requireAdmin, airstatRoute(airstatReports));
   app.get(LANDINGS_PATHS, requestId, noStore, authenticate, requireAdmin, reportRoute({
     report: 'landings',

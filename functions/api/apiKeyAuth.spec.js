@@ -15,7 +15,7 @@ describe('functions', () => {
     let res;
     let next;
 
-    const middleware = scope => apiKeyOrAdminAuth(scope, { db: () => db, now: () => NOW });
+    const middleware = scope => apiKeyOrAdminAuth(scope, { adminAuth: fbAdminAuth, db: () => db, now: () => NOW });
     const request = (authorization, query = {}) => ({ headers: authorization ? { authorization } : {}, query });
     const createKey = scopes => createApiKey(db, {
       name: 'Statistikprogramm', scopes, createdBy: { uid: 'u', email: 'admin@example.ch' },
@@ -82,6 +82,10 @@ describe('functions', () => {
       expect(res.status).toHaveBeenCalledWith(429);
       expect(res.setHeader).toHaveBeenCalledWith('Retry-After', String((Date.UTC(2026, 9, 4) - NOW) / 1000));
       expect(next).toHaveBeenCalledTimes(DAILY_LIMIT);
+    });
+
+    it('needs the composition\'s admin check', () => {
+      expect(() => apiKeyOrAdminAuth('reports:airstat', { db: () => db })).toThrow('apiKeyOrAdminAuth needs adminAuth');
     });
 
     it('hands other bearer tokens to the admin check', async () => {

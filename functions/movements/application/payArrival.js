@@ -1,109 +1,122 @@
 'use strict';
 
-const { CODES, REASONS } = require('../domain');
-const { isOwnMovement } = require('../domain/readView');
-const { checkoutPayment, checkoutReturn, paymentCaller, paymentOptions } = require('../domain/paymentOptions');
-const { saveMovement } = require('./saveMovement');
-
-// Use cases: how the caller may pay the landing fee of an arrival, and
-// paying it, offering exactly what the app's arrival wizard offers
-// (domain/paymentOptions.js). Cash, terminal and TWINT on site and invoice
-// only record the method, as the app does; an online payment also writes
-// the /card-payments entry the payment service answers with the checkout
-// URL, and updateArrivalPaymentStatus.js marks the arrival paid afterwards.
-// A pilot of the pilot app comes back from the checkout to the pilot app
-// (returnTo, domain/paymentOptions.js checkoutReturn).
+// Paying the landing fee of an arrival through the app API.
 //
-// Repository port (adapters/rtdbMovementRepository.js), besides saveMovement's:
-//   loadPaymentFacts(actor, arrival)   -> {invoiceRecipientNames, isHomeBase}
-//   createCardPayment(payment, actor)  -> key
-//   waitForCheckout(paymentId)         -> {url} | {failed} | {pending}
+// Ports: repository.findMovement, loadPaymentFacts, expectedFeeTotalGross
+// (the fee the server computes for an arrival, where it computes fees; it
+// throws a FeeNotComputableError where it cannot compute this fee, e.g. a
+// strategy the server does not have, reported through reportFeeError,
+// which the route logs; any other error, e.g. a failing read, fails the
+// request as before),
+// loadWriteSettings and recordPaymentMethodIf (a transaction on the arrival that records the
+// method only if decidePaymentRecord still allows it on the stored state);
+// cardPayments.create and waitForCheckout for card and online payments.
 //
-// Results: {ok: true, ...} or {ok: false, code, reason}.
+// Order: the method is recorded first (pending for card and online
+// payments), then the /card-payments entry is written from the recorded
+// arrival. So a completed payment always finds its arrival pending.
+// A terminal payment (card, kiosk only) answers at once with the payment
+// id; the app follows its status and may cancel it. An online payment
+// waits for the checkout URL of the payment service.
 
-// Where Flightbox prices arrivals on the server (computeArrivalFeesOnWrite),
-// the fee lands just after the write: wait for it this long.
+const { REASONS, CODES } = require('../domain');
+const {
+  cardPaymentEntry, checkoutReturn, paymentCaller, paymentOptions, landingFeePayable, feeMatches, withoutChargedMethods,
+} = require('../domain/paymentOptions');
+const { isFeeNotComputable } = require('../../fees');
+const { mayPayArrival, payerRefusal, decidePaymentRecord } = require('../domain/arrivalPayment');
+const { safeCheckoutUrl } = require('../domain/cardPayment');
+
+// Where a function computes the fee right after the arrival is written
+// (a landing fee strategy is set), a payment asked for at once waits up to
+// 3 s until the stored fee is the one the server computes (the wizard
+// writes its own fee first, which the function may change). A card or
+// online payment is refused while they differ (decidePaymentRecord).
+// Elsewhere the stored fee is final.
 const FEE_WAIT = Object.freeze({ attempts: 6, intervalMs: 500 });
-
 const reject = (code, reason) => ({ ok: false, code, reason });
 
-async function loadPayment({ repository, policy, actor, key, sleep }) {
-  let arrival = await repository.findMovement('arrival', key);
-  if (arrival === null) {
-    return { rejection: reject(REASONS.NOT_FOUND, REASONS.NOT_FOUND) };
+const FEE_FAILED = Symbol('fee computation failed');
+
+async function expectedFeeOf(repository, arrival, reportFeeError) {
+  try {
+    return await repository.expectedFeeTotalGross(arrival);
+  } catch (error) {
+    if (!isFeeNotComputable(error)) throw error;
+    reportFeeError();
+    return FEE_FAILED;
   }
-  // Like the app: the pilot's own arrivals; admins any.
-  if (actor.isAdmin !== true && !isOwnMovement(arrival, actor.email)) {
-    return { rejection: reject(CODES.PERMISSION_DENIED, REASONS.NOT_OWNER) };
-  }
-  for (let attempt = 0; typeof arrival.feeTotalGross !== 'number' && attempt < FEE_WAIT.attempts; attempt++) {
+}
+
+// The facts with the fee the server computes, after the brief wait for it.
+// A fee the server cannot compute (a misconfigured strategy) does not cost
+// the whole payment: the stored fee is shown and cash and invoices stay
+// possible, while card and online payments are neither offered nor
+// recorded (feeUncomputable).
+async function withComputedFee({ repository, arrival, facts, key, sleep, reportFeeError }) {
+  let current = arrival;
+  let expected = await expectedFeeOf(repository, current, reportFeeError);
+  for (let attempt = 0; expected !== FEE_FAILED && !feeMatches(current, expected) && attempt < FEE_WAIT.attempts; attempt++) {
     await sleep(FEE_WAIT.intervalMs);
-    arrival = (await repository.findMovement('arrival', key)) || arrival;
+    current = (await repository.findMovement('arrival', key)) || current;
+    expected = await expectedFeeOf(repository, current, reportFeeError);
   }
-  const facts = await repository.loadPaymentFacts(actor, arrival);
+  if (expected === FEE_FAILED) return { arrival: current, facts: { ...facts, feeUncomputable: true } };
+  // undefined: the strategy was removed meanwhile, the stored fee is final.
+  return { arrival: current, facts: expected === undefined ? facts : { ...facts, expectedFeeTotalGross: expected } };
+}
+
+async function loadPayment({ repository, policy, actor, key, sleep, reportFeeError }) {
+  let arrival = await repository.findMovement('arrival', key);
+  if (arrival === null) return { rejection: reject(CODES.NOT_FOUND, REASONS.NOT_FOUND) };
+  if (!mayPayArrival({ actor, arrival, policy })) return { rejection: payerRefusal(actor) };
+  let facts = await repository.loadPaymentFacts(actor, arrival);
+  if (facts.serverComputesFees === true && landingFeePayable(policy, facts.isHomeBase)) {
+    ({ arrival, facts } = await withComputedFee({ repository, arrival, facts, key, sleep, reportFeeError }));
+  }
   const payment = paymentOptions({
-    arrival,
-    policy,
-    caller: paymentCaller(actor),
-    isHomeBase: facts.isHomeBase,
-    invoiceRecipientNames: facts.invoiceRecipientNames,
+    arrival, policy, caller: paymentCaller(actor), isHomeBase: facts.isHomeBase, invoiceRecipientNames: facts.invoiceRecipientNames,
   });
-  return { arrival, payment };
+  // decidePaymentRecord still refuses them for a client that chooses from
+  // an older list.
+  return { arrival, facts, payment: facts.feeUncomputable === true ? withoutChargedMethods(payment) : payment };
 }
 
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const ignore = () => undefined;
 
-/** {ok: true, due, amount, currency, options, state} or a rejection. */
-async function getArrivalPayment({ repository, policy, actor, key, sleep = defaultSleep }) {
-  const loaded = await loadPayment({ repository, policy, actor, key, sleep });
+async function getArrivalPayment({ repository, policy, actor, key, sleep = defaultSleep, reportFeeError = ignore }) {
+  const loaded = await loadPayment({ repository, policy, actor, key, sleep, reportFeeError });
   return loaded.rejection || { ok: true, ...loaded.payment };
 }
 
-/**
- * choice: {method, invoiceRecipientName?}, one of the offered options.
- * Resolves with {ok: true, method, checkoutUrl?} (checkoutUrl null when the
- * payment service has not answered in time) or a rejection.
- */
-async function payArrival({ repository, policy, actor, key, choice, now = Date.now, sleep = defaultSleep }) {
-  const loaded = await loadPayment({ repository, policy, actor, key, sleep });
-  if (loaded.rejection) {
-    return loaded.rejection;
+async function payArrival({
+  repository, cardPayments, policy, actor, key, choice, now = Date.now, sleep = defaultSleep, reportFeeError = ignore,
+}) {
+  const loaded = await loadPayment({ repository, policy, actor, key, sleep, reportFeeError });
+  if (loaded.rejection) return loaded.rejection;
+  const { lockDate, lockDateIso } = await repository.loadWriteSettings();
+  const decide = arrival => decidePaymentRecord({
+    actor, policy, settings: { lockDate, lockDateIso }, arrival, facts: loaded.facts, choice,
+  });
+  // The domain decides alone: once on the loaded arrival, so a refusal
+  // writes nothing, and again in the transaction on the stored state.
+  const early = decide(loaded.arrival);
+  if (!early.ok) return reject(early.code, early.reason);
+  const recorded = await repository.recordPaymentMethodIf(key, decide);
+  if (!recorded.ok) return reject(recorded.code, recorded.reason);
+  const { method } = recorded;
+  if (method !== 'card' && method !== 'checkout') {
+    return { ok: true, method, ...(method === 'invoice' ? { invoiceRecipientName: recorded.invoiceRecipientName } : {}) };
   }
-  const { arrival, payment } = loaded;
-  if (payment.state !== 'open' && payment.state !== 'pending') {
-    return reject(CODES.FAILED_PRECONDITION, 'already-paid');
-  }
-  if (!payment.due) {
-    return reject(CODES.FAILED_PRECONDITION, 'no-payment-due');
-  }
-  const offered = payment.options.find(option => option.method === choice.method
-    && (option.method !== 'invoice' || option.invoiceRecipientName === choice.invoiceRecipientName));
-  if (!offered) {
-    return reject('invalid-argument', 'method-not-offered');
-  }
-
-  const paymentMethod = { method: offered.method };
-  if (offered.method === 'invoice') {
-    paymentMethod.invoiceRecipientName = offered.invoiceRecipientName;
-  } else if (offered.method === 'checkout') {
-    paymentMethod.status = 'pending';
-  }
-  // Through the movement write: ownership, lock and validation as for any change.
-  const saved = await saveMovement({ repository, policy, actor, type: 'arrival', key, input: { paymentMethod } });
-  if (!saved.ok) {
-    return reject(saved.code, saved.reason || 'invalid');
-  }
-  if (offered.method !== 'checkout') {
-    return { ok: true, method: offered.method, ...(offered.invoiceRecipientName ? { invoiceRecipientName: offered.invoiceRecipientName } : {}) };
-  }
-
-  const paymentId = await repository.createCardPayment(
-    checkoutPayment(key, arrival, { owner: actor.uid, now: now(), returnTo: checkoutReturn(actor) }), actor);
-  const checkout = await repository.waitForCheckout(paymentId);
-  if (checkout.failed) {
-    return reject(CODES.FAILED_PRECONDITION, 'checkout-failed');
-  }
-  return { ok: true, method: 'checkout', checkoutUrl: checkout.url || null };
+  const entry = cardPaymentEntry(key, recorded.arrival, {
+    method, owner: actor.uid, now: now(), returnTo: method === 'checkout' ? checkoutReturn(actor) : undefined,
+  });
+  const paymentId = await cardPayments.create(entry);
+  if (method === 'card') return { ok: true, method: 'card', paymentId };
+  const checkout = await cardPayments.waitForCheckout(paymentId);
+  if (checkout.failed) return reject(CODES.FAILED_PRECONDITION, REASONS.CHECKOUT_FAILED);
+  return { ok: true, method: 'checkout', checkoutUrl: safeCheckoutUrl(checkout.url), paymentId };
 }
 
 module.exports = { getArrivalPayment, payArrival, FEE_WAIT };

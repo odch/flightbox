@@ -50,6 +50,35 @@ describe('modules', () => {
           });
         });
 
+        // Only where the instance takes the pilot app's profile over
+        // (functions/account): elsewhere the answer has no such flag
+        it('says that the pilot app\'s profile is wanted when the server does', async () => {
+          request.mockResolvedValue({
+            session: {admin: false, readAccess: false, links: true, hintsDismissable: true,
+              movementDetectionVisible: false, centralProfileWanted: true},
+          });
+
+          expect(await loadSession('id-token')).toEqual({
+            admin: false,
+            readAccess: false,
+            links: true,
+            hintsDismissable: true,
+            movementDetectionVisible: false,
+            centralProfileWanted: true,
+          });
+        });
+
+        it.each([
+          ['no', {centralProfileWanted: false}],
+          ['nothing', {}],
+          ['something else', {centralProfileWanted: 'true'}],
+          ['a number', {centralProfileWanted: 1}],
+        ])('has no such flag when the server says %s', async (_, flag) => {
+          request.mockResolvedValue({session: {links: true, ...flag}});
+
+          expect(await loadSession('id-token')).not.toHaveProperty('centralProfileWanted');
+        });
+
         it.each([
           ['no session', {}],
           ['a session of null', {session: null}],

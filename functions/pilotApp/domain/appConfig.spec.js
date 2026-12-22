@@ -1,6 +1,6 @@
 'use strict';
 
-const { appConfigOf, privacyPolicyUrlOf, VERSION } = require('./appConfig');
+const { appConfigOf, privacyPolicyUrlOf, profileSyncOf, VERSION } = require('./appConfig');
 
 // A generated project config (tasks/generateServerConfig.js), with fields
 // the pilot app must not get.
@@ -11,7 +11,6 @@ const CONFIG = Object.freeze({
   reportApiEnabled: true,
   memberManagement: true,
   movementDetectionEnabled: true,
-  movementWritesViaApi: false,
   lockOnDateTime: false,
   loginForm: 'email',
   enabledFlightTypes: ['private', 'instruction', 'aerotow'],
@@ -156,6 +155,59 @@ describe('functions', () => {
       expect(profileSync({ centralSignIn: null })).toBe(false);
     });
 
+    // Whether this instance keeps the pilot's profile the same as the
+    // pilot app's: the web app's sign-in takes it over from the pilot app
+    // (centralSignIn.profileUrl) and hands editing it to the pilot app,
+    // which sends its changes here. One rule for the two places that tell
+    // it: GET /app/config (centralLogin.profileSync) and the registration
+    // of PUT /app/profile (http/pilotAppRoutes.js), which exists only
+    // where it is true.
+    describe('profileSyncOf', () => {
+      const SIGN_IN = Object.freeze({ issuer: 'https://app.example.ch', clientId: 'flightbox-web-lsxy-test' });
+      const PROFILE_URL = 'https://app.example.ch/flightbox/profile';
+      const NOT_KEPT = [
+        ['no centralSignIn', {}],
+        ['centralSignIn undefined', { centralSignIn: undefined }],
+        ['centralSignIn null', { centralSignIn: null }],
+        ['centralSignIn a string', { centralSignIn: PROFILE_URL }],
+        ['centralSignIn a number', { centralSignIn: 1 }],
+        ['centralSignIn true', { centralSignIn: true }],
+        ['centralSignIn a list', { centralSignIn: [{ ...SIGN_IN, profileUrl: PROFILE_URL }] }],
+        ['centralSignIn without profileUrl', { centralSignIn: SIGN_IN }],
+        ['profileUrl undefined', { centralSignIn: { ...SIGN_IN, profileUrl: undefined } }],
+        ['profileUrl null', { centralSignIn: { ...SIGN_IN, profileUrl: null } }],
+        ['profileUrl empty', { centralSignIn: { ...SIGN_IN, profileUrl: '' } }],
+        ['profileUrl a number', { centralSignIn: { ...SIGN_IN, profileUrl: 42 } }],
+        ['profileUrl an object', { centralSignIn: { ...SIGN_IN, profileUrl: { href: PROFILE_URL } } }],
+      ];
+      const WITH_PROFILE_URL = Object.freeze({ centralSignIn: { ...SIGN_IN, profileUrl: PROFILE_URL } });
+
+      it.each(NOT_KEPT)('answers false for %s', (_, changes) => {
+        expect(profileSyncOf(withConfig(changes))).toBe(false);
+      });
+
+      it('answers true where centralSignIn has profileUrl as a non-empty string', () => {
+        expect(profileSyncOf(withConfig(WITH_PROFILE_URL))).toBe(true);
+      });
+
+      it.each([...NOT_KEPT, ['profileUrl a string', WITH_PROFILE_URL]])(
+        'is what GET /app/config answers as centralLogin.profileSync, for %s', (_, changes) => {
+          const config = withConfig(changes);
+
+          expect(appConfigOf(config).centralLogin.profileSync).toBe(profileSyncOf(config));
+        });
+
+      // GET /app/config has no centralLogin to answer it in then; the PUT
+      // exists, but refuses every caller (no tokens of the login).
+      it('answers by centralSignIn alone, also where centralLogin is not set', () => {
+        const { centralLogin, ...withoutLogin } = CONFIG;
+
+        expect(profileSyncOf({ ...withoutLogin, ...WITH_PROFILE_URL })).toBe(true);
+        expect(profileSyncOf({ ...withoutLogin, centralSignIn: SIGN_IN })).toBe(false);
+        expect(appConfigOf({ ...withoutLogin, ...WITH_PROFILE_URL }).centralLogin).toBeNull();
+      });
+    });
+
     it('answers profileToken true where the web app takes the pilot app\'s profile with its link', () => {
       const signIn = { issuer: 'https://app.example.ch', clientId: 'flightbox-web-lsxy-test' };
       const profileToken = changes => appConfigOf(withConfig(changes)).centralLogin.profileToken;
@@ -165,6 +217,7 @@ describe('functions', () => {
       expect(profileToken({ centralSignIn: { ...signIn, profileUrl: 'https://app.example.ch/flightbox/profile' } }))
         .toBe(true);
       expect(profileToken({ centralSignIn: null })).toBe(false);
+      expect(profileToken({ centralSignIn: { ...signIn, profileUrl: '' } })).toBe(false);
     });
 
     it('answers signIn true where the web app takes sign-in tokens of the pilot app', () => {
@@ -225,7 +278,7 @@ describe('functions', () => {
 
       it.each([
         ['no config', null, 'aerodrome'],
-        ['the disabled config', { reportApiEnabled: false, movementWritesViaApi: false }, 'aerodrome'],
+        ['the disabled config', { reportApiEnabled: false }, 'aerodrome'],
         ['no aerodrome name', withoutAerodrome('name'), 'aerodrome.name'],
         ['no time zone', withoutAerodrome('timeZone'), 'aerodrome.timeZone'],
         ['no reference point', withoutAerodrome('referencePoint'), 'aerodrome.referencePoint'],

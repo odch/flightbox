@@ -1,444 +1,60 @@
 {
   "rules": {
+    ".read": false,
+    ".write": false,
     "departures": {
-      ".read": "{movementListRead}",
       ".indexOn": [
         "dateTime",
         "negativeTimestamp",
         "immatriculation",
         "createdBy_orderKey"
-      ],
-      "$departure_id": {
-        ".read": "{movementItemRead}",
-        ".write": "auth !== null && ({movementLock}){movementOwnership}",
-        ".validate": "newData.hasChildren(['aircraftType', 'dateTime', 'departureRoute', 'duration', 'email', 'firstname', 'flightType', 'immatriculation', 'lastname', 'location', 'mtow', 'aircraftCategory', 'negativeTimestamp'])",
-        "aircraftType": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "carriageVoucher": {
-          ".validate": "newData.parent().child('passengerCount').val() === 0 || (newData.val() === 'yes' || newData.val() === 'no')"
-        },
-        "dateTime": {
-          ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/)"
-        },
-        "departureRoute": {
-          ".validate": "{departureRoute}"
-        },
-        "duration": {
-          ".validate": "newData.isString() && newData.val().matches(/^\\d{2}:\\d{2}$/)"
-        },
-        "email": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().matches(/^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,4}$/)"
-        },
-        "firstname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "flightType": {
-          ".validate": "{flightType}"
-        },
-        "immatriculation": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "lastname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "location": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "locationName": {
-          ".validate": "newData.isString() && newData.val().length <= 200"
-        },
-        "locationCountry": {
-          ".validate": "newData.isString() && newData.val().length <= 100"
-        },
-        "locationTimezone": {
-          ".validate": "newData.isString() && newData.val().length <= 100"
-        },
-        "memberNr": {
-          ".validate": "newData.isString() && newData.val().length <= 50"
-        },
-        "mtow": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "aircraftCategory": {
-          ".validate": "{aircraftCategory}"
-        },
-        "negativeTimestamp": {
-          ".validate": "newData.isNumber() && newData.val() < 0"
-        },
-        "passengerCount": {
-          ".validate": "newData.isNumber() && newData.val() >= 0"
-        },
-        "phone": {
-          ".validate": "newData.isString() && newData.val().length <= 30"
-        },
-        "remarks": {
-          ".validate": "newData.isString() && newData.val().length <= 2000"
-        },
-        "route": {
-          ".validate": "newData.isString() && newData.val().length <= 500"
-        },
-        "runway": {
-          ".validate": "{runway}"
-        },
-        "createdBy": {
-          ".validate": "newData.isString() && newData.val().length <= 254"
-        },
-        "createdBy_orderKey": {
-          ".validate": "newData.isString() && newData.val().length <= 320"
-        },
-        "customsFormId": {
-          ".validate": "newData.isString() && newData.val().length <= 200"
-        },
-        "customsFormUrl": {
-          ".validate": "newData.isString() && newData.val().length <= 512 && (!root.child('settings/customsDeclarationApp/baseUrl').exists() || newData.val().beginsWith(root.child('settings/customsDeclarationApp/baseUrl').val()))"
-        },
-        "privacyPolicyAcceptedAt": {
-          ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/)"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ]
     },
     "arrivals": {
-      ".read": "{movementListRead}",
       ".indexOn": [
         "dateTime",
         "negativeTimestamp",
         "immatriculation",
         "createdBy_orderKey"
-      ],
-      "$arrival_id": {
-        ".read": "{movementItemRead}",
-        ".write": "auth !== null && ({movementLock}){movementOwnership}",
-        ".validate": "newData.hasChildren(['aircraftType', 'arrivalRoute', 'dateTime', 'email', 'firstname', 'flightType', 'immatriculation', 'landingCount', 'lastname', 'location', 'mtow', 'aircraftCategory', 'negativeTimestamp'])",
-        "aircraftType": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "arrivalRoute": {
-          ".validate": "{arrivalRoute}"
-        },
-        "dateTime": {
-          ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/)"
-        },
-        "email": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().matches(/^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,4}$/)"
-        },
-        "firstname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "flightType": {
-          ".validate": "{flightType}"
-        },
-        "goAroundCount": {
-          ".validate": "newData.isNumber() && newData.val() >= 0"
-        },
-        "goAroundFeeSingle": {
-          ".validate": "newData.isNumber() && newData.val() >= 0"
-        },
-        "goAroundFeeCode": {
-          ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().length > 0"
-        },
-        "goAroundFeeTotal": {
-          ".validate": "newData.isNumber() && newData.val() >= 0"
-        },
-        "immatriculation": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "landingCount": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "landingFeeSingle": {
-          ".validate": "newData.isNumber() && newData.val() >= 0"
-        },
-        "landingFeeCode": {
-          ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().length > 0"
-        },
-        "landingFeeTotal": {
-          ".validate": "newData.isNumber() && newData.val() >= 0"
-        },
-        "feeTotalNet": {
-          ".validate": "newData.isNumber()"
-        },
-        "feeVat": {
-          ".validate": "newData.isNumber()"
-        },
-        "feeRoundingDifference": {
-          ".validate": "newData.isNumber()"
-        },
-        "feeTotalGross": {
-          ".validate": "newData.isNumber()"
-        },
-        "aircraftDataSource": {
-          ".validate": "newData.val() === 'manual' || newData.val() === 'registry'"
-        },
-        "lastname": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "location": {
-          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().length > 0"
-        },
-        "locationName": {
-          ".validate": "newData.isString() && newData.val().length <= 200"
-        },
-        "locationCountry": {
-          ".validate": "newData.isString() && newData.val().length <= 100"
-        },
-        "locationTimezone": {
-          ".validate": "newData.isString() && newData.val().length <= 100"
-        },
-        "memberNr": {
-          ".validate": "newData.isString() && newData.val().length <= 50"
-        },
-        "mtow": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "aircraftCategory": {
-          ".validate": "{aircraftCategory}"
-        },
-        "negativeTimestamp": {
-          ".validate": "newData.isNumber() && newData.val() < 0"
-        },
-        "passengerCount": {
-          ".validate": "newData.isNumber() && newData.val() >= 0"
-        },
-        "phone": {
-          ".validate": "newData.isString() && newData.val().length <= 30"
-        },
-        "remarks": {
-          ".validate": "newData.isString() && newData.val().length <= 2000"
-        },
-        "runway": {
-          ".validate": "{runway}"
-        },
-        "createdBy": {
-          ".validate": "newData.isString() && newData.val().length <= 254"
-        },
-        "createdBy_orderKey": {
-          ".validate": "newData.isString() && newData.val().length <= 320"
-        },
-        "paymentMethod": {
-          ".validate": "newData.hasChildren(['method'])",
-          "method": {
-            ".validate": "newData.val() === 'card' || newData.val() === 'checkout' || newData.val() === 'cash' || newData.val() === 'card_external' || newData.val() === 'twint_external' || newData.val() === 'invoice'"
-          },
-          "invoiceRecipientName": {
-            ".validate": "newData.isString() && newData.val().length <= 200"
-          }
-        },
-        "customsFormId": {
-          ".validate": "newData.isString() && newData.val().length <= 200"
-        },
-        "customsFormUrl": {
-          ".validate": "newData.isString() && newData.val().length <= 512 && (!root.child('settings/customsDeclarationApp/baseUrl').exists() || newData.val().beginsWith(root.child('settings/customsDeclarationApp/baseUrl').val()))"
-        },
-        "privacyPolicyAcceptedAt": {
-          ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/)"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
-    },
-    "movementAssociations": {
-      ".read": "auth !== null",
-      ".write": false
+      ]
     },
     "aircrafts": {
-      ".read": false,
-      ".write": false,
       ".indexOn": [
         "type"
       ]
     },
     "aerodromes": {
-      ".read": false,
-      ".write": false,
       ".indexOn": [
         "name"
       ]
     },
-    "settings": {
-      "lockDate": {
-        ".read": false,
-        ".write": false
-      },
-      "guestAccessToken": {
-        ".read": false,
-        ".write": false
-      },
-      "kioskAccessToken": {
-        ".read": false,
-        ".write": false
-      },
-      "aircrafts": {
-        ".read": false,
-        ".write": false
-      },
-      "invoiceRecipients": {
-        ".read": false,
-        ".write": false
-      },
-      "customsSelfDeclarationEmails": {
-        ".read": false,
-        ".write": false
-      },
-      "customsSyncStatus": {
-        ".read": false,
-        ".write": false
-      },
-      "privacyPolicyUrl": {
-        ".read": false,
-        ".write": false
-      },
-      "movementRetentionDays": {
-        ".read": false,
-        ".write": false
-      },
-      "messageRetentionDays": {
-        ".read": false,
-        ".write": false
-      },
-      "aerodromeStatusBannerEnabled": {
-        ".read": false,
-        ".write": false
-      },
-      "helpText": {
-        ".read": false,
-        ".write": false
-      },
-      "readAccess": {
-        ".read": false,
-        ".write": false
-      },
-      "$other": {
-        ".validate": false
-      }
-    },
     "messages": {
-      ".read": false,
-      ".write": false,
       ".indexOn": [
         "negativeTimestamp"
       ]
     },
-    "logins": {
-      ".read": false,
-      ".write": false
-    },
     "status": {
-      ".read": false,
-      ".write": false,
       ".indexOn": [
         "timestamp"
       ]
     },
-    "card-payments": {
-      "$card_payment_id": {
-        ".read": "{cardPaymentRead}",
-        ".write": "{cardPaymentWrite}",
-        ".validate": "newData.hasChildren(['amount', 'currency', 'arrivalReference', 'refNr', 'timestamp', 'status'])",
-        "owner": {
-          ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length > 0"
-        },
-        "currency": {
-          ".validate": "newData.isString() && newData.val().length <= 10 && newData.val().length > 0"
-        },
-        "amount": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "timestamp": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "arrivalReference": {
-          ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length > 0"
-        },
-        "refNr": {
-          ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length > 0"
-        },
-        "status": {
-          ".validate": "newData.val() === 'pending' || newData.val() === 'success' || newData.val() === 'failure' || newData.val() === 'cancelled' || newData.val() === 'inprogress'"
-        },
-        "method": {
-          ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().length > 0"
-        },
-        "email": {
-          ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().length > 0"
-        },
-        "immatriculation": {
-          ".validate": "newData.isString() && newData.val().length <= 20 && newData.val().length > 0"
-        },
-        "landings": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "landingFeeSingle": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "landingFeeCode": {
-          ".validate": "newData.isString() && newData.val().length <= 50"
-        },
-        "landingFeeTotal": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "goArounds": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "goAroundFeeSingle": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "goAroundFeeCode": {
-          ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().length > 0"
-        },
-        "goAroundFeeTotal": {
-          ".validate": "newData.isNumber() && newData.val() > 0"
-        },
-        "returnTo": {
-          ".validate": "newData.val() === 'app'"
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
-    },
     "signInCodes": {
-      ".read": false,
-      ".write": false,
       ".indexOn": ["email"]
     },
-    "signInRateLimits": {
-      ".read": false,
-      ".write": false
-    },
     "centralSignInTokens": {
-      ".read": false,
-      ".write": false,
       ".indexOn": ["expiry"]
-    },
-    "staticAuthRateLimits": {
-      ".read": false,
-      ".write": false
-    },
-    "apiKeys": {
-      ".read": false,
-      ".write": false
-    },
-    "webauthnCredentials": {
-      ".read": false,
-      ".write": false
     },
     "webauthnChallenges": {
-      ".read": false,
-      ".write": false,
       ".indexOn": ["expiry"]
     },
-    "webauthnCredentialOwners": {
-      ".read": false,
-      ".write": false
+    "pprRequests": {
+      ".indexOn": [
+        "negativeTimestamp",
+        "createdBy"
+      ]
     },
-    "profiles": {
-      ".read": false,
-      ".write": false
+    "sessions": {
+      ".indexOn": ["kind", "expiresAt"]
     }
   }
 }

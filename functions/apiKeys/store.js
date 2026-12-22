@@ -3,7 +3,7 @@
 const { generateKey, parseKey, hashSecret, sameHash, ID_PATTERN } = require('./keys');
 
 // API keys live in /apiKeys/<id>, which only the functions can read and
-// write (see firebase-rules-template.json):
+// write (the database rules lock every client out):
 // { name, scopes, hash, createdAt, createdBy: {uid, email}, expiresAt,
 //   lastUsedAt, usage: {day, count} }
 const KEYS_PATH = '/apiKeys';

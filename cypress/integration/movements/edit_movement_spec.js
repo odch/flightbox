@@ -9,7 +9,6 @@ describe('movements', () => {
     const departure = {
       immatriculation: 'HBKOF',
       dateTime,
-      negativeTimestamp: -now.getTime(),
       departureRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -29,7 +28,6 @@ describe('movements', () => {
     const arrival = {
       immatriculation: 'HBKOP',
       dateTime,
-      negativeTimestamp: -now.getTime(),
       arrivalRoute: 'west',
       flightType: 'private',
       runway: '36',
@@ -54,18 +52,13 @@ describe('movements', () => {
 
     before(() => {
       signInAsAdmin();
-      // Seeded directly in the database (an admin may still write
-      // /departures and /arrivals there)
-      cy.window().then(win =>
-        win.firebase.getRef('/departures').push(departure).then(ref => {
-          departureKey = ref.key;
-        })
-      );
-      cy.window().then(win =>
-        win.firebase.getRef('/arrivals').push(arrival).then(ref => {
-          arrivalKey = ref.key;
-        })
-      );
+      // Seeded through the app API, as the app saves a movement
+      cy.createMovement('departure', departure).then(ref => {
+        departureKey = ref.key;
+      });
+      cy.createMovement('arrival', arrival).then(ref => {
+        arrivalKey = ref.key;
+      });
     });
 
     beforeEach(signInAsAdmin);
@@ -110,7 +103,11 @@ describe('movements', () => {
 
       // Page 5: FlightPage — update remarks
       cy.get(`[data-cy=remarks]`).clear().type('Updated remark');
+      // The edit goes through the API, never into the database directly
+      cy.intercept('PATCH', '**/api/app/movements/departures/*').as('update');
       cy.get(`[data-cy=next-button]`).click();
+
+      cy.wait('@update').its('response.statusCode').should('equal', 200);
 
       // Wait for the finish page to confirm the save completed
       cy.get(`[data-cy=finish-button]`).should('be.visible');

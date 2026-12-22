@@ -1,9 +1,9 @@
 const { getDatabase } = require('firebase-admin/database')
-const { fbAuthExcludingShared } = require('../fbAuth')
 const { postPrepopulatedForm } = require('./fetchFromCustoms')
 const { buildCustomsPayload } = require('./buildCustomsPayload')
 const { isAdmin } = require('../http/appAuth')
 const { buildMovementPolicy, isOwnerOrAdmin } = require('../../movements/domain')
+const { loggableUid } = require('../sessionIdentity')
 
 // POST /customs/prepopulated-forms (also under /api): the customs form of a
 // stored movement, prepopulated in the customs declaration app. Legacy style
@@ -43,10 +43,13 @@ function prepopulatedFormHandler({ config, db = getDatabase, post = postPrepopul
       }
 
       const database = db()
-      // As the write rule: /admins/<uid> and the token's e-mail.
+      // As the write rule: /admins/<uid> and the token's e-mail, which owns
+      // movements only when verified (an unproven address may be another
+      // pilot's).
       const actor = {
         uid: req.fbUserId,
         email: req.fbUserEmail || null,
+        emailVerified: req.fbUserEmailVerified === true,
         isAdmin: await isAdmin(database, req.fbUserId),
       }
       const payload = await buildCustomsPayload(database, movementType, movementKey, {
@@ -57,7 +60,7 @@ function prepopulatedFormHandler({ config, db = getDatabase, post = postPrepopul
       }
 
       // The uid, type and key only: never the e-mail or movement values.
-      console.info(`Customs prepopulated form requested by ${req.fbUserId} for ${movementType}/${movementKey}`)
+      console.info(`Customs prepopulated form requested by ${loggableUid(req.fbUserId)} for ${movementType}/${movementKey}`)
 
       const result = await post(database, payload)
       if (!result) {
@@ -72,9 +75,14 @@ function prepopulatedFormHandler({ config, db = getDatabase, post = postPrepopul
   }
 }
 
-// Signed-in users that are not guest or kiosk (fbAuthExcludingShared).
-function registerPrepopulatedFormRoute(app, config, deps = {}) {
-  app.post(PATHS, fbAuthExcludingShared, prepopulatedFormHandler({ config, ...deps }))
+// Signed-in users that are not guest or kiosk (fbAuthExcludingShared of
+// `legacyAuth`, required: the composition's createFbAuth, see
+// functions/api/index.js).
+function registerPrepopulatedFormRoute(app, config, { legacyAuth, ...deps } = {}) {
+  if (!legacyAuth || typeof legacyAuth.fbAuthExcludingShared !== 'function') {
+    throw new Error('registerPrepopulatedFormRoute needs legacyAuth (fbAuth.js createFbAuth)')
+  }
+  app.post(PATHS, legacyAuth.fbAuthExcludingShared, prepopulatedFormHandler({ config, ...deps }))
 }
 
 module.exports = { registerPrepopulatedFormRoute, prepopulatedFormHandler, PATHS }

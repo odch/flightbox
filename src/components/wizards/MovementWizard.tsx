@@ -2,6 +2,7 @@ import React, {useEffect} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import CommitFailureDialog from '../CommitFailureDialog';
+import ModalDialog from '../ModalDialog';
 import Centered from '../Centered';
 import VerticalHeaderLayout from '../VerticalHeaderLayout';
 import MaterialIcon from '../MaterialIcon';
@@ -11,11 +12,27 @@ import Breadcrumbs from './Breadcrumbs';
 import { WizardState } from '../../modules/ui/wizard/reducer';
 import useWizardNavigation from './useWizardNavigation';
 import WizardDialog from './WizardDialog';
+import { saveFailureOf, SaveFailureKind } from '../../modules/movements/saveFailure';
+import { failureFieldLabels } from './commitFailureText';
+import { history } from '../../history';
 
 export const HeadingType = {
   CREATED: 'CREATED',
   UPDATED: 'UPDATED',
   NONE: 'NONE'
+};
+
+// The text of the commit failure dialog for each kind of failure.
+const COMMIT_FAILURE_HINTS: Record<SaveFailureKind, string> = {
+  'not-sent': 'commitFailure.notSent',
+  'unknown-outcome': 'commitFailure.unknownOutcome',
+  'retry': 'commitFailure.retry',
+  'sign-in': 'commitFailure.signIn',
+  'not-allowed': 'commitFailure.notAllowed',
+  'not-found': 'commitFailure.notFound',
+  'locked': 'commitFailure.locked',
+  'invalid': 'commitFailure.invalid',
+  'failed': 'commitFailure.message',
 };
 
 interface PageDialog {
@@ -38,7 +55,7 @@ interface MovementWizardProps {
   pages: WizardPage[];
   finishComponentClass: React.ComponentType<any>;
   wizard: WizardState;
-  auth: { data: { admin: boolean; guest: boolean } };
+  auth: { data: { admin: boolean; guest: boolean; kiosk?: boolean } };
   newMovementLabel: string;
   updateMovementLabel: string;
   lockDateLoading: boolean;
@@ -98,6 +115,13 @@ const MovementWizard = (props: MovementWizardProps) => {
     window.scrollTo(0, 0);
   }, [props.wizard.page]);
 
+  // While a save runs the user stays in the wizard, so its outcome (saved,
+  // or why not, with the values kept) is always shown here. The save gives
+  // up after 70 s at the latest (remoteApi.ts). history.block also makes
+  // the browser ask before a reload or closing the tab.
+  useEffect(() => (props.wizard.saving === true ? history.block(() => undefined) : undefined),
+    [props.wizard.saving]);
+
   const isUpdate = typeof params.key === 'string' && params.key.length > 0;
 
   const breadcrumbItems = props.pages.map(page => ({
@@ -115,6 +139,38 @@ const MovementWizard = (props: MovementWizardProps) => {
   });
 
   const currentPageDialog = props.pages[props.wizard.page - 1].dialog;
+
+  // Guest and kiosk cannot open the movement list, so they cannot check
+  // whether a new movement was saved. They are told to save again: a
+  // duplicate can be removed by the aerodrome staff, a lost movement
+  // cannot be found by anyone.
+  const isSharedSession = props.auth.data.guest === true || props.auth.data.kiosk === true;
+  const commitFailureHint = (kind: SaveFailureKind) =>
+    (kind === 'unknown-outcome' && isSharedSession
+      ? 'commitFailure.unknownOutcomeShared'
+      : COMMIT_FAILURE_HINTS[kind]);
+
+  const renderCommitFailureDialog = () => {
+    const failure = saveFailureOf(props.wizard.commitError, { isUpdate });
+    return (
+      <CommitFailureDialog
+        onClose={props.unsetCommitError}
+        hint={t(commitFailureHint(failure.kind))}
+        fields={failureFieldLabels(failure.fields, String(props.wizard.values.type), t)}
+        errorMsg={(props.wizard.commitError as any).message}
+      />
+    );
+  };
+
+  // Without onBlur: the notice cannot be dismissed while the save runs.
+  const savingNotice = props.wizard.saving === true
+    ? (
+      <ModalDialog content={
+        <div data-cy="wizard-saving" role="status">
+          <MaterialIcon icon="sync" rotate="left"/> {t('wizard.saving')}
+        </div>
+      }/>
+    ) : null;
 
   const getMiddleItem = () => {
     if (props.aircraftListsFailed === true) {
@@ -170,12 +226,8 @@ const MovementWizard = (props: MovementWizardProps) => {
     );
 
     const commitFailureDialog = props.wizard.commitError
-      ? (
-        <CommitFailureDialog
-          onClose={props.unsetCommitError}
-          errorMsg={(props.wizard.commitError as any).message}
-        />
-      ) : null;
+      ? renderCommitFailureDialog()
+      : null;
 
     return (
       <div>
@@ -196,6 +248,7 @@ const MovementWizard = (props: MovementWizardProps) => {
         {props.wizard.initialized === true && props.wizard.committed !== true &&
           <Breadcrumbs title={breadcrumbsTitle} items={breadcrumbItems} activeItem={props.wizard.page - 1}/>}
         <div>{getMiddleItem()}</div>
+        {savingNotice}
       </div>
     </VerticalHeaderLayout>
   );

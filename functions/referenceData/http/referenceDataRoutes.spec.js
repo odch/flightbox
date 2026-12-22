@@ -45,6 +45,7 @@ describe('functions', () => {
     beforeAll(async () => {
       const app = express();
       registerReferenceDataRoutes(app, {
+        authMode: 'firebase',
         auth: fakeAuth,
         db: () => fakeDb(),
         store: { load: register => store.load(register) },
@@ -132,7 +133,7 @@ describe('functions', () => {
       const db = fakeDb({ '/aircrafts': AIRCRAFTS, '/aerodromes': AERODROMES });
       getDatabase.mockReturnValue(db);
       const app = express();
-      registerReferenceDataRoutes(app, { auth: fakeAuth });
+      registerReferenceDataRoutes(app, { auth: fakeAuth, authMode: 'firebase' });
       const defaults = await listen(app);
       try {
         const get = path => defaults.request(`/api/${path}`, { headers: { Authorization: 'Bearer token-pilot-uid' } });

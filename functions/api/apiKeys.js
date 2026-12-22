@@ -4,6 +4,7 @@ const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { SCOPES } = require('../apiKeys/scopes');
 const { createApiKey, listApiKeys, revokeApiKey } = require('../apiKeys/store');
+const { loggableUid } = require('./sessionIdentity');
 
 // Admin endpoints to manage the API keys of external programs.
 const PATHS = ['/v1/api-keys', '/api/v1/api-keys'];
@@ -86,7 +87,7 @@ function registerApiKeyRoutes(app, { availableScopes, auth, db = getDatabase, no
         expiresAt: request.expiresInMonths === null ? null : addMonths(created, request.expiresInMonths),
         createdBy: { uid: req.fbUserId, email: req.fbUserEmail || null },
       }, created);
-      logger.info('API key created', { id: apiKey.id, uid: req.fbUserId, scopes: apiKey.scopes, expiresAt: apiKey.expiresAt });
+      logger.info('API key created', { id: apiKey.id, uid: loggableUid(req.fbUserId), scopes: apiKey.scopes, expiresAt: apiKey.expiresAt });
       res.setHeader('Cache-Control', 'no-store');
       return res.status(201).send({ key, apiKey });
     } catch (e) {
@@ -98,7 +99,7 @@ function registerApiKeyRoutes(app, { availableScopes, auth, db = getDatabase, no
   app.delete(ID_PATHS, auth, async (req, res) => {
     try {
       await revokeApiKey(db(), req.params.id);
-      logger.info('API key revoked', { id: req.params.id, uid: req.fbUserId });
+      logger.info('API key revoked', { id: req.params.id, uid: loggableUid(req.fbUserId) });
       return res.status(204).send();
     } catch (e) {
       logger.error('Failed to revoke API key', e);

@@ -2,7 +2,6 @@
 
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
-const { fbAdminAuth } = require('./fbAuth');
 const { KEY_PREFIX } = require('../apiKeys/keys');
 const { useApiKey } = require('../apiKeys/store');
 
@@ -29,9 +28,13 @@ function bearerToken(header) {
  * For routes that external programs call with an API key
  * (Authorization: Bearer fbx_...) and admins with their Firebase ID token.
  * A key needs `scope`; on success req.apiKey is {id, name, scopes}. Admins
- * have every scope and go through fbAdminAuth.
+ * have every scope and go through `adminAuth` (required: the fbAdminAuth of
+ * the composition's createFbAuth, see functions/api/index.js).
  */
-function apiKeyOrAdminAuth(scope, { db = getDatabase, now = Date.now } = {}) {
+function apiKeyOrAdminAuth(scope, { adminAuth, db = getDatabase, now = Date.now } = {}) {
+  if (typeof adminAuth !== 'function') {
+    throw new Error('apiKeyOrAdminAuth needs adminAuth (fbAdminAuth of createFbAuth)');
+  }
   return async (req, res, next) => {
     if (credentialsInUrl(req.query)) {
       return res.status(400).send({
@@ -42,7 +45,7 @@ function apiKeyOrAdminAuth(scope, { db = getDatabase, now = Date.now } = {}) {
 
     const token = bearerToken(req.headers.authorization);
     if (token === null || !token.startsWith(KEY_PREFIX)) {
-      return fbAdminAuth(req, res, next);
+      return adminAuth(req, res, next);
     }
 
     let result;

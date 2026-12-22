@@ -4,6 +4,10 @@ const { validateMovement, movementFieldNames } = require('./validateMovement');
 const { REASONS } = require('./reasons');
 const { loadVariant } = require('./testing/projectPolicies');
 const { departureInput, arrivalInput, withOwnProto } = require('./testing/movementCases');
+const {
+  ACCEPTED_EMAILS, REFUSED_EMAILS, REFUSED_CHARACTERS, EMAILS_WITH_BLANKS, PROBED_EMAILS, LONG_EMAILS, inEveryPlace,
+  isSignInEmail,
+} = require('../../auth/testing/emailCases');
 
 const { policy } = loadVariant('lsze');
 
@@ -68,6 +72,15 @@ describe('movement domain', () => {
       it('does not validate removed fields', () => {
         expect(validateMovement('departure', departure(), policy, { writtenFields: ['remarks', 'foo'] })).toEqual([]);
       });
+
+      // The Admin SDK writer refuses such a key (rtdbMovementRepository.js
+      // assertWritable); the domain must not let it through, also as a
+      // removal, where no field check runs.
+      it.each(['a/b', 'paymentMethod/status', '$a', 'a.b', '', 'tab\there', '__proto__', 'x'.repeat(769)])(
+        'rejects the removal of the key %j, which is no database key', key => {
+          expect(validateMovement('arrival', arrival(), policy, { writtenFields: ['remarks', key] }))
+            .toEqual([{ field: key, reason: REASONS.INVALID_KEY }]);
+        });
     });
 
     it.each([
@@ -102,8 +115,8 @@ describe('movement domain', () => {
         ]);
       });
 
-      // Stricter than the rules, which accept extra children here: no client
-      // sends the key, and stored it would be a prototype for some readers.
+      // Refused although extra children are allowed here: no client sends
+      // the key, and stored it would be a prototype for some readers.
       it('rejects the key inside paymentMethod even with a method', () => {
         const paymentMethod = withOwnProto({ x: 1 }, { method: 'cash' });
         expect(validateMovement('arrival', arrival({ paymentMethod }), policy))
@@ -128,10 +141,143 @@ describe('movement domain', () => {
         const atLimit = arrival({ paymentMethod: { method: 'cash', ['ä'.repeat(384)]: 1 } });
         const overLimit = arrival({ paymentMethod: { method: 'cash', ['ä'.repeat(384) + 'a']: 1 } });
         const emoji = arrival({ paymentMethod: { method: 'cash', ['\u{1F6E9}'.repeat(192)]: 1 } });
-        expect(validateMovement('arrival', atLimit, policy)).toEqual([]);
-        expect(validateMovement('arrival', emoji, policy)).toEqual([]);
-        expect(validateMovement('arrival', overLimit, policy))
+        // Rewritten unchanged over the stored value: the payment method is
+        // the server's, only its keys are under test here.
+        expect(validateMovement('arrival', atLimit, policy, { existing: atLimit })).toEqual([]);
+        expect(validateMovement('arrival', emoji, policy, { existing: emoji })).toEqual([]);
+        expect(validateMovement('arrival', overLimit, policy, { existing: overLimit }))
           .toEqual([{ field: 'paymentMethod', reason: REASONS.INVALID_KEY }]);
+      });
+    });
+
+    // Pilots record their movements with the address they sign in with
+    describe('email', () => {
+      const errorsOf = email => [
+        validateMovement('departure', departure({ email }), policy),
+        validateMovement('arrival', arrival({ email }), policy),
+      ];
+      const ACCEPTED = [[], []];
+      const REFUSED = [
+        [{ field: 'email', reason: REASONS.INVALID_FORMAT }],
+        [{ field: 'email', reason: REASONS.INVALID_FORMAT }],
+      ];
+
+      it.each(ACCEPTED_EMAILS)('accepts %s', email => {
+        expect(errorsOf(email)).toEqual(ACCEPTED);
+      });
+
+      it.each([
+        ['that is empty', ''], ['that is blank', ' '], ...REFUSED_EMAILS, ...EMAILS_WITH_BLANKS,
+      ])('refuses one %s', (label, email) => {
+        expect(errorsOf(email)).toEqual(REFUSED);
+      });
+
+      it.each([' ', ...REFUSED_CHARACTERS])('refuses one with %j, wherever it stands', character => {
+        inEveryPlace(character).forEach(email =>
+          expect([email, errorsOf(email)]).toEqual([email, REFUSED]));
+      });
+
+      it('accepts what a pilot can sign in with, and nothing else', () => {
+        const accepts = email => errorsOf(email).flat().length === 0;
+        // The sign-in also takes one with blanks around it
+        const expected = email => isSignInEmail(email) && email === email.trim();
+
+        expect([...PROBED_EMAILS, ...LONG_EMAILS].filter(email => accepts(email) !== expected(email))).toEqual([]);
+      });
+    });
+
+    describe('the payment method is the server\'s', () => {
+      const NOT_ALLOWED = [{ field: 'paymentMethod', reason: REASONS.NOT_ALLOWED }];
+      const storedWith = paymentMethod => arrival(paymentMethod === undefined ? {} : { paymentMethod });
+      // An update of the stored arrival: writes `input`, validated as the
+      // merged movement with the written fields, against the stored one.
+      const update = (storedPaymentMethod, input) => {
+        const existing = storedWith(storedPaymentMethod);
+        const movement = { ...existing, ...input };
+        Object.keys(input).forEach(field => {
+          if (input[field] === null) {
+            delete movement[field];
+          }
+        });
+        return validateMovement('arrival', movement, policy, { writtenFields: Object.keys(input), existing });
+      };
+
+      it('refuses a create with a payment method', () => {
+        expect(validateMovement('arrival', arrival({ paymentMethod: { method: 'cash' } }), policy, { existing: null }))
+          .toEqual(NOT_ALLOWED);
+        expect(validateMovement('arrival', arrival({ paymentMethod: { method: 'checkout', status: 'pending' } }), policy))
+          .toEqual(NOT_ALLOWED);
+      });
+
+      it('counts a missing stored movement as nothing stored', () => {
+        const movement = arrival({ paymentMethod: { method: 'cash' } });
+        expect(validateMovement('arrival', movement, policy, { writtenFields: ['paymentMethod'] })).toEqual(NOT_ALLOWED);
+        expect(validateMovement('arrival', movement, policy, { writtenFields: ['paymentMethod'], existing: undefined }))
+          .toEqual(NOT_ALLOWED);
+      });
+
+      it('accepts the stored payment method rewritten unchanged', () => {
+        expect(update({ method: 'checkout', status: 'pending' }, { paymentMethod: { method: 'checkout', status: 'pending' } }))
+          .toEqual([]);
+        expect(update({ method: 'invoice', invoiceRecipientName: 'Fluggruppe A' },
+          { paymentMethod: { method: 'invoice', invoiceRecipientName: 'Fluggruppe A' }, remarks: 'x' })).toEqual([]);
+        expect(update({ method: 'cash' }, { paymentMethod: { method: 'cash' } })).toEqual([]);
+      });
+
+      it('accepts another child next to the unchanged method, status and recipient', () => {
+        expect(update({ method: 'checkout', status: 'pending' }, { paymentMethod: { method: 'checkout', status: 'pending', note: 'x' } }))
+          .toEqual([]);
+      });
+
+      it('accepts changes of other fields next to a stored payment method', () => {
+        expect(update({ method: 'checkout', status: 'completed' }, { remarks: 'x' })).toEqual([]);
+      });
+
+      it.each([
+        ['marking it completed', { method: 'checkout', status: 'pending' }, { method: 'checkout', status: 'completed' }],
+        ['dropping the pending status', { method: 'checkout', status: 'pending' }, { method: 'checkout' }],
+        ['changing the method', { method: 'cash' }, { method: 'invoice', invoiceRecipientName: 'Fluggruppe A' }],
+        ['changing the recipient', { method: 'invoice', invoiceRecipientName: 'Fluggruppe A' }, { method: 'invoice', invoiceRecipientName: 'Firma B' }],
+        ['setting one where none is stored', undefined, { method: 'cash' }],
+        ['setting a pending one where none is stored', undefined, { method: 'checkout', status: 'pending' }],
+        ['completing a terminal payment', { method: 'card', status: 'pending' }, { method: 'card', status: 'completed' }],
+        ['replacing a stored value that is not an object', 'cash', { method: 'cash' }],
+      ])('refuses %s', (label, storedPaymentMethod, paymentMethod) => {
+        expect(update(storedPaymentMethod, { paymentMethod })).toEqual(NOT_ALLOWED);
+      });
+
+      it('refuses removing the stored payment method, after the field errors', () => {
+        expect(update({ method: 'cash' }, { paymentMethod: null })).toEqual(NOT_ALLOWED);
+        expect(update({ method: 'cash' }, { paymentMethod: null, mtow: -1 })).toEqual([
+          { field: 'mtow', reason: REASONS.MUST_BE_POSITIVE },
+          ...NOT_ALLOWED,
+        ]);
+      });
+
+      it('accepts removing a payment method where none is stored', () => {
+        expect(update(undefined, { paymentMethod: null })).toEqual([]);
+      });
+
+      it('refuses an empty object over a stored payment method', () => {
+        expect(update({ method: 'cash' }, { paymentMethod: {} }))
+          .toEqual([{ field: 'paymentMethod.method', reason: REASONS.REQUIRED }]);
+      });
+
+      it('reports a shape error alone', () => {
+        expect(update({ method: 'cash' }, { paymentMethod: { method: 'gold' } }))
+          .toEqual([{ field: 'paymentMethod.method', reason: REASONS.NOT_ALLOWED }]);
+        expect(validateMovement('arrival', arrival({ paymentMethod: 'cash' }), policy))
+          .toEqual([{ field: 'paymentMethod', reason: REASONS.NOT_AN_OBJECT }]);
+      });
+
+      it('does not read the stored payment method through the prototype', () => {
+        const existing = Object.setPrototypeOf(arrival(), { paymentMethod: { method: 'cash' } });
+        expect(validateMovement('arrival', arrival({ paymentMethod: { method: 'cash' } }), policy,
+          { writtenFields: ['paymentMethod'], existing })).toEqual(NOT_ALLOWED);
+      });
+
+      it('leaves departures alone', () => {
+        expect(validateMovement('departure', departure(), policy, { existing: departure() })).toEqual([]);
       });
     });
 

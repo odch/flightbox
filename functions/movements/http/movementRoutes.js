@@ -4,12 +4,16 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
+const { noStore } = require('../../api/http/noStore');
+const { authModeOf } = require('../../api/http/authMode');
+const { createAppUsers } = require('../../api/appUser');
 const { appAuth, requireScope, requireCentralLogin, LOGIN_UID_PREFIX } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError, validationError } = require('../../api/http/errors');
-const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
-const { buildMovementPolicy, REASONS, CODES } = require('../domain');
+const { jsonBody } = require('../../api/http/jsonBody');
+const { REASONS, CODES } = require('../domain');
+const { movementFieldNames } = require('../domain/validateMovement');
 const { hasOwn } = require('../domain/normalize');
 const { TYPES: COUNTERPART_TYPES, registrationOf, icaoCodeOf } = require('../domain/counterpart');
 const { saveMovement, OUTCOMES } = require('../application/saveMovement');
@@ -17,26 +21,30 @@ const { listMovements } = require('../application/listMovements');
 const { getMovement } = require('../application/getMovement');
 const { getFullMovement } = require('../application/getFullMovement');
 const { deleteMovement } = require('../application/deleteMovement');
-const { getArrivalPayment, payArrival } = require('../application/payArrival');
 const { checkCounterpart } = require('../application/checkCounterpart');
 const { createRtdbMovementRepository } = require('../adapters/rtdbMovementRepository');
 const { createRtdbCounterpartLimiter } = require('../adapters/rtdbCounterpartLimiter');
-const { RulesRejectedError } = require('../adapters/databaseRest');
+const { createRtdbCardPaymentStore } = require('../adapters/rtdbCardPaymentStore');
+const { registerMovementListRoutes } = require('./movementListRoutes');
+const { registerArrivalPaymentRoutes } = require('./arrivalPaymentRoutes');
+const { lazyPolicy, movementKeyOf, inputOf, BODY_LIMIT_BYTES } = require('./routeSupport');
+const { loggableUid } = require('../../api/sessionIdentity');
 
-// App API for movement writes (flag movementWritesViaApi): the web app's
-// replacement for writing departures and arrivals to the database directly.
-// And, for API clients (the Open Digital MCP hub, the pilot app), the
+// The app API for movements, registered on every project: the web app's
+// movement writes (creating and editing departures and arrivals). And, for
+// API clients (the Open Digital MCP hub, the pilot app), the
 // movements of a period and one movement by its key, and for the pilot app
 // whether a counterpart of a pilot's movement elsewhere is recorded here.
 // And, on every project, the web app's read of one movement and its delete
-// (registerMovementItemRoutes).
+// (registerMovementItemRoutes), and its movement list with the list's
+// change marker and the frequent aerodromes (movementListRoutes.js), and
+// paying the landing fee of an arrival (arrivalPaymentRoutes.js).
 
 const CREATE_PATHS = ['/app/movements/:type', '/api/app/movements/:type'];
 const UPDATE_PATHS = ['/app/movements/:type/:key', '/api/app/movements/:type/:key'];
 const LIST_PATHS = ['/app/movements', '/api/app/movements'];
 // GET and DELETE of one movement: the paths of its update.
 const MOVEMENT_PATHS = UPDATE_PATHS;
-const PAYMENT_PATHS = ['/app/movements/arrivals/:key/payment', '/api/app/movements/arrivals/:key/payment'];
 const COUNTERPART_PATHS = ['/app/movements/counterpart', '/api/app/movements/counterpart'];
 
 // A list covers at most this period (and MAX_PER_TYPE movements per type).
@@ -47,19 +55,7 @@ const LIST_TYPES = Object.freeze({ departure: ['departure'], arrival: ['arrival'
 
 const TYPES_BY_PATH = Object.freeze({ departures: 'departure', arrivals: 'arrival' });
 
-// The characters of push keys (-0-9A-Za-z_). Anything else is no key the app
-// creates, so no movement this API knows.
-const MOVEMENT_KEY = /^[-0-9A-Za-z_]{1,128}$/;
-
-// A movement is a few KB. Cloud Functions parses bodies of up to 1 GB
-// itself before these routes run, so the limits are checked here as well.
-const BODY_LIMIT_BYTES = 64 * 1024;
-
-// No movement field nests deeper than paymentMethod (level 2), and a
-// movement has about 40 fields. Bounding both keeps the domain's recursive
-// checks safe and the list of validation errors short.
-const MAX_BODY_DEPTH = 8;
-const MAX_BODY_FIELDS = 100;
+// Key checks, body limits and the lazy policy: routeSupport.js.
 
 const MESSAGES = Object.freeze({
   [OUTCOMES.NOT_FOUND]: 'Movement not found',
@@ -75,45 +71,6 @@ function movementTypeOf(req) {
   return TYPES_BY_PATH[type];
 }
 
-function movementKeyOf(req) {
-  const { key } = req.params;
-  if (!MOVEMENT_KEY.test(key)) {
-    throw new ApiError('not-found', MESSAGES[OUTCOMES.NOT_FOUND], { reason: OUTCOMES.NOT_FOUND });
-  }
-  return key;
-}
-
-const isObject = value => value !== null && typeof value === 'object';
-
-// Walks level by level, without recursion, so a deeply nested body cannot
-// exhaust the stack here either.
-function isNestedDeeperThan(value, maxDepth) {
-  let level = [value];
-  let depth = 0;
-  while (level.length > 0) {
-    depth += 1;
-    if (depth > maxDepth) {
-      return true;
-    }
-    level = level.flatMap(object => Object.values(object).filter(isObject));
-  }
-  return false;
-}
-
-function inputOf(req) {
-  const { body } = req;
-  if (!isJsonObject(body)) {
-    throw invalidBody('The body must be a JSON object');
-  }
-  if (Object.keys(body).length > MAX_BODY_FIELDS) {
-    throw invalidBody('The body has too many fields');
-  }
-  if (isNestedDeeperThan(body, MAX_BODY_DEPTH)) {
-    throw invalidBody('The body is nested too deeply');
-  }
-  return body;
-}
-
 function toApiError(result) {
   if (result.code === OUTCOMES.INVALID) {
     return validationError(result.validationErrors);
@@ -121,27 +78,32 @@ function toApiError(result) {
   return new ApiError(result.code, MESSAGES[result.code], { reason: result.reason });
 }
 
-// Built on first use: a config without the policy fields must not break
-// loading the api function, only these routes (500, logged).
-function lazyPolicy(config) {
-  let policy;
-  return () => {
-    if (!policy) {
-      policy = buildMovementPolicy(config);
-    }
-    return policy;
-  };
+// The nested names validateMovement's payment method check reports.
+const LOGGED_NESTED_FIELDS = Object.freeze(['paymentMethod.method', 'paymentMethod.invoiceRecipientName']);
+
+// The field names a write log may carry: those the domain knows for the
+// type. Any other name is the caller's own key (any length, any content),
+// so it is only counted, never logged.
+function loggedFields(type, names) {
+  const known = new Set([...movementFieldNames(type), ...LOGGED_NESTED_FIELDS]);
+  const fields = names.filter(name => known.has(name));
+  return { fields, unknownFieldCount: names.length - fields.length };
 }
 
-// The domain accepted the write, the database rules did not: the two
-// disagree, which needs fixing. The caller gets a plain internal error.
-function logRulesDisagreement(req, { type, key }) {
-  logger.error('Movement write rejected by database rules after the domain accepted it', {
+// A refused write, with the refused fields and their reasons (never values).
+function logRefusedWrite(req, { type, key }, result) {
+  const errors = result.code === OUTCOMES.INVALID ? result.validationErrors : [];
+  const { fields: knownNames, unknownFieldCount } = loggedFields(type, errors.map(error => error.field));
+  const known = new Set(knownNames);
+  logger.info('Movement write refused', {
     requestId: req.requestId,
+    uid: loggableUid(req.actor.uid),
     type,
     key,
-    uid: req.actor.uid,
-    fields: Object.keys(req.body),
+    code: result.code,
+    reason: result.code === OUTCOMES.INVALID ? null : result.reason,
+    fields: errors.filter(error => known.has(error.field)).map(({ field, reason }) => ({ field, reason })),
+    unknownFieldCount,
   });
 }
 
@@ -150,19 +112,16 @@ function saveHandler({ repository, policy, isCreate }) {
     const type = movementTypeOf(req);
     const key = isCreate ? null : movementKeyOf(req);
     const input = inputOf(req);
-    let result;
-    try {
-      result = await saveMovement({ repository, policy: policy(), actor: req.actor, type, key, input });
-    } catch (error) {
-      if (error instanceof RulesRejectedError) {
-        logRulesDisagreement(req, { type, key });
-        throw new ApiError('internal', 'Internal error');
-      }
-      throw error;
-    }
+    // A failing write is a generic internal error (api/http/errors.js
+    // logs it without the request's values).
+    const result = await saveMovement({ repository, policy: policy(), actor: req.actor, type, key, input });
     if (!result.ok) {
+      logRefusedWrite(req, { type, key }, result);
       throw toApiError(result);
     }
+    logger.info('Movement saved', {
+      requestId: req.requestId, uid: loggableUid(req.actor.uid), type, key: result.key, created: result.created,
+    });
     res.status(result.created ? 201 : 200).json({ key: result.key });
   });
 }
@@ -203,20 +162,12 @@ function listQueryOf(req) {
 function listHandler({ repository, policy }) {
   return asyncRoute(async (req, res) => {
     const query = listQueryOf(req);
-    let result;
-    try {
-      result = await listMovements({ repository, policy: policy(), actor: req.actor, ...query });
-    } catch (error) {
-      if (error instanceof RulesRejectedError) {
-        logger.error('Movement list rejected by database rules after the API allowed it', {
-          requestId: req.requestId,
-          uid: req.actor.uid,
-        });
-        throw new ApiError('internal', 'Internal error');
-      }
-      throw error;
+    const result = await listMovements({ repository, policy: policy(), actor: req.actor, ...query });
+    if (result.ok === false) {
+      // The only refusal of the use case: guest and kiosk.
+      throw new ApiError('permission-denied', DELETE_MESSAGES[REASONS.SHARED_SESSION],
+        { reason: REASONS.SHARED_SESSION });
     }
-    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       from: new Date(query.fromMs).toISOString(),
       to: new Date(query.toMs).toISOString(),
@@ -234,7 +185,7 @@ const notFound = () => new ApiError('not-found', MESSAGES[OUTCOMES.NOT_FOUND], {
 // GET /app/movements/<type>/<key>: {movement}, or 404 when the caller may
 // read none by that key. Tokens of the central login get it as the list
 // would give it (application/getMovement.js), Firebase ID tokens in full
-// where the database rules let them read it (application/getFullMovement.js).
+// where they may read it (application/getFullMovement.js).
 function getHandler({ repository, policy }) {
   return asyncRoute(async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -275,7 +226,7 @@ function deleteHandler({ repository, policy }) {
     const type = movementTypeOf(req);
     const key = movementKeyOf(req);
     const decision = await deleteMovement({ repository, policy: policy(), actor: req.actor, type, key });
-    const context = { requestId: req.requestId, uid: req.actor.uid, type, key };
+    const context = { requestId: req.requestId, uid: loggableUid(req.actor.uid), type, key };
     if (decision.ok) {
       logger.info('Movement deleted', context);
       res.status(204).end();
@@ -289,25 +240,33 @@ function deleteHandler({ repository, policy }) {
 /**
  * Registers what the web app needs on every project: GET
  * /app/movements/:type/:key (one movement; Firebase ID tokens get it in
- * full where the database rules let them read it today, tokens of the
+ * full where they may read it, tokens of the
  * central login get the view of getMovement.js) and DELETE
  * /app/movements/:type/:key (Firebase ID tokens only), also under /api.
  * GET answers 200 {movement} or 404 not-found; DELETE answers 204, 403
  * not-owner or shared-session, 404 not-found, 409 movement-locked. Both
  * send Cache-Control: no-store; errors in the envelope of
- * functions/api/http/errors.js.
+ * functions/api/http/errors.js. Then the movement list, its version and
+ * the frequent aerodromes (movementListRoutes.js), Firebase ID tokens only.
  */
 function registerMovementItemRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
-  repository = createRtdbMovementRepository({ db, auth }),
+  authMode = authModeOf(config),
+  sessions,
+  now,
+  repository = createRtdbMovementRepository({ db, appUsers: createAppUsers({ authMode, auth }) }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
   policy = lazyPolicy(config),
 } = {}) {
-  app.get(MOVEMENT_PATHS, requestId, appAuth({ auth, db, loginTokens }), requireScope('movements:read'),
+  const sessionOptions = { authMode, sessions, now };
+  app.get(MOVEMENT_PATHS, requestId, appAuth({ auth, db, loginTokens, ...sessionOptions }), requireScope('movements:read'),
     getHandler({ repository, policy }));
-  // Firebase ID tokens only: no API client of the central login deletes.
-  app.delete(MOVEMENT_PATHS, requestId, appAuth({ auth, db }), deleteHandler({ repository, policy }));
+  // The web app's tokens only (Firebase ID tokens, or the instance's
+  // sessions under firebaseAuth: false): no API client of the central
+  // login deletes.
+  app.delete(MOVEMENT_PATHS, requestId, appAuth({ auth, db, ...sessionOptions }), deleteHandler({ repository, policy }));
+  registerMovementListRoutes(app, config, { auth, db, repository, policy, ...sessionOptions });
 }
 
 // GET ?type=departure|arrival&immatriculation=<registration>&location=<ICAO>
@@ -340,7 +299,7 @@ const secondsUntil = ms => Math.max(1, Math.ceil(ms / 1000));
 
 function counterpartRejection(req, res, result) {
   if (result.code === 'resource-exhausted') {
-    logger.warn('Movement counterpart check refused: rate limit', { requestId: req.requestId, uid: req.actor.uid });
+    logger.warn('Movement counterpart check refused: rate limit', { requestId: req.requestId, uid: loggableUid(req.actor.uid) });
     res.set('Retry-After', String(secondsUntil(result.retryAfterMs)));
     return new ApiError('resource-exhausted', 'Too many counterpart checks', { reason: result.reason });
   }
@@ -359,7 +318,7 @@ function counterpartHandler({ repository, limiter }) {
     const found = result.found === true;
     logger.info('Movement counterpart check', {
       requestId: req.requestId,
-      uid: req.actor.uid,
+      uid: loggableUid(req.actor.uid),
       type: criteria.type,
       immatriculation: criteria.immatriculation,
       location: criteria.location,
@@ -369,66 +328,6 @@ function counterpartHandler({ repository, limiter }) {
     });
     res.status(200).json({ found });
   });
-}
-
-const PAYMENT_MESSAGES = Object.freeze({
-  'not-found': 'Movement not found',
-  'not-owner': 'Not allowed to pay this movement',
-  'already-paid': 'The landing fee is already paid or its payment arranged',
-  'no-payment-due': 'No landing fee is due for this arrival',
-  'method-not-offered': 'This payment method is not offered for this arrival',
-  'checkout-failed': 'The online payment could not be started',
-  'movement-locked': 'Movement is locked',
-});
-
-function paymentRejection(result) {
-  return new ApiError(result.code, PAYMENT_MESSAGES[result.reason] || 'Payment not possible', { reason: result.reason });
-}
-
-// POST body: {method, invoiceRecipientName?}
-function paymentChoiceOf(req) {
-  const body = inputOf(req);
-  const errors = [];
-  if (typeof body.method !== 'string' || body.method === '') {
-    errors.push({ field: 'method', reason: 'required' });
-  }
-  if (body.invoiceRecipientName !== undefined && typeof body.invoiceRecipientName !== 'string') {
-    errors.push({ field: 'invoiceRecipientName', reason: 'not-a-string' });
-  }
-  const unknown = Object.keys(body).filter(field => !['method', 'invoiceRecipientName'].includes(field));
-  unknown.forEach(field => errors.push({ field, reason: 'unknown-field' }));
-  if (errors.length > 0) {
-    throw validationError(errors);
-  }
-  return { method: body.method, invoiceRecipientName: body.invoiceRecipientName };
-}
-
-function paymentHandlers({ repository, policy }) {
-  const run = (useCase, extra) => asyncRoute(async (req, res) => {
-    const key = movementKeyOf(req);
-    let result;
-    try {
-      result = await useCase({ repository, policy: policy(), actor: req.actor, key, ...extra(req) });
-    } catch (error) {
-      if (error instanceof RulesRejectedError) {
-        logger.error('Payment write rejected by database rules after the API allowed it', {
-          requestId: req.requestId, key, uid: req.actor.uid,
-        });
-        throw new ApiError('internal', 'Internal error');
-      }
-      throw error;
-    }
-    if (!result.ok) {
-      throw paymentRejection(result);
-    }
-    const { ok, ...body } = result;
-    res.set('Cache-Control', 'no-store');
-    res.status(200).json(body);
-  });
-  return {
-    get: run(getArrivalPayment, () => ({})),
-    post: run(payArrival, req => ({ choice: paymentChoiceOf(req) })),
-  };
 }
 
 /**
@@ -447,9 +346,11 @@ function paymentHandlers({ repository, policy }) {
  * of the central login, application/getFullMovement.js for Firebase ID
  * tokens), and DELETE of it (Firebase ID tokens only,
  * application/deleteMovement.js). Tokens of the central login need the scope
- * movements:write to write and movements:read to read. And GET/POST /app/movements/arrivals/:key/payment:
- * how the caller may pay the landing fee of an arrival, and paying it
- * (application/payArrival.js), with movements:write. And, only where the
+ * movements:write to write and movements:read to read. And the payment
+ * routes of registerArrivalPaymentRoutes (arrivalPaymentRoutes.js): GET/POST
+ * /app/movements/arrivals/:key/payment, how the caller may pay the landing
+ * fee of an arrival and paying it, with movements:write, and the status and
+ * the cancel of a card payment (Firebase ID tokens only). And, only where the
  * config sets centralLogin, for the pilot app GET
  * /app/movements/counterpart?type=&immatriculation=&location=&from=&to=
  * (also under /api): {found: true | false}, whether a movement of that
@@ -457,31 +358,40 @@ function paymentHandlers({ repository, policy }) {
  * whoever recorded it (application/checkCounterpart.js); only for tokens
  * of the central login with movements:read (Firebase ID tokens: 403
  * central-login-required), at most 120 checks per caller and hour (429
- * resource-exhausted), each one logged.
+ * resource-exhausted), each one logged. The writes and the period list
+ * send Cache-Control: no-store on every answer, refusals included; each
+ * saved or refused write is logged with ids and field names only (never
+ * values); the period list answers 403 shared-session to guest and kiosk.
  */
 function registerMovementRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
-  repository = createRtdbMovementRepository({ db, auth }),
+  authMode = authModeOf(config),
+  sessions,
+  now,
+  repository = createRtdbMovementRepository({ db, appUsers: createAppUsers({ authMode, auth }) }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
   counterpartLimiter = createRtdbCounterpartLimiter({ db }),
+  cardPayments = createRtdbCardPaymentStore({ db }),
 } = {}) {
   // One policy for all routes of the app, the item routes included.
   const policy = lazyPolicy(config);
-  const authenticate = appAuth({ auth, db, loginTokens });
+  const sessionOptions = { authMode, sessions, now };
+  const authenticate = appAuth({ auth, db, loginTokens, ...sessionOptions });
   const body = jsonBody({ limit: BODY_LIMIT_BYTES });
-  const write = [requestId, authenticate, requireScope('movements:write'), body];
+  const write = [requestId, noStore, authenticate, requireScope('movements:write'), body];
   app.post(CREATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: true }));
   app.patch(UPDATE_PATHS, ...write, saveHandler({ repository, policy, isCreate: false }));
-  app.get(LIST_PATHS, requestId, authenticate, requireScope('movements:read'), listHandler({ repository, policy }));
-  registerMovementItemRoutes(app, config, { auth, db, repository, loginTokens, policy });
+  app.get(LIST_PATHS, requestId, noStore, authenticate, requireScope('movements:read'),
+    listHandler({ repository, policy }));
+  registerMovementItemRoutes(app, config, { auth, db, repository, loginTokens, policy, ...sessionOptions });
   if (loginTokens) {
     app.get(COUNTERPART_PATHS, requestId, authenticate, requireCentralLogin, requireScope('movements:read'),
       counterpartHandler({ repository, limiter: counterpartLimiter }));
   }
-  const payment = paymentHandlers({ repository, policy });
-  app.get(PAYMENT_PATHS, requestId, authenticate, requireScope('movements:write'), payment.get);
-  app.post(PAYMENT_PATHS, requestId, authenticate, requireScope('movements:write'), body, payment.post);
+  registerArrivalPaymentRoutes(app, config, {
+    auth, db, repository, cardPayments, loginTokens, policy, ...sessionOptions,
+  });
 }
 
 module.exports = {
@@ -491,6 +401,5 @@ module.exports = {
   UPDATE_PATHS,
   LIST_PATHS,
   MOVEMENT_PATHS,
-  PAYMENT_PATHS,
   COUNTERPART_PATHS,
 };

@@ -9,7 +9,8 @@ const { createRateLimiter, hashedKey } = require('../../ppr/adapters/firebaseRat
 // instances. The subject is the caller's uid (login:<account id> of the
 // central login); stored only as its SHA-256 hash, so the node holds no
 // identifier and no e-mail. Entries whose hour has passed are deleted by
-// the hourly cleanup (auth/cleanupExpiredSignInCodes.js).
+// the hourly cleanup (auth/cleanupExpiredSignInCodes.js; where Firebase
+// Authentication is off, auth/cleanupExpiredSessions.js).
 
 const PATH = '/movementCounterpartRateLimits';
 const WINDOW_MS = 60 * 60 * 1000;

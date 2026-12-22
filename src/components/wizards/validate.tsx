@@ -1,6 +1,8 @@
 import validateUtil from '../../util/validate';
 import objectToArray from '../../util/objectToArray';
 import {categories as aircraftCategories} from '../../util/aircraftCategories';
+import {SENDABLE_EMAIL_PATTERN} from '../../util/emails';
+import {flightTypes, getEnabledFlightTypes} from '../../util/flightTypes';
 import i18n from '../../i18n';
 
 const getConfig = () => ({
@@ -46,7 +48,8 @@ const getConfig = () => ({
   email: {
     types: {
       required: true,
-      match: /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,4}$/
+      // Every address a pilot can sign in with, and no other, as the API
+      match: SENDABLE_EMAIL_PATTERN
     },
     message: i18n.t('validate.email'),
   },
@@ -146,6 +149,22 @@ const getRelevantFields = (fields: string[], hiddenFields: string[] = []) => {
   return fields.filter(field => !hiddenFields.includes(field))
 }
 
+// The flight page only offers the flight types of the chosen aircraft
+// category, and the API refuses another one. A type picked before the
+// category changed, or stored with old data, must be chosen again. An empty
+// or unknown category or flight type is left to their own checks, as on
+// the server (functions/movements/domain/checkAppRules.js).
+function offersNoFlightTypeFor(values, relevantFields: string[], errors: Record<string, unknown>): boolean {
+  if (!relevantFields.includes('flightType') || errors['flightType']) {
+    return false;
+  }
+  const {flightType, aircraftCategory} = values || {};
+  if (!flightTypes.some(type => type.value === flightType) || !aircraftCategories.includes(aircraftCategory)) {
+    return false;
+  }
+  return !getEnabledFlightTypes(aircraftCategory).some(type => type.value === flightType);
+}
+
 const validate = (type, fields, hiddenFields) => (values) => {
   const relevantFields = getRelevantFields(fields, hiddenFields)
   const errorArr = validateUtil(values, getFilteredConfig(relevantFields), type);
@@ -155,6 +174,10 @@ const validate = (type, fields, hiddenFields) => (values) => {
   errorArr.forEach(error => {
     errors[error.key] = error.message;
   });
+
+  if (offersNoFlightTypeFor(values, relevantFields, errors)) {
+    errors['flightType'] = i18n.t('validate.flightType');
+  }
 
   return errors;
 };

@@ -43,7 +43,7 @@ The `--project=<name>` flag sets `npm_config_project` which webpack picks up via
 - `src/modules/` — Redux ducks (actions, reducer, sagas per feature)
 - `src/util/` — utility functions
 
-**Modules:** aerodromes, aircrafts, auth, customs, imports, invoiceRecipients, messages, movements, profile, reports, settings, ui, users
+**Modules:** aerodromes, aircrafts, auth, customs, imports, messages, movements, profile, reports, settings, ui, users
 
 **Backend:** Firebase Realtime Database; Cloud Functions in `/functions/` (Node 20)
 

@@ -7,19 +7,16 @@
 //            (fullView.js mayReadInFull with readAccess.js), true or false;
 //  - delete: the decision of decideDelete.js, {ok: true} or
 //            {ok: false, code, reason}.
-// The same table feeds test/rules/movementReadDeleteParity.rules.js, which
-// asserts that the built database rules decide the same today (a read: the
-// item read rule, and something is stored; a delete: the write rule),
-// except for the deletes marked `tightening: true`, which the API refuses
-// while the rules accept them: guest and kiosk on shared access,
-// anonymized movements and a dateTime in the locked period with a more
-// recent negativeTimestamp.
+// Since PR I3c the database rules lock every client out, so this table is
+// the definition of who reads and deletes which movement; the read cases
+// run in readCases.spec.js, the deletes in decideDelete.spec.js.
 //
 // Case: {name, type, op ('read'|'delete'), actor, existing, settings,
-//        expected, tightening?}
+//        expected}
 //
-// The expectations are written from the access matrix of the database
-// rules, not computed by the domain.
+// The expectations are written out (from the access matrix the database
+// rules enforced until PR I3c, tightened where the API refuses more), not
+// computed by the domain.
 
 const { emailKey } = require('../../../settings/domain/emailKey');
 const {
@@ -54,6 +51,10 @@ const ACTORS = Object.freeze({
   unverifiedReader: actorOf({ uid: 'unverified-uid', email: 'unverified@example.com', isAdmin: false }, false),
   // The pilot's address in other letter case (createdBy compares exactly)
   pilotOtherCase: actorOf({ uid: 'pilot2-uid', email: 'PILOT@example.com', isAdmin: false }),
+  // Another account carrying the pilot's address unverified, e.g. one
+  // registered with a password through the public API key: the address
+  // proves nothing, so it owns nothing where logins are personal.
+  unverifiedPilot: actorOf({ uid: 'unverified-pilot-uid', email: 'pilot@example.com', isAdmin: false }, false),
 });
 
 // /settings/readAccess as the database holds it for these actors.
@@ -77,8 +78,8 @@ function factsFor(actor) {
   };
 }
 
-// Personal access: who reads every movement (the rules' CAN_SEE_ALL_MOVEMENTS:
-// /admins/<uid> === true, or a verified address on the read access list).
+// Personal access: who reads every movement (/admins/<uid> === true, or a
+// verified address on the read access list).
 const SEES_ALL = Object.freeze(['admin', 'adminWithoutEmail', 'reader']);
 // /admins/<uid> === true: may delete what they see (unless locked).
 const ADMINS = Object.freeze(['admin', 'adminWithoutEmail']);
@@ -138,7 +139,11 @@ function readCases(type, policy) {
 
   Object.entries(ACTORS).forEach(([name, actor]) => {
     if (typeof actor.email === 'string' && actor.email !== '') {
-      add(`${name} reads own`, { actor, existing: stored(type, policy, { createdBy: actor.email }), expected: true });
+      // Where logins are personal, only a verified address owns movements;
+      // on shared access everybody reads every movement.
+      add(`${name} reads own`, {
+        actor, existing: stored(type, policy, { createdBy: actor.email }), expected: !personal || actor.emailVerified,
+      });
     }
     add(`${name} reads another's`, {
       actor, existing: stored(type, policy, { createdBy: FOREIGN_OWNER }), expected: seesOthers(name),
@@ -179,8 +184,9 @@ function readCases(type, policy) {
 // DELETE of another's or an ownerless movement (unlocked).
 function deleteOthersExpectation(name, personal) {
   if (SHARED_SESSIONS.includes(name)) {
-    // No UI offers them a delete; the rules allow it on shared access.
-    return { expected: SHARED_SESSION, tightening: !personal };
+    // No UI offers them a delete (the former rules allowed it on shared
+    // access).
+    return { expected: SHARED_SESSION };
   }
   if (!personal || ADMINS.includes(name)) {
     return { expected: OK };
@@ -193,11 +199,11 @@ function deleteOthersExpectation(name, personal) {
 // DELETE of an anonymized movement (unlocked; createdBy removed).
 function deleteAnonymizedExpectation(name, personal) {
   if (SHARED_SESSIONS.includes(name)) {
-    return { expected: SHARED_SESSION, tightening: !personal };
+    return { expected: SHARED_SESSION };
   }
   if (!personal || ADMINS.includes(name)) {
-    // The app shows it locked; the rules would allow the delete.
-    return { expected: LOCKED, tightening: true };
+    // The app shows it locked.
+    return { expected: LOCKED };
   }
   return { expected: SEES_ALL.includes(name) ? NOT_OWNER : NOT_FOUND };
 }
@@ -210,7 +216,15 @@ function deleteCases(type, policy) {
 
   Object.entries(ACTORS).forEach(([name, actor]) => {
     if (typeof actor.email === 'string' && actor.email !== '') {
-      add(`${name} deletes own`, { actor, existing: stored(type, policy, { createdBy: actor.email }), expected: OK });
+      // An unverified address owns nothing where logins are personal: the
+      // API answers as for a movement it may not see, and the write rule
+      // refuses the delete too (it requires a verified address).
+      const unprovenOwner = personal && !actor.emailVerified;
+      add(`${name} deletes own`, {
+        actor,
+        existing: stored(type, policy, { createdBy: actor.email }),
+        expected: unprovenOwner ? NOT_FOUND : OK,
+      });
     }
     add(`${name} deletes another's`, {
       actor, existing: stored(type, policy, { createdBy: FOREIGN_OWNER }), ...deleteOthersExpectation(name, personal),
@@ -232,7 +246,6 @@ function deleteCases(type, policy) {
     actor: ACTORS.pilot,
     existing: anonymizedMovement(type, policy, ACTORS.pilot.email),
     expected: personal ? NOT_FOUND : LOCKED,
-    tightening: !personal,
   });
 
   // The lock, numeric or (lsze-lockOnDateTime) ISO: for everybody, admins
@@ -249,7 +262,7 @@ function deleteCases(type, policy) {
   add('read-access login deletes another\'s locked movement', {
     actor: ACTORS.reader, existing: lockedOwn(), settings: LOCK_SETTINGS, expected: personal ? NOT_OWNER : LOCKED,
   });
-  // Shared session first, also for a locked one (the rules deny it either way).
+  // Shared session first, also for a locked one (refused either way).
   add('guest deletes a locked movement', {
     actor: ACTORS.guest, existing: consistentAt(type, policy, BEFORE_LOCK, null), settings: LOCK_SETTINGS, expected: SHARED_SESSION,
   });
@@ -291,14 +304,14 @@ function deleteCases(type, policy) {
     createdBy: ACTORS.pilot.email, dateTime: BEFORE_LOCK, negativeTimestamp: -Date.parse(DATE_TIME),
   });
   add('delete of a tampered backdated movement', {
-    actor: ACTORS.pilot, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED, tightening: true,
+    actor: ACTORS.pilot, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED,
   });
   // With lockDateIso the ISO lock of lockOnDateTime refuses it already.
   add('delete of a tampered backdated movement with lockDateIso', {
-    actor: ACTORS.pilot, existing: tampered(), settings: LOCK_SETTINGS, expected: LOCKED, tightening: !policy.lockOnDateTime,
+    actor: ACTORS.pilot, existing: tampered(), settings: LOCK_SETTINGS, expected: LOCKED,
   });
   add('admin delete of a tampered backdated movement', {
-    actor: ACTORS.admin, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED, tightening: true,
+    actor: ACTORS.admin, existing: tampered(), settings: { lockDate: LOCK_DATE }, expected: LOCKED,
   });
 
   if (type === 'arrival') {

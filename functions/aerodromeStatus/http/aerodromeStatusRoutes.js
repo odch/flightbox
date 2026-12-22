@@ -11,6 +11,7 @@ const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody
 const aerodromeStatus = require('../application/aerodromeStatus');
 const { createRtdbStatusStore } = require('../adapters/rtdbStatusStore');
 const { createRtdbAuthors } = require('../adapters/rtdbAuthors');
+const { loggableUid } = require('../../api/sessionIdentity');
 
 const HISTORY_PATHS = ['/aerodrome/status/history', '/api/aerodrome/status/history'];
 
@@ -39,7 +40,7 @@ function postChange(store, authors, now) {
     }
     logger.info('Aerodrome status changed', {
       requestId: req.requestId,
-      uid: req.actor.uid,
+      uid: loggableUid(req.actor.uid),
       key: result.entry.key,
       status: result.entry.status,
     });
@@ -62,11 +63,13 @@ function postChange(store, authors, now) {
 function registerAerodromeStatusRoutes(app, {
   auth = getAuth,
   db = getDatabase,
+  authMode,
+  sessions,
   store = createRtdbStatusStore({ db }),
   authors = createRtdbAuthors({ db }),
   now = Date.now,
 } = {}) {
-  const authenticate = appAuth({ auth, db });
+  const authenticate = appAuth({ auth, db, authMode, sessions, now });
   app.get(HISTORY_PATHS, requestId, authenticate, requireAdmin, getHistory(store));
   app.post(HISTORY_PATHS, requestId, authenticate, requireAdmin,
     jsonBody({ limit: BODY_LIMIT_BYTES }), postChange(store, authors, now));

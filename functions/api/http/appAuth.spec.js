@@ -151,7 +151,7 @@ describe('functions', () => {
         app.use(requestId);
         app.get(
           '/me',
-          appAuth({ auth: () => auth, db: () => db }),
+          appAuth({ auth: () => auth, db: () => db, authMode: 'firebase' }),
           (req, res, next) => route(req, res, next)
         );
         server = await listen(app);
@@ -327,6 +327,7 @@ describe('functions', () => {
           appAuth({
             auth: () => auth,
             db: () => db,
+            authMode: 'firebase',
             loginTokens: {
               isLoginToken: token => loginTokens.isLoginToken(token),
               verify: token => loginTokens.verify(token),
@@ -529,6 +530,10 @@ describe('functions', () => {
     });
 
     describe('defaults', () => {
+      it('needs the mode: it reads no project config of its own', () => {
+        expect(() => appAuth()).toThrow("appAuth needs authMode ('firebase' or 'session')");
+      });
+
       it('uses the Firebase Admin SDK', async () => {
         const auth = fakeAuth();
         getAuth.mockReturnValue(auth);
@@ -539,7 +544,7 @@ describe('functions', () => {
         };
         const next = jest.fn();
 
-        await appAuth()(req, {}, next);
+        await appAuth({ authMode: 'firebase' })(req, {}, next);
 
         expect(auth.verifyIdToken).toHaveBeenCalledWith('token-u1', true);
         expect(req.actor.uid).toBe('u1');

@@ -1,6 +1,6 @@
 'use strict';
 
-const { readAccess } = require('./readAccess');
+const { readAccess, ownsMovements, isCreatedBy } = require('./readAccess');
 
 const PERSONAL = { personalAccess: true };
 const SHARED = { personalAccess: false };
@@ -57,6 +57,74 @@ describe('movement domain', () => {
 
     it('counts only true entries', () => {
       expect(readAccess(PILOT, PERSONAL, facts({ appUid: 'pilot-uid', admin: 'true', onReadAccessList: 1 })).all).toBe(false);
+    });
+  });
+
+  describe('ownsMovements', () => {
+    it('lets a proven address own movements on both accesses', () => {
+      expect(ownsMovements(PILOT, PERSONAL)).toBe(true);
+      expect(ownsMovements(PILOT, SHARED)).toBe(true);
+      expect(ownsMovements(LOGIN, PERSONAL)).toBe(true);
+    });
+
+    it('needs proof of the address only where logins are personal', () => {
+      expect(ownsMovements({ ...PILOT, emailVerified: false }, PERSONAL)).toBe(false);
+      expect(ownsMovements({ ...PILOT, emailVerified: undefined }, PERSONAL)).toBe(false);
+      expect(ownsMovements({ ...PILOT, emailVerified: 'true' }, PERSONAL)).toBe(false);
+      expect(ownsMovements({ ...PILOT, emailVerified: false }, SHARED)).toBe(true);
+    });
+
+    it('needs an address, a non-empty string', () => {
+      [undefined, null, '', 42, ['pilot@example.com'], { email: 'pilot@example.com' }].forEach(email => {
+        expect([email, ownsMovements({ ...PILOT, email }, PERSONAL)]).toEqual([email, false]);
+        expect([email, ownsMovements({ ...PILOT, email }, SHARED)]).toEqual([email, false]);
+      });
+    });
+  });
+
+  describe('isCreatedBy', () => {
+    it('takes a movement created with exactly the address', () => {
+      expect(isCreatedBy({ createdBy: 'pilot@example.com' }, 'pilot@example.com')).toBe(true);
+    });
+
+    it('counts letter case of the address', () => {
+      expect(isCreatedBy({ createdBy: 'PILOT@example.com' }, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy({ createdBy: 'pilot@example.com' }, 'Pilot@Example.com')).toBe(false);
+    });
+
+    it('takes no address that only begins or ends with the caller\'s', () => {
+      expect(isCreatedBy({ createdBy: 'pilot@example.com_9999999995' }, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy({ createdBy: 'pilot@example.co' }, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy({ createdBy: ' pilot@example.com' }, 'pilot@example.com')).toBe(false);
+    });
+
+    it('takes nothing without a creator or without an address', () => {
+      expect(isCreatedBy({}, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy({ createdBy: null }, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy({ createdBy: '' }, '')).toBe(false);
+      expect(isCreatedBy({ createdBy: undefined }, undefined)).toBe(false);
+      expect(isCreatedBy({ createdBy: null }, null)).toBe(false);
+      expect(isCreatedBy({ createdBy: 42 }, 42)).toBe(false);
+    });
+
+    it('takes nothing that is no movement', () => {
+      expect(isCreatedBy(null, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy(undefined, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy('pilot@example.com', 'pilot@example.com')).toBe(false);
+    });
+
+    // As the web app's gate (fullView.js, mayReadInFull): only a stored
+    // field counts, never one inherited through the prototype chain (a
+    // child key '__proto__' could give the read value a prototype).
+    it('takes no createdBy inherited through the prototype chain', () => {
+      const inherited = Object.create({ createdBy: 'pilot@example.com' });
+      const viaProto = JSON.parse('{"__proto__": {"createdBy": "pilot@example.com"}}');
+      Object.setPrototypeOf(viaProto, viaProto.__proto__);
+
+      expect(inherited.createdBy).toBe('pilot@example.com');
+      expect(viaProto.createdBy).toBe('pilot@example.com');
+      expect(isCreatedBy(inherited, 'pilot@example.com')).toBe(false);
+      expect(isCreatedBy(viaProto, 'pilot@example.com')).toBe(false);
     });
   });
 });

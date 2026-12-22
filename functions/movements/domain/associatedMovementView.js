@@ -15,7 +15,7 @@ const { isOwnMovement } = require('./readView');
 //   {type, key}, readable           {type, key, position}
 //   {type, key}, not readable       {type, position}, without the key
 //
-// Readable by the rules the list applies (readAccess.js, readView.js): all
+// Readable as the list decides it (readAccess.js, readView.js): all
 // for a caller who may see all movements, otherwise the caller's own only.
 //
 // `position`: whether the associated movement lies 'before' or 'after' the

@@ -10,15 +10,17 @@ const logger = require('firebase-functions/logger');
 // need it stay disabled. Never throws: every function loads this.
 //
 // It is used whenever it was generated for the running project, also
-// without any feature flag: centralLogin alone offers the movement API, and
+// without any feature flag: the movement API is on every project, and
 // every instance tells the pilot app its configuration (GET /app/config).
 // Each feature checks its own flag (`=== true`).
 
 const CONFIG_FILE = path.join(__dirname, 'project-config.generated.json');
 const DISABLED = Object.freeze({
   reportApiEnabled: false,
-  movementWritesViaApi: false,
   movementDetectionEnabled: false,
+  // Firebase Authentication stays on (api/http/authMode.js): only a
+  // generated config with firebaseAuth: false switches it off.
+  firebaseAuth: true,
 });
 
 function runtimeProjectId(env) {
@@ -59,13 +61,20 @@ function loadProjectConfig({ file = CONFIG_FILE, env = process.env } = {}) {
 
 // The features of the generated file, read WITHOUT the project check, for
 // functions/index.js at module load (deploy discovery may run without
-// GCLOUD_PROJECT). It only decides which functions are exported; every
-// handler still checks loadProjectConfig() at runtime. Never throws.
+// GCLOUD_PROJECT). It decides which functions are exported; every
+// handler still checks loadProjectConfig() at runtime, except that the
+// auth mode follows a false here too (api/http/authMode.js
+// configuredAuthMode). Never throws.
 function readDeployedFeatures({ file = CONFIG_FILE } = {}) {
   try {
     const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const enabled = config !== null && typeof config === 'object' && config.movementDetectionEnabled === true;
-    return { movementDetectionEnabled: enabled };
+    const isObject = config !== null && typeof config === 'object';
+    const enabled = isObject && config.movementDetectionEnabled === true;
+    // Only the boolean false switches Firebase Authentication off
+    // (api/http/authMode.js); the key is absent otherwise.
+    return isObject && config.firebaseAuth === false
+      ? { movementDetectionEnabled: enabled, firebaseAuth: false }
+      : { movementDetectionEnabled: enabled };
   } catch (e) {
     return { movementDetectionEnabled: false };
   }

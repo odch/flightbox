@@ -62,6 +62,7 @@
     "otpChangeEmail": "Falsche E-Mail-Adresse? Hier ändern",
     "signInWithPasskey": "Mit Passkey anmelden",
     "passkeyFailure": "Anmeldung mit Passkey fehlgeschlagen",
+    "passkeyEmailNotVerified": "Ihre E-Mail-Adresse ist noch nicht bestätigt. Melden Sie sich einmal oben mit einem Code per E-Mail an; danach funktioniert Ihr Passkey wieder.",
     "useEmailCodeInstead": "Stattdessen E-Mail-Code verwenden",
     "centralConfirmTitle": "Mit der Flightbox-App anmelden",
     "centralConfirmText": "Sie werden angemeldet als <bold>{{email}}</bold>.",
@@ -70,6 +71,10 @@
     "centralText": "Mit Ihrem Flightbox-Konto melden Sie sich an allen Flugplätzen mit Flightbox an, mit Passkey oder Code per E-Mail.",
     "centralHint": "Noch kein Konto? Es entsteht bei der ersten Anmeldung.",
     "centralGuestHint": "Als Gast erfassen Sie nur Ihre Ankunft und Ihren Abflug. Die erfassten Bewegungen sehen Sie danach nicht mehr."
+  },
+  "emailConfirmation": {
+    "text": "Ihre E-Mail-Adresse ist noch nicht bestätigt. Bis Sie sie mit einem Code per E-Mail bestätigen, können Sie Ihre Bewegungen weder sehen noch erfassen. Sie werden abgemeldet und erhalten den Code per E-Mail.",
+    "button": "Mit Code bestätigen"
   },
   "hints": {
     "departureBeforeStart_text": "Abflug immer vor dem Start",
@@ -116,6 +121,7 @@
     "noMovements": "Keine Bewegungen gefunden.",
     "loading": "Bewegungen werden geladen ...",
     "loadingFailed": "Bewegungen konnten nicht geladen werden.",
+    "listTruncated": "Der Zeitraum enthält mehr Bewegungen, als angezeigt werden können; es werden nur die neuesten angezeigt. Bitte den Zeitraum einschränken.",
     "groups": {
       "tomorrow": "Ab morgen",
       "today": "Heute",
@@ -206,13 +212,23 @@
   "commitFailure": {
     "heading": "Speichern fehlgeschlagen",
     "message": "Die Daten konnten nicht gespeichert werden.",
-    "closeButton": "Schliessen"
+    "closeButton": "Schliessen",
+    "notSent": "Keine Verbindung: Die Bewegung wurde nicht gesendet. Ihre Angaben bleiben erhalten; speichern Sie erneut, sobald die Verbindung wieder besteht.",
+    "unknownOutcome": "Es ist nicht bekannt, ob die Bewegung gespeichert wurde. Prüfen Sie die Bewegungsliste, bevor Sie erneut speichern, sonst wird sie womöglich doppelt erfasst.",
+    "unknownOutcomeShared": "Es ist nicht bekannt, ob die Bewegung gespeichert wurde. Ihre Angaben bleiben erhalten; speichern Sie erneut. Wird die Bewegung dadurch doppelt erfasst, entfernt das Flugplatzpersonal den doppelten Eintrag.",
+    "retry": "Die Änderung konnte nicht bestätigt werden. Ihre Angaben bleiben erhalten; Sie können erneut speichern.",
+    "signIn": "Ihre Anmeldung ist nicht mehr gültig. Notieren Sie Ihre Angaben und melden Sie sich erneut an.",
+    "notAllowed": "Sie dürfen diese Bewegung nicht speichern.",
+    "notFound": "Diese Bewegung gibt es nicht mehr; sie wurde wohl gelöscht.",
+    "locked": "Die Bewegung liegt in einem gesperrten Zeitraum und kann nicht mehr gespeichert werden.",
+    "invalid": "Folgende Angaben wurden nicht akzeptiert:"
   },
   "wizard": {
     "next": "Weiter",
     "back": "Zurück",
     "cancel": "Abbrechen",
     "loading": "Bitte warten ...",
+    "saving": "Wird gespeichert ...",
     "aircraftListsFailed": "Die Flugzeuglisten konnten nicht geladen werden.",
     "retry": "Erneut versuchen",
     "save": "Speichern",
@@ -286,7 +302,20 @@
       "checkoutCta": "Direkt zahlen",
       "twintMessage": "Bitte überweisen Sie die fällige Landetaxe über den ausliegenden TWINT QR-Code.",
       "cardExternalMessage": "Bitte bezahlen Sie die fällige Landetaxe über das Kartenlesegerät.",
-      "cashMessage": "Bitte deponieren Sie die fällige Landetaxe im Briefkasten vor dem C-Büro und kennzeichnen Sie den Umschlag mit der Referenznummer {{referenceNumber}}."
+      "cashMessage": "Bitte deponieren Sie die fällige Landetaxe im Briefkasten vor dem C-Büro und kennzeichnen Sie den Umschlag mit der Referenznummer {{referenceNumber}}.",
+      "loadFailed": "Die Zahlungsarten konnten nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "noAnswer": "Das Kartenlesegerät antwortet nicht. Die Zahlung wurde abgebrochen, bitte versuchen Sie es erneut.",
+      "cancelFailed": "Der Abbruch konnte nicht bestätigt werden. Bitte prüfen Sie das Kartenlesegerät.",
+      "chooseFailed": "Die Zahlungsart konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
+      "locked": "Diese Landung ist gesperrt, die Zahlungsart kann nicht mehr gewählt werden.",
+      "alreadySettled": "Die Landetaxe ist bereits bezahlt oder ihre Zahlung vereinbart.",
+      "amountDue": "Fällige Landetaxe: {{amount}}",
+      "unknown": "Keine Antwort erhalten. Bitte prüfen Sie, ob das Kartenlesegerät eine Zahlung zeigt, bevor Sie erneut wählen.",
+      "unknownChoice": "Keine Antwort erhalten. Die Seite zeigt, was gespeichert ist. Bitte prüfen Sie dies, bevor Sie erneut wählen.",
+      "feeNotComputable": "Diese Zahlungsart ist für diese Landung zurzeit nicht möglich. Bitte wählen Sie eine andere.",
+      "unavailable": "Die Landetaxe dieser Landung kann hier nicht bezahlt werden.",
+      "checkoutCancelled": "Die Zahlung wurde abgebrochen. Sie können erneut eine Zahlungsart wählen."
     }
   },
   "message": {
@@ -331,6 +360,7 @@
     "removeAircraft": "Entfernen",
     "noAircraft": "Noch keine Flugzeuge gespeichert.",
     "saveDetailsPrompt": "Pilotendaten und Flugzeug speichern für das nächste Mal?",
+    "saveNameAndPhonePrompt": "Name, Telefon und Flugzeug speichern für das nächste Mal?",
     "saveAircraftPrompt": "{{immatriculation}} im Profil speichern?",
     "updateAircraftPrompt": "{{immatriculation}} im Profil aktualisieren?",
     "passkeysTitle": "Passkeys",

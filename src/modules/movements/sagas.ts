@@ -1,22 +1,26 @@
-import {onChildAdded, onChildChanged, onChildRemoved} from 'firebase/database';
-import {getPagination, toOrderKey} from './pagination';
-import {all, call, cancelled, fork, put, select, takeEvery, takeLatest, takeLeading} from 'redux-saga/effects'
-import createChannel, {monitor} from '../../util/createChannel';
+import {filterSpan, toOrderKey} from './pagination';
+import {buffers} from 'redux-saga';
+import {
+  actionChannel, all, call, cancelled, delay, fork, put, race, select, take, takeEvery, takeLatest
+} from 'redux-saga/effects'
 import * as actions from './actions';
 import * as uiActions from '../ui/movements/actions';
 import * as remote from './remote';
-import {addMovementAssociationListener, removeMovementAssociationListener, removeAllAssociationListeners} from './remote';
 import {compareDescending, firebaseToLocal, localToFirebase, transferValues} from '../../util/movements';
 import {error} from '../../util/log';
 import dates from '../../util/dates';
 import ImmutableItemsArray from '../../util/ImmutableItemsArray';
 import {loadRemote} from '../profile'
-import {toAircraftsArray} from '../profile/migration'
+import {profileLoaded} from '../profile/actions'
+import {migrateProfile, toAircraftsArray} from '../profile/migration'
 import {FIREBASE_AUTHENTICATION_EVENT} from '../auth'
 import {history} from '../../history'
-import {getIdToken, loadValue} from '../../util/firebase'
+import {centralProfileEditUrl} from '../../util/centralSignIn'
+import {getIdToken} from '../../util/firebase'
 import {setPendingRecord} from '../movementDetections/actions'
+import * as detectionsRemote from '../movementDetections/remote'
 import {AppApiError} from '../../util/appApi'
+import {createVisibilityChannel, isDocumentHidden} from '../../util/visibilityChannel'
 
 export const stateSelector = (state: any) => state.movements;
 
@@ -26,11 +30,14 @@ export const lastSavedMovementSelector = (state: any) => state.movements.lastSav
 
 export const wizardFormValuesSelector = (state: any) => state.ui.wizard.values;
 
+// Every new wizard gets a new session number (ui/wizard/reducer.ts reset).
+export const wizardSessionSelector = (state: any) => state.ui.wizard.session;
+
 export const authSelector = (state: any) => state.auth.data;
 
 // Admins and the logins with read access (readAccess of GET
-// /users/me/session, auth/sagas.ts loadSessionFlags); the database rules'
-// CAN_SEE_ALL_MOVEMENTS.
+// /users/me/session, auth/sagas.ts loadSessionFlags), as the movement API
+// decides it (functions/movements/domain/readAccess.js).
 export const canSeeAllMovements = (auth: any) => !!(auth && (auth.admin || auth.readAccess));
 
 // Personal access (loginForm email): pilots see their own movements only.
@@ -57,6 +64,13 @@ export function* getProfileDefaultValues() {
     p = answer || {};
   } catch (e) {
     error('Failed to load the profile for the defaults', e);
+  }
+  // A profile kept in the pilot app changes while this page is open. In the
+  // store, the aircraft step offers its aircraft and the save prompt after
+  // the wizard saves there. Any other profile changes on this page, whose
+  // request queue keeps the answers in order (profile/sagas.ts).
+  if (centralProfileEditUrl(p) !== null) {
+    yield put(profileLoaded(migrateProfile(p).profile, auth.uid));
   }
   const result: Record<string, any> = {};
   for (const key of ['memberNr', 'email', 'firstname', 'lastname', 'phone']) {
@@ -138,14 +152,9 @@ export function* loadSourceMovement(movementType: string, key: string) {
   // and must surface, not degrade into a silently unprefilled form.
   getPathByMovementType(movementType);
 
-  // Usually a row of the list on screen: take it from there instead of an
-  // API round trip (the database read used to answer from the list's
-  // cache). The list holds only movements this user may see.
-  const listed = yield select(movementSelector, key);
-  if (listed && listed.type === movementType) {
-    return listed;
-  }
-
+  // Always the full record, never a row of the list: rows of others are
+  // list views (masked contact data, no createdBy, no fees), and the
+  // prefilled form is saved.
   try {
     const val = yield call(remote.loadMovementByKey, movementType, key);
     if (!val) {
@@ -233,7 +242,7 @@ const DETECTION_PREFILL_FIELDS = [
 
 // Initial values of a movement recorded from a row of the operator check.
 // The row (with its server-computed prefill) comes from the day on screen,
-// else from the database. Remembers the row, so the saved movement can be
+// else from the API. Remembers the row, so the saved movement can be
 // linked to its detections (movementDetections linkAfterSave).
 export function* getDefaultValuesFromDetection(movementType: string, date: string, rowId: string) {
   const md = yield select(movementDetectionsSelector);
@@ -243,8 +252,17 @@ export function* getDefaultValuesFromDetection(movementType: string, date: strin
     row = match && match.rows ? match.rows[rowId] : undefined;
   }
   if (!row) {
-    const snapshot = yield call(loadValue, `/movementDetections/days/${date}/match/rows/${rowId}`);
-    row = snapshot.val();
+    try {
+      row = yield call(detectionsRemote.loadRow, date, rowId);
+    } catch (e) {
+      // The wizard's backstop reports this error to Sentry: name the HTTP
+      // status only. The AppApiError's message holds the path, whose row
+      // id carries an aircraft address or a tow plane's registration.
+      if (e instanceof AppApiError) {
+        throw new Error(`Movement detection row load failed (HTTP ${e.status})`);
+      }
+      throw e;
+    }
   }
 
   if (!row || !row.prefill || row.prefill.movementType !== movementType) {
@@ -276,17 +294,6 @@ export function* getDefaultValuesFromDetection(movementType: string, date: strin
   return initialValues;
 }
 
-export function getOldest(snapshot: any) {
-  let oldest: any = null;
-  snapshot.forEach((item: any) => {
-    const val = item.val();
-    if (!oldest || oldest.negativeTimestamp < val.negativeTimestamp) {
-      oldest = val
-    }
-  });
-  return oldest;
-}
-
 function hasFilterDateChanged(newFilter: any, previousFilter: any) {
   const newStart = newFilter.date.start
   const newEnd = newFilter.date.end
@@ -304,291 +311,280 @@ export function* filterMovements() {
   }
 }
 
-export function* loadMovements(channel: any, action: any) {
-  try {
-    const {clear} = action.payload;
+// The movement list goes through the app API (GET app/movements/list,
+// remote.loadMovementList); changes are noticed by polling its change
+// marker (GET app/movements/version) instead of database listeners.
 
-    const movements = yield select(stateSelector);
-    if (movements.loading !== true) {
-      yield put(actions.setMovementsLoading());
+// Movements of both types together per page.
+export const PAGE_SIZE = 20;
 
-      const { departures, arrivals } = yield call(loadDeparturesAndArrivals, movements, clear);
+// How often the polling loop asks for the change marker.
+export const POLL_INTERVAL_MS = 15000;
 
-      const eventActions = {
-        added: actions.movementAdded,
-        changed: actions.movementChanged,
-        removed: actions.movementDeleted
-      };
+// Rows the server does not list (e.g. foreign rows in the owner's order-key
+// range) can fill a page, which then comes back without rows but with a
+// cursor. An empty list neither grows nor scrolls, so AutoLoad never asks
+// for more: the load follows at most this many such pages at once.
+export const MAX_EMPTY_PAGES = 5;
 
-      yield call(monitorRef, departures.ref, channel, 'departure', eventActions);
-      yield call(monitorRef, arrivals.ref, channel, 'arrival', eventActions);
+// A refetch of a window longer than one answer reads it in consecutive
+// spans; at most this many requests.
+export const MAX_REFRESH_CHUNKS = 10;
 
-      const existingMovements = clear ? new ImmutableItemsArray([]) : movements.data;
+const EMPTY_ASSOCIATIONS = () => ({departures: {}, arrivals: {}});
 
-      yield call(addMovements, departures.snapshot, arrivals.snapshot, existingMovements, channel);
+const filterSet = (filter: any) => !!(filter && filter.date && filter.date.start && filter.date.end);
 
-      if (clear) {
-        yield put(actions.clearMovementsByKey())
-        yield put(actions.clearAssociatedMovements())
-      }
-    }
-  } catch(e) {
-    error('Failed to load movements', e);
-    channel.put(actions.loadMovementsFailure());
-  }
-}
+type ListAnswer = remote.MovementListAnswer;
 
-export function* loadDeparturesAndArrivals(movements: any, clear: boolean) {
-  if (movements.filter.date.start && movements.filter.date.end) {
-    return yield call(loadDeparturesAndArrivalsFiltered, movements);
-  } else {
-    return yield call(loadLatestDeparturesAndArrivalsPaged, movements, clear);
-  }
-}
-
-export function* loadDeparturesAndArrivalsFiltered(movements: any) {
-  const auth = yield select(authSelector);
-  // Non-admins read only their own movements; the bound also satisfies the
-  // read rules, which deny unbounded (non-owner) queries.
-  const createdBy = !canSeeAllMovements(auth) ? auth.email : undefined;
-
-  // start and end is the other way round because we're sorting (ascending) by negative timestamp
-  const start = dates.negativeTimestampEndOfDay(movements.filter.date.end);
-  const end = dates.negativeTimestampStartOfDay(movements.filter.date.start);
-
-  const departures = yield call(
-    remote.loadLimited,
-    '/departures',
-    start,
-    null,
-    end,
-    createdBy
-  );
-
-  const arrivals = yield call(
-    remote.loadLimited,
-    '/arrivals',
-    start,
-    null,
-    end,
-    createdBy
-  );
-
-  return {departures, arrivals};
-}
-
-export function getReloadParams(movements: any) {
-  const oldestDeparture = getOldest(movements.departures.snapshot);
-  const oldestArrival = getOldest(movements.arrivals.snapshot);
-
-  if (oldestDeparture && oldestArrival) {
-    if (oldestDeparture.negativeTimestamp > oldestArrival.negativeTimestamp) {
-      return {
-        reloadType: 'arrivals',
-        reloadEnd: oldestDeparture.negativeTimestamp
-      }
-    } else {
-      return {
-        reloadType: 'departures',
-        reloadEnd: oldestArrival.negativeTimestamp
-      }
-    }
-  }
-
-  if (oldestDeparture) {
-    return {
-      reloadType: 'arrivals',
-      reloadEnd: oldestDeparture.negativeTimestamp
-    }
-  }
-
-  if (oldestArrival) {
-    return {
-      reloadType: 'departures',
-      reloadEnd: oldestArrival.negativeTimestamp
-    }
-  }
-
-  return null
-}
-
-export function* loadLatestDeparturesAndArrivalsPaged(movements: any, clear: boolean) {
-  const auth = yield select(authSelector);
-
-  const pagination = getPagination(clear ? [] : movements.data.array);
-
-  const departures = yield call(
-    remote.loadLimited,
-    '/departures',
-    pagination.start,
-    pagination.limit,
-    undefined,
-    !canSeeAllMovements(auth) ? auth.email : undefined
-  );
-
-  const arrivals = yield call(
-    remote.loadLimited,
-    '/arrivals',
-    pagination.start,
-    pagination.limit,
-    undefined,
-    !canSeeAllMovements(auth) ? auth.email : undefined
-  );
-
-  const loadedMovements: any = {
-    departures,
-    arrivals
-  }
-
-  const reloadParams = getReloadParams(loadedMovements)
-
-  if (reloadParams) {
-    loadedMovements[reloadParams.reloadType] = yield call(
-      remote.loadLimited,
-      `/${reloadParams.reloadType}`,
-      pagination.start,
-      undefined,
-      reloadParams.reloadEnd,
-      !canSeeAllMovements(auth) ? auth.email : undefined
-    )
-  }
-
-  return loadedMovements
-}
-
-export function* addMovements(departuresSnapshot: any, arrivalsSnapshot: any, existingMovements: any, channel: any) {
-  const movements: any[] = [];
-
-  departuresSnapshot.forEach(transformToLocal(movements, 'departure'));
-  arrivalsSnapshot.forEach(transformToLocal(movements, 'arrival'));
-
-  const auth = yield select(authSelector);
-
-  const filteredMovements = canSeeAllMovements(auth) || !auth.email
-    ? movements
-    : movements.filter((movement: any) => movement.createdBy === auth.email)
-
-  const newData = existingMovements.insertAll(filteredMovements, compareDescending);
-
-  yield call(monitorAssociations, newData, existingMovements, channel)
-
-  channel.put(actions.setMovements(newData));
-}
-
-export function* monitorAssociations(newMovements: any, oldMovements: any, channel: any) {
-  newMovements.array
-    .filter((movement: any) => !oldMovements.containsKey(movement.key))
-    .forEach((movement: any) => monitorAssociation(movement, channel))
-
-  oldMovements.array
-    .filter((movement: any) => !newMovements.containsKey(movement.key))
-    .forEach((movement: any) => removeMovementAssociationListener(movement.type, movement.key))
-}
-
-export function monitorAssociation(movement: any, channel: any) {
-  addMovementAssociationListener(movement.type, movement.key, (snapshot) => {
-    channel.put(actions.setAssociatedMovement(movement.type, movement.key, snapshot.val()));
-  })
-}
-
-const movementListeners: Record<string, Array<() => void>> = { departure: [], arrival: [] };
-
-function unsubscribeAllMovementListeners() {
-  Object.keys(movementListeners).forEach(type => {
-    movementListeners[type].forEach(fn => fn());
-    movementListeners[type] = [];
+function mergeAssociations(answers: ListAnswer[]) {
+  const merged: actions.AssociatedMovementsByType = EMPTY_ASSOCIATIONS();
+  answers.forEach(answer => {
+    Object.assign(merged.departures, answer.associatedMovements.departures);
+    Object.assign(merged.arrivals, answer.associatedMovements.arrivals);
   });
-  removeAllAssociationListeners();
+  return merged;
 }
 
-export function* monitorRef(ref: any, channel: any, movementType: string, eventActions: any) {
-  movementListeners[movementType].forEach(fn => fn());
-  movementListeners[movementType] = [
-    onChildAdded(ref, createDelegate(channel, eventActions.added, movementType)),
-    onChildChanged(ref, createDelegate(channel, eventActions.changed, movementType)),
-    onChildRemoved(ref, createDelegate(channel, eventActions.removed, movementType)),
-  ];
-}
+const rowsOf = (answers: ListAnswer[]) => answers.reduce<any[]>((rows, answer) => rows.concat(answer.movements), []);
 
-export function createDelegate(channel: any, action: Function, movementType: string) {
-  return (snapshot: any) => channel.put(action(snapshot, movementType))
-}
+// The first page (clear) or the next older one; with the admin date filter
+// its whole span (capped by the server, with a note when cut). Loads nothing
+// while a load runs, and no older page when none exists or the filter's
+// answer is whole. A failure escapes to the caller (loadMovements, or the
+// polling loop, which ends on a refusal).
+export function* loadMovementPage(action: any) {
+  const {clear} = action.payload;
 
-export function* movementAdded(channel: any, action: any) {
-  const {snapshot, movementType} = action.payload;
   const state = yield select(stateSelector);
-  yield call(addMovementToState, snapshot, movementType, state, channel, true);
-}
+  if (state.loading === true) {
+    return;
+  }
+  const filtered = filterSet(state.filter);
+  if (!clear && (filtered || state.next === null)) {
+    return;
+  }
 
-export function* movementChanged(channel: any, action: any) {
-  const {snapshot, movementType} = action.payload;
-  const currentState = yield call(removeMovementFromState, snapshot, channel);
-  yield call(addMovementToState, snapshot, movementType, currentState, channel, false);
-}
+  yield put(actions.setMovementsLoading());
 
-export function* movementDeleted(channel: any, action: any) {
-  const {snapshot} = action.payload;
-  yield call(removeMovementFromState, snapshot, channel);
-}
-
-export function* addMovementToState(snapshot: any, movementType: string, currentState: any, channel: any, applyFillInGuard = false) {
-  const {data} = currentState;
-
-  if (!data.getByKey(snapshot.key)) {
-    const movement = transformSnapshotToLocal(snapshot, movementType);
-    if (!movement) return;
-
-    const auth = yield select(authSelector);
-    if (!auth) return;
-    if (!canSeeAllMovements(auth) && auth.email && movement.createdBy !== auth.email) {
+  let query: remote.MovementListQuery;
+  if (filtered) {
+    const span = filterSpan(state.filter);
+    if (span === null) {
+      // An empty period (start after end): the empty list, as an empty
+      // database range gave it; the server would refuse it.
+      yield put(actions.clearMovementsByKey());
+      yield put(actions.setAssociatedMovements(EMPTY_ASSOCIATIONS(), true));
+      yield put(actions.setMovementListWindow({next: null, truncated: false}));
+      yield put(actions.setMovements(new ImmutableItemsArray([])));
       return;
     }
+    query = span;
+  } else {
+    query = clear ? {limit: PAGE_SIZE} : {limit: PAGE_SIZE, before: state.next};
+  }
 
-    const newData = data.insert(movement, compareDescending);
-
-    if (applyFillInGuard && newData.array[newData.array.length - 1].key === movement.key) {
-      return;
+  const first: ListAnswer = yield call(remote.loadMovementList, query);
+  const answers = [first];
+  let last = first;
+  if (!filtered) {
+    while (last.movements.length === 0 && last.next !== null && answers.length <= MAX_EMPTY_PAGES) {
+      last = yield call(remote.loadMovementList, {limit: PAGE_SIZE, before: last.next});
+      answers.push(last);
     }
+  }
 
-    yield call(monitorAssociation, movement, channel)
+  const current = yield select(stateSelector);
+  const data = (clear ? new ImmutableItemsArray([]) : current.data)
+    .insertAll(rowsOf(answers), compareDescending);
 
-    channel.put(actions.setMovements(newData));
+  if (clear) {
+    yield put(actions.clearMovementsByKey());
+  }
+  yield put(actions.setAssociatedMovements(mergeAssociations(answers), clear));
+  // The version of the first answer: it was read before any of the data.
+  // An older page appended keeps the stored one, so a change between the
+  // loads is still noticed by the next poll.
+  yield put(actions.setMovementListWindow({
+    next: filtered ? null : last.next,
+    truncated: filtered && last.truncated,
+    ...(clear ? {version: first.version} : {}),
+  }));
+  yield put(actions.setMovements(data));
+}
+
+// LOAD_MOVEMENTS (the list's first page, the next older one, a filter):
+// a failure is logged and shown as such.
+export function* loadMovements(action: any) {
+  try {
+    yield call(loadMovementPage, action);
+  } catch (e) {
+    error('Failed to load movements', e);
+    yield put(actions.loadMovementsFailure());
   }
 }
 
-export function* removeMovementFromState(snapshot: any, channel: any) {
+// Reads the loaded window again when the change marker moved (or at once
+// when forced, after own writes). Failures escape to the polling loop.
+// The answer is dropped when the window changed while it was read (a page
+// appended, a delete, a new filter, a load); the stored version is still
+// the old one then, so the next tick fetches again.
+export function* refreshMovementList(force: boolean) {
+  const before = yield select(stateSelector);
+  if (before.loading || before.version === null) {
+    return;
+  }
+
+  if (!force) {
+    const version: number = yield call(remote.loadMovementsVersion);
+    if (version === before.version) {
+      return;
+    }
+  }
+
+  const filtered = filterSet(before.filter);
+  const answers: ListAnswer[] = [];
+  if (filtered) {
+    const span = filterSpan(before.filter);
+    if (span === null) {
+      return;
+    }
+    answers.push(yield call(remote.loadMovementList, span));
+  } else {
+    // From the cursor on (inclusive): exactly the rows of the window. A
+    // window longer than one answer is read in consecutive spans; each
+    // answer holds every movement in [its next, to], so they join without
+    // gap or overlap and the window keeps its length.
+    const from = before.next === null ? 0 : before.next;
+    answers.push(yield call(remote.loadMovementList, {from}));
+    while (answers[answers.length - 1].next !== null && answers.length < MAX_REFRESH_CHUNKS) {
+      const to = (answers[answers.length - 1].next as number) - 1;
+      answers.push(yield call(remote.loadMovementList, {from, to}));
+    }
+  }
+  const first = answers[0];
+  const last = answers[answers.length - 1];
+
+  const after = yield select(stateSelector);
+  if (after.loading
+    || after.data !== before.data
+    || after.next !== before.next
+    || after.filter !== before.filter) {
+    return;
+  }
+
+  yield put(actions.setAssociatedMovements(mergeAssociations(answers), true));
+  yield put(actions.setMovementListWindow({
+    next: filtered ? null : (last.next !== null ? last.next : before.next),
+    truncated: filtered && last.truncated,
+    version: first.version,
+  }));
+  // byKey is kept: the partners loaded for display stay, as with the
+  // listeners.
+  yield put(actions.setMovements(new ImmutableItemsArray([]).insertAll(rowsOf(answers), compareDescending)));
+}
+
+// The actions that end a running polling loop; only the start begins a new
+// one (takeLatest: one loop at a time).
+export const isPollingControl = (action: any) =>
+  action.type === actions.START_MOVEMENT_POLLING
+  || action.type === actions.STOP_MOVEMENT_POLLING
+  || (action.type === FIREBASE_AUTHENTICATION_EVENT && !(action.payload && action.payload.authData));
+
+const isRefused = (e: unknown) => e instanceof AppApiError && (e.status === 401 || e.status === 403);
+
+// Whether the list has never been loaded and its last load failed.
+export function* isFirstLoadFailed() {
+  const state = yield select(stateSelector);
+  return state.version === null && state.loadingFailed === true && state.loading !== true;
+}
+
+// Polls the change marker every POLL_INTERVAL_MS while the list is mounted
+// (MovementList starts and stops it) and the tab is visible; a tab that
+// becomes visible asks at once, a REFRESH_MOVEMENTS (own writes) reads the
+// window at once. A 401/403 (signed out, revoked, shared session) ends the
+// loop until the list starts it again; other failures are logged once per
+// streak and never change the list on screen.
+export function* pollMovements(action: any) {
+  if (action.type !== actions.START_MOVEMENT_POLLING) {
+    return;
+  }
+  const refreshes = yield actionChannel(actions.REFRESH_MOVEMENTS, buffers.sliding(1));
+  const visibility = yield call(createVisibilityChannel);
+  let failing = false;
+  try {
+    while (true) {
+      const wake = yield race({
+        tick: delay(POLL_INTERVAL_MS),
+        refresh: take(refreshes),
+        visible: take(visibility),
+      });
+      if (isDocumentHidden() && !wake.refresh) {
+        continue;
+      }
+      if (yield call(isFirstLoadFailed)) {
+        // Nothing to refresh yet: the first load failed (a cold start
+        // beyond the timeout, a network drop). Load it again in place of
+        // the refresh; the empty list gives AutoLoad nothing to scroll.
+        // A refusal ends the loop as for the refresh.
+        try {
+          yield call(loadMovementPage, actions.loadMovements(true));
+          failing = false;
+        } catch (e) {
+          yield put(actions.loadMovementsFailure());
+          if (isRefused(e)) {
+            return;
+          }
+          if (!failing) {
+            error('Failed to load movements', e);
+          }
+          failing = true;
+        }
+        continue;
+      }
+      try {
+        yield call(refreshMovementList, !!wake.refresh);
+        failing = false;
+      } catch (e) {
+        if (isRefused(e)) {
+          return;
+        }
+        if (!failing) {
+          error('Failed to refresh movements', e);
+        }
+        failing = true;
+      }
+    }
+  } finally {
+    refreshes.close();
+    visibility.close();
+  }
+}
+
+// Drops a row from the list at once (after its delete), if it is listed.
+export function* removeListedMovement(key: string) {
   const {data} = yield select(stateSelector);
-
-  const movement = data.getByKey(snapshot.key)
-
-  if (!movement) {
-    return {
-      data
-    }
+  if (data.getByKey(key)) {
+    yield put(actions.setMovements(data.remove(key)));
   }
-
-  const newState = {
-    data: data.remove(snapshot.key)
-  };
-
-  yield call(removeMovementAssociationListener, movement.type, movement.key)
-
-  channel.put(actions.setMovements(newState.data));
-
-  return newState;
 }
 
 // The associated movement under a list entry (AssociatedMovement.tsx).
 export function* loadMovement(action: any) {
   const {key, type} = action.payload;
 
+  // A partner the user may not read comes without a key (the view shows
+  // "recorded by another person"); a stray request does nothing.
+  if (typeof key !== 'string') {
+    return;
+  }
+
   // Throws for an unknown type (a programming error).
   getPathByMovementType(type);
 
   // The paired movement is usually in the list too: take it from there
-  // instead of one API call per expanded row (the database read used to
-  // answer from the list's cache). The list holds only movements this user
-  // may see, so this shows nothing the API would not.
+  // instead of one API call per expanded row. Display only: the list holds
+  // only movements this user may see, in the view the server gives them.
   const listed = yield select(movementSelector, key);
   if (listed && listed.type === type) {
     yield put(actions.addMovementByKey(listed));
@@ -637,12 +633,13 @@ export const deleteConfirmationKeySelector = (state: any): string | null => {
 // (decided in the ui reducer), the success action (closing the dialog) runs
 // only then; the row goes either way, until the page reloads or the user
 // signs out: the movements reducer keeps the key of every confirmed delete
-// and drops it from any later list write (a late listener event, a load
-// read before the delete).
+// and drops it from any later list write (a page or a refetch read before
+// the delete). The window is then read again at once, as others may have
+// changed it too.
 // A restart of the movements saga (another watcher threw) cancels the
 // delete: it then ends as failed, so the mark of the running delete never
-// outlives it; the row stays until the listener reports a removal.
-export function* deleteMovement(channel: any, action: any) {
+// outlives it; the row stays until the next poll reads the window again.
+export function* deleteMovement(action: any) {
   const {movementType, key, successAction} = action.payload;
   try {
     try {
@@ -658,9 +655,8 @@ export function* deleteMovement(channel: any, action: any) {
         return;
       }
     }
-    // At once, not only when the live listener reports the removal; the
-    // removal is idempotent, so the listener's later call changes nothing.
-    yield call(removeMovementFromState, {key}, channel);
+    yield call(removeListedMovement, key);
+    yield put(actions.refreshMovements());
     yield put(uiActions.deleteMovementSucceeded(key));
     const dialogKey = yield select(deleteConfirmationKeySelector);
     if (dialogKey === key) {
@@ -716,26 +712,26 @@ export function* initMovement(loadInitialValuesSaga: (...args: any[]) => any, ..
 export function* editMovement(action: any) {
   const {movementType, key} = action.payload;
   yield put(actions.startInitializeWizard());
-  let movement = yield(select(movementSelector, key));
-  if (!movement) {
-    let val;
-    try {
-      val = yield(call(remote.loadMovementByKey, movementType, key));
-    } catch (e) {
-      // A failed read — send the user home rather than letting the rejection
-      // restart the saga.
-      error('Failed to load movement', e);
-      history.push('/');
-      return;
-    }
-    if (!val) {
-      // None, or another pilot's movement (the API answers 404 for both).
-      history.push('/');
-      return;
-    }
-    movement = toLocalMovement(val, movementType, key);
+  // Always the full record through the API, never a row of the list: rows
+  // of others are list views (masked contact data, no createdBy, no fees or
+  // payment method) and must never fill a form that is saved. The arrival
+  // payment page comes this way too.
+  let val;
+  try {
+    val = yield(call(remote.loadMovementByKey, movementType, key));
+  } catch (e) {
+    // A failed read — send the user home rather than letting the rejection
+    // restart the saga.
+    error('Failed to load movement', e);
+    history.push('/');
+    return;
   }
-  yield put(actions.wizardInitialized(movement));
+  if (!val) {
+    // None, or another pilot's movement (the API answers 404 for both).
+    history.push('/');
+    return;
+  }
+  yield put(actions.wizardInitialized(toLocalMovement(val, movementType, key)));
 }
 
 // Every way a wizard starts, and the ways it is left, under one takeLatest:
@@ -777,30 +773,48 @@ export function wizardInitPatterns(): string[] {
   ];
 }
 
-export function* saveMovement() {
+export function* saveMovement(): Generator<any, void, any> {
   const values = yield select(wizardFormValuesSelector);
   const auth = yield select(authSelector);
+  const session = yield select(wizardSessionSelector);
+  let path: string | undefined;
+  let key: string | undefined;
 
-  const movement = localToFirebase(values);
-
-  const path = getPathByMovementType(movement.type);
-
-  let key = movement.key;
-  delete movement.key;
-
-  delete movement.type;
-  delete movement.associatedMovement;
-
-  if (!key && auth.email) {
-    movement.createdBy = auth.email
-  }
-  if (typeof movement.createdBy === 'string') {
-    movement.createdBy_orderKey = toOrderKey(movement.createdBy, movement.negativeTimestamp as number)
-  }
-
+  // Everything that can throw is inside the try, so every save ends with
+  // SAVE_MOVEMENT_SUCCESS or SAVE_MOVEMENT_FAILED (the saving notice always
+  // ends) and no error reaches the watcher or the root saga.
   try {
-    key = yield call(remote.saveMovement, path, key, movement);
-    yield put(actions.saveMovementSuccess(key, values))
+    const movement = localToFirebase(values);
+
+    path = getPathByMovementType(movement.type);
+
+    key = movement.key;
+    delete movement.key;
+
+    delete movement.type;
+    delete movement.associatedMovement;
+    // The payment method is the server's (chosen through the payment API,
+    // completed by the card payment trigger): an edit never sends it, so a
+    // value loaded before the trigger completed it cannot be written back.
+    // The write merges top-level fields, so the stored one stays.
+    delete movement.paymentMethod;
+
+    if (!key && auth.email) {
+      movement.createdBy = auth.email
+    }
+    if (typeof movement.createdBy === 'string') {
+      movement.createdBy_orderKey = toOrderKey(movement.createdBy, movement.negativeTimestamp as number)
+    }
+
+    const savedKey: string = yield call(remote.saveMovement, path, key, movement);
+    key = savedKey;
+    // Only the wizard that started this save shows its outcome.
+    if ((yield select(wizardSessionSelector)) === session) {
+      yield put(actions.saveMovementSuccess(savedKey, values))
+    }
+    // The list shows the saved movement at once (ignored while no polling
+    // runs, e.g. the list is not on screen).
+    yield put(actions.refreshMovements())
   } catch(e) {
     if (console && typeof console.error === 'function') {
       console.error('Failed to save movement', e);
@@ -809,34 +823,40 @@ export function* saveMovement() {
       // in the browser console on shared/kiosk devices.
       console.error('movement path', path, 'key', key);
     }
-    yield put(actions.saveMovementFailed(e))
-  }
-}
-
-export function* saveMovementPaymentMethod(action: any) {
-  const {movementType, key, paymentMethod} = action.payload;
-  const path = getPathByMovementType(movementType);
-  try {
-    yield call(remote.saveMovement, path, key, {
-      paymentMethod
-    });
-  } catch(e) {
-    if (console && typeof console.error === 'function') {
-      console.error('Failed to save movement payment method', e);
-      console.error('movement key', key);
+    // Only the wizard that started this save shows its outcome.
+    if ((yield select(wizardSessionSelector)) === session) {
+      yield put(actions.saveMovementFailed(e))
     }
   }
 }
 
-// Through the API a create is not idempotent and takes long enough (CORS
-// preflight, cold start) for a second click on "Speichern" to send it
-// again, so further saves are ignored while one is running. The database
-// path keeps takeEvery: there a save offline waits until the connection is
-// back, and ignoring saves meanwhile would drop them.
-export function watchSaveMovement() {
-  return remote.movementWritesViaApi()
-    ? takeLeading(actions.SAVE_MOVEMENT, saveMovement)
-    : takeEvery(actions.SAVE_MOVEMENT, saveMovement);
+// Saving goes through the app API: a create is not idempotent, and a save
+// takes a round trip to the functions (a cold start can take seconds), so
+// a second click on "Speichern" meanwhile would record the movement twice.
+// A save is ignored while a save of the same wizard is running; once that
+// one has ended, saved or failed, the next save starts normally, so a
+// failed save can be retried. A save of another wizard (one started
+// after the running save's wizard was left) starts at once: it is another
+// movement and must not be dropped.
+export function* watchSaveMovement() {
+  const requests = yield actionChannel(actions.SAVE_MOVEMENT);
+  const running = new Set<number>();
+  while (true) {
+    yield take(requests);
+    const session: number = yield select(wizardSessionSelector);
+    if (!running.has(session)) {
+      running.add(session);
+      yield fork(saveOfSession, session, running);
+    }
+  }
+}
+
+function* saveOfSession(session: number, running: Set<number>) {
+  try {
+    yield call(saveMovement);
+  } finally {
+    running.delete(session);
+  }
 }
 
 function getPathByMovementType(type: string) {
@@ -859,45 +879,20 @@ function toLocalMovement(stored: any, movementType: string, key: string) {
   return movement;
 }
 
-const transformSnapshotToLocal = (snapshot: any, movementType: string) => {
-  const val = snapshot.val();
-  if (!val) return null;
-  const movement = firebaseToLocal(val);
-  movement.key = snapshot.key;
-  movement.type = movementType;
-  return movement;
-}
-
-const transformToLocal = (movements: any[], movementType: string) => (item: any) => {
-  const movement = transformSnapshotToLocal(item, movementType);
-  if (movement) movements.push(movement);
-}
-
-export function* teardownOnAuthLost(action: any) {
-  if (!action.payload.authData) {
-    unsubscribeAllMovementListeners();
-  }
-}
-
 const movementDetectionEnabled = () =>
   typeof __CONF__ !== 'undefined' && __CONF__ !== null && __CONF__.movementDetectionEnabled === true;
 
 export default function* sagas() {
-  const channel = createChannel();
-
   yield all([
-    fork(monitor, channel),
-    takeEvery(actions.LOAD_MOVEMENTS, loadMovements, channel),
+    takeEvery(actions.LOAD_MOVEMENTS, loadMovements),
     takeEvery(actions.SET_MOVEMENTS_FILTER, filterMovements),
-    takeEvery(actions.MOVEMENT_ADDED, movementAdded, channel),
-    takeEvery(actions.MOVEMENT_CHANGED, movementChanged, channel),
-    takeEvery(actions.MOVEMENT_DELETED, movementDeleted, channel),
     takeEvery(actions.LOAD_MOVEMENT, loadMovement),
-    takeEvery(actions.DELETE_MOVEMENT, deleteMovement, channel),
+    takeEvery(actions.DELETE_MOVEMENT, deleteMovement),
     // The patterns are evaluated when the saga starts, never at module load.
     takeLatest(wizardInitPatterns(), initWizard),
-    watchSaveMovement(),
-    takeEvery(actions.SAVE_MOVEMENT_PAYMENT_METHOD, saveMovementPaymentMethod),
-    takeEvery(FIREBASE_AUTHENTICATION_EVENT, teardownOnAuthLost),
+    fork(watchSaveMovement),
+    // One polling loop at a time; the start, the stop and a sign-out end
+    // the running one.
+    takeLatest(isPollingControl, pollMovements),
   ])
 }

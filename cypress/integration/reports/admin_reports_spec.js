@@ -5,12 +5,14 @@
 // 36/18, shared access,
 // paymentMethods ["cash"] (the invoices form is hidden there, so its data
 // is checked through the API alone), no member management.
-// The movements are seeded directly in /departures and /arrivals (an admin
-// may still write those nodes) and removed again after the last test; once
-// clients can no longer write them, the seeding and the removal must move to
-// the test-only seeding of the movements.
-const AUTH_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/auth';
-const API_URL = 'https://europe-west1-cypress-testing.cloudfunctions.net/api';
+// The movements are seeded through the app API (POST
+// app/movements/<type>; no client writes their paymentMethod: the cash
+// payment is recorded through the payment API) and deleted again through
+// the API after the last test.
+import { functionsUrl, guestTokenOrSkip } from '../../support/runConfig';
+
+// The app API of the run's functions (support/runConfig.js)
+const apiUrl = path => functionsUrl(`api/${path}`);
 
 // The 1st of last month, as the forms preselect it
 const now = new Date();
@@ -59,7 +61,8 @@ const expectAirstatCsv = (response, fileName) => {
 
 // On the 15th of last month (runner local time, well inside the Zurich month)
 const at = (hours, minutes) => new Date(YEAR, MONTH - 1, 15, hours, minutes, 0, 0);
-const stamp = date => ({dateTime: date.toISOString(), negativeTimestamp: -date.getTime()});
+// The server derives negativeTimestamp from dateTime
+const stamp = date => ({dateTime: date.toISOString()});
 const REPORT_PILOT = {firstname: 'Report', lastname: 'Reportpilot', email: 'report-pilot@example.com'};
 const aircraft = immatriculation => ({
   immatriculation, aircraftType: 'DR40', mtow: 1000, aircraftCategory: 'Flugzeug',
@@ -73,10 +76,13 @@ const arrival = {
   ...aircraft('HBREP'), ...stamp(at(12, 30)), ...REPORT_PILOT, flightType: 'private',
   arrivalRoute: 'west', runway: '36', landingCount: 1, location: 'LSZR',
 };
+// Paid in cash: seeded with its fee, the method then recorded through the
+// payment API (no client may write paymentMethod, admins included)
 const cashArrival = {
   ...aircraft('HBCSH'), ...stamp(at(13, 0)), firstname: 'Cash', lastname: 'Cashpilot',
   email: 'cash-pilot@example.com', flightType: 'private', arrivalRoute: 'west', runway: '36',
-  landingCount: 1, location: 'LSZR', paymentMethod: {method: 'cash'},
+  landingCount: 1, location: 'LSZR', landingFeeSingle: 30, landingFeeTotal: 30, feeTotalNet: 27.85,
+  feeVat: 2.15, feeRoundingDifference: 0, feeTotalGross: 30,
 };
 
 const apiRefusal = (win, method, path) =>
@@ -115,13 +121,11 @@ describe('reports', () => {
     const created = [];
     let guestToken = null;
 
-    const seed = (list, name, movement) => {
-      cy.window().then(win =>
-        win.firebase.getRef(`/${list}`).push(movement).then(ref => {
-          keys[name] = ref.key;
-          created.push(`/${list}/${ref.key}`);
-        })
-      );
+    const seed = (type, name, movement) => {
+      cy.createMovement(type, movement).then(ref => {
+        keys[name] = ref.key;
+        created.push({type, key: ref.key});
+      });
     };
 
     before(() => {
@@ -133,9 +137,14 @@ describe('reports', () => {
           guestToken = token || null;
         })
       );
-      seed('departures', 'departure', departure);
-      seed('arrivals', 'arrival', arrival);
-      seed('arrivals', 'cashArrival', cashArrival);
+      seed('departure', 'departure', departure);
+      seed('arrival', 'arrival', arrival);
+      seed('arrival', 'cashArrival', cashArrival);
+      // The lock date is cleared before every spec (support/e2e.js), so
+      // last month's arrival may still be paid.
+      cy.window().then(win =>
+        win.firebase.apiRequest('POST', `app/movements/arrivals/${keys.cashArrival}/payment`, {method: 'cash'})
+      ).should('deep.equal', {method: 'cash'});
     });
 
     beforeEach(() => {
@@ -146,9 +155,7 @@ describe('reports', () => {
     // or show up in the movement list and other specs
     after(() => {
       signInAsAdmin();
-      cy.window().then(win =>
-        Promise.all(created.map(path => win.firebase.getRef(path).remove()))
-      );
+      created.forEach(({type, key}) => cy.removeMovement(type, key));
       cy.window().then(win =>
         win.firebase.apiRequest('GET', `reports/landings/arrivals?${MONTH_QUERY}`).then(({arrivals}) => {
           const listed = arrivals.map(entry => entry.key);
@@ -375,14 +382,10 @@ describe('reports', () => {
     });
 
     it('refuses the report data to the guest session', function () {
-      if (!guestToken) {
-        this.skip();
-      }
+      guestTokenOrSkip(this, guestToken);
 
       cy.logout();
-      cy.request('POST', AUTH_URL, {mode: 'guest_token', token: guestToken}).then(response => {
-        cy.window().then(win => win.firebase.authenticate(response.body.token, true));
-      });
+      cy.loginGuest(guestToken);
 
       expectAllRefused();
     });
@@ -391,7 +394,7 @@ describe('reports', () => {
       cy.logout();
 
       REPORT_PATHS.forEach(path => {
-        cy.request({url: `${API_URL}/${path}`, failOnStatusCode: false}).then(response => {
+        cy.request({url: apiUrl(path), failOnStatusCode: false}).then(response => {
           expect(response.status).to.equal(401);
           expect(response.headers['cache-control']).to.equal('no-store');
           expect(response.body.error.code).to.equal('unauthenticated');

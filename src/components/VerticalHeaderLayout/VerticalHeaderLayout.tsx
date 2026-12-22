@@ -5,6 +5,7 @@ import Content from './Content';
 import MarketingLink from '../MarketingLink';
 import LanguageSwitch from '../LanguageSwitch';
 import fullHeight from '../../style/fullHeight';
+import EmailConfirmationNotice from '../EmailConfirmationNotice';
 
 const Wrapper = styled.div`
   display: flex;
@@ -40,7 +41,10 @@ function VerticalHeaderLayout({ children, homePath }: VerticalHeaderLayoutProps)
       <Header homePath={homePath}/>
       <Main>
         <MobileLanguageSwitch/>
-        <Content>{children}</Content>
+        <Content>
+          <EmailConfirmationNotice/>
+          {children}
+        </Content>
       </Main>
       <MarketingLink/>
     </Wrapper>

@@ -14,6 +14,7 @@ const {
   main,
   buildCentralSignIn,
   buildCentralLoginOnly,
+  buildFirebaseAuth,
   CENTRAL_SIGN_IN_PATH
 } = require('./generateServerConfig');
 
@@ -24,6 +25,12 @@ const PROJECT_NAMES = fs.readdirSync(PROJECTS_DIR)
   .filter(file => file.endsWith('.json') && file !== 'default.json')
   .map(file => file.replace(/\.json$/, ''))
   .sort();
+
+// The project of the session run of Cypress (FA6): session mode
+// (firebaseAuth: false) on the emulators, with a central login of reserved
+// host names that is never reached (test/cypressSessionsProject.spec.js).
+const SESSION_RUN = 'cypress-sessions';
+const RESERVED_HOST = /(^|\.)(invalid|test|example|localhost)$/;
 
 // No `|| {}` fallback: a tenant without environments must fail, not vanish.
 const CASES = PROJECT_NAMES.flatMap(project =>
@@ -50,6 +57,21 @@ function unpackinize(value) {
 // The client's view: load the real webpack.config.js for the project/env and
 // read the __CONF__ definition it hands to DefinePlugin.
 function loadClientConf(project, env) {
+  return loadWebpackClientConf(project, env, () => {});
+}
+
+// The same for a synthetic project: webpack.config.js loads `conf` (with
+// the defaults, as projects.load does) as the project's file.
+function loadClientConfOf(project, conf, env) {
+  return loadWebpackClientConf(project, env, () => {
+    jest.doMock('../projects', () => {
+      const actual = jest.requireActual('../projects');
+      return { ...actual, load: () => ({ ...defaultConf, ...conf }) };
+    });
+  });
+}
+
+function loadWebpackClientConf(project, env, mockProjects) {
   const saved = {
     npm_config_project: process.env.npm_config_project,
     ENV: process.env.ENV
@@ -59,11 +81,13 @@ function loadClientConf(project, env) {
   try {
     let webpackConfig;
     jest.isolateModules(() => {
+      mockProjects();
       webpackConfig = require('../webpack.config.js');
     });
     const definePlugin = webpackConfig.plugins.find(plugin => plugin.definitions && plugin.definitions.__CONF__);
     return unpackinize(definePlugin.definitions.__CONF__);
   } finally {
+    jest.dontMock('../projects');
     Object.keys(saved).forEach(key => {
       if (saved[key] === undefined) {
         delete process.env[key];
@@ -224,9 +248,9 @@ describe('tasks/generateServerConfig', () => {
       reportApiEnabled: client.reportApiEnabled === true,
       memberManagement: client.memberManagement === true,
       movementDetectionEnabled: client.movementDetectionEnabled === true,
-      movementWritesViaApi: client.movementWritesViaApi === true,
       lockOnDateTime: client.lockOnDateTime === true,
       loginForm: client.loginForm,
+      maskContactInformation: client.maskContactInformation === true,
       // In the configured order: the index-keyed object by its keys as numbers
       enabledFlightTypes: Object.values(client.enabledFlightTypes),
       aircraftCategories: aircraftCategoriesData.map(({ name }) => name),
@@ -248,6 +272,8 @@ describe('tasks/generateServerConfig', () => {
       appUrl: client.appUrl || `https://${client.firebaseProjectId}.web.app`,
       departureCommitRequirements: objectToArray(client.departureCommitRequirements)
         .map(({ de, en }) => (en === undefined ? { de } : { de, en })),
+      // Absent means on; always a boolean for the functions.
+      firebaseAuth: client.firebaseAuth !== false,
       ...wizardFeeTables(project),
       ...(client.centralLogin ? { centralLogin: centralLoginOf(client.centralLogin) } : {}),
       ...(client.centralLogin && client.centralLogin.webClientId ? {
@@ -266,37 +292,36 @@ describe('tasks/generateServerConfig', () => {
     expect(actual).toStrictEqual(expected);
   });
 
-  // The movement domain (functions/movements/domain) mirrors the database
-  // rules, which tasks/processFirebaseRules.js builds from the top-level
-  // project config (gulpfile.js buildFirebaseRules): both must see the same
-  // values.
-  it.each(CASES)('%s / %s matches the config the database rules are built from', (project, env) => {
-    const rulesConf = projects.load(project);
+  // The settings that decide who may read and write which movement are one
+  // per project (TOP_LEVEL_ONLY in generateServerConfig.js): the config of
+  // every env has the top-level values.
+  it.each(CASES)('%s / %s has the top-level movement settings of the project', (project, env) => {
+    const topLevelConf = projects.load(project);
     const actual = buildServerConfigFor(project, env);
 
-    expect(actual.loginForm).toBe(rulesConf.loginForm);
-    expect(actual.lockOnDateTime).toBe(rulesConf.lockOnDateTime === true);
-    // Same set; the order is the client's (objectToArray), the rules ignore it.
-    expect([...actual.enabledFlightTypes].sort()).toEqual([...rulesConf.enabledFlightTypes].sort());
-    expect(actual.aerodrome.ICAO).toBe(rulesConf.aerodrome.ICAO);
+    expect(actual.loginForm).toBe(topLevelConf.loginForm);
+    expect(actual.lockOnDateTime).toBe(topLevelConf.lockOnDateTime === true);
+    // Same set; the order is the client's (objectToArray), the domain ignores it.
+    expect([...actual.enabledFlightTypes].sort()).toEqual([...topLevelConf.enabledFlightTypes].sort());
+    expect(actual.aerodrome.ICAO).toBe(topLevelConf.aerodrome.ICAO);
     expect(actual.aerodrome.runways.map(({ name }) => name).sort())
-      .toEqual(rulesConf.aerodrome.runways.map(({ name }) => name).sort());
+      .toEqual(topLevelConf.aerodrome.runways.map(({ name }) => name).sort());
     expect(actual.aerodrome.departureRoutes.map(({ name }) => name).sort())
-      .toEqual(rulesConf.aerodrome.departureRoutes.map(({ name }) => name).sort());
+      .toEqual(topLevelConf.aerodrome.departureRoutes.map(({ name }) => name).sort());
     expect(actual.aerodrome.arrivalRoutes.map(({ name }) => name).sort())
-      .toEqual(rulesConf.aerodrome.arrivalRoutes.map(({ name }) => name).sort());
+      .toEqual(topLevelConf.aerodrome.arrivalRoutes.map(({ name }) => name).sort());
   });
 
   // cypress-testing-api only builds the Cypress run of the movement specs
   // with the flag (same Firebase project as cypress-testing).
   // Test with the dev environment of the pilot app, production with its
   // production; each instance under its own audience.
-  // With the pilot app: lsze and lszm in test and production, lspl, lszo
-  // and lszt in test only.
+  // With the pilot app: lspl in test and production, lsze, lszm, lszo and
+  // lszt in test only.
   const CENTRAL_LOGIN = {
     test: ['lsze', 'lszm', 'lspl', 'lszo', 'lszt'],
-    // Not on any production instance yet
-    production: [],
+    // The other aerodromes follow one after the other
+    production: ['lspl'],
   };
 
   it('accepts central login tokens where the pilot app is connected', () => {
@@ -306,7 +331,9 @@ describe('tasks/generateServerConfig', () => {
     };
     CASES.forEach(([project, env]) => {
       const { centralLogin } = buildServerConfigFor(project, env);
-      if (CENTRAL_LOGIN[env].includes(project)) {
+      if (project === SESSION_RUN) {
+        expect(new URL(centralLogin.issuer).hostname).toMatch(RESERVED_HOST);
+      } else if (CENTRAL_LOGIN[env].includes(project)) {
         const audience = `flightbox-${project}-${env === 'production' ? 'prod' : 'test'}`;
         expect(centralLogin).toEqual({ ...LOGINS[env], audience });
       } else {
@@ -376,11 +403,28 @@ describe('tasks/generateServerConfig', () => {
     });
   });
 
-  it('enables movementWritesViaApi on lsze test, lspl and the Cypress API run only', () => {
-    const enabled = ['lsze/test', 'lspl/test', 'lspl/production', 'cypress-testing-api/test'];
+  it('has no movementWritesViaApi in any generated config (the app writes through the API everywhere)', () => {
     CASES.forEach(([project, env]) => {
-      const expected = enabled.includes(`${project}/${env}`);
-      expect(buildServerConfigFor(project, env).movementWritesViaApi).toBe(expected);
+      expect(buildServerConfigFor(project, env)).not.toHaveProperty('movementWritesViaApi');
+    });
+  });
+
+  // The movement list masks the contact data of other pilots where the
+  // client did (shared access: lspv and the Firebase Cypress runs).
+  it('masks contact information on lspv and the Firebase Cypress runs only', () => {
+    // The session run leaves masking off like lspl, the instance meant
+    // for session mode (projects/cypress-sessions.json)
+    const masked = ['lspv', 'cypress-testing', 'cypress-testing-api'];
+    CASES.forEach(([project, env]) => {
+      expect([project, env, buildServerConfigFor(project, env).maskContactInformation])
+        .toEqual([project, env, masked.includes(project)]);
+    });
+  });
+
+  it('places maskContactInformation right after loginForm', () => {
+    CASES.forEach(([project, env]) => {
+      const keys = Object.keys(buildServerConfigFor(project, env));
+      expect(keys.indexOf('maskContactInformation')).toBe(keys.indexOf('loginForm') + 1);
     });
   });
 
@@ -533,29 +577,39 @@ describe('tasks/generateServerConfig', () => {
       expect(buildServerConfig('lszt', conf, 'production').reportApiEnabled).toBe(false);
     });
 
+    // The environment's aerodrome keeps ICAO, runway and route names (the
+    // movement API checks them, one set per project); everything else comes
+    // from it as a whole.
     it('replaces the whole aerodrome when an environment defines one', () => {
       const conf = makeConf({}, {
         test: {
           firebaseProjectId: 'flightbox-test',
           aerodrome: {
-            ICAO: 'LSXX',
+            ICAO: 'LSZT',
             name: 'Testflugplatz',
-            runways: [{ name: '36', type: 'A' }],
-            departureRoutes: [],
-            arrivalRoutes: [{ name: 'west', label: 'West' }]
+            runways: [{ name: '24', type: 'A' }, { name: '06', type: 'A' }],
+            departureRoutes: [
+              { name: 'matzingen', label: 'Matzingen Test' },
+              { name: 'south', label: 'Süd Test' }
+            ],
+            arrivalRoutes: [{ name: 'north', label: 'Nord Test' }],
+            noRunwayIfHelicopter: true
           }
         },
         production: { firebaseProjectId: 'flightbox-prod' }
       });
       expect(buildServerConfig('lszt', conf, 'test').aerodrome).toEqual({
-        ICAO: 'LSXX',
+        ICAO: 'LSZT',
         name: 'Testflugplatz',
         timeZone: 'Europe/Zurich',
         referencePoint: null,
-        runways: [{ name: '36', type: 'A' }],
-        departureRoutes: [],
-        arrivalRoutes: [{ name: 'west', label: 'West' }],
-        noRunwayIfHelicopter: false
+        runways: [{ name: '24', type: 'A' }, { name: '06', type: 'A' }],
+        departureRoutes: [
+          { name: 'matzingen', label: 'Matzingen Test' },
+          { name: 'south', label: 'Süd Test' }
+        ],
+        arrivalRoutes: [{ name: 'north', label: 'Nord Test' }],
+        noRunwayIfHelicopter: true
       });
       expect(buildServerConfig('lszt', conf, 'production').aerodrome).toEqual({
         ICAO: 'LSZT',
@@ -697,11 +751,262 @@ describe('tasks/generateServerConfig', () => {
           .toThrow(/"lsxy".*"test".*centralLoginOnly.*must be a boolean/);
       });
 
-      it('is on for lspl test only', () => {
+      it('is on for lspl and the session run of Cypress only', () => {
         CASES.forEach(([project, env]) => {
-          const expected = `${project}/${env}` === 'lspl/test';
+          const expected = ['lspl/test', 'lspl/production', `${SESSION_RUN}/test`].includes(`${project}/${env}`);
           expect(buildCentralLoginOnly(project, env, mergeEnvironment(project, projects.load(project), env)))
             .toBe(expected);
+        });
+      });
+    });
+
+    // Instances that run without Firebase Authentication (it runs globally,
+    // not in Europe): only the central login signs pilots in there (lspl
+    // test since FA7).
+    describe('Firebase Authentication (firebaseAuth)', () => {
+      const centralLogin = {
+        issuer: 'https://login.example.ch',
+        jwksUri: 'https://login.example.ch/oidc/jwks',
+        audience: 'flightbox-lsxy-test',
+        webClientId: 'flightbox-web-lsxy-test'
+      };
+      // What the central login alone needs (see centralLoginOnly above).
+      const CENTRAL_ONLY = { centralLogin, centralLoginOnly: true, passkeysEnabled: false };
+      const withTest = (test, overrides = {}) => makeConf({ loginForm: 'email', ...overrides }, {
+        test: { firebaseProjectId: 'flightbox-test', ...test },
+        production: { firebaseProjectId: 'flightbox-prod' }
+      });
+      const merged = (conf, env) => mergeEnvironment('lsxy', conf, env);
+      const NOT_BOOLEAN = ['false', 'true', '', 0, 1, null, {}, [], { enabled: false }];
+
+      describe('on', () => {
+        it('is on when absent', () => {
+          expect(buildServerConfig('lsxy', makeConf(), 'test').firebaseAuth).toBe(true);
+          expect(buildServerConfig('lsxy', withTest(CENTRAL_ONLY), 'test').firebaseAuth).toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(makeConf(), 'test'))).toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(withTest(CENTRAL_ONLY), 'test'))).toBe(true);
+        });
+
+        it('is on when true, with or without the central login alone', () => {
+          expect(buildServerConfig('lsxy', withTest({ firebaseAuth: true }), 'test').firebaseAuth).toBe(true);
+          expect(buildServerConfig('lsxy', makeConf({ firebaseAuth: true }), 'test').firebaseAuth).toBe(true);
+          expect(buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: true }), 'test').firebaseAuth)
+            .toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(withTest({ firebaseAuth: true }), 'test'))).toBe(true);
+        });
+
+        it('is the same config as without the switch when true', () => {
+          expect(buildServerConfig('lsxy', makeConf({ firebaseAuth: true }), 'test'))
+            .toStrictEqual(buildServerConfig('lsxy', makeConf(), 'test'));
+          expect(buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: true }), 'test'))
+            .toStrictEqual(buildServerConfig('lsxy', withTest(CENTRAL_ONLY), 'test'));
+        });
+      });
+
+      describe('off', () => {
+        it('is off with false where the login page offers the central login alone', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false });
+          expect(buildServerConfig('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toBe(false);
+          // Per environment: production keeps Firebase Authentication.
+          expect(buildServerConfig('lsxy', conf, 'production').firebaseAuth).toBe(true);
+          expect(buildFirebaseAuth('lsxy', 'production', merged(conf, 'production'))).toBe(true);
+        });
+
+        it('changes nothing else in the built config', () => {
+          const on = buildServerConfig('lsxy', withTest(CENTRAL_ONLY), 'test');
+          const off = buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: false }), 'test');
+          expect(off).toStrictEqual({ ...on, firebaseAuth: false });
+          expect(Object.keys(off)).toEqual(Object.keys(on));
+        });
+
+        it('takes the top-level value where an environment does not override it', () => {
+          const conf = makeConf({ loginForm: 'email', firebaseAuth: false }, {
+            test: { firebaseProjectId: 'flightbox-test', ...CENTRAL_ONLY },
+            production: { firebaseProjectId: 'flightbox-prod', firebaseAuth: true }
+          });
+          expect(buildServerConfig('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(buildServerConfig('lsxy', conf, 'production').firebaseAuth).toBe(true);
+        });
+
+        // Guests and kiosks, the PPR requests without login, member numbers,
+        // the report API, the customs self-declaration and the privacy
+        // settings do not need Firebase Authentication as such: the
+        // instance's own sessions take its place (later steps).
+        it('allows the features the instance sessions will carry', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false }, {
+            memberManagement: true,
+            reportApiEnabled: true,
+            privacySettings: true,
+            profileEnabled: true,
+            ppr: true,
+            appUrl: 'https://lsxy.flightbox.aero',
+            customsSelfDeclarationEnabled: true,
+            maskContactInformation: true,
+            paymentMethods: [
+              { name: 'checkout', authCondition: 'notKiosk' },
+              { name: 'card_external', authCondition: 'kiosk' },
+              'cash'
+            ]
+          });
+          const actual = buildServerConfig('lsxy', conf, 'test');
+          expect(actual.firebaseAuth).toBe(false);
+          expect(actual.memberManagement).toBe(true);
+          expect(actual.reportApiEnabled).toBe(true);
+          expect(buildServerConfig('lsxy', withTest({ ...CENTRAL_ONLY, firebaseAuth: false }, { profileEnabled: false }),
+            'test').firebaseAuth).toBe(false);
+        });
+
+        it('does not mutate its input', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false });
+          const copy = JSON.parse(JSON.stringify(conf));
+          buildServerConfig('lsxy', conf, 'test');
+          buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'));
+          expect(conf).toEqual(copy);
+        });
+      });
+
+      describe('refused', () => {
+        // Without the central login alone, the login page offers the e-mail
+        // code, passkeys or username/password of this instance, which sign
+        // in with Firebase Authentication.
+        it('needs the central login alone', () => {
+          const error = /"lsxy".*"test".*firebaseAuth.*centralLoginOnly/;
+          [
+            withTest({ firebaseAuth: false }),
+            withTest({ centralLogin, passkeysEnabled: false, firebaseAuth: false }),
+            withTest({ centralLogin, passkeysEnabled: false, centralLoginOnly: false, firebaseAuth: false }),
+            makeConf({ firebaseAuth: false })
+          ].forEach(conf => {
+            expect(() => buildServerConfig('lsxy', conf, 'test')).toThrow(error);
+            expect(() => buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toThrow(error);
+          });
+        });
+
+        it('fails for the environment that lacks the central login alone', () => {
+          const conf = makeConf({ loginForm: 'email', firebaseAuth: false }, {
+            test: { firebaseProjectId: 'flightbox-test', ...CENTRAL_ONLY },
+            production: { firebaseProjectId: 'flightbox-prod' }
+          });
+          expect(buildServerConfig('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(() => buildServerConfig('lsxy', conf, 'production'))
+            .toThrow(/"lsxy".*"production".*firebaseAuth.*centralLoginOnly/);
+        });
+
+        // The requirements of the central login alone hold here too, also
+        // when the validator of the switch is called on its own (the build).
+        it('needs what the central login alone needs', () => {
+          const { webClientId, ...withoutClient } = centralLogin;
+          const cases = [
+            [withTest({ ...CENTRAL_ONLY, passkeysEnabled: true, firebaseAuth: false }), /passkeysEnabled/],
+            [withTest({ ...CENTRAL_ONLY, centralLogin: withoutClient, firebaseAuth: false }), /webClientId/],
+            [withTest({ ...CENTRAL_ONLY, firebaseAuth: false }, { loginForm: 'usernamePassword' }), /loginForm "email"/],
+            [withTest({ ...CENTRAL_ONLY, centralLoginOnly: 'yes', firebaseAuth: false }), /centralLoginOnly.*must be a boolean/]
+          ];
+          cases.forEach(([conf, error]) => {
+            expect(() => buildServerConfig('lsxy', conf, 'test')).toThrow(error);
+            expect(() => buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toThrow(error);
+          });
+        });
+
+        it('must be a boolean', () => {
+          NOT_BOOLEAN.forEach(value => {
+            const error = /"lsxy".*"test".*firebaseAuth.*must be a boolean/;
+            [withTest({ firebaseAuth: value }), withTest({ ...CENTRAL_ONLY, firebaseAuth: value })].forEach(conf => {
+              expect(() => buildServerConfig('lsxy', conf, 'test')).toThrow(error);
+              expect(() => buildFirebaseAuth('lsxy', 'test', merged(conf, 'test'))).toThrow(error);
+            });
+          });
+          expect(() => buildServerConfig('lsxy', makeConf({ firebaseAuth: 'false' }), 'production'))
+            .toThrow(/"lsxy".*"production".*firebaseAuth.*must be a boolean/);
+        });
+      });
+
+      describe('the projects', () => {
+        // lspl runs without Firebase Authentication, in test (FA7) and in
+        // production; the session run of Cypress (FA6) on the emulators.
+        // Every other instance keeps Firebase Authentication.
+        const SESSION_MODE = Object.freeze(['lspl/test', 'lspl/production', `${SESSION_RUN}/test`]);
+        const sessionMode = (project, env) => SESSION_MODE.includes(`${project}/${env}`);
+
+        it('is off for lspl and the session run of Cypress only', () => {
+          CASES.forEach(([project, env]) => {
+            const expected = !sessionMode(project, env);
+            expect([project, env, buildServerConfigFor(project, env).firebaseAuth]).toEqual([project, env, expected]);
+            expect([project, env, buildFirebaseAuth(project, env, mergeEnvironment(project, projects.load(project), env))])
+              .toEqual([project, env, expected]);
+          });
+          expect(CASES.filter(([project, env]) => sessionMode(project, env)).map(([project, env]) => `${project}/${env}`)
+            .sort()).toEqual([...SESSION_MODE].sort());
+        });
+
+        it('is set only in lspl\'s environments and in the session run of Cypress', () => {
+          PROJECT_NAMES.filter(project => project !== SESSION_RUN).forEach(project => {
+            const conf = projects.load(project);
+            expect([project, Object.prototype.hasOwnProperty.call(conf, 'firebaseAuth')]).toEqual([project, false]);
+            Object.keys(conf.environments).forEach(env => {
+              const own = Object.prototype.hasOwnProperty.call(conf.environments[env], 'firebaseAuth')
+                ? conf.environments[env].firebaseAuth : undefined;
+              expect([project, env, own]).toEqual([project, env, sessionMode(project, env) ? false : undefined]);
+            });
+          });
+          expect(Object.prototype.hasOwnProperty.call(defaultConf, 'firebaseAuth')).toBe(false);
+        });
+
+        it('offers the central login alone in lspl production, without passkeys', () => {
+          const production = mergeEnvironment('lspl', projects.load('lspl'), 'production');
+          expect(buildServerConfigFor('lspl', 'production').firebaseAuth).toBe(false);
+          expect(production.centralLoginOnly).toBe(true);
+          expect(production.passkeysEnabled).toBe(false);
+        });
+
+        it('is written by the deploy task as a boolean', () => {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-config-'));
+          try {
+            const out = path.join(dir, 'config.json');
+            CASES.forEach(([project, env]) => {
+              expect(main([project, env, out])).toBe(0);
+              expect([project, env, JSON.parse(fs.readFileSync(out, 'utf8')).firebaseAuth])
+                .toEqual([project, env, !sessionMode(project, env)]);
+            });
+          } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+          }
+        });
+      });
+
+      // The app gets the switch in __CONF__ (webpack.config.js), always as a
+      // boolean; a value the functions refuse fails the build as well.
+      describe('the web app build (webpack.config.js)', () => {
+        const buildFails = (conf, env) => () => loadClientConfOf('lsxy', conf, env);
+
+        it('builds without the switch and hands true to the app', () => {
+          const client = loadClientConfOf('lsxy', withTest(CENTRAL_ONLY), 'test');
+          expect(client.firebaseAuth).toBe(true);
+          expect(loadClientConfOf('lsxy', makeConf(), 'production').firebaseAuth).toBe(true);
+        });
+
+        it('hands false to the app with the central login alone', () => {
+          const conf = withTest({ ...CENTRAL_ONLY, firebaseAuth: false });
+          expect(loadClientConfOf('lsxy', conf, 'test').firebaseAuth).toBe(false);
+          expect(loadClientConfOf('lsxy', conf, 'production').firebaseAuth).toBe(true);
+        });
+
+        it('fails for false without the central login alone', () => {
+          expect(buildFails(withTest({ firebaseAuth: false }), 'test')).toThrow(/firebaseAuth.*centralLoginOnly/);
+          const topLevel = makeConf({ loginForm: 'email', firebaseAuth: false }, {
+            test: { firebaseProjectId: 'flightbox-test', ...CENTRAL_ONLY },
+            production: { firebaseProjectId: 'flightbox-prod' }
+          });
+          expect(loadClientConfOf('lsxy', topLevel, 'test').firebaseAuth).toBe(false);
+          expect(buildFails(topLevel, 'production')).toThrow(/firebaseAuth.*centralLoginOnly/);
+        });
+
+        it('fails for a value that is not a boolean', () => {
+          NOT_BOOLEAN.forEach(value => {
+            expect(buildFails(withTest({ ...CENTRAL_ONLY, firebaseAuth: value }), 'test'))
+              .toThrow(/firebaseAuth.*must be a boolean/);
+          });
         });
       });
     });
@@ -711,12 +1016,16 @@ describe('tasks/generateServerConfig', () => {
       expect(CENTRAL_SIGN_IN_PATH).toMatch(/^\/[a-z-]+$/);
     });
 
-    it('signs in silently on the test instances with the pilot app only', () => {
+    it('signs in silently on the instances with the pilot app only', () => {
       // Lommis test is the Firebase project mfgt-flights.
       const APP_URLS = { lszt: 'https://mfgt-flights.web.app' };
       CASES.forEach(([project, env]) => {
         const { centralSignIn } = buildServerConfigFor(project, env);
-        if (['lsze', 'lszm', 'lspl', 'lszo', 'lszt'].includes(project) && env === 'test') {
+        if (project === SESSION_RUN) {
+          // reserved hosts, never reached; not on the origin Cypress serves
+          expect(new URL(centralSignIn.issuer).hostname).toMatch(RESERVED_HOST);
+          expect(new URL(centralSignIn.redirectUri).origin).not.toMatch(/^http:\/\/(0\.0\.0\.0|localhost|127\.0\.0\.1)(:|$)/);
+        } else if (['lsze', 'lszm', 'lspl', 'lszo', 'lszt'].includes(project) && env === 'test') {
           expect(centralSignIn).toEqual({
             issuer: 'https://app.dev.flightbox.aero',
             jwksUri: 'https://app.dev.flightbox.aero/oidc/jwks',
@@ -724,25 +1033,18 @@ describe('tasks/generateServerConfig', () => {
             redirectUri: `${APP_URLS[project] || `https://${project}-test.web.app`}/central-sign-in`,
             profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'
           });
+        } else if (`${project}/${env}` === 'lspl/production') {
+          expect(centralSignIn).toEqual({
+            issuer: 'https://app.flightbox.aero',
+            jwksUri: 'https://app.flightbox.aero/oidc/jwks',
+            clientId: 'flightbox-web-lspl-prod',
+            redirectUri: 'https://lspl.flightbox.aero/central-sign-in',
+            profileUrl: 'https://app.flightbox.aero/flightbox/profile'
+          });
         } else {
           expect(centralSignIn).toBeUndefined();
         }
       });
-    });
-
-    it('disables movementWritesViaApi when it is absent', () => {
-      const conf = makeConf();
-      expect(buildServerConfig('lszt', conf, 'test').movementWritesViaApi).toBe(false);
-      expect(buildServerConfig('lszt', conf, 'production').movementWritesViaApi).toBe(false);
-    });
-
-    it('lets an environment override movementWritesViaApi', () => {
-      const conf = makeConf({ movementWritesViaApi: false }, {
-        test: { firebaseProjectId: 'flightbox-test', movementWritesViaApi: true },
-        production: { firebaseProjectId: 'flightbox-prod' }
-      });
-      expect(buildServerConfig('lszt', conf, 'test').movementWritesViaApi).toBe(true);
-      expect(buildServerConfig('lszt', conf, 'production').movementWritesViaApi).toBe(false);
     });
 
     it('uses the client defaults for flight types and login form when they are absent', () => {
@@ -764,7 +1066,7 @@ describe('tasks/generateServerConfig', () => {
       expect(actual.lockOnDateTime).toBe(true);
     });
 
-    it('emits the aircraft category names the database rules accept', () => {
+    it('emits the aircraft category names the movement API accepts', () => {
       expect(buildServerConfig('lszt', makeConf(), 'test').aircraftCategories)
         .toEqual(aircraftCategoriesData.map(({ name }) => name));
     });
@@ -923,6 +1225,25 @@ describe('tasks/generateServerConfig', () => {
       expectError(makeConf({ memberManagement: 'true' }), 'test', 'memberManagement');
     });
 
+    it('rejects a non-boolean maskContactInformation, also when set per environment', () => {
+      expectError(makeConf({ maskContactInformation: 'true' }), 'test', 'maskContactInformation');
+      expectError(makeConf({ maskContactInformation: null }), 'test', 'maskContactInformation');
+      const conf = makeConf({}, {
+        test: { firebaseProjectId: 'flightbox-test', maskContactInformation: 1 },
+        production: { firebaseProjectId: 'flightbox-prod' }
+      });
+      expectError(conf, 'test', 'maskContactInformation');
+      expect(buildServerConfig('lsxy', conf, 'production').maskContactInformation).toBe(false);
+    });
+
+    it('takes maskContactInformation from the project, false when it is absent', () => {
+      expect(buildServerConfig('lszt', makeConf(), 'test').maskContactInformation).toBe(false);
+      expect(buildServerConfig('lszt', makeConf({ maskContactInformation: true }), 'test').maskContactInformation)
+        .toBe(true);
+      expect(buildServerConfig('lszt', makeConf({ maskContactInformation: false }), 'test').maskContactInformation)
+        .toBe(false);
+    });
+
     it('rejects a non-boolean reportApiEnabled, also when set per environment', () => {
       expectError(makeConf({ reportApiEnabled: 1 }), 'test', 'reportApiEnabled');
       const conf = makeConf({}, {
@@ -970,19 +1291,28 @@ describe('tasks/generateServerConfig', () => {
       expectError(inTest({ issuer: centralLogin.issuer }), 'test', 'centralLogin');
     });
 
-    it('rejects non-boolean lockOnDateTime and movementWritesViaApi', () => {
+    it('rejects a non-boolean lockOnDateTime', () => {
       expectError(makeConf({ lockOnDateTime: 'true' }), 'test', 'lockOnDateTime');
-      expectError(makeConf({ movementWritesViaApi: 1 }), 'test', 'movementWritesViaApi');
+    });
+
+    // The setting no longer switches anything: a leftover fails the deploy
+    // loudly instead of letting someone believe it still does.
+    it('rejects a leftover movementWritesViaApi at the top level or in an environment', () => {
+      expectError(makeConf({ movementWritesViaApi: true }), 'test', 'movementWritesViaApi.*removed');
+      expectError(makeConf({ movementWritesViaApi: false }), 'test', 'movementWritesViaApi.*removed');
+      expectError(makeConf({ movementWritesViaApi: false }), 'production', 'movementWritesViaApi.*removed');
+      expectError(makeConf({ movementWritesViaApi: 1 }), 'test', 'movementWritesViaApi.*removed');
       const conf = makeConf({}, {
-        test: { firebaseProjectId: 'flightbox-test', movementWritesViaApi: 'yes' },
+        test: { firebaseProjectId: 'flightbox-test', movementWritesViaApi: true },
         production: { firebaseProjectId: 'flightbox-prod' }
       });
-      expectError(conf, 'test', 'movementWritesViaApi');
-      expect(buildServerConfig('lsxy', conf, 'production').movementWritesViaApi).toBe(false);
+      expectError(conf, 'test', 'movementWritesViaApi.*removed');
+      expect(() => buildServerConfig('lsxy', conf, 'production')).not.toThrow();
+      expect(buildServerConfig('lsxy', conf, 'production')).not.toHaveProperty('movementWritesViaApi');
     });
 
     it.each(['enabledFlightTypes', 'loginForm', 'lockOnDateTime'])(
-      'rejects %s set per environment (the database rules read the top level)',
+      'rejects %s set per environment (one value per project)',
       key => {
         const values = { enabledFlightTypes: ['private'], loginForm: 'email', lockOnDateTime: true };
         const conf = makeConf({}, {
@@ -994,8 +1324,8 @@ describe('tasks/generateServerConfig', () => {
       }
     );
 
-    describe('environment-level aerodrome with the movement API', () => {
-      const withTestAerodrome = (aerodrome, flags = { movementWritesViaApi: true }) => makeConf({}, {
+    describe('environment-level aerodrome', () => {
+      const withTestAerodrome = (aerodrome, flags = {}) => makeConf({}, {
         test: { firebaseProjectId: 'flightbox-test', aerodrome, ...flags },
         production: { firebaseProjectId: 'flightbox-prod' }
       });
@@ -1006,7 +1336,7 @@ describe('tasks/generateServerConfig', () => {
         ['an additional runway', { runways: [...RUNWAYS, { name: '18', type: 'A' }] }],
         ['a departure route name', { departureRoutes: [{ name: 'west', label: 'West' }] }],
         ['the arrival routes', { arrivalRoutes: [] }]
-      ])('rejects one that changes %s (the database rules read the top level)', (label, overrides) => {
+      ])('rejects one that changes %s (one set per project)', (label, overrides) => {
         const conf = withTestAerodrome(makeAerodrome(overrides));
         expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
         expect(() => buildServerConfig('lsxy', conf, 'production')).not.toThrow();
@@ -1018,25 +1348,28 @@ describe('tasks/generateServerConfig', () => {
         expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
       });
 
-      it('rejects it when the flag is set at the top level', () => {
-        const conf = { ...withTestAerodrome(makeAerodrome({ ICAO: 'LSXX' }), {}), movementWritesViaApi: true };
-        expectError(conf, 'test', 'environments\\.test\\.aerodrome');
+      it('rejects it on every project, without any setting', () => {
+        const conf = withTestAerodrome(makeAerodrome({ ICAO: 'LSXX' }));
+        expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
+        expect(() => buildServerConfig('lsxy', conf, 'production')).not.toThrow();
       });
 
-      it('accepts one that changes only what the movement rules do not read', () => {
+      it('accepts one that changes only what the movement API does not check', () => {
         const conf = withTestAerodrome(makeAerodrome({
           name: 'Lommis Test',
           runways: [{ name: '24', type: 'A' }, { name: '06', type: 'A' }],
           departureRoutes: [...DEPARTURE_ROUTES].reverse().map(route => ({ ...route, label: 'X' }))
         }));
         const actual = buildServerConfig('lsxy', conf, 'test');
-        expect(actual.movementWritesViaApi).toBe(true);
+        expect(actual.aerodrome.name).toBe('Lommis Test');
         expect(actual.aerodrome.runways).toEqual([{ name: '24', type: 'A' }, { name: '06', type: 'A' }]);
       });
 
-      it('keeps the override working while the flag is off', () => {
+      // Formerly allowed on projects without the movement API; the
+      // movement API now runs everywhere, so no setting exempts it.
+      it('rejects a changed ICAO also with other settings only', () => {
         const conf = withTestAerodrome(makeAerodrome({ ICAO: 'LSXX' }), { reportApiEnabled: true });
-        expect(buildServerConfig('lsxy', conf, 'test').aerodrome.ICAO).toBe('LSXX');
+        expectError(conf, 'test', 'environments\\.test\\.aerodrome.*movement API');
       });
     });
 

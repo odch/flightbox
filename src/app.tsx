@@ -38,6 +38,7 @@ import ErrorFallback from './components/ErrorFallback';
 import { getMidnightDelayMs } from './util/getMidnightDelay';
 import { shouldReloadOnControllerChange, markReload } from './util/shouldReloadOnControllerChange';
 import { redactBreadcrumb, redactEvent } from './util/sentryRedaction';
+import { sanitizeAction } from './util/devToolsSanitizer';
 
 Sentry.init({
   dsn: "https://8a606d82aa68850021fbfac2ffda30b5@o4509293310967808.ingest.de.sentry.io/4509293314113617",
@@ -78,8 +79,12 @@ const sagaMiddleware = createSagaMiddleware();
 
 let middleware: any = applyMiddleware(sagaMiddleware);
 
+// The DevTools record no bearer of a sign-in (util/devToolsSanitizer.ts)
 if ((window as any).__REDUX_DEVTOOLS_EXTENSION__) {
-  middleware = compose(middleware, (window as any).__REDUX_DEVTOOLS_EXTENSION__({ trace: true }));
+  middleware = compose(middleware, (window as any).__REDUX_DEVTOOLS_EXTENSION__({
+    trace: true,
+    actionSanitizer: sanitizeAction,
+  }));
 }
 
 const store = createStore((reducer as any)(history), middleware);

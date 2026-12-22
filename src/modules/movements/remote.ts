@@ -1,45 +1,7 @@
-import firebase, {getIdToken} from '../../util/firebase';
-import {
-  get, child, query, orderByChild, startAt, limitToFirst,
-  endAt as fbEndAt, onValue, update, push
-} from 'firebase/database';
+import {getIdToken} from '../../util/firebase';
 import {appApiRequest, AppApiError} from '../../util/appApi';
-import {toOrderKey} from './pagination'
+import {firebaseToLocal} from '../../util/movements'
 import {saveMovementViaApi} from './remoteApi'
-
-const associationListeners = new Map<string, () => void>();
-
-// High code point used as the inclusive upper bound of a createdBy prefix.
-const PREFIX_END = '\uf8ff'
-
-export function loadLimited(path: string, start: any, limit: number | null | undefined, endAt: any, createdBy?: string) {
-  if (createdBy) {
-    // Non-admin reads are bounded to the caller's own createdBy_orderKey prefix
-    // so the query satisfies the read rules and cannot return other pilots'
-    // rows. Both bounds are aligned to the orderKey format via toOrderKey.
-    const startAtParam = typeof start === 'number' ? toOrderKey(createdBy, start) : `${createdBy}_`
-    const endAtParam = endAt ? toOrderKey(createdBy, endAt) : `${createdBy}_${PREFIX_END}`
-    const boundedQuery = query(
-      firebase(path),
-      orderByChild('createdBy_orderKey'),
-      startAt(startAtParam),
-      fbEndAt(endAtParam)
-    );
-    const limitedQuery = limit ? query(boundedQuery, limitToFirst(limit)) : boundedQuery;
-    return get(limitedQuery).then(snapshot => ({snapshot, ref: limitedQuery}));
-  }
-
-  const baseQuery = query(
-    firebase(path),
-    orderByChild('negativeTimestamp'),
-    startAt(start)
-  );
-  const limitedQuery = limit
-    ? query(baseQuery, limitToFirst(limit))
-    : query(baseQuery, fbEndAt(endAt));
-
-  return get(limitedQuery).then(snapshot => ({snapshot, ref: limitedQuery}));
-}
 
 // One movement by its key and its delete go through the app API on every
 // project (GET and DELETE app/movements/<type>/<key>, server side
@@ -109,47 +71,135 @@ export async function deleteMovementByKey(movementType: string, key: string): Pr
   await appApiRequest('DELETE', path, await getIdToken());
 }
 
-// Per-aerodrome flag (projects/<name>.json, see projects/Configuration.md).
-// __CONF__ is not defined in unit tests unless a spec sets it.
-export function movementWritesViaApi(): boolean {
-  return typeof __CONF__ !== 'undefined' && __CONF__ !== null && __CONF__.movementWritesViaApi === true;
+// Creating and editing a movement go through the app API on every project
+// (POST/PATCH app/movements/<type>[/<key>], see remoteApi.ts). The functions
+// check the write and store it with the Admin SDK; the database rules lock
+// the database for every client.
+export function saveMovement(path: string, key: string | null | undefined, movement: Record<string, unknown>): Promise<string> {
+  return saveMovementViaApi(path, key, movement);
 }
 
-export function saveMovement(path: string, key: string | null | undefined, movement: Record<string, unknown>): Promise<string> {
-  if (movementWritesViaApi()) {
-    return saveMovementViaApi(path, key, movement);
+// The movement list goes through the app API on every project (GET
+// app/movements/list, server side functions/movements/http/
+// movementListRoutes.js): pages of the newest movements before a cursor, or
+// a span of times (both inclusive, ms since the epoch).
+export type MovementListQuery = {limit: number, before?: number} | {from: number, to?: number};
+
+export type AssociationView = {type: string, key?: string} | null;
+
+export interface MovementListAnswer {
+  version: number;
+  movements: Record<string, any>[];
+  associatedMovements: {
+    departures: Record<string, AssociationView>;
+    arrivals: Record<string, AssociationView>;
+  };
+  next: number | null;
+  truncated: boolean;
+}
+
+const MALFORMED_LIST = 'Malformed movement list answer';
+
+// The polling loop waits for each request: one that hangs (a stalled
+// connection, a cold start behind a proxy) is aborted after these many ms,
+// so the next tick, a wake or a refresh after an own write is not held up.
+const LIST_TIMEOUT_MS = 30000;
+const VERSION_TIMEOUT_MS = 10000;
+
+const isPlainObject = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const hasOwn = (value: object, field: string) => Object.prototype.hasOwnProperty.call(value, field);
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+const isMovementType = (value: unknown): value is string =>
+  typeof value === 'string' && hasOwn(API_TYPES, value);
+
+const isMovementKey = (value: unknown): value is string =>
+  typeof value === 'string' && MOVEMENT_KEY.test(value);
+
+// null (nothing stored yet), {type: 'none'}, a partner type alone (one the
+// user may not read) or a partner type with its key.
+function isAssociationView(value: unknown): boolean {
+  if (value === null) {
+    return true;
   }
-  return new Promise(async (resolve, reject) => {
-    try {
-      if (key) {
-        await update(child(firebase(path), key), movement);
-        resolve(key);
-      } else {
-        const newRef = await push(firebase(path), movement);
-        resolve(newRef.key as string);
-      }
-    } catch (error) {
-      reject(error);
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  if (value.type === 'none') {
+    return true;
+  }
+  if (!isMovementType(value.type)) {
+    return false;
+  }
+  return !hasOwn(value, 'key') || isMovementKey(value.key);
+}
+
+function isListRow(value: unknown): value is Record<string, any> {
+  return isPlainObject(value)
+    && isMovementType(value.type)
+    && isMovementKey(value.key)
+    && typeof value.dateTime === 'string'
+    && hasOwn(value, 'associatedMovement')
+    && isAssociationView(value.associatedMovement);
+}
+
+function queryString(query: MovementListQuery): string {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([name, value]) => {
+    if (value !== undefined) {
+      params.append(name, String(value));
     }
   });
+  return params.toString();
 }
 
-export function addMovementAssociationListener(movementType: string, movementKey: string, callback: (snapshot: any) => void) {
-  const dbRef = child(
-    child(firebase('/movementAssociations'), movementType === 'departure' ? 'departures' : 'arrivals'),
-    movementKey
+// The rows newest first in the local form (date and time instead of
+// dateTime, key and type set), their associations by type and key. Rejects
+// with an Error naming no value for a malformed answer, and passes the
+// API's refusal (AppApiError with status and reason) on as it is.
+export async function loadMovementList(query: MovementListQuery): Promise<MovementListAnswer> {
+  const answer = await appApiRequest(
+    'GET', `app/movements/list?${queryString(query)}`, await getIdToken(), undefined, {timeoutMs: LIST_TIMEOUT_MS}
   );
-  const unsubscribe = onValue(dbRef, callback);
-  associationListeners.set(`${movementType}:${movementKey}`, unsubscribe);
+  if (!isPlainObject(answer)
+    || !isCount(answer.version)
+    || !Array.isArray(answer.movements)
+    || !(answer.next === null || isCount(answer.next))
+    || typeof answer.truncated !== 'boolean'
+    || !answer.movements.every(isListRow)) {
+    throw new Error(MALFORMED_LIST);
+  }
+  const associatedMovements: MovementListAnswer['associatedMovements'] = {departures: {}, arrivals: {}};
+  const movements = answer.movements.map((row: Record<string, any>) => {
+    const stored = {...row};
+    NOT_STORED.forEach(field => delete stored[field]);
+    const movement = firebaseToLocal(stored as any);
+    movement.key = row.key;
+    movement.type = row.type;
+    associatedMovements[API_TYPES[row.type] as 'departures' | 'arrivals'][row.key] = row.associatedMovement;
+    return movement;
+  });
+  return {
+    version: answer.version,
+    movements,
+    associatedMovements,
+    next: answer.next,
+    truncated: answer.truncated,
+  };
 }
 
-export function removeMovementAssociationListener(movementType: string, movementKey: string) {
-  const key = `${movementType}:${movementKey}`;
-  associationListeners.get(key)?.();
-  associationListeners.delete(key);
-}
-
-export function removeAllAssociationListeners() {
-  associationListeners.forEach(unsubscribe => unsubscribe());
-  associationListeners.clear();
+// The change marker of the movements (GET app/movements/version): it rises
+// with every write of a movement or an association.
+export async function loadMovementsVersion(): Promise<number> {
+  const answer = await appApiRequest(
+    'GET', 'app/movements/version', await getIdToken(), undefined, {timeoutMs: VERSION_TIMEOUT_MS}
+  );
+  if (!isPlainObject(answer) || !isCount(answer.version)) {
+    throw new Error('Malformed movement version answer');
+  }
+  return answer.version;
 }

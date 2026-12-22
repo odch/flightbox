@@ -2,6 +2,7 @@ import reducer from './reducer';
 import sagas from './sagas';
 
 export {
+  SAVE_MOVEMENT,
   SAVE_MOVEMENT_SUCCESS,
   SAVE_MOVEMENT_FAILED,
   START_INITIALIZE_WIZARD,
@@ -14,9 +15,13 @@ export {
   editMovement,
   leaveWizard,
   saveMovement,
-  saveMovementPaymentMethod,
   setMovementsFilter,
-  loadMovement
+  loadMovement,
+  setAssociatedMovements,
+  setMovementListWindow,
+  startMovementPolling,
+  stopMovementPolling,
+  refreshMovements
 } from './actions';
 
 export { sagas };

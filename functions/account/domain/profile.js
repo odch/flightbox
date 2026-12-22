@@ -1,21 +1,25 @@
 'use strict';
 
 const { CATEGORIES } = require('../../aircraftCategories');
+const { EMAIL_PATTERN } = require('../../auth/signInEmail');
 
 // The own profile of a login (/profiles/<uid>), as the web app reads and
 // changes it through the API (GET, PATCH /users/me/profile and the routes
 // below it). The database rules lock the node for clients, so the checks
 // here are the only gate for what a user writes into it.
 //
-// Stored keys: the texts memberNr, email, firstname, lastname, phone; the
-// language; privacyPolicyAcceptedAt (set by the server, once);
-// centralProfileSyncedAt (set by the central sign-in, never here); and the
-// favourite aircraft `aircrafts`, a list of {immatriculation, aircraftType?,
-// mtow?, aircraftCategory?}. The database returns a list with gaps as an
-// object. Profiles from before the list hold one aircraft in the top-level
-// fields immatriculation, aircraftType, mtow and aircraftCategory (the
-// single-aircraft shape); they are read as a list of one and migrated by the
-// next aircraft write. Keys the API does not know are kept as they are.
+// Stored keys: the texts memberNr, email (on some instances the address of
+// the sign-in, signInEmailOf), firstname, lastname, phone; the language;
+// privacyPolicyAcceptedAt (set by the server, once);
+// centralProfileSyncedAt (set by the central sign-in and by the pilot app's
+// PUT /app/profile, functions/pilotApp/application/updateOwnProfile.js;
+// never here); and the favourite aircraft `aircrafts`, a list of
+// {immatriculation, aircraftType?, mtow?, aircraftCategory?}. The database
+// returns a list with gaps as an object. Profiles from before the list hold
+// one aircraft in the top-level fields immatriculation, aircraftType, mtow
+// and aircraftCategory (the single-aircraft shape); they are read as a list
+// of one and migrated by the next aircraft write. Keys the API does not know
+// are kept as they are.
 
 const LIMITS = Object.freeze({
   memberNr: 50,
@@ -47,10 +51,6 @@ const FIELD_REASONS = Object.freeze({
   notAllowed: 'not-allowed',
   required: 'required',
 });
-
-// The former database rule, with top-level domains of up to 63 letters
-// (e.g. .swiss) instead of 4
-const EMAIL_PATTERN = /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$/;
 
 const LANGUAGES = Object.freeze(['de', 'en']);
 
@@ -128,12 +128,15 @@ function storedAircraft(entry) {
  * `aircrafts` when at least one aircraft has a registration, each exactly
  * {immatriculation, aircraftType, mtow, aircraftCategory} with null for what
  * is not set or of another type. Never the fields of the single-aircraft
- * shape nor any other key.
+ * shape nor any other key. With a `signInEmail` (signInEmailOf) `email` is
+ * that address, whatever is stored, also without a profile.
  */
-function profileView(stored) {
-  if (!isObject(stored)) {
-    return {};
-  }
+function profileView(stored, signInEmail = null) {
+  const view = storedView(isObject(stored) ? stored : {});
+  return signInEmail === null ? view : { ...view, email: signInEmail };
+}
+
+function storedView(stored) {
   const view = {};
   TEXT_FIELDS.filter(field => typeof stored[field] === 'string').forEach(field => {
     view[field] = stored[field];
@@ -149,6 +152,35 @@ function profileView(stored) {
     view.aircrafts = aircrafts;
   }
   return view;
+}
+
+/**
+ * Pure. The address the actor (of appAuth) signs in with where the profile
+ * has no other: on an instance that takes the pilot app's profile over
+ * (`policy.takesAppProfile`), as the pilot app has none and the takeover
+ * writes this one. Null elsewhere, where a pilot may enter any.
+ */
+function signInEmailOf(actor, policy) {
+  return policy.takesAppProfile === true && !isBlank(actor.email) ? actor.email : null;
+}
+
+const isBlank = value => typeof value !== 'string' || value.trim() === '';
+
+/**
+ * Pure. Whether the pilot app's profile may take the place of the stored
+ * one (anything that is no object counts as none) without the pilot doing
+ * anything: the web app then asks for it (the session flag
+ * centralProfileWanted, src/util/centralSignIn.ts askForCentralProfile),
+ * and POST /auth/central/profile writes it (functions/centralSignIn). The
+ * stored one is empty, so nothing the pilot saved here alone gets lost: no
+ * name, phone or aircraft, which the takeover replaces, and it is not the
+ * pilot app's copy (centralProfileSyncedAt).
+ */
+function wantsCentralProfile(stored) {
+  const profile = isObject(stored) ? stored : {};
+  return typeof profile.centralProfileSyncedAt !== 'string'
+    && [profile.firstname, profile.lastname, profile.phone].every(isBlank)
+    && !storedEntries(profile).some(hasRegistration);
 }
 
 // ---------------------------------------------------------------------------
@@ -290,10 +322,16 @@ function parseFields(body, parsers) {
  * field as a trimmed text, or null to remove it (null or blank), or
  * {validationErrors: [{field, reason}]}. Any other field, also the ones only
  * the server writes (privacyPolicyAcceptedAt, centralProfileSyncedAt) and
- * the aircraft, is an unknown-field.
+ * the aircraft, is an unknown-field. With a `signInEmail` (signInEmailOf)
+ * that address takes the place of an email in the body, which counts for
+ * nothing: it is the locked one of the profile page, or one entered for a
+ * movement whose details the web app offers to save.
  */
-function profileChangesOf(body) {
-  const { values, validationErrors } = parseFields(body, PROFILE_FIELDS);
+function profileChangesOf(body, signInEmail = null) {
+  const parsers = signInEmail === null
+    ? PROFILE_FIELDS
+    : new Map([...PROFILE_FIELDS, ['email', () => accepted(signInEmail)]]);
+  const { values, validationErrors } = parseFields(body, parsers);
   return validationErrors.length > 0 ? { validationErrors } : { changes: values };
 }
 
@@ -497,6 +535,8 @@ module.exports = {
   LIMITS,
   REASONS,
   profileView,
+  signInEmailOf,
+  wantsCentralProfile,
   profileChangesOf,
   aircraftOf,
   aircraftReplacementOf,

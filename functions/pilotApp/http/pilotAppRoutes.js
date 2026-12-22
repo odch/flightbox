@@ -4,12 +4,14 @@ const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { requestId } = require('../../api/http/requestId');
+const { authModeOf } = require('../../api/http/authMode');
+const { createAppUsers } = require('../../api/appUser');
 const { appAuth, requireScope, requireCentralLogin } = require('../../api/http/appAuth');
 const { createLoginTokenVerifier, PROFILE_READ_SCOPE, PROFILE_WRITE_SCOPE } = require('../../api/http/loginTokens');
 const { asyncRoute } = require('../../api/http/asyncRoute');
 const { ApiError } = require('../../api/http/errors');
 const { jsonBody, isJsonObject, invalidBody } = require('../../api/http/jsonBody');
-const { appConfigOf } = require('../domain/appConfig');
+const { appConfigOf, profileSyncOf } = require('../domain/appConfig');
 const { getOwnProfile } = require('../application/getOwnProfile');
 const { updateOwnProfile } = require('../application/updateOwnProfile');
 const { createRtdbProfileStore } = require('../adapters/rtdbProfileStore');
@@ -80,26 +82,38 @@ function updateProfileHandler(store, aircraftCategories) {
  *    the scope profile:read (the profile of the app user with the token's
  *    verified e-mail);
  *  - PUT /app/profile, body {profile} (the pilot app's profile of the
- *    pilot): keeps the profile of the app user with the token's verified
- *    e-mail the same, where the web app's sign-in took it over from the
- *    pilot app (application/updateOwnProfile.js); {applied} or {applied:
- *    false, reason}. Only for access tokens of the central login with the
- *    scope profile:write (otherwise 403), not for Firebase ID tokens.
+ *    pilot): takes it over into the profile of the app user with the
+ *    token's verified e-mail as the web app's sign-in does, which links
+ *    it, also where the sign-in did not take it over before; never
+ *    creates one (application/updateOwnProfile.js); {applied} or
+ *    {applied: false, reason}. Only for access tokens of the central login
+ *    with the scope profile:write: 403 to one without the scope and to a
+ *    Firebase ID token (in session mode to a session token of this
+ *    instance; a Firebase ID token is 401 there). Only on an instance that
+ *    keeps the profile the same as the pilot app (domain/appConfig.js
+ *    profileSyncOf, GET /app/config's centralLogin.profileSync): elsewhere
+ *    the web app edits the profile itself, there is no such route, and a
+ *    PUT gets the 404 of any unknown route.
  * Errors in the envelope of functions/api/http/errors.js.
  */
 function registerPilotAppRoutes(app, config, {
   auth = getAuth,
   db = getDatabase,
-  profileStore = createRtdbProfileStore({ db, auth }),
+  authMode = authModeOf(config),
+  sessions,
+  now,
+  profileStore = createRtdbProfileStore({ db, appUsers: createAppUsers({ authMode, auth }) }),
   settings = createRtdbSettings({ db }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
 } = {}) {
   const aircraftCategories = Array.isArray(config.aircraftCategories) ? config.aircraftCategories : [];
-  const authenticate = appAuth({ auth, db, loginTokens });
+  const authenticate = appAuth({ auth, db, loginTokens, authMode, sessions, now });
   app.get(CONFIG_PATHS, requestId, configHandler(config, settings));
   app.get(PROFILE_PATHS, requestId, authenticate, requireScope(PROFILE_READ_SCOPE), profileHandler(profileStore));
-  app.put(PROFILE_PATHS, requestId, authenticate, requireCentralLogin, requireScope(PROFILE_WRITE_SCOPE),
-    jsonBody({ limit: PROFILE_BODY_LIMIT_BYTES }), updateProfileHandler(profileStore, aircraftCategories));
+  if (profileSyncOf(config)) {
+    app.put(PROFILE_PATHS, requestId, authenticate, requireCentralLogin, requireScope(PROFILE_WRITE_SCOPE),
+      jsonBody({ limit: PROFILE_BODY_LIMIT_BYTES }), updateProfileHandler(profileStore, aircraftCategories));
+  }
 }
 
 module.exports = { registerPilotAppRoutes, CONFIG_PATHS, PROFILE_PATHS };

@@ -20,3 +20,9 @@ functions/privacy-config.generated.js
 functions/test-config.generated.js
 functions/ppr-config.generated.js
 functions/project-config.generated.json
+
+# Personal data of tasks/migrateToSessionKeys (exports, reports): they
+# belong outside the repository; a safety net at its root
+/users*.json
+/*-report.json
+/check.json

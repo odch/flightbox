@@ -3,9 +3,11 @@
 // functions/referenceData: every signed-in user (guest and kiosk sessions
 // included) reads them; the answers are compressed and may be cached by
 // the browser for an hour.
+import { noteRefusal } from './appApi';
+import {functionsUrl} from './functionsUrl';
 
 const apiUrl = (path: string) =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/${path}`;
+  functionsUrl(`api/${path}`);
 
 export interface RegisteredAircraft {
   registration: string;
@@ -35,6 +37,7 @@ async function getJson(path: string, token: string): Promise<any> {
   const res = await fetch(apiUrl(path), {
     headers: { Authorization: `Bearer ${token}` },
   });
+  noteRefusal(res.status, token);
   if (!res.ok) {
     throw new ReferenceDataApiError(`Failed to load ${path}: ${res.status}`, res.status);
   }

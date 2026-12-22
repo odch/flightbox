@@ -1,7 +1,6 @@
 'use strict';
 
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
-jest.mock('./fbAuth', () => ({ fbAdminAuth: jest.fn() }));
 
 const crypto = require('crypto');
 const { serviceTokenOrAdminAuth, tokenMatches, MIN_TOKEN_LENGTH } = require('./serviceTokenAuth');
@@ -15,7 +14,9 @@ const response = () => ({ status: jest.fn().mockReturnThis(), send: jest.fn().mo
 
 async function call({ authorization, query = {}, data = { serviceTokens: { movementDetection: { sha256: sha256(TOKEN) } } }, db } = {}) {
   const adminAuth = jest.fn();
-  const middleware = serviceTokenOrAdminAuth(PATH, 'movement-detection', { db: () => db || createMemoryDb(data), adminAuth });
+  const middleware = serviceTokenOrAdminAuth(PATH, 'movement-detection', {
+    db: () => db || createMemoryDb(data), legacyAuth: { authMode: 'firebase', fbAdminAuth: adminAuth },
+  });
   const req = { headers: authorization === undefined ? {} : { authorization }, query };
   const res = response();
   const next = jest.fn();
@@ -100,7 +101,9 @@ describe('functions', () => {
 
       it('reads the hash on every request, so a new secret works without a deploy', async () => {
         const db = createMemoryDb({ serviceTokens: { movementDetection: { sha256: sha256(TOKEN) } } });
-        const middleware = serviceTokenOrAdminAuth(PATH, 'job', { db: () => db, adminAuth: jest.fn() });
+        const middleware = serviceTokenOrAdminAuth(PATH, 'job', {
+          db: () => db, legacyAuth: { authMode: 'firebase', fbAdminAuth: jest.fn() },
+        });
         const run = async token => {
           const res = response();
           const next = jest.fn();

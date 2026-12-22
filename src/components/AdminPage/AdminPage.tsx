@@ -80,7 +80,7 @@ const AdminPage = ({
   const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = auth.data.admin === true;
   // Per login (/logins/<uid>/movementDetectionVisible, which the app gets
-  // from GET /users/me/session), like the rules.
+  // from GET /users/me/session), like the API.
   const movementDetectionVisible = __CONF__.movementDetectionEnabled === true
     && auth.data.movementDetectionVisible === true;
   const customsSelfDeclarationEnabled = __CONF__.customsSelfDeclarationEnabled === true;

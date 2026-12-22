@@ -5,6 +5,10 @@ const { getDatabase } = require('firebase-admin/database');
 const logger = require('firebase-functions/logger');
 const { ApiError, sendError } = require('./errors');
 const { LoginTokenRejected } = require('./loginTokens');
+const { AUTH_MODES, requireAuthMode } = require('./authMode');
+const { authenticateSession } = require('./sessionAuthentication');
+const { bearerToken } = require('./bearerToken');
+const { createRtdbSessionStore } = require('../../sessions/adapters/rtdbSessionStore');
 
 // Shared sessions sign in with a fixed uid (functions/auth/modes).
 const GUEST_UID = 'guest';
@@ -17,13 +21,6 @@ const LOGIN_UID_PREFIX = 'login:';
 
 // Characters that are not allowed in a Realtime Database key.
 const INVALID_KEY_CHARS = /[.#$[\]/]/;
-
-// The token of an `Authorization: Bearer <token>` header; the scheme is
-// case-insensitive (RFC 7235).
-function bearerToken(header) {
-  const match = /^bearer\s+(\S+)\s*$/i.exec(header || '');
-  return match ? match[1] : null;
-}
 
 // Codes with which verifyIdToken rejects the token itself (malformed or
 // forged, expired, revoked, disabled or deleted user). Every other error,
@@ -57,7 +54,7 @@ function isTokenRejection(error) {
   );
 }
 
-// Same check as the database rules: /admins/<uid> === true.
+// An admin: /admins/<uid> === true.
 async function isAdmin(db, uid) {
   if (!uid || INVALID_KEY_CHARS.test(uid)) {
     return false;
@@ -180,30 +177,25 @@ async function authenticateLoginToken(req, res, next, loginTokens, token) {
   return next();
 }
 
-/**
- * Middleware for routes the web app calls with the user's Firebase ID token
- * (`Authorization: Bearer <idToken>`). Revoked tokens and disabled users are
- * rejected (checkRevoked). On success req.actor is
- * {uid, email|null, emailVerified, isAdmin, isGuest, isKiosk}. A missing or
- * rejected token is answered 401 in the error envelope; infrastructure faults
- * (signing keys or revocation lookup unavailable, failed admin lookup) are
- * logged and answered 500, so an outage does not look like a sign-out.
- *
- * With `loginTokens` (createLoginTokenVerifier of loginTokens.js, only where
- * the project config sets centralLogin), access tokens of the central login
- * are accepted as well: the actor is then the pilot with the token's
- * verified e-mail, uid "login:<account id>", never an admin.
- */
-function appAuth({ auth = getAuth, db = getDatabase, loginTokens = null } = {}) {
-  return async (req, res, next) => {
-    const idToken = bearerToken(req.get('Authorization'));
-    if (!idToken) {
-      return rejectUnauthenticated(req, res, 'Authentication required');
-    }
-    if (loginTokens && loginTokens.isLoginToken(idToken)) {
-      return authenticateLoginToken(req, res, next, loginTokens, idToken);
-    }
+// The actor of an instance session (session mode): a personal session
+// is the pilot of its verified e-mail, uid = its e-mail key
+// (../sessionIdentity.js), admin by /admins/<e-mail key>; guest and kiosk
+// keep their fixed uids. No scopes: like a Firebase actor, the web app
+// may do everything its user may.
+async function sessionActor({ uid, email, emailVerified }, db) {
+  return {
+    uid,
+    email,
+    emailVerified,
+    isAdmin: await isAdmin(db, uid),
+    isGuest: uid === GUEST_UID,
+    isKiosk: uid === KIOSK_UID,
+  };
+}
 
+// Firebase mode: the caller's Firebase ID token, as always.
+function firebaseAuthenticator(auth, db) {
+  return async (req, res, next, idToken) => {
     let actor;
     try {
       const { decoded, rejection } = await verifyToken(auth(), idToken);
@@ -221,6 +213,91 @@ function appAuth({ auth = getAuth, db = getDatabase, loginTokens = null } = {}) 
 
     req.actor = actor;
     return next();
+  };
+}
+
+// Session mode: a session token of this instance (functions/sessions),
+// anything else is refused; Firebase Authentication is never asked. Logs
+// name neither the token nor its session key.
+function sessionAuthenticator(sessions, now, db) {
+  return async (req, res, next, token) => {
+    const onWarning = (error) => {
+      logger.warn('Session not updated', { requestId: req.requestId, error });
+    };
+    let actor;
+    let session;
+    try {
+      const result = await authenticateSession({ sessions, now, token, onWarning });
+      const { identity, rejected } = result;
+      if (rejected) {
+        logger.info('Session token rejected', { requestId: req.requestId, reason: rejected });
+        return rejectUnauthenticated(req, res, 'Invalid or expired token');
+      }
+      actor = await sessionActor(identity, db());
+      session = result.session;
+    } catch (error) {
+      // An outage of the store (a loggableStoreError, without keys) or of
+      // the admin lookup is no sign-out
+      return sendError(req, res, error);
+    }
+
+    req.actor = actor;
+    req.instanceSession = Object.freeze({ ...session });
+    return next();
+  };
+}
+
+/**
+ * Middleware for routes the web app calls with its token
+ * (`Authorization: Bearer <token>`). How it authenticates follows
+ * `authMode` (authMode.js; required: the composition decides it once from
+ * the project config, see functions/api/index.js; never per request):
+ *
+ * - 'firebase': the user's Firebase ID token. Revoked tokens and disabled
+ *   users are rejected (checkRevoked).
+ * - 'session' (firebaseAuth: false): a session token of this instance,
+ *   verified with functions/sessions verifySession against `sessions`
+ *   (default: the Realtime Database store on `db`) at `now()`. Anything
+ *   else, a valid Firebase ID token included, is refused, and `auth` is
+ *   never used. A personal session's actor has the uid of its e-mail key
+ *   (../sessionIdentity.js); guest and kiosk keep 'guest' and 'kiosk'.
+ *
+ * On success req.actor is
+ * {uid, email|null, emailVerified, isAdmin, isGuest, isKiosk}; in session
+ * mode req.instanceSession is {kind, expiresAt, absoluteExpiresAt} of the
+ * verified session (the times in ms, after this use), which GET
+ * /users/me/session tells the web app (functions/account). A missing or
+ * rejected token is answered 401 in the error envelope; infrastructure faults
+ * (signing keys, revocation lookup or session store unavailable, failed
+ * admin lookup) are logged and answered 500, so an outage does not look
+ * like a sign-out.
+ *
+ * With `loginTokens` (createLoginTokenVerifier of loginTokens.js, only where
+ * the project config sets centralLogin), access tokens of the central login
+ * are accepted as well, in both modes: the actor is then the pilot with the
+ * token's verified e-mail, uid "login:<account id>", never an admin.
+ */
+function appAuth({
+  auth = getAuth,
+  db = getDatabase,
+  loginTokens = null,
+  authMode,
+  sessions = createRtdbSessionStore({ db }),
+  now = Date.now,
+} = {}) {
+  requireAuthMode(authMode, 'appAuth');
+  const authenticate = authMode === AUTH_MODES.SESSION
+    ? sessionAuthenticator(sessions, now, db)
+    : firebaseAuthenticator(auth, db);
+  return async (req, res, next) => {
+    const token = bearerToken(req.get('Authorization'));
+    if (!token) {
+      return rejectUnauthenticated(req, res, 'Authentication required');
+    }
+    if (loginTokens && loginTokens.isLoginToken(token)) {
+      return authenticateLoginToken(req, res, next, loginTokens, token);
+    }
+    return authenticate(req, res, next, token);
   };
 }
 

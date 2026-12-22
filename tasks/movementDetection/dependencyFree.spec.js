@@ -33,7 +33,8 @@ describe('tasks', () => {
   describe('movementDetection/dependencyFree', () => {
     it('finds the runtime files', () => {
       expect(runtimeFiles.map(file => path.relative(__dirname, file)).sort()).toEqual(expect.arrayContaining([
-        'adsb.js', 'config.js', 'dates.js', 'detect.js', 'geo.js', 'ogn.js', 'payload.js', 'post.js', 'run.js', 'tar.js',
+        'adsb.js', 'config.js', 'dates.js', 'detect.js', 'geo.js', 'ogn.js', 'payload.js', 'plan.js', 'post.js', 'run.js',
+        'tar.js',
       ]));
     });
 

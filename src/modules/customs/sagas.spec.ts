@@ -1,9 +1,13 @@
+import {runSaga} from 'redux-saga';
 import {call, put} from 'redux-saga/effects';
 import * as actions from './actions';
 import * as sagas from './sagas';
 import {getIdToken} from '../../util/firebase';
+import {refreshMovements} from '../movements/actions';
+import * as remote from '../movements/remote';
 
 jest.mock('../../util/firebase');
+jest.mock('../movements/remote');
 
 describe('modules', () => {
   describe('customs', () => {
@@ -100,6 +104,9 @@ describe('modules', () => {
             call(sagas.saveCustomsFormData, movementData, result.id, result.completionUrl)
           );
 
+          // The list shows the stored form at once (its footer action),
+          // not only after the next poll.
+          expect(generator.next().value).toEqual(put(refreshMovements()));
           expect(generator.next().value).toEqual(put(actions.setStartCustomsSuccess()));
           expect(generator.next().done).toEqual(true);
         });
@@ -157,9 +164,124 @@ describe('modules', () => {
 
           // The inner try/catch catches the error, logs it, then continues to
           // openCompletionUrl (sync) and yields put(setStartCustomsSuccess()).
+          // Nothing was stored, so there is nothing to refresh.
           const saveError = new Error('save failed');
           expect(generator.throw(saveError).value).toEqual(put(actions.setStartCustomsSuccess()));
           expect(generator.next().done).toEqual(true);
+        });
+      });
+
+      // Browsers open a popup only shortly after the click, and storing the
+      // link takes another round trip to the functions: the form opens as
+      // soon as the customs service has answered.
+      describe('startCustoms order of opening and storing', () => {
+        const COMPLETION_URL = 'https://customs.example/forms/form-id';
+        const movementData = { type: 'departure', key: 'movement-key' };
+
+        const flush = async () => {
+          for (let i = 0; i < 5; i += 1) {
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
+        };
+
+        const answerCustoms = () => {
+          (global.fetch as jest.Mock).mockResolvedValue({
+            ok: true,
+            json: async () => ({ id: 'form-id', completionUrl: COMPLETION_URL }),
+          });
+        };
+
+        const start = () => {
+          const dispatched: unknown[] = [];
+          const task = runSaga(
+            { dispatch: action => dispatched.push(action), getState: () => ({}) },
+            sagas.startCustoms,
+            actions.startCustoms(movementData),
+          );
+          return { dispatched, task };
+        };
+
+        let openMock: jest.Mock;
+        let errorSpy: jest.SpyInstance;
+
+        beforeEach(() => {
+          openMock = jest.fn().mockReturnValue({});
+          window.open = openMock;
+          errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+          (remote.saveMovement as jest.Mock).mockReset();
+          answerCustoms();
+        });
+
+        afterEach(() => {
+          errorSpy.mockRestore();
+        });
+
+        it('opens the customs form before it stores the link', async () => {
+          let storeLink: (key: string) => void = () => undefined;
+          (remote.saveMovement as jest.Mock).mockReturnValue(new Promise(resolve => {
+            storeLink = resolve;
+          }));
+
+          const { dispatched, task } = start();
+          await flush();
+
+          expect(remote.saveMovement).toHaveBeenCalledTimes(1);
+          expect(remote.saveMovement).toHaveBeenCalledWith('/departures', 'movement-key', {
+            customsFormId: 'form-id',
+            customsFormUrl: COMPLETION_URL,
+          });
+          expect(openMock).toHaveBeenCalledTimes(1);
+          expect(openMock).toHaveBeenCalledWith(COMPLETION_URL, '_blank', 'noopener,noreferrer');
+          // The customs button stays disabled until the link is stored, so a
+          // second click cannot create a second form for the movement.
+          expect(dispatched).toEqual([actions.setStartCustomsLoading()]);
+          expect(task.isRunning()).toBe(true);
+
+          storeLink('movement-key');
+          await flush();
+
+          expect(dispatched).toEqual([
+            actions.setStartCustomsLoading(),
+            refreshMovements(),
+            actions.setStartCustomsSuccess(),
+          ]);
+          expect(openMock).toHaveBeenCalledTimes(1);
+          expect(task.isRunning()).toBe(false);
+        });
+
+        it('has opened the form when the saga stores the link', () => {
+          const generator = sagas.startCustoms(actions.startCustoms(movementData));
+          generator.next();
+          generator.next();
+
+          const result = { id: 'form-id', completionUrl: COMPLETION_URL };
+          expect(generator.next(result).value).toEqual(
+            call(sagas.saveCustomsFormData, movementData, 'form-id', COMPLETION_URL)
+          );
+          expect(openMock).toHaveBeenCalledTimes(1);
+          expect(openMock).toHaveBeenCalledWith(COMPLETION_URL, '_blank', 'noopener,noreferrer');
+
+          expect(generator.next().value).toEqual(put(refreshMovements()));
+          expect(generator.next().value).toEqual(put(actions.setStartCustomsSuccess()));
+          expect(generator.next().done).toEqual(true);
+          expect(openMock).toHaveBeenCalledTimes(1);
+        });
+
+        it('opens the customs form once also when storing the link fails', async () => {
+          const storeError = new Error('Internal error');
+          (remote.saveMovement as jest.Mock).mockRejectedValue(storeError);
+
+          const { dispatched, task } = start();
+          await flush();
+
+          expect(openMock).toHaveBeenCalledTimes(1);
+          expect(openMock).toHaveBeenCalledWith(COMPLETION_URL, '_blank', 'noopener,noreferrer');
+          expect(errorSpy).toHaveBeenCalledWith('Failed to save customs form data:', storeError);
+          expect(dispatched).toEqual([
+            actions.setStartCustomsLoading(),
+            actions.setStartCustomsSuccess(),
+          ]);
+          expect(task.isRunning()).toBe(false);
         });
       });
 

@@ -196,11 +196,14 @@ jest.mock('../components/AirstatReportForm', () => {
   };
 });
 
-jest.mock('../components/wizards/ArrivalWizard/Finish', () => ({
-  __esModule: true,
-  default: () => <div data-testid="arrival-finish" />,
-  FinishLoading: () => <div data-testid="arrival-finish-loading" />,
-}));
+jest.mock('../components/wizards/ArrivalWizard/Finish', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: jest.fn((_props: any) => React.createElement('div', {'data-testid': 'arrival-finish'})),
+    FinishLoading: () => React.createElement('div', {'data-testid': 'arrival-finish-loading'}),
+  };
+});
 
 jest.mock('../components/HelpPage', () => {
   const React = require('react');
@@ -336,29 +339,80 @@ describe('container mount dispatches', () => {
     expect(countOf(store, 'LOAD_AIRCRAFT_SETTINGS')).toBe(1);
   });
 
-  it('ArrivalFinishContainer dispatches LOAD_AIRCRAFT_SETTINGS and LOAD_USER_INVOICE_RECIPIENTS exactly once on mount', () => {
-    const store = makeStore({
-      settings: { aircrafts: {} },
-      invoiceRecipients: { recipients: undefined },
-      movements: {},
-      auth: { data: {} },
-      ui: { wizard: { values: {} } },
-    });
-    render(
-      wrap(
-        store,
-        <ArrivalFinishContainer
-          itemKey="mov-1"
-          immatriculation="HB-XYZ"
-          email="test@example.ch"
-          fees={{ landings: 1, goArounds: 0 }}
-          headingType="arrival"
-          finish={jest.fn()}
-        />
-      )
-    );
-    expect(countOf(store, 'LOAD_AIRCRAFT_SETTINGS')).toBe(1);
-    expect(countOf(store, 'LOAD_USER_INVOICE_RECIPIENTS')).toBe(1);
+  // The server decides whether and how the landing fee is paid: the finish
+  // page loads the payment of its arrival from the API instead of the
+  // aircraft settings and invoice recipients it used to decide with.
+  const arrivalFinishStore = () => makeStore({
+    settings: { aircrafts: {} },
+    movements: {},
+    auth: { data: {} },
+    ui: {
+      wizard: { values: { key: 'mov-1', landingCount: 1, goAroundCount: 0, feeTotalGross: 30 } },
+      arrivalPayment: { payment: { status: 'idle' } },
+    },
+  });
+
+  const renderArrivalFinish = (store: MockStore, props: any = {}) => render(
+    wrap(
+      store,
+      <ArrivalFinishContainer
+        itemKey="mov-1"
+        immatriculation="HB-XYZ"
+        email="test@example.ch"
+        headingType="arrival"
+        finish={jest.fn()}
+        {...props}
+      />
+    )
+  );
+
+  it('ArrivalFinishContainer loads the payment of its arrival exactly once on mount and resets it on unmount', () => {
+    const store = arrivalFinishStore();
+    const { unmount } = renderArrivalFinish(store);
+
+    const loads = store.actions.filter(a => a.type === 'ARRIVAL_PAYMENT_LOAD');
+    expect(loads).toEqual([{ type: 'ARRIVAL_PAYMENT_LOAD', payload: { key: 'mov-1' } }]);
+    expect(countOf(store, 'ARRIVAL_PAYMENT_RESET')).toBe(0);
+
+    unmount();
+
+    expect(countOf(store, 'ARRIVAL_PAYMENT_RESET')).toBe(1);
+    expect(countOf(store, 'ARRIVAL_PAYMENT_LOAD')).toBe(1);
+    expect(countOf(store, 'LOAD_AIRCRAFT_SETTINGS')).toBe(0);
+    expect(countOf(store, 'LOAD_USER_INVOICE_RECIPIENTS')).toBe(0);
+  });
+
+  it('ArrivalFinishContainer does not load a payment when updating', () => {
+    const store = arrivalFinishStore();
+    renderArrivalFinish(store, { isUpdate: true });
+
+    expect(countOf(store, 'ARRIVAL_PAYMENT_LOAD')).toBe(0);
+    expect(countOf(store, 'LOAD_AIRCRAFT_SETTINGS')).toBe(0);
+    expect(countOf(store, 'LOAD_USER_INVOICE_RECIPIENTS')).toBe(0);
+  });
+
+  it('ArrivalFinishContainer hands the payment of the store to the finish page', () => {
+    const store = arrivalFinishStore();
+    const { getByTestId, queryByTestId } = renderArrivalFinish(store);
+
+    expect(getByTestId('arrival-finish')).toBeTruthy();
+    expect(queryByTestId('arrival-finish-loading')).toBeNull();
+    const props = lastPropsOf(require('../components/wizards/ArrivalWizard/Finish').default);
+    expect(props.payment).toEqual({ status: 'idle' });
+    expect(props.itemKey).toBe('mov-1');
+    // The fees of the wizard's values, as the app records them
+    expect(props.fees).toMatchObject({ landings: 1, goArounds: 0, totalGross: 30 });
+    expect(props).not.toHaveProperty('enabledPaymentMethods');
+    expect(props).not.toHaveProperty('invoiceRecipientNames');
+    expect(props).not.toHaveProperty('isHomeBase');
+  });
+
+  it('ArrivalFinishContainer takes the fees from the wizard only, never from its parent', () => {
+    const store = arrivalFinishStore();
+    renderArrivalFinish(store, { fees: { landings: 9, goArounds: 9, totalGross: 999 } });
+
+    const props = lastPropsOf(require('../components/wizards/ArrivalWizard/Finish').default);
+    expect(props.fees).toMatchObject({ landings: 1, goArounds: 0, totalGross: 30 });
   });
 
   it('YearlySummaryReportFormContainer dispatches INIT_REPORT exactly once with name=yearlySummary', () => {

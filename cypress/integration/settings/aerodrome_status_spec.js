@@ -1,3 +1,5 @@
+import { functionsUrl } from '../../support/runConfig';
+
 // The admin page of the aerodrome status reads the last changes and makes a
 // new one through the API (functions/aerodromeStatus); the database rules
 // lock /status. Everybody reads the current status through the public API.
@@ -54,20 +56,14 @@ describe('settings', () => {
       cy.reload();
       cy.get('[data-cy=aerodrome-status-details]').should('have.value', DETAILS);
 
-      cy.request('https://europe-west1-cypress-testing.cloudfunctions.net/api/aerodrome/status')
+      cy.request(functionsUrl('api/aerodrome/status'))
         .its('body')
         .should('include', { status: 'open', message: DETAILS });
     });
 
     it('refuses direct database access to the status', () => {
-      cy.window().then(win =>
-        win.firebase.getRef('/status').once('value').then(
-          () => {
-            throw new Error('The database allowed reading /status');
-          },
-          e => expect(e.message).to.match(/permission/i)
-        )
-      );
+      // A read of the database's REST API with the admin's ID token
+      cy.expectDatabaseRefusal('GET', '/status');
     });
 
     it('lets only admins read and change the status', () => {

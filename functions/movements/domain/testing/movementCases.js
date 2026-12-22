@@ -1,10 +1,11 @@
 'use strict';
 
 // Test helper: the write cases of the movement domain, as one table per
-// project policy. Each case says what the domain must decide; the same table
-// feeds test/rules/movementDomainParity.rules.js, which asserts that the
-// built database rules decide the same (accept/reject) for the data the
-// domain would write.
+// project policy. Each case says what the domain must decide
+// (movementCases.spec.js); since PR I3c the database rules lock every
+// client out, so the table is the definition of who may write what. The
+// creates and updates also run through the API with the real adapter on
+// the emulator (test/rules/movementApiWriteCases.rules.js).
 //
 // Case: {name, type, op ('create'|'update'|'delete'), actor, existing,
 //        input, settings, customsBaseUrl, expected: {errors, access}}
@@ -18,19 +19,34 @@ const DATE_TIME = '2026-06-16T10:00:00.000Z';
 const OTHER_LOCATION = 'LSZH';
 const CUSTOMS_BASE_URL = 'https://customs.example.com/';
 
+// Actors with an e-mail signed in with an e-mail code: the address is
+// verified (emailVerified, the token's email_verified).
 const ACTORS = Object.freeze({
-  pilot: { uid: 'pilot-uid', email: 'pilot@example.com', isAdmin: false },
-  otherPilot: { uid: 'other-uid', email: 'other@example.com', isAdmin: false },
+  pilot: { uid: 'pilot-uid', email: 'pilot@example.com', emailVerified: true, isAdmin: false },
+  otherPilot: { uid: 'other-uid', email: 'other@example.com', emailVerified: true, isAdmin: false },
   guest: { uid: 'guest', email: null, isAdmin: false },
   kiosk: { uid: 'kiosk', email: null, isAdmin: false },
-  admin: { uid: 'admin-uid', email: 'admin@example.com', isAdmin: true },
+  admin: { uid: 'admin-uid', email: 'admin@example.com', emailVerified: true, isAdmin: true },
   adminWithoutEmail: { uid: 'admin2-uid', email: null, isAdmin: true },
   // Recorded as /admins/<uid> = false: not an admin.
-  staleAdmin: { uid: 'stale-admin-uid', email: 'stale@example.com', isAdmin: false },
+  staleAdmin: { uid: 'stale-admin-uid', email: 'stale@example.com', emailVerified: true, isAdmin: false },
   userWithoutEmail: { uid: 'phone-uid', email: null, isAdmin: false },
   // createdBy may hold at most 254 characters.
-  longEmail: { uid: 'long-uid', email: 'a'.repeat(242) + '@example.com', isAdmin: false },
-  tooLongEmail: { uid: 'too-long-uid', email: 'a'.repeat(243) + '@example.com', isAdmin: false },
+  longEmail: { uid: 'long-uid', email: 'a'.repeat(242) + '@example.com', emailVerified: true, isAdmin: false },
+  tooLongEmail: { uid: 'too-long-uid', email: 'a'.repeat(243) + '@example.com', emailVerified: true, isAdmin: false },
+});
+
+// Accounts that carry the pilot's address without having proven it: one
+// registered with a password through the public API key, and the shared
+// guest session after its account was given the address. Where logins are
+// personal they own nothing. Kept apart from ACTORS, whose every entry the
+// read cases (readCases.js) take as a reader.
+const IMPOSTORS = Object.freeze({
+  unverifiedPilot: { uid: 'unverified-pilot-uid', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
+  guestWithEmail: { uid: 'guest', email: 'pilot@example.com', emailVerified: false, isAdmin: false },
+  // A verified flag next to an empty address proves no address, so it owns
+  // nothing, not even a movement stored with an empty createdBy.
+  verifiedEmptyEmail: { uid: 'empty-email-uid', email: '', emailVerified: true, isAdmin: false },
 });
 
 // /admins/<uid> as the database holds it for these actors.
@@ -115,7 +131,7 @@ const inputFor = (type, policy, overrides) =>
 function stored(type, policy, { createdBy, ...overrides } = {}) {
   const movement = inputFor(type, policy, {});
   movement.negativeTimestamp = -Date.parse(movement.dateTime);
-  if (createdBy) {
+  if (typeof createdBy === 'string') {
     movement.createdBy = createdBy;
     movement.createdBy_orderKey = toOrderKey(createdBy, movement.negativeTimestamp);
   }
@@ -277,11 +293,12 @@ function validationCases(type, policy) {
   [
     'a.b+c@example.co',
     'pilot_1@sub.ex-ample.info',
+    'pilot@example.swiss',
+    'o\'neill@example.com',
     'x'.repeat(242) + '@example.com',
   ].forEach(email => create(`email ${email.length > 40 ? 'of 254 characters' : email}`, { email }, accepted()));
   [
     ['without domain', 'pilot@example'],
-    ['with a five-letter TLD', 'pilot@example.swiss'],
     ['with two @', 'pilot@@example.com'],
     ['with a space', 'pi lot@example.com'],
     ['with a trailing newline', 'pilot@example.com\n'],
@@ -372,11 +389,14 @@ function arrivalOnlyCases(policy) {
     input: arrivalInput(policy, overrides),
     expected,
   }));
-  PAYMENT_METHODS.forEach(method => create(`paymentMethod ${method}`, { paymentMethod: { method } }, accepted()));
+  // The payment method is the server's (the payment API records it): a
+  // create never sets one, whatever it is.
+  PAYMENT_METHODS.forEach(method => create(`paymentMethod ${method}`, { paymentMethod: { method } },
+    invalid(['paymentMethod', REASONS.NOT_ALLOWED])));
   create('paymentMethod invoice with recipient', { paymentMethod: { method: 'invoice', invoiceRecipientName: 'Acme AG' } },
-    accepted());
+    invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
   create('paymentMethod checkout pending (extra child)', { paymentMethod: { method: 'checkout', status: 'pending' } },
-    accepted());
+    invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
   create('paymentMethod unknown method', { paymentMethod: { method: 'bitcoin' } },
     invalid(['paymentMethod.method', REASONS.NOT_ALLOWED]));
   create('paymentMethod method as a number', { paymentMethod: { method: 1 } },
@@ -487,18 +507,32 @@ function updateCases(type, policy) {
     update('of passengerCount and the stored carriageVoucher', { passengerCount: 0, carriageVoucher: 'maybe' },
       { passengerCount: 2, carriageVoucher: 'maybe' }, invalid(['carriageVoucher', REASONS.NOT_ALLOWED]));
   } else {
+    // The payment method is the server's (the payment API and the card
+    // payment trigger): an update may only rewrite it unchanged.
     update('setting the payment method', {}, { paymentMethod: { method: 'invoice', invoiceRecipientName: 'Acme' } },
-      accepted());
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('setting a pending payment method', {}, { paymentMethod: { method: 'checkout', status: 'pending' } },
-      accepted());
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('replacing the payment method', { paymentMethod: { method: 'checkout', status: 'pending' } },
-      { paymentMethod: { method: 'cash' } }, accepted());
+      { paymentMethod: { method: 'cash' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('removing the payment method with {}', { paymentMethod: { method: 'cash' } }, { paymentMethod: {} },
-      accepted());
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('removing the payment method with null', { paymentMethod: { method: 'cash' } }, { paymentMethod: null },
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
     update('setting an invalid payment method', {}, { paymentMethod: { method: 'gold' } },
       invalid(['paymentMethod.method', REASONS.NOT_ALLOWED]));
     update('setting the payment method of a legacy movement', { aircraftType: '', landingFeeCode: '' },
-      { paymentMethod: { method: 'cash' } }, accepted());
+      { paymentMethod: { method: 'cash' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('rewriting the stored payment method unchanged', { paymentMethod: { method: 'checkout', status: 'pending' } },
+      { paymentMethod: { method: 'checkout', status: 'pending' } }, accepted());
+    update('marking the payment completed', { paymentMethod: { method: 'checkout', status: 'pending' } },
+      { paymentMethod: { method: 'checkout', status: 'completed' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('dropping the pending status', { paymentMethod: { method: 'checkout', status: 'pending' } },
+      { paymentMethod: { method: 'checkout' } }, invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('changing a field next to the stored payment method', { paymentMethod: { method: 'cash' } },
+      { remarks: 'x' }, accepted());
+    update('updating a legacy movement without the payment method', { aircraftType: '', landingFeeCode: '' },
+      { remarks: 'x' }, accepted());
   }
   return cases;
 }
@@ -571,6 +605,22 @@ function accessCases(type, policy) {
     { op: 'delete', actor: ACTORS.admin, existing: owned(ACTORS.pilot.email) }, accepted());
   add('disabled admin deletes another pilot movement',
     { op: 'delete', actor: ACTORS.staleAdmin, existing: owned(ACTORS.pilot.email) }, personal(notOwner()));
+
+  // An address that is not proven owns nothing where logins are personal:
+  // it cannot create in the pilot's name, nor change or delete the pilot's
+  // movements. Where access is shared it writes as anyone.
+  Object.entries(IMPOSTORS).forEach(([name, actor]) => {
+    add(`${name} creates in the pilot name`, { actor, input }, personal(notOwner()));
+    add(`${name} updates the pilot movement`,
+      { op: 'update', actor, existing: owned(ACTORS.pilot.email), input: edit }, personal(notOwner()));
+    add(`${name} deletes the pilot movement`,
+      { op: 'delete', actor, existing: owned(ACTORS.pilot.email) }, personal(notOwner()));
+  });
+  const { verifiedEmptyEmail } = IMPOSTORS;
+  add('verified empty e-mail updates a movement stored with an empty createdBy',
+    { op: 'update', actor: verifiedEmptyEmail, existing: owned(''), input: edit }, personal(notOwner()));
+  add('verified empty e-mail deletes a movement stored with an empty createdBy',
+    { op: 'delete', actor: verifiedEmptyEmail, existing: owned('') }, personal(notOwner()));
   return cases;
 }
 
@@ -650,6 +700,74 @@ function lockCases(type, policy) {
   add('create with a non-string lockDateIso',
     { settings: { lockDate: LOCK_DATE, lockDateIso: 12345 }, input: at(DATE_TIME) },
     policy.lockOnDateTime ? locked() : accepted());
+
+  // The numeric fallback while lockDateIso is absent, for the stored and the
+  // next state (the fallback branches of the ISO lock).
+  const numericOnly = { lockDate: LOCK_DATE };
+  add('update of a locked movement while lockDateIso is absent',
+    { settings: numericOnly, op: 'update', existing: consistent(BEFORE_LOCK), input: { remarks: 'x' } }, locked());
+  add('delete of a locked movement while lockDateIso is absent',
+    { settings: numericOnly, op: 'delete', existing: consistent(BEFORE_LOCK) }, locked());
+  add('update moving a locked movement out while lockDateIso is absent',
+    { settings: numericOnly, op: 'update', existing: consistent(BEFORE_LOCK), input: { dateTime: DATE_TIME } }, locked());
+  add('update moving a movement into the lock while lockDateIso is absent',
+    { settings: numericOnly, op: 'update', existing: consistent(DATE_TIME), input: { dateTime: BEFORE_LOCK } }, locked());
+  // Nothing stored: the domain reports it (the former rules refused the
+  // empty write in a lock period).
+  add('delete of a movement that does not exist',
+    { op: 'delete', existing: null }, denied(CODES.FAILED_PRECONDITION, REASONS.NOT_FOUND));
+  return cases;
+}
+
+// Cases that probe single conditions no other case singles out (found by
+// mutating the database rules the domain had to match until PR I3c): each
+// is refused because of exactly that condition.
+function rulesProbeCases(type, policy) {
+  const cases = [];
+  const add = (name, props, expected) => cases.push(makeCase(`${type}: probe ${name}`, { type, ...props, expected }));
+  const create = (name, overrides, expected) => add(name, { input: inputFor(type, policy, overrides) }, expected);
+  const routeField = type === 'departure' ? 'departureRoute' : 'arrivalRoute';
+
+  // Only 'circuits' depends on the location: another route from/to this
+  // aerodrome is still checked against the list.
+  create(`unknown ${routeField} from/to this aerodrome`, { [routeField]: 'nowhere', location: policy.icao },
+    invalid([routeField, REASONS.NOT_ALLOWED]));
+
+  // Values no JSON client confuses with a string or a number.
+  [...STRING_FIELDS.common, ...STRING_FIELDS[type]].forEach(([field]) =>
+    create(`${field} as a boolean`, { [field]: true }, invalid([field, REASONS.NOT_A_STRING])));
+  create('email as a boolean', { email: true }, invalid(['email', REASONS.NOT_A_STRING]));
+  [...NUMBER_FIELDS.common, ...NUMBER_FIELDS[type]].forEach(([field]) =>
+    create(`${field} as an object`, { [field]: { value: 1 } }, invalid([field, REASONS.NOT_A_NUMBER])));
+
+  // The order key derives from the stored owner, which an update does not
+  // validate: a stored owner of 400 characters gives a key over 320.
+  const longOwner = 'a'.repeat(388) + '@example.com';
+  add('update of a movement stored with a createdBy of 400 characters',
+    { op: 'update', actor: ACTORS.admin, existing: stored(type, policy, { createdBy: longOwner }), input: { remarks: 'x' } },
+    invalid(['createdBy_orderKey', REASONS.TOO_LONG]));
+
+  if (type === 'arrival') {
+    const update = (name, storedMethod, paymentMethod, expected) => add(name, {
+      op: 'update',
+      existing: stored(type, policy, { createdBy: ACTORS.pilot.email, paymentMethod: storedMethod }),
+      input: { paymentMethod },
+    }, expected);
+    const invoice = { method: 'invoice', invoiceRecipientName: 'Acme AG' };
+    update('changing the invoice recipient', invoice, { method: 'invoice', invoiceRecipientName: 'Other AG' },
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    update('dropping the invoice recipient', invoice, { method: 'invoice' },
+      invalid(['paymentMethod', REASONS.NOT_ALLOWED]));
+    // Stored values the domain would no longer take, rewritten unchanged.
+    update('rewriting a stored unknown payment method unchanged', { method: 'bitcoin' }, { method: 'bitcoin' },
+      invalid(['paymentMethod.method', REASONS.NOT_ALLOWED]));
+    const longRecipient = { method: 'invoice', invoiceRecipientName: 'x'.repeat(201) };
+    update('rewriting a stored invoice recipient of 201 characters unchanged', longRecipient, { ...longRecipient },
+      invalid(['paymentMethod.invoiceRecipientName', REASONS.TOO_LONG]));
+    const numericRecipient = { method: 'invoice', invoiceRecipientName: 5 };
+    update('rewriting a stored numeric invoice recipient unchanged', numericRecipient, { ...numericRecipient },
+      invalid(['paymentMethod.invoiceRecipientName', REASONS.NOT_A_STRING]));
+  }
   return cases;
 }
 
@@ -669,11 +787,14 @@ function buildCases(policy) {
     ...accessCases('arrival', policy),
     ...lockCases('departure', policy),
     ...lockCases('arrival', policy),
+    ...rulesProbeCases('departure', policy),
+    ...rulesProbeCases('arrival', policy),
   ];
 }
 
 module.exports = {
   ACTORS,
+  IMPOSTORS,
   ADMIN_SEED,
   CUSTOMS_BASE_URL,
   DATE_TIME,

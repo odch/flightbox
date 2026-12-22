@@ -2,10 +2,12 @@ import * as actions from './actions';
 import {ApiKey, ApiKeysErrorCode} from './actions';
 import {all, call, put, takeEvery, takeLatest, takeLeading} from 'redux-saga/effects';
 import {getIdToken} from '../../util/firebase';
+import {noteRefusal} from '../../util/appApi';
 import {error as logError} from '../../util/log';
+import {functionsUrl} from '../../util/functionsUrl';
 
 export const apiKeysUrl = () =>
-  `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/api/v1/api-keys`;
+  functionsUrl('api/v1/api-keys');
 
 export const errorCode = (status: number): ApiKeysErrorCode => {
   if (status === 400) {
@@ -51,6 +53,7 @@ export function* loadApiKeys() {
         'Authorization': `Bearer ${idToken}`
       }
     });
+    noteRefusal(response.status, idToken);
 
     if (!response.ok) {
       logFailure('Failed to load API keys', response.status);
@@ -83,6 +86,7 @@ export function* createApiKey(action: ReturnType<typeof actions.createApiKey>) {
       },
       body: JSON.stringify(action.payload),
     });
+    noteRefusal(response.status, idToken);
 
     if (!response.ok) {
       logFailure('Failed to create API key', response.status);
@@ -118,6 +122,7 @@ export function* revokeApiKey(action: ReturnType<typeof actions.revokeApiKey>) {
         'Authorization': `Bearer ${idToken}`
       }
     });
+    noteRefusal(response.status, idToken);
 
     if (!response.ok) {
       logFailure('Failed to revoke API key', response.status);

@@ -1,44 +1,43 @@
 /**
- * Emulator-based security-rules test for the movement detection node of
- * LSZE test (movementDetectionEnabled): admins whose login has
- * movementDetectionVisible read a day, nobody writes (Cloud Functions write
- * with the admin SDK), other users and admins read nothing.
+ * Emulator test: the operator check reads the movement detections through
+ * the app API only (GET /app/movement-detections/...,
+ * functions/movementDetections), on the built rules of lsze test (which
+ * lock every client out of every node, /movementDetections, /logins and
+ * /serviceTokens included: lockedDatabase.rules.js).
  *
- * Run via:
- *   firebase emulators:exec --only database --config firebase.emulator.json \
- *     --project demo-rules-test "node test/rules/movementDetections.rules.js"
+ * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
+ *
+ * Checks the routes end to end on the emulator with the real adapters (the
+ * Admin SDK) and only ID token verification faked: whitelisted day and row
+ * answers, the version, pilot hints of the newest movements, link
+ * candidates of a 23-hour day, the refusals, that the admin the routes
+ * answer is refused a direct read, and that a refused caller makes the
+ * server read no detection or movement data.
  */
 'use strict';
 
+const assert = require('assert');
+const path = require('path');
 const {
   initializeTestEnvironment,
-  assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { ref, set, get, update } = require('firebase/database');
+const { setLogLevel } = require('firebase/app');
+const { ref, get } = require('firebase/database');
 
 const projects = require('../../projects');
 const { buildRules } = require('../../tasks/processFirebaseRules');
+const { buildServerConfigFor } = require('../../tasks/generateServerConfig');
 
-// See movementWrite.rules.js: the emulator rejects the `\s` regex validates.
-function sanitizeForEmulator(node) {
-  if (node && typeof node === 'object') {
-    for (const key of Object.keys(node)) {
-      if (key === '.validate' && typeof node[key] === 'string' && node[key].includes('\\s')) {
-        node[key] = 'newData.isString()';
-      } else {
-        sanitizeForEmulator(node[key]);
-      }
-    }
-  }
-}
+const fromFunctions = name => require(require.resolve(name, { paths: [path.join(__dirname, '../../functions')] }));
 
-const DAY = 'movementDetections/days/2026-07-14';
+// A denied read is expected; keep the SDK from logging it.
+setLogLevel('error');
 
 let failures = 0;
-async function expect(label, shouldPass, promise) {
+async function check(label, test) {
   try {
-    await (shouldPass ? assertSucceeds(promise) : assertFails(promise));
+    await test();
     console.log(`  ✓ ${label}`);
   } catch (e) {
     failures++;
@@ -46,72 +45,317 @@ async function expect(label, shouldPass, promise) {
   }
 }
 
-(async () => {
-  const rules = buildRules(projects.load('lsze'), { env: 'test', project: 'lsze' });
-  if (!rules.rules.movementDetections) {
-    throw new Error('lsze test rules have no movementDetections node');
-  }
-  sanitizeForEmulator(rules);
+async function expectRefused(label, promise) {
+  await check(label, () => assertFails(promise));
+}
+
+// The built rules of a project env.
+function rulesOf(project, env) {
+  return buildRules(projects.load(project), { env, project });
+}
+
+// --- The routes end to end -------------------------------------------------
+
+// The day summer time starts: 23 hours, from 2026-03-28T23:00:00.000Z to
+// 2026-03-29T21:59:59.999Z.
+const DST_DATE = '2026-03-29';
+const DST_DAY = `movementDetections/days/${DST_DATE}`;
+const COVERAGE = { startAt: '2026-03-28T23:00:00.000Z', endAt: '2026-03-29T21:59:59.999Z' };
+const MISSING_ID = 'adsb_icao_4b0001_T_29579400';
+const SUPERSEDED_ID = 'adsb_icao_4b0005_L_29579460';
+const TOW_IDS = ['ogn_flarm_dd2001_G_29579300', 'ogn_flarm_dd2001_G_29579302'];
+const ROW_ID = `d_${MISSING_ID}`;
+const BY = { uid: 'admin-uid', email: 'admin@example.com' };
+const PHONE = '+41790000000';
+
+const SUMMARY = {
+  detected: 4, matched: 0, missing: 1, notExpected: 0, notDetected: 0, superseded: 1,
+  open: 2, inClarification: 1, done: 0, coverage: { recorded: 1, withDetection: 1 },
+};
+const PREFILL = {
+  movementType: 'departure', date: DST_DATE, time: '10:00', immatriculation: 'HBXYZ', aircraftType: 'C172',
+  runway: '30', departureRoute: 'W',
+};
+const MISSING_ROW = {
+  kind: 'missing', status: 'open', sortTime: '2026-03-29T08:00:00.000Z', localTime: '10:00',
+  detectionKind: 'takeoff', registration: 'HBXYZ', aircraftType: 'C172', runway: '30', sector: 'W',
+  sources: { adsb: true }, detectionIds: { [MISSING_ID]: true }, prefill: PREFILL,
+};
+const REVIEW = { status: 'in_clarification', note: 'Rueckfrage', updatedAt: 2000, updatedBy: BY };
+const SUPERSEDED_ROW = {
+  kind: 'superseded', status: 'none', sortTime: '2026-03-29T09:01:00.000Z', localTime: '11:01',
+  detectionKind: 'landing', registration: 'HBTST5', sources: { adsb: true }, detectionIds: { [SUPERSEDED_ID]: true },
+  review: REVIEW,
+};
+const TOW_REF = {
+  type: 'arrival', key: '-Ntow1', dateTime: '2026-03-29T07:20:00.000Z', localTime: '09:20',
+  immatriculation: 'HB-TOW1', landingCount: 1,
+};
+const TOW_ROW = {
+  kind: 'count_differs', status: 'open', sortTime: '2026-03-29T07:10:00.000Z', localTime: '09:10',
+  detectionKind: 'mixed', registration: 'HBTOW1', sources: { ogn: true },
+  detectionIds: { [TOW_IDS[0]]: true, [TOW_IDS[1]]: true }, counts: { recordedLandings: 1, detectedLandings: 4 },
+  towPlane: true, movements: { 'arrivals_-Ntow1': TOW_REF },
+};
+
+// What the database holds for the day, with the fields the answer leaves out.
+const STORED_DAY = {
+  sources: {
+    adsb: {
+      ingestedAt: 1, ingestedBy: { job: 'movement-detection' }, schemaVersion: 1, count: 3,
+      coverage: { ...COVERAGE, complete: true, scannedTraces: 61234, aircraft: 9 },
+    },
+  },
+  detections: {
+    [MISSING_ID]: { source: 'adsb', kind: 'takeoff', registration: 'HBXYZ', review: { status: 'open' } },
+  },
+  match: {
+    seq: 5,
+    computedAt: 1774771200000,
+    summary: SUMMARY,
+    groups: { g1: { detectionIds: { [MISSING_ID]: true } } },
+    movements: { 'arrivals_-Ntow1': { ...TOW_REF, state: 'matched', rowId: 't_HBTOW1' } },
+    rows: {
+      [ROW_ID]: MISSING_ROW,
+      [`s_${SUPERSEDED_ID}`]: {
+        ...SUPERSEDED_ROW,
+        review: { ...REVIEW, history: { h1: { status: 'open', at: 1000, by: BY } } },
+      },
+      t_HBTOW1: TOW_ROW,
+    },
+  },
+};
+const EXPECTED_DAY = {
+  sources: { adsb: { count: 3, coverage: COVERAGE } },
+  match: {
+    summary: SUMMARY,
+    rows: { [ROW_ID]: MISSING_ROW, [`s_${SUPERSEDED_ID}`]: SUPERSEDED_ROW, t_HBTOW1: TOW_ROW },
+  },
+};
+
+// Twelve departures of HBXYZ on twelve days in key order: the oldest two of
+// a pilot the newest ten do not hold, then three pilots; one anonymized
+// arrival and a movement of another aircraft.
+const PILOTS = {
+  old: { firstname: 'Otto', lastname: 'Alt', email: 'otto@example.com' },
+  erika: { firstname: 'Erika', lastname: 'Muster', email: 'erika@example.com' },
+  hans: { firstname: 'Hans', lastname: 'Test', email: 'hans@example.com' },
+  max: { firstname: 'Max', lastname: 'Beispiel' },
+};
+const OWNER_OF_DAY = ['old', 'old', 'max', 'max', 'hans', 'erika', 'max', 'hans', 'hans', 'erika', 'hans', 'erika'];
+const hintDay = day => `2026-03-${String(day).padStart(2, '0')}`;
+function hintMovements() {
+  const departures = {};
+  OWNER_OF_DAY.forEach((pilot, i) => {
+    departures[`-Nh${String(i + 1).padStart(2, '0')}`] = {
+      dateTime: `${hintDay(i + 1)}T10:00:00.000Z`, immatriculation: 'HBXYZ', phone: PHONE, ...PILOTS[pilot],
+    };
+  });
+  departures['-Nh99'] = {
+    dateTime: '2026-03-20T10:00:00.000Z', immatriculation: 'HBABC', phone: PHONE,
+    firstname: 'Fritz', lastname: 'Fremd', email: 'fritz@example.com',
+  };
+  return departures;
+}
+const EXPECTED_HINTS = [
+  { ...PILOTS.erika, lastDate: hintDay(12) },
+  { ...PILOTS.hans, lastDate: hintDay(11) },
+  { ...PILOTS.max, lastDate: hintDay(7) },
+];
+
+const CANDIDATE_PERSON = { firstname: 'Cora', lastname: 'Kandidat', email: 'cora@example.com', phone: PHONE };
+const CANDIDATE_DEPARTURES = {
+  '-Nc0': { dateTime: '2026-03-28T22:59:59.999Z', immatriculation: 'HBTST1', runway: '30', departureRoute: 'W', ...CANDIDATE_PERSON },
+  '-Nc1': { dateTime: '2026-03-28T23:00:00.000Z', immatriculation: 'HBTST2', runway: '30', departureRoute: 'W', ...CANDIDATE_PERSON },
+  '-Nc4': { dateTime: '2026-03-29T12:00:00.000Z', anonymized: true },
+};
+const CANDIDATE_ARRIVALS = {
+  '-Nc2': {
+    dateTime: '2026-03-29T21:59:59.999Z', immatriculation: 'HBTST3', arrivalRoute: 'circuits', landingCount: 3,
+    ...CANDIDATE_PERSON,
+  },
+  '-Nc3': { dateTime: '2026-03-29T22:00:00.000Z', immatriculation: 'HBTST4', arrivalRoute: 'N', ...CANDIDATE_PERSON },
+  '-Nh00': { dateTime: '2026-03-05T10:00:00.000Z', immatriculation: 'HBXYZ', anonymized: true },
+};
+const EXPECTED_CANDIDATES = [
+  { type: 'departure', key: '-Nc1', time: '00:00', immatriculation: 'HBTST2', runway: '30', route: 'W' },
+  { type: 'arrival', key: '-Nc2', time: '23:59', immatriculation: 'HBTST3', route: 'circuits', landingCount: 3 },
+];
+
+const TOKEN_CLAIMS = {
+  'admin-uid': { email: 'admin@example.com', email_verified: true },
+  'noflag-uid': { email: 'noflag@example.com', email_verified: true },
+  'stale-uid': { email: 'stale@example.com', email_verified: true },
+  'pilot-uid': { email: 'pilot@example.com', email_verified: true },
+  guest: {},
+};
+const fakeAuth = () => ({
+  verifyIdToken: async token => {
+    const uid = String(token).replace(/^token-/, '');
+    if (!token.startsWith('token-') || !TOKEN_CLAIMS[uid]) {
+      throw Object.assign(new Error('Decoding Firebase ID token failed.'), { code: 'auth/argument-error' });
+    }
+    return { uid, ...TOKEN_CLAIMS[uid] };
+  },
+});
+
+const isDataPath = p => /^\/?(movementDetections|departures|arrivals)(\/|$)/.test(String(p));
+const normalized = p => `/${String(p).replace(/^\/+/, '')}`;
+
+async function testRoutes() {
+  console.log('the operator check routes end to end (lsze test)');
+  const express = fromFunctions('express');
+  const { initializeApp, deleteApp } = fromFunctions('firebase-admin/app');
+  const { getDatabase } = fromFunctions('firebase-admin/database');
+  const { listen } = require('../../functions/api/http/testing/listen');
+  const { registerOperatorCheckRoutes } = require('../../functions/movementDetections');
+
+  const namespace = 'demo-operator-check-routes';
   const env = await initializeTestEnvironment({
-    projectId: 'demo-movement-detections',
-    database: { rules: JSON.stringify(rules) },
+    projectId: namespace,
+    database: { rules: JSON.stringify(rulesOf('lsze', 'test')) },
+  });
+  const credential = { getAccessToken: async () => ({ access_token: 'owner', expires_in: 3600 }) };
+  const adminApp = initializeApp({ projectId: namespace, databaseURL: `https://${namespace}.firebaseio.com`, credential }, namespace);
+  const adminDb = getDatabase(adminApp);
+
+  await adminDb.ref().set({
+    admins: { 'admin-uid': true, 'noflag-uid': true, 'stale-uid': false, guest: true },
+    logins: {
+      'admin-uid': { admin: true, movementDetectionVisible: true },
+      'noflag-uid': { admin: true },
+      'stale-uid': { admin: true, movementDetectionVisible: true },
+      'pilot-uid': { movementDetectionVisible: true },
+      guest: { movementDetectionVisible: true },
+    },
+    movementDetections: { days: { [DST_DATE]: STORED_DAY }, recomputeSeq: 5 },
+    departures: { ...hintMovements(), ...CANDIDATE_DEPARTURES },
+    arrivals: CANDIDATE_ARRIVALS,
   });
 
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.database();
-    await set(ref(db, 'admins/admin-uid'), true);
-    await set(ref(db, 'logins/admin-uid/movementDetectionVisible'), true);
-    await set(ref(db, 'admins/other-admin-uid'), true);
-    await set(ref(db, 'logins/other-admin-uid/admin'), true);
-    await set(ref(db, 'admins/stale-admin-uid'), false);
-    await set(ref(db, 'logins/stale-admin-uid/movementDetectionVisible'), true);
-    await set(ref(db, 'logins/pilot-uid/movementDetectionVisible'), true);
-    await set(ref(db, DAY), {
-      sources: { adsb: { ingestedAt: 1, schemaVersion: 1, count: 1 } },
-      detections: { adsb_icao_4b0001_T_1: { source: 'adsb', kind: 'takeoff', time: '2026-07-14T08:00:00.000Z' } },
-      match: { computedAt: 1, summary: { detected: 1 } },
+  // The server's database handle records every path it opens: the auth and
+  // the adapters alike.
+  const paths = [];
+  const recordingDb = {
+    ref: p => {
+      paths.push(normalized(p === undefined ? '' : p));
+      return adminDb.ref(p);
+    },
+  };
+  const api = express();
+  registerOperatorCheckRoutes(api, buildServerConfigFor('lsze', 'test'), { auth: fakeAuth, db: () => recordingDb });
+  const server = await listen(api);
+
+  const request = async (route, token) => {
+    const response = await server.request(route, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
-    await set(ref(db, 'movementDetections/aircraftAddresses/icao_4b0001'), { registration: 'HBXYZ', at: 1 });
-    await set(ref(db, 'movementDetections/ognDays/2026-07-14'), true);
-    await set(ref(db, 'serviceTokens/movementDetection'), { sha256: '0'.repeat(64) });
+    const text = await response.text();
+    return { status: response.status, text, body: text ? JSON.parse(text) : null };
+  };
+  const asAdmin = route => request(route, 'token-admin-uid');
+  const BASE = '/api/app/movement-detections';
+
+  await check('the day answer holds only the whitelisted fields', async () => {
+    const { status, body, text } = await asAdmin(`${BASE}/days/${DST_DATE}`);
+    assert.strictEqual(status, 200, text);
+    assert.deepStrictEqual(body, { date: DST_DATE, version: 5, day: EXPECTED_DAY });
+    ['detections', 'groups', 'computedAt', '"seq"', 'ingestedBy', 'history', 'schemaVersion', 'scannedTraces']
+      .forEach(word => assert.ok(!text.includes(word), `answer contains ${word}`));
   });
 
-  const admin = env.authenticatedContext('admin-uid', { email: 'admin@example.ch' }).database();
-  const otherAdmin = env.authenticatedContext('other-admin-uid', { email: 'other@example.ch' }).database();
-  const staleAdmin = env.authenticatedContext('stale-admin-uid', { email: 'old@example.ch' }).database();
-  const pilot = env.authenticatedContext('pilot-uid', { email: 'pilot@example.ch' }).database();
-  const anon = env.unauthenticatedContext().database();
+  await check('the version route answers the stored seq', async () => {
+    const { status, body } = await asAdmin(`${BASE}/days/${DST_DATE}/version`);
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(body, { date: DST_DATE, version: 5 });
+  });
 
-  console.log('movement detections (lsze test)');
-  await expect('admin reads a day', true, get(ref(admin, DAY)));
-  await expect('admin reads the match of a day', true, get(ref(admin, `${DAY}/match/summary`)));
-  await expect('admin cannot list all days', false, get(ref(admin, 'movementDetections/days')));
-  await expect('admin cannot read the address memory', false, get(ref(admin, 'movementDetections/aircraftAddresses')));
-  await expect('admin cannot read the OGN day index', false, get(ref(admin, 'movementDetections/ognDays')));
-  await expect('admin cannot write a review', false, set(ref(admin, `${DAY}/detections/adsb_icao_4b0001_T_1/review/status`), 'done'));
-  await expect('admin cannot write the match', false, update(ref(admin, `${DAY}/match`), { computedAt: 2 }));
-  await expect('admin without movementDetectionVisible cannot read a day', false, get(ref(otherAdmin, DAY)));
-  await expect('admin cannot set movementDetectionVisible', false,
-    set(ref(otherAdmin, 'logins/other-admin-uid/movementDetectionVisible'), true));
-  await expect('disabled (false) admin cannot read a day', false, get(ref(staleAdmin, DAY)));
-  await expect('pilot with movementDetectionVisible cannot read a day', false, get(ref(pilot, DAY)));
-  await expect('pilot cannot write a detection', false, set(ref(pilot, `${DAY}/detections/x`), { source: 'adsb' }));
-  await expect('unauthenticated cannot read a day', false, get(ref(anon, DAY)));
+  await check('a recompute bumps the version of the day and of the version route', async () => {
+    await adminDb.ref(`${DST_DAY}/match/seq`).set(6);
+    assert.deepStrictEqual((await asAdmin(`${BASE}/days/${DST_DATE}/version`)).body, { date: DST_DATE, version: 6 });
+    assert.strictEqual((await asAdmin(`${BASE}/days/${DST_DATE}`)).body.version, 6);
+  });
 
-  // The hash of the job's service token is written by the workflow with the
-  // admin credentials and read by the functions only.
-  console.log('service tokens');
-  for (const [name, db] of [['admin', admin], ['pilot', pilot], ['unauthenticated', anon]]) {
-    await expect(`${name} cannot read the token hash`, false, get(ref(db, 'serviceTokens/movementDetection')));
-    await expect(`${name} cannot write the token hash`, false, set(ref(db, 'serviceTokens/movementDetection'), { sha256: '1'.repeat(64) }));
+  await check('a day without detections answers null', async () => {
+    assert.deepStrictEqual((await asAdmin(`${BASE}/days/2026-03-30`)).body, { date: '2026-03-30', version: null, day: null });
+    assert.deepStrictEqual((await asAdmin(`${BASE}/days/2026-03-30/version`)).body, { date: '2026-03-30', version: null });
+  });
+
+  await check('the row route answers the detection ids and the prefill only', async () => {
+    const { status, body } = await asAdmin(`${BASE}/days/${DST_DATE}/rows/${ROW_ID}`);
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(body, { row: { detectionIds: { [MISSING_ID]: true }, prefill: PREFILL } });
+  });
+
+  await check('the row route answers 404 for a missing row', async () => {
+    const { status, body } = await asAdmin(`${BASE}/days/${DST_DATE}/rows/x_missing`);
+    assert.strictEqual(status, 404);
+    assert.deepStrictEqual(body, { error: { code: 'not-found', message: 'Not found', details: { reason: 'not-found' } } });
+  });
+
+  await check('the pilot hints come from the newest ten movements, newest first, without phone', async () => {
+    const { status, body, text } = await asAdmin(`${BASE}/pilot-hints?registration=hb-xyz`);
+    assert.strictEqual(status, 200, text);
+    assert.deepStrictEqual(body, { hints: EXPECTED_HINTS });
+    ['Otto', 'otto@example.com', 'Fritz', 'phone', PHONE].forEach(word => assert.ok(!text.includes(word), `answer contains ${word}`));
+  });
+
+  await check('the link candidates are the movements of the 23-hour day, in order', async () => {
+    const { status, body, text } = await asAdmin(`${BASE}/days/${DST_DATE}/link-candidates`);
+    assert.strictEqual(status, 200, text);
+    assert.deepStrictEqual(body, { date: DST_DATE, candidates: EXPECTED_CANDIDATES });
+    ['Cora', 'Kandidat', 'cora@example.com', 'phone', PHONE, '-Nc0', '-Nc3', '-Nc4']
+      .forEach(word => assert.ok(!text.includes(word), `answer contains ${word}`));
+  });
+
+  await expectRefused('the same admin is refused a direct read of the day',
+    get(ref(env.authenticatedContext('admin-uid', TOKEN_CLAIMS['admin-uid']).database(), DST_DAY)));
+
+  const DENIED = { error: { code: 'permission-denied', message: 'Not available', details: { reason: 'movement-detection-not-visible' } } };
+  const ADMINS_ONLY = { error: { code: 'permission-denied', message: 'Admins only', details: { reason: 'admin-required' } } };
+  const SHARED = { error: { code: 'permission-denied', message: 'Not available', details: { reason: 'shared-session' } } };
+  const ROUTES = [
+    `${BASE}/days/${DST_DATE}`,
+    `${BASE}/days/${DST_DATE}/version`,
+    `${BASE}/days/${DST_DATE}/rows/${ROW_ID}`,
+    `${BASE}/pilot-hints?registration=HBXYZ`,
+    `${BASE}/days/${DST_DATE}/link-candidates`,
+  ];
+  const REFUSED = [
+    ['the admin without the flag', 'token-noflag-uid', 403, DENIED, ['/admins/noflag-uid', '/logins/noflag-uid/movementDetectionVisible']],
+    ['the disabled admin', 'token-stale-uid', 403, ADMINS_ONLY, ['/admins/stale-uid']],
+    ['the pilot with the flag', 'token-pilot-uid', 403, ADMINS_ONLY, ['/admins/pilot-uid']],
+    ['the guest listed in /admins', 'token-guest', 403, SHARED, ['/admins/guest']],
+    ['an unknown token', 'not-a-token', 401, null, []],
+  ];
+  for (const [name, token, status, body, opened] of REFUSED) {
+    for (const route of ROUTES) {
+      await check(`${name} is refused ${route} and the server reads no data`, async () => {
+        paths.length = 0;
+        const answer = await request(route, token);
+        assert.strictEqual(answer.status, status, answer.text);
+        if (body) {
+          assert.deepStrictEqual(answer.body, body);
+        }
+        assert.deepStrictEqual(paths.filter(isDataPath), []);
+        assert.deepStrictEqual(paths, opened);
+      });
+    }
   }
 
+  await server.close();
+  await deleteApp(adminApp);
   await env.cleanup();
+}
+
+(async () => {
+  await check('the routes run end to end', testRoutes);
+
   if (failures > 0) {
-    console.error(`\n${failures} rule assertion(s) failed`);
+    console.error(`\n${failures} movement detection assertion(s) failed`);
     process.exit(1);
   }
-  console.log('\nAll movement detection rule assertions passed');
+  console.log('\nAll movement detection route assertions passed');
 })().catch((e) => {
   console.error(e);
   process.exit(1);

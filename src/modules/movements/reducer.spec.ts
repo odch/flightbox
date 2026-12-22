@@ -24,7 +24,12 @@ const INITIAL_STATE = {
     onlyWithoutAssociatedMovement: false
   },
   previousFilter: null,
-  deletedKeys: {}
+  deletedKeys: {},
+  // The window of the list API: the cursor of the next older page, whether
+  // a filtered span was cut, and the change marker the rows were read at.
+  next: null,
+  truncated: false,
+  version: null
 };
 
 describe('modules', () => {
@@ -177,6 +182,18 @@ describe('modules', () => {
           expect(newState.loading).toEqual(false);
           expect(newState.data).toEqual(newMovements);
         });
+
+        it('clears an earlier loading failure: the rows on screen are current', () => {
+          const state = {loading: false, loadingFailed: true, deletedKeys: {}, data: new ImmutableItemsArray([])};
+          const rows = new ImmutableItemsArray([{
+            key: 'dep1', type: 'departure', immatriculation: 'HBKOF', date: '2017-04-28', time: '14:00'
+          }]);
+
+          const newState = reducer(state as any, actions.setMovements(rows));
+
+          expect(newState.loadingFailed).toEqual(false);
+          expect(newState.data).toEqual(rows);
+        });
       });
 
       describe('movementByKeyUnavailable', () => {
@@ -253,6 +270,79 @@ describe('modules', () => {
           state = reducer(state, actions.saveMovementSuccess('key-3', values));
 
           expect(state.lastSaved).toEqual({...values, key: 'key-3'});
+        });
+      });
+
+      describe('setAssociatedMovements', () => {
+        const before = {
+          ...INITIAL_STATE,
+          associatedMovements: {
+            departures: {d1: {type: 'arrival', key: 'a1'}, d2: null},
+            arrivals: {a9: {type: 'none'}},
+          },
+        };
+
+        it('replaces both maps when asked to (a new window)', () => {
+          const associatedMovements = {
+            departures: {d3: {type: 'arrival'}},
+            arrivals: {},
+          };
+
+          const state = reducer(before as any, actions.setAssociatedMovements(associatedMovements, true));
+
+          expect(state.associatedMovements).toEqual(associatedMovements);
+        });
+
+        it('merges per type otherwise (an older page appended), the new entry winning', () => {
+          const state = reducer(before as any, actions.setAssociatedMovements({
+            departures: {d2: {type: 'arrival', key: 'a2'}, d4: null},
+            arrivals: {a5: {type: 'departure'}},
+          }, false));
+
+          expect(state.associatedMovements).toEqual({
+            departures: {d1: {type: 'arrival', key: 'a1'}, d2: {type: 'arrival', key: 'a2'}, d4: null},
+            arrivals: {a9: {type: 'none'}, a5: {type: 'departure'}},
+          });
+        });
+
+        it('keeps the rest of the state', () => {
+          const state = reducer(before as any, actions.setAssociatedMovements({departures: {}, arrivals: {}}, true));
+
+          expect({...state, associatedMovements: before.associatedMovements}).toEqual(before);
+        });
+      });
+
+      describe('setMovementListWindow', () => {
+        it('sets the cursor, the truncation and the version', () => {
+          const state = reducer({...INITIAL_STATE} as any,
+            actions.setMovementListWindow({next: 1491912000000, truncated: true, version: 7}));
+
+          expect(state.next).toEqual(1491912000000);
+          expect(state.truncated).toEqual(true);
+          expect(state.version).toEqual(7);
+        });
+
+        it('keeps the version when none is given (an older page appended)', () => {
+          const before = {...INITIAL_STATE, next: 1491912000000, truncated: true, version: 7};
+
+          const state = reducer(before as any, actions.setMovementListWindow({next: null, truncated: false}));
+
+          expect(state).toEqual({...before, next: null, truncated: false, version: 7});
+        });
+
+        it('takes a version of 0', () => {
+          const state = reducer({...INITIAL_STATE, version: 3} as any,
+            actions.setMovementListWindow({next: null, truncated: false, version: 0}));
+
+          expect(state.version).toEqual(0);
+        });
+      });
+
+      describe('removed live listener actions', () => {
+        it('are no longer exported', () => {
+          const exported = actions as Record<string, unknown>;
+          ['MOVEMENT_ADDED', 'MOVEMENT_CHANGED', 'MOVEMENT_DELETED', 'movementAdded', 'movementChanged',
+            'movementDeleted'].forEach(name => expect(exported[name]).toBeUndefined());
         });
       });
 

@@ -1,21 +1,23 @@
 'use strict';
 
+const { EMAIL_PATTERN } = require('../../auth/signInEmail');
 const { REASONS } = require('./reasons');
-const { isPlainObject, hasOwn, ownValue } = require('./normalize');
+const { isPlainObject, hasOwn, ownValue, normalizeValue } = require('./normalize');
 
-// Mirrors the `.validate` rules of `departures/$id` and `arrivals/$id` in
-// firebase-rules-template.json, as processed per project by
-// tasks/processFirebaseRules.js. Like the database it validates:
+// What a valid movement is. It began as a copy of the `.validate` rules of
+// `departures/$id` and `arrivals/$id`, which checked the clients' writes
+// until PR I3c; since then the API is the only writer and this is the
+// check. Like those rules it validates:
 //  - the required children on the whole resulting movement, on every write;
 //  - each written field (and the $other whitelist) only when it is written:
 //    the database does not re-validate stored siblings an update leaves
 //    untouched, so a legacy value elsewhere in the movement does not block
-//    e.g. setting the payment method.
-// Removed fields (null) are not validated, as in the database.
+//    e.g. a change of the remarks.
+// Removed fields (null) are not validated, except the
+// payment method of an arrival, which no client may remove.
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const DURATION = /^\d{2}:\d{2}$/;
-const EMAIL = /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,4}$/;
 
 const PAYMENT_METHODS = Object.freeze([
   'card', 'checkout', 'cash', 'card_external', 'twint_external', 'invoice',
@@ -27,15 +29,15 @@ const CIRCUITS = 'circuits';
 const AIRCRAFT_DATA_SOURCES = Object.freeze(['manual', 'registry']);
 
 // Realtime Database keys: non-empty, at most 768 UTF-8 bytes, none of
-// . $ # [ ] / and no ASCII control characters. The SDKs refuse such keys
-// before the rules run; the Admin SDK writer must not get them either.
+// . $ # [ ] / and no ASCII control characters. The client SDKs refuse such
+// keys; the Admin SDK writer must not get them either.
 const INVALID_KEY_CHARS = /[.$#[\]/\u0000-\u001f\u007f]/;
 const MAX_KEY_BYTES = 768;
 
-// Deliberately stricter than the rules, which accept this key where extra
-// children are allowed (inside paymentMethod; at the top level $other
-// rejects it): no client sends it, and stored it would let any reader that
-// copies keys with `object[key] = value` replace that object's prototype.
+// Refused also where extra children are allowed (inside paymentMethod; at
+// the top level only the listed fields are): no client sends it, and
+// stored it would let any reader that copies keys with
+// `object[key] = value` replace that object's prototype.
 const PROTO_KEY = '__proto__';
 
 // Pure JS (no Buffer/TextEncoder) so it runs unchanged in every runtime.
@@ -103,8 +105,7 @@ const anyNumber = number();
 const oneOf = listOf => (value, { policy }) =>
   (listOf(policy).includes(value) ? null : REASONS.NOT_ALLOWED);
 
-// 'circuits' is always allowed for a movement from/to this aerodrome itself
-// (processFirebaseRules.js processRoute).
+// 'circuits' is always allowed for a movement from/to this aerodrome itself.
 const route = listOf => (value, { movement, policy }) => {
   if (listOf(policy).includes(value)) {
     return null;
@@ -119,7 +120,7 @@ const route = listOf => (value, { movement, policy }) => {
 };
 
 // A carriage voucher answer is only required with passengers; without
-// passengers the rule accepts any value.
+// passengers any value is accepted.
 const carriageVoucher = (value, { movement }) =>
   (ownValue(movement, 'passengerCount') === 0 || value === 'yes' || value === 'no' ? null : REASONS.NOT_ALLOWED);
 
@@ -139,9 +140,33 @@ const customsFormUrl = (value, { context }) => {
 
 const invoiceRecipientName = string(200);
 
-// Children other than method and invoiceRecipientName are allowed (the
-// client adds `status: 'pending'` for online payments).
-const paymentMethod = value => {
+// The fields of a payment method only the server sets.
+const SERVER_PAYMENT_FIELDS = Object.freeze(['method', 'status', 'invoiceRecipientName']);
+
+const storedPaymentMethodOf = context => normalizeValue(ownValue(context.existing || {}, 'paymentMethod'));
+
+// Whether a payment method written over the stored one leaves the server's
+// fields as they are (other children are not compared).
+function samePaymentMethod(before, after) {
+  const stored = normalizeValue(before);
+  const written = normalizeValue(after);
+  if (stored === null || written === null) {
+    return stored === written;
+  }
+  if (!isPlainObject(stored) || !isPlainObject(written)) {
+    return stored === written;
+  }
+  return SERVER_PAYMENT_FIELDS.every(field => (ownValue(stored, field) ?? null) === (ownValue(written, field) ?? null));
+}
+
+// Children other than method, status and invoiceRecipientName are allowed.
+// Those three are the server's (the payment API, which records the method,
+// and updateArrivalPaymentStatus, which completes a card payment): a client
+// may only rewrite them unchanged, e.g. an edit form sending the whole
+// arrival back. Without a
+// stored movement in the context (a create, or a caller that did not pass
+// it) nothing counts as stored, so setting one is refused.
+const paymentMethod = (value, { context }) => {
   if (!isPlainObject(value)) {
     return REASONS.NOT_AN_OBJECT;
   }
@@ -157,13 +182,26 @@ const paymentMethod = value => {
       errors.push({ field: 'paymentMethod.invoiceRecipientName', reason });
     }
   }
-  return errors.length > 0 ? errors : null;
+  if (errors.length > 0) {
+    return errors;
+  }
+  return samePaymentMethod(storedPaymentMethodOf(context), value) ? null : REASONS.NOT_ALLOWED;
 };
+
+// A write that removes the stored payment method of an arrival (null), which
+// the field checks above do not see: removed fields are not validated.
+function paymentMethodRemoval(schema, movement, written, context) {
+  const removes = hasOwn(schema.fields, 'paymentMethod')
+    && written.includes('paymentMethod')
+    && !isPresent(movement, 'paymentMethod')
+    && storedPaymentMethodOf(context) !== null;
+  return removes ? [{ field: 'paymentMethod', reason: REASONS.NOT_ALLOWED }] : [];
+}
 
 const COMMON_FIELDS = {
   aircraftType: string(20, { nonEmpty: true }),
   dateTime: matching(ISO_DATE_TIME),
-  email: matching(EMAIL, 254),
+  email: matching(EMAIL_PATTERN, 254),
   firstname: string(100, { nonEmpty: true }),
   flightType: oneOf(policy => policy.flightTypes),
   immatriculation: string(20, { nonEmpty: true }),
@@ -241,9 +279,8 @@ function schemaFor(type) {
 }
 
 /**
- * The fields a movement of `type` may store, as the database rules list
- * them (the schema mirrors the template's children). Throws a TypeError for
- * an unknown type.
+ * The fields a movement of `type` may store (the schema's). Throws a
+ * TypeError for an unknown type.
  */
 function movementFieldNames(type) {
   return Object.freeze(Object.keys(schemaFor(type).fields));
@@ -281,7 +318,10 @@ function checkField(schema, field, args) {
  * prepareWrite), `policy` comes from buildMovementPolicy. `context`:
  *  - customsBaseUrl: settings/customsDeclarationApp/baseUrl, if configured;
  *  - writtenFields: the top-level fields this write sets or removes; omitted,
- *    every field of the movement counts as written (a create).
+ *    every field of the movement counts as written (a create);
+ *  - existing: the stored movement of an update; null or omitted for a
+ *    create (nothing stored). The payment method may only be rewritten
+ *    unchanged over the stored one.
  * Returns a list of {field, reason}, empty when the movement is valid.
  */
 function validateMovement(type, movement, policy, context = {}) {
@@ -297,7 +337,18 @@ function validateMovement(type, movement, policy, context = {}) {
     .filter(field => isPresent(movement, field))
     .sort()
     .flatMap(field => checkField(schema, field, args));
-  return [...missingRequired(schema, movement), ...fieldErrors];
+  // A removal is not checked like a field, but its key is sent to the
+  // database all the same (as null in the update).
+  const removalKeyErrors = written
+    .filter(field => !isPresent(movement, field) && !isValidKey(field))
+    .sort()
+    .map(field => ({ field, reason: REASONS.INVALID_KEY }));
+  return [
+    ...missingRequired(schema, movement),
+    ...fieldErrors,
+    ...removalKeyErrors,
+    ...paymentMethodRemoval(schema, movement, written, context),
+  ];
 }
 
 module.exports = { validateMovement, movementFieldNames, MOVEMENT_TYPES, PAYMENT_METHODS };

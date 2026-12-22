@@ -12,7 +12,7 @@ const mapStateToProps = (state: RootState, ownProps: OwnProps) => ({
   customs: state.customs,
   aerodromes: state.aerodromes,
   // The logins with read access see the movements of others too, but may
-  // change only their own (as the database rules)
+  // change only their own (as the movement API)
   readOnly: !mayChangeMovement(state.auth.data as MovementChanger | undefined, ownProps.data),
 });
 

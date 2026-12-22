@@ -5,9 +5,6 @@ const { isoUtcToLocal } = require('../../functions/reports/airstat/zurichTime');
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 24 * 3600 * 1000;
 const MAX_ADSB_DAYS = 5;
-// OGN runs at 21:07 UTC; the Zurich date of `now - 4 h` still selects the
-// intended day when GitHub starts the scheduled run up to ~4 h late.
-const OGN_DEFAULT_LAG_MS = 4 * 3600 * 1000;
 
 class UsageError extends Error {
   constructor(message) {
@@ -47,12 +44,25 @@ function addDays(date, days) {
   return isoOfMs(Date.parse(`${date}T00:00:00.000Z`) + days * DAY_MS).slice(0, 10);
 }
 
-function defaultDate(source, now) {
+// Whether OGN events of local day `date` may still be fetched: the day
+// ended less than maxAgeH hours ago (or has not ended yet).
+const ognFetchable = (date, now, maxAgeH) => endOfLocalDayMs(date) >= now - maxAgeH * 3600 * 1000;
+
+/**
+ * The days a run without --date processes. ADS-B: the previous UTC day.
+ * OGN: yesterday and today (Zurich), as far as they are fetchable. The API
+ * replaces only the detections inside the window an OGN fetch covers (the
+ * last maxAgeH hours of the day), so the fetches of the runs add up: a day
+ * is complete once some run fetched it within maxAgeH hours after its end,
+ * whenever the runs start.
+ */
+function defaultDates(source, now, maxAgeH) {
   if (source === 'adsb') {
-    return isoOfMs(now - DAY_MS).slice(0, 10);
+    return [isoOfMs(now - DAY_MS).slice(0, 10)];
   }
   if (source === 'ogn') {
-    return isoUtcToLocal(isoOfMs(now - OGN_DEFAULT_LAG_MS)).date;
+    const today = isoUtcToLocal(isoOfMs(now)).date;
+    return [addDays(today, -1), today].filter(date => ognFetchable(date, now, maxAgeH));
   }
   throw new UsageError(`unknown source: ${source}`);
 }
@@ -67,10 +77,18 @@ function checkDate(value) {
 // Returns the list of dates to process; throws UsageError (exit code 2).
 function parseDateArg(arg, { source, now, maxAgeH }) {
   if (arg === undefined || arg === null || arg === '') {
-    return [defaultDate(source, now)];
+    return defaultDates(source, now, maxAgeH);
   }
   if (typeof arg !== 'string') {
     throw new UsageError('invalid date argument');
+  }
+  if (source === 'adsb' && arg.includes(',')) {
+    // A list of days, e.g. the days the plan job found due.
+    const dates = [...new Set(arg.split(',').map(checkDate))].sort();
+    if (dates.length > MAX_ADSB_DAYS) {
+      throw new UsageError(`at most ${MAX_ADSB_DAYS} days per run`);
+    }
+    return dates;
   }
   const parts = arg.split('..');
   if (parts.length > 2) {
@@ -100,7 +118,7 @@ function parseDateArg(arg, { source, now, maxAgeH }) {
     if (date > today) {
       throw new UsageError(`date is in the future: ${date}`);
     }
-    if (endOfLocalDayMs(date) < now - maxAgeH * 3600 * 1000) {
+    if (!ognFetchable(date, now, maxAgeH)) {
       throw new UsageError(`OGN data older than ${maxAgeH} h cannot be fetched`);
     }
     return [date];
@@ -114,6 +132,7 @@ module.exports = {
   localDateOf,
   isValidDate,
   endOfLocalDayMs,
-  defaultDate,
+  addDays,
+  defaultDates,
   parseDateArg,
 };

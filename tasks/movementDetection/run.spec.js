@@ -20,7 +20,8 @@ const archiveOf = date => {
   return archives[date];
 };
 
-// Serves the synthetic archive of any date, the OGN logbook and the API.
+// Serves the synthetic archive of any date, the OGN logbook (that of
+// 2026-07-14; other days are empty) and the API.
 function fakeServer({ ingest = () => response(200, { json: { stored: 2, carried: 0, superseded: 0, removed: 0 } }), logbook } = {}) {
   const calls = [];
   const fetch = async (url, init = {}) => {
@@ -29,7 +30,8 @@ function fakeServer({ ingest = () => response(200, { json: { stored: 2, carried:
       return ingest(url, init);
     }
     if (url.startsWith('https://flightbook.glidernet.org/')) {
-      return response(200, { text: JSON.stringify(logbook) });
+      const book = url.endsWith('/2026-07-14') ? logbook : { devices: [], flights: [] };
+      return response(200, { text: JSON.stringify(book) });
     }
     const match = /(\d{4})\.(\d{2})\.(\d{2})-planes/.exec(url);
     if (!match) {
@@ -221,13 +223,20 @@ describe('tasks', () => {
       }
     });
 
-    it('fetches the OGN day and PUTs it', async () => {
+    it('fetches yesterday and today from OGN and PUTs both', async () => {
       const fetch = fakeServer({ logbook: LOGBOOK });
       const t = setup({ argv: [...BASE, '--source', 'ogn'], now: '2026-07-14T21:07:00Z', fetch });
       await expect(t.run()).resolves.toBe(0);
-      const ogn = fetch.calls.find(c => c.url.startsWith('https://flightbook.glidernet.org/'));
-      expect(ogn.url).toBe('https://flightbook.glidernet.org/api/logbook/LSZE/2026-07-14');
-      const body = JSON.parse(fetch.puts()[0].init.body);
+      expect(fetch.calls.filter(c => c.url.startsWith('https://flightbook.glidernet.org/')).map(c => c.url)).toEqual([
+        'https://flightbook.glidernet.org/api/logbook/LSZE/2026-07-13',
+        'https://flightbook.glidernet.org/api/logbook/LSZE/2026-07-14',
+      ]);
+      expect(fetch.puts().map(c => c.url)).toEqual([
+        expect.stringMatching(/\/2026-07-13\/ogn$/),
+        expect.stringMatching(/\/2026-07-14\/ogn$/),
+      ]);
+      expect(JSON.parse(fetch.puts()[0].init.body).detections).toEqual([]);
+      const body = JSON.parse(fetch.puts()[1].init.body);
       expect(body.coverage).toEqual({
         kind: 'fetched', fetchedAt: '2026-07-14T21:07:00.000Z', complete: true, flights: 1, devicesDropped: 0,
       });

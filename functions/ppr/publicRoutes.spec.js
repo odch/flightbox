@@ -37,7 +37,9 @@ jest.mock('../api/fbAuth', () => ({
 const APP_ORIGINS = ['https://lspl-test.web.app', 'https://lspl-test.firebaseapp.com', 'https://ppr.flugplatz.example']
 jest.mock('./deployConfig', () => ({ pprAppOrigins: () => APP_ORIGINS }))
 
-const router = require('./publicRoutes')
+const router = require('./publicRoutes').createPublicPprRouter({
+  authMode: 'firebase', fbAuth: require('../api/fbAuth').fbAuth
+})
 const deps = require('./deps')
 
 const KEY = '-NxAbC_12'
@@ -343,6 +345,8 @@ describe('PPR routes without login', () => {
         // e.g. a password set on the shared user 'guest', which would outlive
         // a renewal of the guest access token
         ['the user \'guest\' signed in with a password', { uid: 'guest', provider: 'password' }],
+        // only an instance session (session mode) may carry 'session'
+        ['a guest with the sign-in provider of the instance sessions', { uid: 'guest', provider: 'session' }],
         ['an anonymous session', { uid: 'anon-1', provider: 'anonymous' }],
       ])('refuses %s', async (name, session) => {
         mockSession = session

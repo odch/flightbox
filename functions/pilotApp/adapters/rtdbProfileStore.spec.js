@@ -5,15 +5,16 @@ jest.mock('firebase-admin/auth', () => ({ getAuth: jest.fn() }));
 jest.mock('firebase-admin/database', () => ({ getDatabase: jest.fn() }));
 
 const { createRtdbProfileStore } = require('./rtdbProfileStore');
+const { createAppUsers } = require('../../api/appUser');
+const { createMemoryRtdb } = require('../../testing/memoryRtdb');
 
-// Values by path, as the Admin SDK reads them; updates recorded by path.
-function fakeDb(data, updates = []) {
+const firebaseAppUsers = auth => createAppUsers({ authMode: 'firebase', auth });
+
+// Values by path, as the Admin SDK reads them.
+function fakeDb(data) {
   return {
     ref: jest.fn(path => ({
       once: async () => ({ val: () => data[path] ?? null }),
-      update: async value => {
-        updates.push({ path, value });
-      },
     })),
   };
 }
@@ -37,7 +38,7 @@ describe('functions', () => {
   describe('pilotApp/adapters/rtdbProfileStore', () => {
     it('takes the Firebase uid of an app caller, without a lookup', async () => {
       const auth = fakeAuth({});
-      const store = createRtdbProfileStore({ db: () => fakeDb({}), auth: () => auth });
+      const store = createRtdbProfileStore({ db: () => fakeDb({}), appUsers: firebaseAppUsers(() => auth) });
 
       expect(await store.appUserUidOf(PILOT)).toBe('pilot-uid');
       expect(auth.getUserByEmail).not.toHaveBeenCalled();
@@ -45,7 +46,7 @@ describe('functions', () => {
 
     it('takes the app user with the same verified e-mail for a caller of the central login', async () => {
       const auth = fakeAuth({ 'pilot@example.com': { uid: 'pilot-uid' } });
-      const store = createRtdbProfileStore({ db: () => fakeDb({}), auth: () => auth });
+      const store = createRtdbProfileStore({ db: () => fakeDb({}), appUsers: firebaseAppUsers(() => auth) });
 
       expect(await store.appUserUidOf(LOGIN_PILOT)).toBe('pilot-uid');
       expect(auth.getUserByEmail).toHaveBeenCalledWith('pilot@example.com');
@@ -56,7 +57,7 @@ describe('functions', () => {
       ['an unverified app user', { 'pilot@example.com': { uid: 'pilot-uid', emailVerified: false } }],
       ['a disabled app user', { 'pilot@example.com': { uid: 'pilot-uid', disabled: true } }],
     ])('finds none for a caller of the central login with %s', async (_, users) => {
-      const store = createRtdbProfileStore({ db: () => fakeDb({}), auth: () => fakeAuth(users) });
+      const store = createRtdbProfileStore({ db: () => fakeDb({}), appUsers: firebaseAppUsers(() => fakeAuth(users)) });
 
       expect(await store.appUserUidOf(LOGIN_PILOT)).toBeNull();
     });
@@ -65,7 +66,7 @@ describe('functions', () => {
     it.each(['guest', 'kiosk'])('finds none for a caller of the central login with the address of the %s user', async uid => {
       const store = createRtdbProfileStore({
         db: () => fakeDb({}),
-        auth: () => fakeAuth({ 'pilot@example.com': { uid } }),
+        appUsers: firebaseAppUsers(() => fakeAuth({ 'pilot@example.com': { uid } })),
       });
 
       expect(await store.appUserUidOf(LOGIN_PILOT)).toBeNull();
@@ -74,7 +75,7 @@ describe('functions', () => {
     it('reads /profiles/<uid> as it is stored', async () => {
       const profile = { firstname: 'Anna', memberNr: '4711' };
       const db = fakeDb({ 'profiles/pilot-uid': profile });
-      const store = createRtdbProfileStore({ db: () => db, auth: () => fakeAuth({}) });
+      const store = createRtdbProfileStore({ db: () => db, appUsers: firebaseAppUsers(() => fakeAuth({})) });
 
       expect(await store.loadProfile('pilot-uid')).toEqual(profile);
       expect(await store.loadProfile('other-uid')).toBeNull();
@@ -83,7 +84,7 @@ describe('functions', () => {
 
     it('reads nothing for a uid that is no database key', async () => {
       const db = fakeDb({});
-      const store = createRtdbProfileStore({ db: () => db, auth: () => fakeAuth({}) });
+      const store = createRtdbProfileStore({ db: () => db, appUsers: firebaseAppUsers(() => fakeAuth({})) });
 
       for (const uid of ['a/b', 'a.b', '', null]) {
         expect(await store.loadProfile(uid)).toBeNull();
@@ -91,28 +92,28 @@ describe('functions', () => {
       expect(db.ref).not.toHaveBeenCalled();
     });
 
-    it('writes as the central sign-in takes the pilot app\'s profile over', async () => {
-      const updates = [];
-      const store = createRtdbProfileStore({ db: () => fakeDb({}, updates), auth: () => fakeAuth({}) });
+    // As the central sign-in writes it (centralSignIn/adapters/
+    // rtdbProfiles.js), but only where a profile is stored already: in one
+    // transaction, never creating one.
+    it('takes the pilot app\'s profile over into a stored profile as the central sign-in does, creating none', async () => {
+      const memory = createMemoryRtdb({ profiles: { 'pilot-uid': { firstname: 'Anna', memberNr: '4711', immatriculation: 'HBABC' } } });
+      const store = createRtdbProfileStore({ db: () => memory, appUsers: firebaseAppUsers(() => fakeAuth({})) });
       const fields = { firstname: 'Anna', lastname: 'Muster', phone: null, aircrafts: [{ immatriculation: 'HBKOF' }] };
+      const options = { email: 'pilot@example.com', now: () => new Date('2026-12-14T09:30:00.000Z') };
 
-      await store.takeOver('pilot-uid', fields, {
-        email: 'pilot@example.com',
-        now: () => new Date('2026-12-14T09:30:00.000Z'),
-      });
+      expect(await store.takeOverExisting('pilot-uid', fields, options)).toBe(true);
+      expect(await store.takeOverExisting('other-uid', fields, options)).toBe(false);
 
-      expect(updates).toEqual([{
-        path: 'profiles/pilot-uid',
-        value: {
-          immatriculation: null,
-          aircraftType: null,
-          mtow: null,
-          aircraftCategory: null,
-          ...fields,
+      expect(memory.read('profiles')).toStrictEqual({
+        'pilot-uid': {
+          firstname: 'Anna',
+          lastname: 'Muster',
+          memberNr: '4711',
+          aircrafts: [{ immatriculation: 'HBKOF' }],
           email: 'pilot@example.com',
           centralProfileSyncedAt: '2026-12-14T09:30:00.000Z',
         },
-      }]);
+      });
     });
   });
 });

@@ -3,7 +3,12 @@ const path = require('path');
 const webpack = require('webpack');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { GenerateSW } = require('workbox-webpack-plugin');
-const { buildCentralSignIn, buildCentralLoginOnly } = require('./tasks/generateServerConfig');
+const {
+  buildCentralSignIn,
+  buildCentralLoginOnly,
+  buildFirebaseAuth,
+  buildFunctionsOrigin,
+} = require('./tasks/generateServerConfig');
 
 const projectName = process.env.npm_config_project || 'lszt';
 
@@ -15,18 +20,27 @@ const env = projectConf.environments[envName];
 const { environments, ...projectConfWithoutEnvironments } = projectConf;
 const mergedConf = { ...projectConfWithoutEnvironments, ...env };
 
-// The app reads centralLoginOnly from __CONF__; a flag without what it needs
-// (tasks/generateServerConfig.js) fails the build.
+// The app reads centralLoginOnly from __CONF__ and gets firebaseAuth there,
+// always as a boolean like the functions' config; a flag without what it
+// needs (tasks/generateServerConfig.js) fails the build. firebaseAuth is
+// also __FIREBASE_AUTH__, which src/util/firebase.ts tests so that a build
+// of session mode (false) holds no Firebase Authentication.
 buildCentralLoginOnly(projectName, envName, mergedConf);
+const firebaseAuth = buildFirebaseAuth(projectName, envName, mergedConf);
+// Where the app calls the Cloud Functions (src/util/functionsUrl.ts):
+// today's europe-west1 origin of the project, or for an emulator-only
+// demo-* project the functions emulator on this machine; any other
+// functionsOrigin fails the build.
+const functionsOrigin = buildFunctionsOrigin(projectName, envName, mergedConf);
 
 const globals = {
   __DEV__: process.env.DEV || false,
-  __CONF__: projects.packinize(mergedConf),
+  __CONF__: projects.packinize({ ...mergedConf, firebaseAuth }),
+  __FIREBASE_AUTH__: JSON.stringify(firebaseAuth),
   __THEME__: JSON.stringify(projectConf.theme),
   __FIREBASE_PROJECT_ID__: JSON.stringify(env.firebaseProjectId),
-  __FIREBASE_DATABASE_NAME__: JSON.stringify(env.firebaseDatabaseName),
-  __FIREBASE_DATABASE_URL__: JSON.stringify(env.firebaseDatabaseUrl),
   __FIREBASE_API_KEY__: JSON.stringify(env.firebaseApiKey),
+  __FUNCTIONS_ORIGIN__: JSON.stringify(functionsOrigin),
   __LANDING_FEES_STRATEGY__: JSON.stringify(projectConf.aerodrome.landingFeesStrategy),
   __LANDING_FEES__: JSON.stringify(projectConf.aerodrome.landingFees),
   __GO_AROUND_FEES__: JSON.stringify(projectConf.aerodrome.goAroundFees),

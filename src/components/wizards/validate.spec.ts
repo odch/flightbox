@@ -1,6 +1,11 @@
 // validate.js reads __CONF__ at module load time, so we use
 // jest.resetModules() + require() to control the global before each load.
 
+const {validateMovement} = require('../../../functions/movements/domain/validateMovement');
+const {
+  ACCEPTED_EMAILS, REFUSED_EMAILS, REFUSED_CHARACTERS, EMAILS_WITH_BLANKS, PROBED_EMAILS, LEFT_OPEN_EMAILS, inEveryPlace,
+} = require('../../../functions/auth/testing/emailCases');
+
 const makeConf = () => ({
   enabledFlightTypes: {0: 'private', 1: 'instruction'},
   aerodrome: {
@@ -150,6 +155,36 @@ describe('components', () => {
       });
     });
 
+    // The form must neither stop a pilot with the address they sign in with
+    // nor let one through that the function then refuses
+    describe('email validation', () => {
+      const errorsOf = email => validate(null, ['email'], [])({email});
+      const refused = () => ({email: require('../../i18n').default.t('validate.email')});
+
+      it.each<string>(ACCEPTED_EMAILS)('accepts %s', email => {
+        expect(errorsOf(email)).toEqual({});
+      });
+
+      it.each([
+        ['that is missing', undefined], ['that is empty', ''], ['that is blank', ' '],
+        ...REFUSED_EMAILS, ...EMAILS_WITH_BLANKS,
+      ])('refuses one %s', (_, email) => {
+        expect(errorsOf(email)).toEqual(refused());
+      });
+
+      it.each<string>([' ', ...REFUSED_CHARACTERS])('refuses one with %j, wherever it stands', character => {
+        inEveryPlace(character).forEach(email =>
+          expect([email, errorsOf(email)]).toEqual([email, refused()]));
+      });
+
+      it('accepts what the function accepts, and nothing else', () => {
+        const accepts = email => Object.keys(errorsOf(email)).length === 0;
+        const functionAccepts = email => !validateMovement('departure', {email}, {}).some(({field}) => field === 'email');
+
+        expect([...PROBED_EMAILS, ...LEFT_OPEN_EMAILS].filter(email => accepts(email) !== functionAccepts(email))).toEqual([]);
+      });
+    });
+
     describe('getFilteredConfig (via validate)', () => {
       it('only validates requested fields', () => {
         // Only ask for immatriculation, not mtow
@@ -162,6 +197,61 @@ describe('components', () => {
         const validateFn = validate('departure', [], []);
         const errors = validateFn({});
         expect(Object.keys(errors)).toHaveLength(0);
+      });
+    });
+
+    // The flight page offers only the flight types of the chosen category,
+    // and the API refuses another one: a type picked before the category
+    // changed, or stored with old data, must be chosen again.
+    describe('flight type for the aircraft category', () => {
+      beforeEach(() => {
+        global.__CONF__ = {...makeConf(), enabledFlightTypes: {0: 'private', 1: 'instruction', 2: 'glider_private_winch'}};
+        jest.resetModules();
+        validate = require('./validate').default;
+      });
+
+      const flightTypeMessage = () => require('../../i18n').default.t('validate.flightType');
+
+      it('refuses a flight type that is not offered for the aircraft category', () => {
+        const errors = validate('departure', ['flightType'], [])({flightType: 'glider_private_winch', aircraftCategory: 'Flugzeug'});
+
+        expect(errors).toEqual({flightType: flightTypeMessage()});
+      });
+
+      it('accepts a flight type offered for the category', () => {
+        expect(validate('departure', ['flightType'], [])({flightType: 'private', aircraftCategory: 'Flugzeug'})).toEqual({});
+        expect(validate('arrival', ['flightType'], [])({flightType: 'glider_private_winch', aircraftCategory: 'Segelflugzeug'}))
+          .toEqual({});
+      });
+
+      it('leaves the flight type to the required check when it is empty', () => {
+        const errors = validate('departure', ['flightType'], [])({aircraftCategory: 'Flugzeug'});
+
+        expect(errors).toEqual({flightType: flightTypeMessage()});
+        expect(Object.keys(errors)).toHaveLength(1);
+      });
+
+      it.each([undefined, '', 'Zeppelin'])('does not check the flight type against an empty or unknown category (%p)', aircraftCategory => {
+        expect(validate('departure', ['flightType'], [])({flightType: 'glider_private_winch', aircraftCategory})).toEqual({});
+      });
+
+      it('leaves an unknown flight type to the allowed-values check', () => {
+        const errors = validate('departure', ['flightType'], [])({flightType: 'space_flight', aircraftCategory: 'Flugzeug'});
+
+        expect(errors).toEqual({flightType: flightTypeMessage()});
+      });
+
+      it('does not check the flight type on pages without it', () => {
+        const values = {flightType: 'glider_private_winch', aircraftCategory: 'Flugzeug', immatriculation: 'HBKOF'};
+
+        expect(validate('departure', ['immatriculation', 'aircraftCategory'], [])(values)).toEqual({});
+      });
+
+      it('checks the flight type also when the page validates other fields with it', () => {
+        const values = {flightType: 'glider_private_winch', aircraftCategory: 'Flugzeug', runway: '10', departureRoute: 'north'};
+
+        expect(validate('departure', ['flightType', 'runway', 'departureRoute'], [])(values))
+          .toEqual({flightType: flightTypeMessage()});
       });
     });
   });

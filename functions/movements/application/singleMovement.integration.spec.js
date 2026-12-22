@@ -69,7 +69,7 @@ describe('functions', () => {
 
     const use = database => {
       memory = database;
-      repository = createRtdbMovementRepository({ db: () => memory, rest: {}, auth: () => ({}) });
+      repository = createRtdbMovementRepository({ db: () => memory });
     };
     const remove = (actor, type, key) => deleteMovement({ repository, policy, actor, type, key });
     const read = (actor, type, key) => getFullMovement({ repository, policy, actor, type, key });

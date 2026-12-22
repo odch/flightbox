@@ -1,19 +1,26 @@
 /**
  * Emulator test: movement writes through the app API (functions/movements)
- * against the built database rules of lsze.
+ * with the real RTDB adapter (Admin SDK), on the built database rules of
+ * lsze.
  *
  * Run via: npm run test:rules  (starts the RTDB emulator, then runs this).
  *
- * The API writes as the caller (REST API with auth_variable_override), so
- * the rules still apply. This checks, with the real RTDB adapter:
+ * Since PR I3b-3 the API writes movements with the Admin SDK, as the
+ * server: the movement domain and the use case decide. Since PR I3c the
+ * rules lock every client out (no client writes a movement:
+ * lockedDatabase.rules.js), and the Admin SDK is not bound by them. This
+ * checks, with the real RTDB adapter on those locked rules:
  *  - the routes store what the web client stores today, for pilots, guest,
- *    kiosk and admins (the rules accept the API's writes);
- *  - the override makes the rules see the caller: `auth.token.email` for
- *    ownership and `root.child('admins/' + auth.uid)` for admins; writes the
- *    domain would refuse, sent straight through the adapter, are rejected by
- *    the rules;
- *  - when the domain accepts what the rules reject, the API answers 500 and
- *    logs the disagreement instead of reporting success.
+ *    kiosk and admins, and refuse what the domain refuses (nothing
+ *    changes);
+ *  - the API sends no REST request as the caller (auth_variable_override);
+ *  - the API does not depend on the rules: a write its (lax) policy
+ *    accepts is stored, also one the old field rules refused (a runway
+ *    the aerodrome does not have);
+ *  - an update of a movement deleted meanwhile answers 404 and re-creates
+ *    nothing.
+ * Every create and update of the case table, on every deployed variant:
+ * movementApiWriteCases.rules.js.
  * Only ID token verification is faked (tokens are "token-<uid>").
  */
 'use strict';
@@ -34,7 +41,6 @@ const { departureInput, arrivalInput, stored } = require('../../functions/moveme
 const { toOrderKey } = require('../../functions/movements/domain/orderKey');
 const { registerMovementRoutes } = require('../../functions/movements');
 const { createRtdbMovementRepository } = require('../../functions/movements/adapters/rtdbMovementRepository');
-const { RulesRejectedError, createDatabaseRestClient } = require('../../functions/movements/adapters/databaseRest');
 const { listen } = require('../../functions/api/http/testing/listen');
 
 const NAMESPACE = 'demo-movement-api';
@@ -46,37 +52,29 @@ const EMAILS = {
   'admin-uid': 'admin@example.com',
   'stale-admin-uid': 'stale@example.com',
 };
+// Another account carrying the pilot's address without having proven it
+const UNVERIFIED_EMAILS = { 'copy-uid': 'pilot@example.com' };
 const ADMINS = { 'admin-uid': true, 'admin2-uid': true, 'stale-admin-uid': false };
-const ACTORS = {
-  pilot: { uid: 'pilot-uid', email: EMAILS['pilot-uid'], isAdmin: false },
-  guest: { uid: 'guest', email: null, isAdmin: false },
-  kiosk: { uid: 'kiosk', email: null, isAdmin: false },
-  admin: { uid: 'admin-uid', email: EMAILS['admin-uid'], isAdmin: true },
-  adminWithoutEmail: { uid: 'admin2-uid', email: null, isAdmin: true },
-  staleAdmin: { uid: 'stale-admin-uid', email: EMAILS['stale-admin-uid'], isAdmin: false },
-};
-
 const fakeAuth = () => ({
   verifyIdToken: async token => {
     const uid = token.replace(/^token-/, '');
-    return EMAILS[uid] ? { uid, email: EMAILS[uid] } : { uid };
+    if (UNVERIFIED_EMAILS[uid]) {
+      return { uid, email: UNVERIFIED_EMAILS[uid], email_verified: false };
+    }
+    return EMAILS[uid] ? { uid, email: EMAILS[uid], email_verified: true } : { uid };
   },
 });
 
 let failures = 0;
+// A check of the API: it must send no request as the caller.
 async function check(label, test) {
   try {
-    await test();
+    await withoutCallerRequests(test);
     console.log(`  ✓ ${label}`);
   } catch (e) {
     failures++;
     console.error(`  ✗ ${label} — ${e.message}`);
   }
-}
-
-async function rejectedByRules(promise) {
-  const error = await promise.then(() => null, e => e);
-  assert.ok(error instanceof RulesRejectedError, `expected a rules rejection, got ${error ? error.stack : 'success'}`);
 }
 
 async function loadRules(rulesConfig) {
@@ -88,20 +86,22 @@ async function loadRules(rulesConfig) {
   assert.strictEqual(response.status, 200, `loading the rules failed: ${await response.text()}`);
 }
 
-// Captures what the functions logger writes to stderr while `run` runs.
-async function captureStderr(run) {
-  const lines = [];
-  const write = process.stderr.write;
-  process.stderr.write = (chunk, ...rest) => {
-    lines.push(String(chunk));
-    return write.call(process.stderr, chunk, ...rest);
-  };
-  try {
-    await run();
-  } finally {
-    process.stderr.write = write;
+// Every request this process sends to the emulator as a caller
+// (auth_variable_override): the API under test must send none.
+const callerRequests = [];
+const fetchOfProcess = globalThis.fetch;
+globalThis.fetch = (resource, ...rest) => {
+  const url = String(resource && resource.url ? resource.url : resource);
+  if (url.includes(EMULATOR_HOST) && url.includes('auth_variable_override')) {
+    callerRequests.push(url.split('?')[0]);
   }
-  return lines.join('');
+  return fetchOfProcess(resource, ...rest);
+};
+
+async function withoutCallerRequests(run) {
+  const before = callerRequests.length;
+  await run();
+  assert.deepStrictEqual(callerRequests.slice(before), [], 'the API sent REST requests as the caller');
 }
 
 function client(server) {
@@ -142,19 +142,17 @@ async function main() {
   };
 
   const appOptions = { auth: fakeAuth, db: () => db };
-  const repository = createRtdbMovementRepository({
-    db: () => db,
-    rest: createDatabaseRestClient({ app: () => app }),
-  });
+  // The adapter as functions/movements/index.js builds it: no REST client.
+  const repository = createRtdbMovementRepository({ db: () => db });
   const api = express();
   registerMovementRoutes(api, serverConfig, { ...appOptions, repository });
   const server = await listen(api);
   const send = client(server);
 
-  console.log('movement API writes (rules of lsze, as the caller)');
+  console.log('movement API writes (lsze, with the Admin SDK)');
   await seed();
 
-  await check('pilot creates a departure the rules accept, owned by the pilot', async () => {
+  await check('pilot creates a departure, owned by the pilot', async () => {
     const { key } = await expectStatus(await send('POST', '/api/app/movements/departures', 'pilot-uid', departureInput(policy)), 201);
     const movement = await read(`departures/${key}`);
     const negativeTimestamp = -Date.parse(movement.dateTime);
@@ -174,15 +172,37 @@ async function main() {
     assert.strictEqual(movement.createdBy, EMAILS['pilot-uid']);
   });
 
-  await check('pilot sets only the payment method of an own arrival', async () => {
+  // The payment method is the server's: it is recorded by the payment
+  // route only, never by a movement write.
+  await check('pilot cannot set the payment method of an own arrival (400, unchanged)', async () => {
     const paymentMethod = { method: 'checkout', status: 'pending' };
-    await expectStatus(await send('PATCH', '/app/movements/arrivals/pilot1', 'pilot-uid', { paymentMethod }), 200);
-    assert.deepStrictEqual((await read('arrivals/pilot1')).paymentMethod, paymentMethod);
+    const body = await expectStatus(await send('PATCH', '/app/movements/arrivals/pilot1', 'pilot-uid', { paymentMethod }), 400);
+    assert.deepStrictEqual(body.error.details.validationErrors, [{ field: 'paymentMethod', reason: 'not-allowed' }]);
+    assert.strictEqual((await read('arrivals/pilot1')).paymentMethod, undefined);
+  });
+
+  await check('pilot rewrites the stored payment method unchanged', async () => {
+    const paymentMethod = { method: 'checkout', status: 'pending' };
+    await db.ref('arrivals/pilot1/paymentMethod').set(paymentMethod);
+    await expectStatus(await send('PATCH', '/app/movements/arrivals/pilot1', 'pilot-uid', { paymentMethod, remarks: 'edited' }), 200);
+    const arrival = await read('arrivals/pilot1');
+    assert.deepStrictEqual(arrival.paymentMethod, paymentMethod);
+    assert.strictEqual(arrival.remarks, 'edited');
+    await db.ref('arrivals/pilot1/paymentMethod').set(null);
   });
 
   await check('pilot cannot update another pilot\'s departure (403, unchanged)', async () => {
     await expectStatus(await send('PATCH', '/api/app/movements/departures/other1', 'pilot-uid', { remarks: 'x' }), 403);
     assert.strictEqual((await read('departures/other1')).remarks, undefined);
+  });
+
+  await check('an unverified address cannot update the pilot\'s departure (403, unchanged)', async () => {
+    await expectStatus(await send('PATCH', '/api/app/movements/departures/pilot1', 'copy-uid', { remarks: 'x' }), 403);
+    assert.strictEqual((await read('departures/pilot1')).remarks, 'new');
+  });
+
+  await check('an unverified address cannot create in the pilot\'s name (403)', async () => {
+    await expectStatus(await send('POST', '/api/app/movements/departures', 'copy-uid', departureInput(policy)), 403);
   });
 
   await check('guest creates an ownerless arrival', async () => {
@@ -213,41 +233,55 @@ async function main() {
     }
   });
 
-  console.log('the rules see the caller of an adapter write');
-  await seed();
-  const departure = createdBy => stored('departure', policy, createdBy ? { createdBy } : {});
-
-  await check('pilot: own create accepted', () =>
-    repository.createMovement('departure', departure(EMAILS['pilot-uid']), ACTORS.pilot));
-  await check('pilot: create owned by another pilot rejected (auth.token.email)', () =>
-    rejectedByRules(repository.createMovement('departure', departure(EMAILS['other-uid']), ACTORS.pilot)));
-  await check('pilot: update of another pilot\'s movement rejected', () =>
-    rejectedByRules(repository.updateMovement('departure', 'other1', { remarks: 'x' }, ACTORS.pilot)));
-  await check('pilot: taking over an ownerless movement rejected', () =>
-    rejectedByRules(repository.updateMovement('departure', 'ownerless1', { createdBy: EMAILS['pilot-uid'] }, ACTORS.pilot)));
-  await check('guest: create of an owned movement rejected', () =>
-    rejectedByRules(repository.createMovement('departure', departure(EMAILS['pilot-uid']), ACTORS.guest)));
-  await check('kiosk: update of an owned movement rejected', () =>
-    rejectedByRules(repository.updateMovement('departure', 'pilot1', { remarks: 'x' }, ACTORS.kiosk)));
-  await check('guest: ownerless create accepted', () =>
-    repository.createMovement('departure', departure(null), ACTORS.guest));
-  await check('admin: update of another pilot\'s movement accepted (admins/<uid>)', () =>
-    repository.updateMovement('departure', 'other1', { remarks: 'admin' }, ACTORS.admin));
-  await check('admin without e-mail: update accepted (admins/<uid>)', () =>
-    repository.updateMovement('departure', 'other1', { remarks: 'admin2' }, ACTORS.adminWithoutEmail));
-  await check('stale admin (admins/<uid> false): update rejected', () =>
-    rejectedByRules(repository.updateMovement('departure', 'other1', { remarks: 'x' }, ACTORS.staleAdmin)));
-  await check('admin: invalid movement rejected (.validate still applies)', () =>
-    rejectedByRules(repository.createMovement('departure', { remarks: 'only' }, ACTORS.admin)));
-  await check('the rejected writes changed nothing', async () => {
-    assert.strictEqual((await read('departures/other1')).remarks, 'admin2');
-    assert.strictEqual((await read('departures/pilot1')).remarks, undefined);
-    assert.strictEqual((await read('departures/ownerless1')).createdBy, undefined);
+  await check('an update of a movement deleted meanwhile answers 404 and re-creates nothing', async () => {
+    // The movement is removed right before the transaction of the write
+    // starts (the use case reads no movement before it).
+    const racing = {
+      ...repository,
+      updateMovementIf: async (type, key, decide) => {
+        await db.ref(`departures/${key}`).set(null);
+        return repository.updateMovementIf(type, key, decide);
+      },
+    };
+    const racingApi = express();
+    registerMovementRoutes(racingApi, serverConfig, { ...appOptions, repository: racing });
+    const racingServer = await listen(racingApi);
+    try {
+      for (const uid of ['pilot-uid', 'admin-uid']) {
+        await db.ref('departures/gone1').set(stored('departure', policy, { createdBy: EMAILS['pilot-uid'] }));
+        await expectStatus(await client(racingServer)('PATCH', '/api/app/movements/departures/gone1', uid, { remarks: 'late' }), 404);
+        assert.strictEqual(await read('departures/gone1'), null, `re-created for ${uid}`);
+      }
+    } finally {
+      await racingServer.close();
+    }
   });
 
-  console.log('domain and rules disagree');
+  await check('an update of a movement that got another owner meanwhile answers 403 and changes nothing', async () => {
+    const otherOwned = stored('departure', policy, { createdBy: EMAILS['other-uid'] });
+    const racing = {
+      ...repository,
+      updateMovementIf: async (type, key, decide) => {
+        await db.ref(`departures/${key}`).set(otherOwned);
+        return repository.updateMovementIf(type, key, decide);
+      },
+    };
+    const racingApi = express();
+    registerMovementRoutes(racingApi, serverConfig, { ...appOptions, repository: racing });
+    const racingServer = await listen(racingApi);
+    try {
+      await db.ref('departures/taken1').set(stored('departure', policy, { createdBy: EMAILS['pilot-uid'] }));
+      await expectStatus(await client(racingServer)('PATCH', '/api/app/movements/departures/taken1', 'pilot-uid', { remarks: 'mine' }), 403);
+      assert.deepStrictEqual(await read('departures/taken1'), otherOwned);
+    } finally {
+      await racingServer.close();
+    }
+  });
+
+  console.log('the API does not depend on the rules');
   await seed();
-  // The API's policy allows runway 99, the rules of lsze do not.
+  // The API's policy allows runway 99; the field rules of lsze refused it
+  // until PR I3c.
   const laxConfig = {
     ...serverConfig,
     aerodrome: { ...serverConfig.aerodrome, runways: [...serverConfig.aerodrome.runways, { name: '99' }] },
@@ -256,14 +290,10 @@ async function main() {
   registerMovementRoutes(laxApi, laxConfig, { ...appOptions, repository });
   const laxServer = await listen(laxApi);
 
-  await check('a write the rules reject is a logged 500, not a success', async () => {
-    let response;
-    const logged = await captureStderr(async () => {
-      response = await client(laxServer)('POST', '/api/app/movements/departures', 'pilot-uid', departureInput(policy, { runway: '99' }));
-    });
-    assert.deepStrictEqual(await expectStatus(response, 500), { error: { code: 'internal', message: 'Internal error' } });
-    assert.ok(logged.includes('Movement write rejected by database rules after the domain accepted it'), 'distinct log line missing');
-    assert.strictEqual(Object.values((await read('departures')) || {}).filter(m => m.runway === '99').length, 0);
+  await check('a write the API\'s policy accepts is stored, also one the old field rules refused', async () => {
+    const body = departureInput(policy, { runway: '99' });
+    const { key } = await expectStatus(await client(laxServer)('POST', '/api/app/movements/departures', 'pilot-uid', body), 201);
+    assert.strictEqual((await read(`departures/${key}`)).runway, '99');
   });
 
   await laxServer.close();

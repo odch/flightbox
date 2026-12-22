@@ -2,6 +2,7 @@
 // nodes (/logins, /settings/readAccess, /webauthnCredentials) are locked for
 // the app. Server side see functions/account.
 import {appApiRequest} from '../../util/appApi';
+import {takeSessionAnswer} from '../../util/sessionAnswer';
 import {Passkey} from './actions';
 
 export interface SessionFlags {
@@ -10,6 +11,9 @@ export interface SessionFlags {
   links: boolean;
   hintsDismissable: boolean;
   movementDetectionVisible: boolean;
+  // Set only when true: the profile here is empty, and this instance takes
+  // the pilot app's over (sagas.ts bringCentralProfile)
+  centralProfileWanted?: boolean;
 }
 
 // The first render waits for the flags: a cold start of the function and
@@ -23,11 +27,16 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const timeOf = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 
 // The flags of the signed-in user, each true only when the server says
-// true. Rejects on a malformed answer, a refusal or the timeout (AbortError).
+// true. Rejects on a malformed answer, a refusal or the timeout
+// (AbortError).
+//
+// In session mode the answer also names the session's identity, which
+// util/sessionAuthClient.ts asked for just before: its answer for the
+// same token is taken (util/sessionAnswer.ts) instead of a second request.
 export async function loadSession(token: string): Promise<SessionFlags> {
-  const {session} = await appApiRequest('GET', 'users/me/session', token, undefined, {
+  const {session} = await (takeSessionAnswer(token) || appApiRequest('GET', 'users/me/session', token, undefined, {
     timeoutMs: SESSION_TIMEOUT_MS,
-  });
+  }));
   if (!isObject(session)) {
     throw new Error('Malformed session answer');
   }
@@ -37,6 +46,7 @@ export async function loadSession(token: string): Promise<SessionFlags> {
     links: session.links === true,
     hintsDismissable: session.hintsDismissable === true,
     movementDetectionVisible: session.movementDetectionVisible === true,
+    ...(session.centralProfileWanted === true ? {centralProfileWanted: true} : {}),
   };
 }
 

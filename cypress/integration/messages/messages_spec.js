@@ -58,28 +58,16 @@ describe('messages', () => {
   });
 
   it('refuses direct database access to the messages', () => {
-    cy.window().then(win =>
-      win.firebase.getRef('/messages').once('value').then(
-        () => {
-          throw new Error('The database allowed reading /messages');
-        },
-        e => expect(e.message).to.match(/permission/i)
-      )
-    );
-    cy.window().then(win =>
-      win.firebase.getRef('/messages').push({
-        name: 'Direkt',
-        email: 'direkt@example.com',
-        message: 'Am API vorbei',
-        timestamp: 1,
-        negativeTimestamp: -1,
-      }).then(
-        () => {
-          throw new Error('The database allowed writing /messages');
-        },
-        e => expect(e.message).to.match(/permission/i)
-      )
-    );
+    // The database's REST API with the user's ID token: GET reads, POST
+    // pushes
+    cy.expectDatabaseRefusal('GET', '/messages');
+    cy.expectDatabaseRefusal('POST', '/messages', {
+      name: 'Direkt',
+      email: 'direkt@example.com',
+      message: 'Am API vorbei',
+      timestamp: 1,
+      negativeTimestamp: -1,
+    });
   });
 
   it('lets pilots send messages, but only admins read them', () => {

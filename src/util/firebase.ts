@@ -1,150 +1,76 @@
-import { initializeApp, getApps } from 'firebase/app';
-import {
-  getAuth,
-  onAuthStateChanged,
-  signInWithCustomToken,
-  signOut,
-  setPersistence,
-  browserSessionPersistence,
-} from 'firebase/auth';
-import {
-  getDatabase,
-  ref,
-  query,
-  orderByKey,
-  get,
-  push,
-  remove,
-  update,
-} from 'firebase/database';
+// The sign-in of the web app, in the auth mode of the build (FA5):
+//
+// - Firebase mode (firebaseAuth absent or true): Firebase Authentication,
+//   as always (./firebaseAuthClient.ts).
+// - Session mode (firebaseAuth: false): the instance's own sessions
+//   (functions/sessions), which the app keeps itself
+//   (./sessionAuthClient.ts); Identity Toolkit and the Secure Token API
+//   are off where such an instance runs.
+//
+// The mode is the build constant __FIREBASE_AUTH__ (webpack.config.js),
+// tested inline below: webpack evaluates the condition at build time and
+// drops the require of the other mode, so a build of session mode holds
+// no firebase/app or firebase/auth code at all (test/sessionBundle.spec.js
+// checks the real output). Specs without the constant get Firebase mode.
+// Each branch is typed as its module, so that tsc checks that both
+// implement AuthClient (the type-only import is erased from the bundle).
+// The callers stay the same in both modes; the name of this module is
+// kept for them (and for the Cypress bridge below).
+import type { AuthClient, AuthStateCallback } from './authClient';
 import { changeSettingList, loadSettingList, loadSettingValue, saveSettingValue } from '../modules/settings/settingsApi';
 import { appApiRequest } from './appApi';
 
-function initialize() {
-  if (getApps().length > 0) {
-    return;
-  }
+const client: AuthClient = typeof __FIREBASE_AUTH__ !== 'undefined' && __FIREBASE_AUTH__ === false
+  ? require('./sessionAuthClient') as typeof import('./sessionAuthClient')
+  : require('./firebaseAuthClient') as typeof import('./firebaseAuthClient');
 
-  const config = {
-    apiKey: __FIREBASE_API_KEY__,
-    databaseURL: __FIREBASE_DATABASE_URL__ || `https://${__FIREBASE_DATABASE_NAME__ || __FIREBASE_PROJECT_ID__}.firebaseio.com`
-  };
-
-  initializeApp(config);
+// Tells `callback` the signed-in user (or null), now or once known, and at
+// every change
+export function watchAuthState(callback: AuthStateCallback) {
+  return client.watchAuthState(callback);
 }
 
-function firebase(path) {
-  initialize();
-  return ref(getDatabase(), path || '/');
+// Signs in with the token of a sign-in's answer: the custom token in
+// Firebase mode, the sessionToken in session mode. `shared`: a guest or
+// kiosk session, which does not outlive the browser session.
+export function authenticate(token: string, shared = false) {
+  return client.authenticate(token, shared);
 }
 
-export function watchAuthState(callback) {
-  initialize();
-  onAuthStateChanged(getAuth(), callback);
-}
-
-export function authenticate(token, shared = false) {
-  initialize();
-  const auth = getAuth();
-  if (!shared) {
-    // Individual users: keep Firebase's default (local) persistence, unchanged.
-    return signInWithCustomToken(auth, token);
-  }
-  // Shared devices (kiosk / guest): use session persistence so the login does
-  // not outlive the browser session. Fall back to the default if the browser
-  // does not support it, rather than blocking sign-in.
-  return setPersistence(auth, browserSessionPersistence)
-    .catch(() => undefined)
-    .then(() => signInWithCustomToken(auth, token));
-}
-
+// The e-mail code; not available in session mode (centralLoginOnly)
 export function requestSignInCode(email: string, airportName: string, themeColor: string, language: string) {
-  initialize();
-
-  const functionUrl = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/generateSignInCode`;
-
-  return fetch(functionUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, airportName, themeColor, language }),
-  })
-    .then(response => {
-      if (!response.ok) {
-        return response.json().catch(() => ({})).then((errorData: any) => {
-          const error: any = new Error(errorData.error || 'Failed to send sign-in code');
-          error.status = response.status;
-          error.retryAfterSeconds = errorData.retryAfterSeconds;
-          throw error;
-        });
-      }
-    });
+  return client.requestSignInCode(email, airportName, themeColor, language);
 }
 
 export function verifyOtpCode(email: string, code: string) {
-  initialize();
-
-  const functionUrl = `https://europe-west1-${__FIREBASE_PROJECT_ID__}.cloudfunctions.net/verifySignInCode`;
-
-  return fetch(functionUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, code }),
-  })
-    .then(response => {
-      if (!response.ok) {
-        return response.json().then(errorData => {
-          throw new Error(errorData.error || 'Invalid or expired code');
-        });
-      }
-      return response.json();
-    })
-    .then(data => data.token);
+  return client.verifyOtpCode(email, code);
 }
 
+// Return the promise so callers can await completion before navigating away;
+// otherwise the redirect can race sign-out and leave the session in place.
 export function unauth() {
-  initialize();
-  // Return the promise so callers can await completion before navigating away;
-  // otherwise the redirect can race sign-out and leave the session in place.
-  return signOut(getAuth());
+  return client.unauth();
 }
 
-export function loadValue(path) {
-  return get(query(firebase(path), orderByKey()));
-}
-
+// The bearer token of the app's requests: the Firebase ID token, or the
+// session token in session mode
 export function getIdToken() {
-  initialize();
-  return getAuth().currentUser!.getIdToken();
+  return client.getIdToken();
 }
 
 export function isSignedIn() {
-  initialize();
-  return !!getAuth().currentUser;
+  return client.isSignedIn();
 }
 
 // The uid of the signed-in user, null when nobody is
 export function currentUid(): string | null {
-  initialize();
-  const user = getAuth().currentUser;
-  return user ? user.uid : null;
+  return client.currentUid();
 }
-
-export default firebase;
 
 if ((window as any).Cypress) {
   (window as any).firebase = {
     authenticate,
     unauth,
-    getRef: (path) => {
-      initialize();
-      const dbRef = ref(getDatabase(), path || '/');
-      return {
-        once: () => get(dbRef),
-        remove: () => remove(dbRef),
-        push: (data) => push(dbRef, data),
-        update: (data) => update(dbRef, data),
-      };
-    },
     // The settings are locked in the database: Cypress reads and changes
     // them through the API, as the signed-in user (e.g. 'lock-date').
     loadSetting: async (name) => loadSettingValue(name, await getIdToken()),
@@ -154,5 +80,9 @@ if ((window as any).Cypress) {
     changeSettingList: async (method, path, field) => changeSettingList(method, path, field, await getIdToken()),
     // Any other request to the app API, e.g. ('GET', 'messages')
     apiRequest: async (method, path, body) => appApiRequest(method, path, await getIdToken(), body),
+    // The bearer token of the signed-in user (the ID token, or the session
+    // token in session mode), for the specs' requests to the database's
+    // REST API that the rules must refuse
+    getIdToken: () => getIdToken(),
   };
 }

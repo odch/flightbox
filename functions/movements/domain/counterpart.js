@@ -20,12 +20,12 @@ const TYPES = Object.freeze(['departure', 'arrival']);
 const MAX_RANGE_MS = 24 * 60 * 60 * 1000;
 const MAX_AGE_MS = 32 * 24 * 60 * 60 * 1000;
 
-// The stored registration has at most 20 characters (database rules).
+// The stored registration has at most 20 characters (validateMovement.js).
 const MAX_REGISTRATION_LENGTH = 20;
 // Longer input is no registration, whatever separators it holds.
 const MAX_REGISTRATION_INPUT_LENGTH = 40;
 const ICAO_CODE = /^[A-Z]{4}$/;
-// dateTime as the database rules require it.
+// dateTime as validateMovement.js requires it.
 const STORED_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);

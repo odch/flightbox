@@ -26,6 +26,8 @@ const { createProfileTokenVerifier } = require('./adapters/profileTokens');
 const { takeOverAppProfile } = require('./application/takeOverAppProfile');
 const { registerCentralSignInRoutes, centralSignInConfigOf } = require('./http/centralSignInRoutes');
 const { listen } = require('../api/http/testing/listen');
+const { createMemoryRtdb } = require('../testing/memoryRtdb');
+const { racingDatabase } = require('../testing/racingDatabase');
 
 // The generated config's centralSignIn (tasks/generateServerConfig.js).
 const CONFIG = Object.freeze({
@@ -324,6 +326,53 @@ describe('functions', () => {
         expect(error.message).not.toContain('secret-token');
       }
     });
+
+    // Where the pilot app has no profile of the pilot yet, it asks the
+    // other aerodromes first.
+    describe('the time the pilot app has', () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+        // The faked timers leave AbortSignal.timeout on the real clock.
+        jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+          const controller = new AbortController();
+          setTimeout(() => controller.abort(new DOMException('The operation timed out', 'TimeoutError')), ms);
+          return controller.signal;
+        });
+      });
+      afterEach(() => {
+        AbortSignal.timeout.mockRestore();
+        jest.useRealTimers();
+      });
+
+      // An endpoint that answers after `ms` unless the request is given up.
+      const answeringAfter = ms => (url, { signal } = {}) => new Promise((resolve, reject) => {
+        setTimeout(() => resolve(jsonResponse(200, { profile: { givenName: 'Roland' } })), ms);
+        if (signal) {
+          signal.addEventListener('abort', () => reject(signal.reason));
+        }
+      });
+      const fetchProfile = fetchImpl => {
+        const state = { outcome: 'waiting' };
+        createAppProfiles({ profileUrl: PROFILE_URL, fetchImpl }).fetchProfile('secret-token')
+          .then(profile => { state.outcome = profile; }, error => { state.outcome = error; });
+        return state;
+      };
+
+      it('takes an answer that needs almost 20 seconds', async () => {
+        const state = fetchProfile(answeringAfter(19_900));
+        await jest.advanceTimersByTimeAsync(19_900);
+        expect(state.outcome).toEqual({ givenName: 'Roland' });
+      });
+
+      it('gives up after 20 seconds, without the token in the message', async () => {
+        const state = fetchProfile(answeringAfter(60_000));
+        await jest.advanceTimersByTimeAsync(19_900);
+        expect(state.outcome).toBe('waiting');
+        await jest.advanceTimersByTimeAsync(100);
+        expect(state.outcome).toBeInstanceOf(Error);
+        expect(state.outcome.message).not.toContain('secret-token');
+      });
+    });
   });
 
   describe('centralSignIn/adapters/rtdbProfiles', () => {
@@ -351,10 +400,279 @@ describe('functions', () => {
     });
 
     it('refuses a uid that is no database key', async () => {
-      const profiles = createRtdbProfiles({ db: () => ({ ref: jest.fn() }) });
+      const ref = jest.fn();
+      const profiles = createRtdbProfiles({ db: () => ({ ref }) });
       for (const uid of ['', 'a/b', 'a.b', 42]) {
         await expect(profiles.takeOver(uid, {}, { email: 'x@example.com', now: () => new Date() })).rejects.toThrow('Invalid uid');
+        await expect(profiles.takeOverExisting(uid, {}, { email: 'x@example.com', now: () => new Date() }))
+          .rejects.toThrow('Invalid uid');
       }
+      expect(ref).not.toHaveBeenCalled();
+    });
+
+    const FIELDS = Object.freeze({
+      firstname: 'Roland',
+      lastname: 'Muster',
+      phone: '+41 79 123 45 67',
+      aircrafts: [{ immatriculation: 'HBPIV' }],
+    });
+    const OPTIONS = Object.freeze({ email: 'pilot@example.com', now: () => new Date('2026-12-13T10:00:00.000Z') });
+    // What the takeover sets in any profile.
+    const TAKEN_OVER = Object.freeze({
+      firstname: 'Roland',
+      lastname: 'Muster',
+      phone: '+41 79 123 45 67',
+      aircrafts: [{ immatriculation: 'HBPIV' }],
+      email: 'pilot@example.com',
+      centralProfileSyncedAt: '2026-12-13T10:00:00.000Z',
+    });
+    // Fields the takeover keeps, a key the API does not know included.
+    const KEPT = Object.freeze({
+      memberNr: '4711',
+      language: 'en',
+      privacyPolicyAcceptedAt: '2026-03-01T10:00:00.000Z',
+      imported: { source: 'lsxy' },
+    });
+    const OTTO = Object.freeze({ firstname: 'Otto' });
+
+    // /profiles/u1 holding `profile` (none when undefined), and another
+    // pilot's profile.
+    const databaseWith = profile => createMemoryRtdb({
+      profiles: profile === undefined ? { u2: OTTO } : { u1: profile, u2: OTTO },
+    });
+
+    // The pilot app's PUT /app/profile (functions/pilotApp): the takeover,
+    // but only into a profile stored already, checked and written in one
+    // transaction (over the in-memory database, which runs it as the Admin
+    // SDK does: first with null, again with the stored value).
+    describe('takeOverExisting', () => {
+      const takeOverExisting = (database, fields = FIELDS) =>
+        createRtdbProfiles({ db: () => database }).takeOverExisting('u1', fields, OPTIONS);
+
+      it.each([
+        ['kept here alone', {
+          ...KEPT,
+          firstname: 'Roland',
+          lastname: 'Hier',
+          phone: '+41 79 000 00 00',
+          email: 'roland@example.com',
+          aircrafts: [{ immatriculation: 'HBABC', aircraftType: 'C172' }],
+        }, { ...KEPT, ...TAKEN_OVER }],
+        ['linked before', {
+          ...KEPT,
+          firstname: 'Roland',
+          lastname: 'Alt',
+          email: 'pilot@example.com',
+          centralProfileSyncedAt: '2026-12-01T08:00:00.000Z',
+        }, { ...KEPT, ...TAKEN_OVER }],
+        ['with nothing but the language chosen here', { language: 'de' }, { language: 'de', ...TAKEN_OVER }],
+        ['with an invalid mark of the sign-in', { firstname: 'Roland', centralProfileSyncedAt: true }, TAKEN_OVER],
+        ['of the single-aircraft shape', {
+          ...KEPT,
+          immatriculation: 'HBABC',
+          aircraftType: 'C172',
+          mtow: 1043,
+          aircraftCategory: 'Flugzeug',
+        }, { ...KEPT, ...TAKEN_OVER }],
+      ])('takes the app\'s profile over into a profile %s, as takeOver does', async (_, profile, expected) => {
+        const database = databaseWith(profile);
+        const updated = databaseWith(profile);
+
+        await expect(takeOverExisting(database)).resolves.toBe(true);
+        await createRtdbProfiles({ db: () => updated }).takeOver('u1', FIELDS, OPTIONS);
+
+        expect(database.read('profiles/u1')).toStrictEqual(expected);
+        expect(database.read('profiles')).toStrictEqual(updated.read('profiles'));
+      });
+
+      it('removes phone and aircraft the app does not have', async () => {
+        const database = databaseWith({ ...KEPT, firstname: 'Roland', phone: '+41 79 000 00 00', aircrafts: [{ immatriculation: 'HBABC' }] });
+
+        await expect(takeOverExisting(database, { firstname: 'Roland', lastname: 'Muster', phone: null, aircrafts: null }))
+          .resolves.toBe(true);
+
+        expect(database.read('profiles/u1')).toStrictEqual({
+          ...KEPT,
+          firstname: 'Roland',
+          lastname: 'Muster',
+          email: 'pilot@example.com',
+          centralProfileSyncedAt: '2026-12-13T10:00:00.000Z',
+        });
+      });
+
+      it('writes nothing where there is no profile: none comes into being', async () => {
+        const database = databaseWith(undefined);
+
+        await expect(takeOverExisting(database)).resolves.toBe(false);
+
+        expect(database.read('')).toStrictEqual({ profiles: { u2: OTTO } });
+      });
+
+      it.each([
+        ['a text', 'Roland Muster'],
+        ['an empty text', ''],
+        ['a number', 42],
+        ['zero', 0],
+        ['true', true],
+        ['false', false],
+        ['a list', [{ firstname: 'Roland', lastname: 'Hier' }]],
+      ])('leaves a stored value that is no profile as it is (%s)', async (_, stored) => {
+        const database = databaseWith(stored);
+
+        await expect(takeOverExisting(database)).resolves.toBe(false);
+
+        expect(database.read('')).toStrictEqual({ profiles: { u1: stored, u2: OTTO } });
+      });
+
+      // A profile removed between the transaction's read and its write
+      // (the pilot cleared it through the account API, an admin deleted
+      // it) does not come into being again with the takeover's fields.
+      it('creates nothing where the profile is removed while it is taken over', async () => {
+        const memory = databaseWith({ ...KEPT, firstname: 'Roland' });
+        const { db, attempts } = racingDatabase(memory, (current, database, path) => {
+          if (current !== null) {
+            database.ref(path).remove();
+          }
+        });
+
+        await expect(createRtdbProfiles({ db }).takeOverExisting('u1', FIELDS, OPTIONS)).resolves.toBe(false);
+
+        expect(attempts).toContainEqual({ ...KEPT, firstname: 'Roland' });
+        expect(attempts[attempts.length - 1]).toBeNull();
+        expect(memory.read('')).toStrictEqual({ profiles: { u2: OTTO } });
+      });
+
+      it('takes over on top of what is written meanwhile, keeping it', async () => {
+        const memory = databaseWith({ ...KEPT, firstname: 'Roland' });
+        const { db, attempts } = racingDatabase(memory, (current, database, path) => {
+          if (current !== null && current.language === 'en') {
+            database.ref(`${path}/language`).set('de');
+          }
+        });
+
+        await expect(createRtdbProfiles({ db }).takeOverExisting('u1', FIELDS, OPTIONS)).resolves.toBe(true);
+
+        expect(attempts[attempts.length - 1]).toStrictEqual({ ...KEPT, firstname: 'Roland', language: 'de' });
+        expect(memory.read('profiles/u1')).toStrictEqual({ ...KEPT, ...TAKEN_OVER, language: 'de' });
+      });
+
+      it('passes a failing transaction on', async () => {
+        const database = databaseWith({ ...KEPT, firstname: 'Roland' });
+        database.failOn('profiles', 'transaction', new Error('database down'));
+
+        await expect(takeOverExisting(database)).rejects.toThrow('database down');
+        expect(database.read('profiles/u1')).toStrictEqual({ ...KEPT, firstname: 'Roland' });
+      });
+    });
+
+    // The login's code of a pilot signed in here already (POST
+    // /auth/central/profile): the takeover, but only into an empty profile.
+    // The page waits some seconds only, or was reloaded: what the pilot
+    // saved meanwhile stays.
+    describe('takeOverEmpty', () => {
+      const PHONE = '+41 79 000 00 00';
+      const takeOverEmpty = (database, fields = FIELDS) =>
+        createRtdbProfiles({ db: () => database }).takeOverEmpty('u1', fields, OPTIONS);
+
+      it.each([
+        ['none stored', undefined],
+        ['the language alone', { language: 'de' }],
+        ['all that does not count', { ...KEPT, email: 'roland@example.com' }],
+        ['blank texts', { ...KEPT, firstname: ' ', lastname: '', phone: '  ' }],
+        ['texts that are none', { ...KEPT, firstname: 1, lastname: true, phone: 791234567 }],
+        ['aircraft without a registration', { ...KEPT, aircrafts: [{ aircraftType: 'C172' }, { immatriculation: '', mtow: 1043 }] }],
+        ['a list with gaps without a registration', { ...KEPT, aircrafts: { 1: { aircraftType: 'C172' }, 4: { mtow: 1043 } } }],
+        ['the single-aircraft fields without a registration', { ...KEPT, aircraftType: 'C172', mtow: 1043 }],
+      ])('takes the app\'s profile over into an empty one, as takeOver does: %s', async (_, profile) => {
+        const database = databaseWith(profile);
+        const updated = databaseWith(profile);
+
+        await expect(takeOverEmpty(database)).resolves.toBe(true);
+        await createRtdbProfiles({ db: () => updated }).takeOver('u1', FIELDS, OPTIONS);
+
+        expect(database.read('')).toStrictEqual(updated.read(''));
+      });
+
+      it('takes over without phone and aircraft where the app has none', async () => {
+        const database = databaseWith({ ...KEPT, phone: ' ', aircrafts: [{ aircraftType: 'C172' }] });
+
+        await expect(takeOverEmpty(database, { firstname: 'Roland', lastname: 'Muster', phone: null, aircrafts: null }))
+          .resolves.toBe(true);
+
+        expect(database.read('profiles/u1')).toStrictEqual({
+          ...KEPT,
+          firstname: 'Roland',
+          lastname: 'Muster',
+          email: 'pilot@example.com',
+          centralProfileSyncedAt: '2026-12-13T10:00:00.000Z',
+        });
+      });
+
+      it.each([
+        ['a first name', { firstname: 'Roland' }],
+        ['a last name', { lastname: 'Hier' }],
+        ['a phone', { phone: PHONE }],
+        ['an aircraft', { aircrafts: [{ immatriculation: 'HBABC' }] }],
+        ['an aircraft after an empty entry', { aircrafts: [null, { aircraftType: 'C172' }, { immatriculation: 'HBABC' }] }],
+        ['an aircraft in a list with gaps', { aircrafts: { 1: { aircraftType: 'C172' }, 4: { immatriculation: 'HBABC' } } }],
+        ['an aircraft of the single-aircraft shape', { immatriculation: 'HBABC', aircraftType: 'C172', mtow: 1043 }],
+        ['the pilot app\'s profile', { firstname: 'Roland', lastname: 'Alt', centralProfileSyncedAt: '2026-12-01T08:00:00.000Z' }],
+        ['nothing but the mark of the pilot app\'s', { centralProfileSyncedAt: '2026-12-01T08:00:00.000Z' }],
+      ])('leaves a profile with %s as it is', async (_, saved) => {
+        const database = databaseWith({ ...KEPT, ...saved });
+
+        await expect(takeOverEmpty(database)).resolves.toBe(false);
+
+        expect(database.read('')).toStrictEqual({ profiles: { u1: { ...KEPT, ...saved }, u2: OTTO } });
+      });
+
+      it.each([
+        ['none stored', undefined],
+        ['an empty one', { language: 'en' }],
+      ])('leaves what the pilot saves between two runs of the transaction (before: %s)', async (_, profile) => {
+        const memory = databaseWith(profile);
+        const before = memory.read('profiles/u1');
+        const { db, attempts } = racingDatabase(memory, (current, database, path) => {
+          if (JSON.stringify(current) === JSON.stringify(before)) {
+            database.ref(`${path}/phone`).set(PHONE);
+          }
+        });
+
+        await expect(createRtdbProfiles({ db }).takeOverEmpty('u1', FIELDS, OPTIONS)).resolves.toBe(false);
+
+        expect(attempts).toContainEqual(before);
+        expect(memory.read('')).toStrictEqual({ profiles: { u1: { ...profile, phone: PHONE }, u2: OTTO } });
+      });
+
+      it('takes over on top of what is written meanwhile while the profile stays empty', async () => {
+        const memory = databaseWith(KEPT);
+        const { db, attempts } = racingDatabase(memory, (current, database, path) => {
+          if (current !== null && current.language === 'en') {
+            database.ref(`${path}/language`).set('de');
+          }
+        });
+
+        await expect(createRtdbProfiles({ db }).takeOverEmpty('u1', FIELDS, OPTIONS)).resolves.toBe(true);
+
+        expect(attempts).toContainEqual(KEPT);
+        expect(memory.read('profiles/u1')).toStrictEqual({ ...KEPT, ...TAKEN_OVER, language: 'de' });
+      });
+
+      it('passes a failing transaction on', async () => {
+        const database = databaseWith(KEPT);
+        database.failOn('profiles', 'transaction', new Error('database down'));
+
+        await expect(takeOverEmpty(database)).rejects.toThrow('database down');
+        expect(database.read('profiles/u1')).toStrictEqual(KEPT);
+      });
+
+      it('refuses a uid that is no database key', async () => {
+        const database = databaseWith(undefined);
+        for (const uid of ['', 'a/b', 'a.b', 42]) {
+          await expect(createRtdbProfiles({ db: () => database }).takeOverEmpty(uid, FIELDS, OPTIONS)).rejects.toThrow('Invalid uid');
+        }
+        expect(database.read('')).toStrictEqual({ profiles: { u2: OTTO } });
+      });
     });
   });
 
@@ -647,6 +965,135 @@ describe('functions', () => {
       appProfiles.fetchProfile.mockRejectedValue(new Error('Profile request answered 503'));
       await expect(run()).rejects.toThrow('Profile request answered 503');
       expect(profiles.takeOver).not.toHaveBeenCalled();
+    });
+
+    // The web app of a pilot who is signed in already asks the login
+    // itself (prompt=none) and sends its code instead of a token.
+    describe('with the login\'s code', () => {
+      const TOKENS = Object.freeze({
+        idToken: 'id-token', accessToken: 'access-token', scope: 'openid email pilot-profile:read',
+      });
+      const IDENTITY = Object.freeze({ sub: SUB, email: ' Pilot@Example.com ', email_verified: true });
+      let login;
+      let idTokens;
+      const runWithCode = (session = SESSION) => takeOverAppProfile({
+        request: REQUEST, session, login, idTokens, profileTokens, appProfiles, profiles, now: () => new Date(NOW),
+      });
+
+      beforeEach(() => {
+        login = {
+          redeemCode: jest.fn(async () => TOKENS),
+          // Would tell the address without the scope
+          userinfo: jest.fn(async () => ({ sub: SUB, email: 'pilot@example.com', email_verified: true })),
+        };
+        idTokens = { verify: jest.fn(async () => IDENTITY) };
+        profileTokens.verify.mockRejectedValue(new Error('No profile token in this request'));
+        // The page did not wait for it, or was reloaded: with a code only
+        // into an empty profile
+        profiles.takeOverEmpty = jest.fn(async () => true);
+      });
+
+      const expectNothingWritten = () => {
+        expect(profiles.takeOver).not.toHaveBeenCalled();
+        expect(profiles.takeOverEmpty).not.toHaveBeenCalled();
+      };
+      const expectNothingDone = () => {
+        expect(appProfiles.fetchProfile).not.toHaveBeenCalled();
+        expectNothingWritten();
+      };
+
+      it('redeems it, checks the ID token and takes the profile over into an empty one with the access token', async () => {
+        await expect(runWithCode()).resolves.toEqual({ applied: true });
+        expect(login.redeemCode).toHaveBeenCalledTimes(1);
+        expect(login.redeemCode).toHaveBeenCalledWith({ code: CODE, codeVerifier: VERIFIER });
+        expect(idTokens.verify).toHaveBeenCalledWith('id-token', { nonce: NONCE });
+        expect(appProfiles.fetchProfile).toHaveBeenCalledWith('access-token');
+        expect(profiles.takeOverEmpty).toHaveBeenCalledTimes(1);
+        expect(profiles.takeOverEmpty).toHaveBeenCalledWith('u1', {
+          firstname: 'Roland', lastname: 'Muster', phone: '+41 79 000 00 00', aircrafts: [{ immatriculation: 'HB-PIV' }],
+        }, expect.objectContaining({ email: 'pilot@example.com' }));
+        expect(profiles.takeOverEmpty.mock.calls[0][2].now()).toEqual(new Date(NOW));
+        expect(profiles.takeOver).not.toHaveBeenCalled();
+        expect(profileTokens.verify).not.toHaveBeenCalled();
+      });
+
+      it('says so when the profile here is not empty', async () => {
+        profiles.takeOverEmpty.mockResolvedValue(false);
+        await expect(runWithCode()).resolves.toEqual({ applied: false, reason: 'not-empty' });
+        expect(profiles.takeOver).not.toHaveBeenCalled();
+      });
+
+      it('compares the addresses normalized', async () => {
+        await expect(runWithCode({ ...SESSION, email: 'PILOT@example.com' })).resolves.toEqual({ applied: true });
+        expect(profiles.takeOverEmpty).toHaveBeenCalledWith('u1', expect.anything(), expect.objectContaining({ email: 'pilot@example.com' }));
+      });
+
+      it.each([
+        ['another account', { ...SESSION, email: 'other@example.com' }],
+        ['an unverified address', { ...SESSION, emailVerified: false }],
+        ['no address', { ...SESSION, email: null, emailVerified: false }],
+      ])('changes nothing for a session of %s', async (label, session) => {
+        await expect(runWithCode(session)).rejects.toBeInstanceOf(CentralSignInRejected);
+        expectNothingDone();
+      });
+
+      it.each([
+        ['of another account', { sub: SUB, email: 'other@example.com', email_verified: true }],
+        ['with an unverified address', { sub: SUB, email: 'pilot@example.com', email_verified: false }],
+        ['whose verified flag is no boolean', { sub: SUB, email: 'pilot@example.com', email_verified: 'true' }],
+        ['without verified flag', { sub: SUB, email: 'pilot@example.com' }],
+        ['without address', { sub: SUB, email_verified: true }],
+        ['with an unusable address', { sub: SUB, email: 'a,b@example.com', email_verified: true }],
+      ])('changes nothing with an ID token %s', async (label, identity) => {
+        idTokens.verify.mockResolvedValue(identity);
+        await expect(runWithCode()).rejects.toBeInstanceOf(CentralSignInRejected);
+        expectNothingDone();
+      });
+
+      it('takes two missing addresses for no match', async () => {
+        idTokens.verify.mockResolvedValue({ sub: SUB, email_verified: true });
+        await expect(runWithCode({ uid: 'u1', email: null, emailVerified: true })).rejects.toBeInstanceOf(CentralSignInRejected);
+        expectNothingDone();
+      });
+
+      it.each([
+        ['none', ''],
+        ['missing', undefined],
+        ['the identity alone', 'openid email'],
+        ['one whose name begins the same', 'openid email pilot-profile:read-all'],
+      ])('changes nothing when the login did not allow the profile (scope %s)', async (label, scope) => {
+        login.redeemCode.mockResolvedValue({ ...TOKENS, scope });
+        await expect(runWithCode()).rejects.toBeInstanceOf(CentralSignInRejected);
+        expectNothingDone();
+      });
+
+      it('changes nothing when the login refuses the code or the ID token does not hold', async () => {
+        login.redeemCode.mockRejectedValueOnce(new CentralSignInRejected('token request: invalid_grant'));
+        await expect(runWithCode()).rejects.toBeInstanceOf(CentralSignInRejected);
+        idTokens.verify.mockRejectedValueOnce(new CentralSignInRejected('ID token: nonce'));
+        await expect(runWithCode()).rejects.toBeInstanceOf(CentralSignInRejected);
+        expectNothingDone();
+      });
+
+      it('keeps the profile here when the pilot app has none, or none with a name', async () => {
+        appProfiles.fetchProfile.mockResolvedValueOnce(null);
+        await expect(runWithCode()).resolves.toEqual({ applied: false, reason: 'no-profile' });
+        appProfiles.fetchProfile.mockResolvedValueOnce({ givenName: 'Roland', familyName: ' ', aircraft: [] });
+        await expect(runWithCode()).resolves.toEqual({ applied: false, reason: 'no-profile' });
+        expectNothingWritten();
+      });
+
+      it('fails, not as a refusal, when the login or the pilot app cannot be reached, changing nothing', async () => {
+        login.redeemCode.mockRejectedValueOnce(new Error('Token request answered 502'));
+        const noLogin = await runWithCode().catch(error => error);
+        expect(noLogin.message).toBe('Token request answered 502');
+        expect(noLogin).not.toBeInstanceOf(CentralSignInRejected);
+        appProfiles.fetchProfile.mockRejectedValueOnce(new Error('Profile request answered 503'));
+        const noApp = await runWithCode().catch(error => error);
+        expect(noApp.message).toBe('Profile request answered 503');
+        expect(noApp).not.toBeInstanceOf(CentralSignInRejected);
+        expectNothingWritten();
+      });
     });
   });
 
@@ -1120,6 +1567,326 @@ describe('functions', () => {
         await server.close();
         await startWithProfile(jest.fn(), { centralSignIn: WITH_PROFILE });
         expect((await postAs('/auth/central/profile', 'id-u1', { token: TOKEN })).status).toBe(404);
+      });
+
+      // A pilot who is signed in here already: the web app asks the login
+      // itself (prompt=none) and sends its code with the pilot's session.
+      // End to end: the real adapters, the login and the pilot app behind
+      // fetchImpl, a database in memory.
+      describe('with the login\'s code', () => {
+        const PATH = '/auth/central/profile';
+        const TOKEN_URL = `${CONFIG.issuer}/oidc/token`;
+        const ACCESS_TOKEN = 'login-access-token-0123456789';
+        const PROFILE_SCOPES = 'openid email pilot-profile:read';
+        const AIRCRAFT = Object.freeze({ immatriculation: 'HBPIV', aircraftType: 'PIVI', mtow: 980, aircraftCategory: 'Flugzeug' });
+        const APP_PROFILE = Object.freeze({
+          givenName: 'Roland', familyName: 'Muster', phone: '+41 79 123 45 67', aircraft: [AIRCRAFT],
+        });
+        const STORED = Object.freeze({
+          u1: { memberNr: '42', language: 'en', email: 'pilot@example.com' },
+          u2: { firstname: 'Erika', lastname: 'Beispiel', email: 'other@example.com' },
+        });
+        // The sessions by their Firebase ID token. The shared users may
+        // carry an address (firebaseUsers above).
+        const SESSIONS = Object.freeze({
+          'id-u1': { uid: 'u1', email: 'pilot@example.com', email_verified: true },
+          'id-u2': { uid: 'u2', email: 'other@example.com', email_verified: true },
+          'id-unverified': { uid: 'u3', email: 'pilot@example.com', email_verified: false },
+          'id-no-address': { uid: 'u4' },
+          'id-guest': { uid: 'guest', email: 'pilot@example.com', email_verified: true },
+          'id-kiosk': { uid: 'kiosk', email: 'pilot@example.com', email_verified: true },
+        });
+        let keys;
+        let idToken;
+        let auth;
+        let db;
+        let asked;
+
+        // The login's answer to the code
+        const tokens = ({ claims, scope = PROFILE_SCOPES, key = keys.privateKey, ...options } = {}) => {
+          idToken = signIdToken(key, { email: 'Pilot@Example.com', email_verified: true, ...claims }, options);
+          return jsonResponse(200, { id_token: idToken, access_token: ACCESS_TOKEN, token_type: 'Bearer', ...(scope === null ? {} : { scope }) });
+        };
+        const unreachable = () => { throw new TypeError('fetch failed'); };
+
+        // `answers`: what the login and the pilot app answer, by URL
+        const startWithLogin = async (answers = {}) => {
+          const all = {
+            [TOKEN_URL]: () => tokens(),
+            [CONFIG.jwksUri]: () => jsonResponse(200, { keys: [publicJwk(keys.publicKey, 'k1')] }),
+            [PROFILE_URL]: () => jsonResponse(200, { profile: APP_PROFILE }),
+            // Tells the address also without the scope
+            [`${CONFIG.issuer}/oidc/me`]: () => jsonResponse(200, { sub: SUB, email: 'pilot@example.com', email_verified: true }),
+            ...answers,
+          };
+          const fetchImpl = async (url, init = {}) => {
+            asked.push({ url: String(url), ...init });
+            return all[url]();
+          };
+          const app = express();
+          registerCentralSignInRoutes(app, {
+            centralSignIn: WITH_PROFILE, centralLogin: LOGIN, aircraftCategories: ['Flugzeug'],
+          }, { auth: () => auth, db: () => db, fetchImpl });
+          server = await listen(app);
+        };
+        const askedFor = wanted => asked.filter(({ url }) => url === wanted);
+
+        // What the pilot saves here meanwhile
+        const PHONE = '+41 79 000 00 00';
+        const savePhone = database => database.ref('profiles/u1/phone').set(PHONE);
+
+        beforeEach(() => {
+          keys = keyPair();
+          idToken = null;
+          asked = [];
+          db = createMemoryRtdb({ profiles: STORED });
+          auth = {
+            verifyIdToken: jest.fn(async token => {
+              if (!SESSIONS[token]) {
+                throw Object.assign(new Error('bad token'), { code: 'auth/argument-error' });
+              }
+              return SESSIONS[token];
+            }),
+            getUserByEmail: jest.fn(),
+            createUser: jest.fn(),
+            updateUser: jest.fn(),
+            createCustomToken: jest.fn(),
+          };
+        });
+
+        // Whatever came of it: no one is signed in, no user looked up or
+        // made, and the logs name no code, token, address or name.
+        afterEach(() => {
+          ['getUserByEmail', 'createUser', 'updateUser', 'createCustomToken']
+            .forEach(method => expect(auth[method]).not.toHaveBeenCalled());
+          const logged = JSON.stringify([logger.info, logger.warn, logger.error].map(log => log.mock.calls));
+          [CODE, VERIFIER, NONCE, ACCESS_TOKEN, '@example.com', 'Muster', ...(idToken ? [idToken] : [])]
+            .forEach(secret => expect(logged.toLowerCase()).not.toContain(secret.toLowerCase()));
+        });
+
+        const expectRefused = async response => {
+          expect(response.status).toBe(403);
+          expect((await response.json()).error.details).toEqual({ reason: 'profile-token-rejected' });
+          expect(askedFor(PROFILE_URL)).toEqual([]);
+          expect(db.read('profiles')).toEqual(STORED);
+          expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ reason: expect.stringMatching(/\w/) }));
+        };
+
+        it.each([PATH, `/api${PATH}`])('takes the profile over for the session\'s user, never cached (%s)', async path => {
+          await startWithLogin();
+
+          const response = await postAs(path, 'id-u1', REQUEST);
+
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ applied: true });
+          expect(db.read('profiles')).toEqual({
+            ...STORED,
+            u1: {
+              memberNr: '42',
+              language: 'en',
+              firstname: 'Roland',
+              lastname: 'Muster',
+              phone: '+41 79 123 45 67',
+              aircrafts: [AIRCRAFT],
+              email: 'pilot@example.com',
+              centralProfileSyncedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+            },
+          });
+          expect(askedFor(TOKEN_URL)).toHaveLength(1);
+          expect(Object.fromEntries(new URLSearchParams(askedFor(TOKEN_URL)[0].body))).toEqual({
+            grant_type: 'authorization_code',
+            code: CODE,
+            redirect_uri: CONFIG.redirectUri,
+            client_id: CONFIG.clientId,
+            code_verifier: VERIFIER,
+          });
+          expect(askedFor(PROFILE_URL).map(({ headers }) => headers.Authorization)).toEqual([`Bearer ${ACCESS_TOKEN}`]);
+        });
+
+        it('makes a profile for a pilot who has none here', async () => {
+          await db.ref('profiles/u1').remove();
+          await startWithLogin();
+
+          const response = await postAs(PATH, 'id-u1', REQUEST);
+
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({ applied: true });
+          expect(db.read('profiles')).toEqual({
+            u1: {
+              firstname: 'Roland',
+              lastname: 'Muster',
+              phone: '+41 79 123 45 67',
+              aircrafts: [AIRCRAFT],
+              email: 'pilot@example.com',
+              centralProfileSyncedAt: expect.any(String),
+            },
+            u2: STORED.u2,
+          });
+        });
+
+        const expectLeft = async (response, profiles, database = db) => {
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(await response.json()).toEqual({ applied: false, reason: 'not-empty' });
+          expect(database.read('profiles')).toEqual(profiles);
+        };
+
+        // The page asked while the profile was empty; it waits some seconds
+        // only, or was reloaded.
+        it.each([
+          ['a name', { firstname: 'Rolf' }],
+          ['a phone', { phone: PHONE }],
+          ['an aircraft', { aircrafts: [{ immatriculation: 'HBABC' }] }],
+          ['the pilot app\'s profile', { firstname: 'Rolf', lastname: 'Muster', centralProfileSyncedAt: '2026-12-13T10:00:00.000Z' }],
+        ])('leaves a profile with %s as it is', async (label, saved) => {
+          await db.ref('profiles/u1').update(saved);
+          await startWithLogin();
+
+          await expectLeft(await postAs(PATH, 'id-u1', REQUEST), { ...STORED, u1: { ...STORED.u1, ...saved } });
+        });
+
+        it('leaves what the pilot saves while the pilot app is asked', async () => {
+          await startWithLogin({
+            [PROFILE_URL]: async () => {
+              await savePhone(db);
+              return jsonResponse(200, { profile: APP_PROFILE });
+            },
+          });
+
+          await expectLeft(await postAs(PATH, 'id-u1', REQUEST), { ...STORED, u1: { ...STORED.u1, phone: PHONE } });
+        });
+
+        it('leaves what the pilot saves while the profile is written', async () => {
+          const memory = db;
+          db = racingDatabase(memory, current => {
+            if (current !== null && current.phone === undefined) {
+              savePhone(memory);
+            }
+          }).db();
+          await startWithLogin();
+
+          await expectLeft(await postAs(PATH, 'id-u1', REQUEST), { ...STORED, u1: { ...STORED.u1, phone: PHONE } }, memory);
+        });
+
+        // The pilot came with the pilot app's link: as ever
+        it('takes the profile over with the link\'s token whatever is stored', async () => {
+          await db.ref('profiles/u1').update({ firstname: 'Rolf', phone: PHONE, aircrafts: [{ immatriculation: 'HBABC' }] });
+          await startWithLogin();
+          const token = signProfileToken(keys.privateKey, {}, { iat: Math.floor(Date.now() / 1000) });
+
+          const response = await postAs(PATH, 'id-u1', { token });
+
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({ applied: true });
+          expect(db.read('profiles/u1')).toEqual({
+            ...STORED.u1,
+            firstname: 'Roland',
+            lastname: 'Muster',
+            phone: '+41 79 123 45 67',
+            aircrafts: [AIRCRAFT],
+            centralProfileSyncedAt: expect.any(String),
+          });
+          expect(askedFor(TOKEN_URL)).toEqual([]);
+        });
+
+        it.each([
+          ['has none', null],
+          ['has one without a name', { phone: '+41 79 123 45 67', aircraft: [AIRCRAFT] }],
+        ])('keeps the profile here when the pilot app %s', async (label, profile) => {
+          await startWithLogin({ [PROFILE_URL]: () => jsonResponse(200, { profile }) });
+
+          const response = await postAs(PATH, 'id-u1', REQUEST);
+
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({ applied: false, reason: 'no-profile' });
+          expect(db.read('profiles')).toEqual(STORED);
+        });
+
+        it.each([
+          ['the login refuses the code', () => jsonResponse(400, { error: 'invalid_grant' })],
+          ['the login sends no ID token', () => jsonResponse(200, { access_token: ACCESS_TOKEN, scope: PROFILE_SCOPES })],
+          ['the ID token has another nonce', () => tokens({ claims: { nonce: 'an0ther-n0nce-n0nce' } })],
+          ['the ID token is for another client', () => tokens({ audience: 'flightbox-web-lsyy-test' })],
+          ['the ID token is of another issuer', () => tokens({ issuer: 'https://login.example.org' })],
+          ['the ID token is signed with another key', () => tokens({ key: keyPair().privateKey })],
+          ['the ID token has expired', () => tokens({ expiresIn: -60 })],
+          ['the login did not allow the profile', () => tokens({ scope: 'openid email' })],
+          ['the login names no scope', () => tokens({ scope: null })],
+          ['the address is not verified', () => tokens({ claims: { email_verified: false } })],
+          ['there is no address', () => tokens({ claims: { email: undefined } })],
+          ['another account is signed in there', () => tokens({ claims: { email: 'other@example.com' } })],
+        ])('answers 403 when %s, before the pilot app is asked', async (label, answer) => {
+          await startWithLogin({ [TOKEN_URL]: answer });
+
+          await expectRefused(await postAs(PATH, 'id-u1', REQUEST));
+        });
+
+        it.each([
+          ['another pilot', 'id-u2'],
+          ['a pilot whose address is not verified', 'id-unverified'],
+          ['a login without address', 'id-no-address'],
+        ])('answers 403 to the session of %s, changing no profile', async (label, session) => {
+          await startWithLogin();
+
+          await expectRefused(await postAs(PATH, session, REQUEST));
+        });
+
+        it('redeems no code for a guest, a kiosk or without a session', async () => {
+          await startWithLogin();
+
+          for (const session of ['id-guest', 'id-kiosk']) {
+            const response = await postAs(PATH, session, REQUEST);
+            expect(response.status).toBe(403);
+            expect((await response.json()).error.details).toEqual({ reason: 'personal-session-required' });
+          }
+          expect((await postAs(PATH, null, REQUEST)).status).toBe(401);
+          expect((await postAs(PATH, 'forged', REQUEST)).status).toBe(401);
+          expect(asked).toEqual([]);
+          expect(db.read('profiles')).toEqual(STORED);
+        });
+
+        it.each([
+          ['no code', { codeVerifier: VERIFIER, nonce: NONCE }],
+          ['no verifier', { code: CODE, nonce: NONCE }],
+          ['no nonce', { code: CODE, codeVerifier: VERIFIER }],
+          ['a code that is none', { ...REQUEST, code: 'short' }],
+          ['a verifier too short', { ...REQUEST, codeVerifier: 'v'.repeat(42) }],
+          ['a nonce that is no text', { ...REQUEST, nonce: 42 }],
+          ['a list', [REQUEST]],
+        ])('answers 400 to %s without asking the login', async (label, body) => {
+          await startWithLogin();
+
+          expect((await postAs(PATH, 'id-u1', body)).status).toBe(400);
+          expect(asked).toEqual([]);
+        });
+
+        it.each([
+          ['the login cannot be reached', { [TOKEN_URL]: unreachable }],
+          ['the login fails', { [TOKEN_URL]: () => jsonResponse(502, {}) }],
+          ['the login\'s keys cannot be fetched', { [CONFIG.jwksUri]: unreachable }],
+          ['the pilot app cannot be reached', { [PROFILE_URL]: unreachable }],
+          ['the pilot app fails', { [PROFILE_URL]: () => jsonResponse(503, {}) }],
+        ])('answers 500 when %s, changing nothing', async (label, answers) => {
+          await startWithLogin(answers);
+
+          const response = await postAs(PATH, 'id-u1', REQUEST);
+
+          expect(response.status).toBe(500);
+          expect((await response.json()).error).toEqual({ code: 'internal', message: 'Internal error' });
+          expect(db.read('profiles')).toEqual(STORED);
+        });
+
+        it('answers 500 when the database cannot be written', async () => {
+          await startWithLogin();
+          ['set', 'update', 'transaction'].forEach(method => db.failOn('profiles', method, new Error('database offline')));
+
+          const response = await postAs(PATH, 'id-u1', REQUEST);
+
+          expect(response.status).toBe(500);
+          expect((await response.json()).error).toEqual({ code: 'internal', message: 'Internal error' });
+          expect(db.read('profiles')).toEqual(STORED);
+        });
       });
     });
 

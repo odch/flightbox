@@ -13,9 +13,7 @@ describe('movements', () => {
       cy.loginAdmin();
 
       if (createdDepartureKey) {
-        cy.window().then(win => {
-          win.firebase.getRef(`/departures/${createdDepartureKey}`).remove();
-        });
+        cy.removeMovement('departure', createdDepartureKey);
       }
 
       cy.logout();

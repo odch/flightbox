@@ -1,4 +1,3 @@
-import {get, set, update} from 'firebase/database';
 import {appApiRequest, AppApiError} from '../../util/appApi';
 import {acceptPrivacyPolicy, addAircraft, load, removeAircraft, save, updateAircraft} from './remote';
 
@@ -6,9 +5,6 @@ jest.mock('../../util/appApi', () => ({
   ...jest.requireActual('../../util/appApi'),
   appApiRequest: jest.fn(),
 }));
-// The profile goes through the API only; the database is locked for it
-jest.mock('firebase/database', () => ({get: jest.fn(), set: jest.fn(), update: jest.fn()}));
-jest.mock('../../util/firebase', () => ({__esModule: true, default: jest.fn(() => 'database-ref')}));
 
 const request = appApiRequest as jest.Mock;
 
@@ -103,14 +99,13 @@ describe('modules', () => {
       ]);
     });
 
-    it('never reads or writes the database', async () => {
+    // The profile goes through the API only; the database is locked for it
+    // (no module loads the database SDK: test/noDatabaseSdk.spec.js)
+    it('sends every call to the app API', async () => {
       for (const [, run] of CALLS) {
         await run().catch(() => undefined);
       }
 
-      expect(get).not.toHaveBeenCalled();
-      expect(set).not.toHaveBeenCalled();
-      expect(update).not.toHaveBeenCalled();
       expect(request).toHaveBeenCalledTimes(CALLS.length);
     });
 

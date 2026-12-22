@@ -58,6 +58,7 @@
       "firebaseApiKey": "AIzaSyAMrXeJqssO1Wixyf25T-_UBJFyR8emcdk",
       "passkeysEnabled": false,
       "centralLoginOnly": true,
+      "firebaseAuth": false,
       "appUrl": "https://lspl-test.web.app",
       "centralLogin": {
         "issuer": "https://app.dev.flightbox.aero",
@@ -71,8 +72,17 @@
       "firebaseProjectId": "lspl-prod",
       "firebaseDatabaseUrl": "https://lspl-prod-default-rtdb.europe-west1.firebasedatabase.app",
       "firebaseApiKey": "AIzaSyD4hEr_ICNasz6YNhgszM6qZx5QuRgT8yY",
-      "passkeysEnabled": true,
-      "appUrl": "https://lspl.flightbox.aero"
+      "passkeysEnabled": false,
+      "centralLoginOnly": true,
+      "firebaseAuth": false,
+      "appUrl": "https://lspl.flightbox.aero",
+      "centralLogin": {
+        "issuer": "https://app.flightbox.aero",
+        "jwksUri": "https://app.flightbox.aero/oidc/jwks",
+        "audience": "flightbox-lspl-prod",
+        "webClientId": "flightbox-web-lspl-prod",
+        "profileUrl": "https://app.flightbox.aero/flightbox/profile"
+      }
     }
   },
   "theme": "lspl",
@@ -105,9 +115,7 @@
   "confirmPassengerCountAbove": 10,
   "maskContactInformation": false,
   "privacySettings": true,
-  "scopeCardPaymentsToOwner": true,
   "lockOnDateTime": true,
-  "movementWritesViaApi": true,
   "ppr": true,
   "customsSelfDeclarationEnabled": true
 }

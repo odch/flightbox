@@ -3,7 +3,7 @@
 // The pilot's profile from the pilot app (its answer to GET <profileUrl>,
 // odch/flightbox-app: {givenName, familyName, phone, aircraft}) as this
 // instance keeps it in /profiles/<uid>: name, phone and aircraft within the
-// limits of the database rules (firebase-rules-template.json, profiles).
+// limits of the profile (account/domain/profile.js).
 // Pure.
 
 const MAX_NAME_LENGTH = 100;

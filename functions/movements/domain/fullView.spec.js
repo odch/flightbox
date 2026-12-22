@@ -1,6 +1,5 @@
 'use strict';
 
-const path = require('path');
 const { mayReadInFull, toFullView, FULL_VIEW_FIELDS, CENTRAL_LOGIN_UID_PREFIX } = require('./fullView');
 const domain = require('./index');
 const { withOwnProto } = require('./testing/movementCases');
@@ -46,6 +45,14 @@ describe('fullView', () => {
 
     it('lets a caller read its own movement (createdBy exactly the token e-mail)', () => {
       expect(mayReadInFull(pilot, OWN_ONLY, departure())).toBe(true);
+    });
+
+    it('lets only a verified address own a movement', () => {
+      expect(mayReadInFull({ ...pilot, emailVerified: false }, OWN_ONLY, departure())).toBe(false);
+      expect(mayReadInFull({ ...pilot, emailVerified: undefined }, OWN_ONLY, departure())).toBe(false);
+      expect(mayReadInFull({ ...pilot, emailVerified: 'true' }, OWN_ONLY, departure())).toBe(false);
+      // Whoever reads all needs no proof of the address.
+      expect(mayReadInFull({ ...pilot, emailVerified: false }, ALL, departure())).toBe(true);
     });
 
     it('compares createdBy exactly, as the rule', () => {
@@ -249,17 +256,29 @@ describe('fullView', () => {
   });
 
   describe('FULL_VIEW_FIELDS', () => {
-    // eslint-disable-next-line global-require
-    const template = require(path.join(__dirname, '../../../firebase-rules-template.json'));
-    const INTERNAL = ['negativeTimestamp', 'createdBy_orderKey'];
-    const childrenOf = node => Object.keys(node)
-      .filter(name => !name.startsWith('.') && name !== '$other' && !INTERNAL.includes(name));
+    // Written out (the stored fields the database rules allowed until PR
+    // I3c, when the rules stopped describing the movement): a field added
+    // to or dropped from the schema (validateMovement.js) changes what the
+    // web app is given, so it must be a visible change here.
+    const STORED_FIELDS = {
+      departure: [
+        'aircraftCategory', 'aircraftType', 'carriageVoucher', 'createdBy', 'customsFormId', 'customsFormUrl',
+        'dateTime', 'departureRoute', 'duration', 'email', 'firstname', 'flightType', 'immatriculation', 'lastname',
+        'location', 'locationCountry', 'locationName', 'locationTimezone', 'memberNr', 'mtow', 'passengerCount',
+        'phone', 'privacyPolicyAcceptedAt', 'remarks', 'route', 'runway',
+      ],
+      arrival: [
+        'aircraftCategory', 'aircraftDataSource', 'aircraftType', 'arrivalRoute', 'createdBy', 'customsFormId',
+        'customsFormUrl', 'dateTime', 'email', 'feeRoundingDifference', 'feeTotalGross', 'feeTotalNet', 'feeVat',
+        'firstname', 'flightType', 'goAroundCount', 'goAroundFeeCode', 'goAroundFeeSingle', 'goAroundFeeTotal',
+        'immatriculation', 'landingCount', 'landingFeeCode', 'landingFeeSingle', 'landingFeeTotal', 'lastname',
+        'location', 'locationCountry', 'locationName', 'locationTimezone', 'memberNr', 'mtow', 'passengerCount',
+        'paymentMethod', 'phone', 'privacyPolicyAcceptedAt', 'remarks', 'runway',
+      ],
+    };
 
-    it.each([
-      ['departure', template.rules.departures.$departure_id],
-      ['arrival', template.rules.arrivals.$arrival_id],
-    ])('lists the stored fields the rules allow on %s, plus anonymized (drift guard)', (type, node) => {
-      expect([...FULL_VIEW_FIELDS[type]].sort()).toEqual([...childrenOf(node), 'anonymized'].sort());
+    it.each(['departure', 'arrival'])('lists the stored fields of a %s, plus anonymized (drift guard)', type => {
+      expect([...FULL_VIEW_FIELDS[type]].sort()).toEqual([...STORED_FIELDS[type], 'anonymized'].sort());
       expect(new Set(FULL_VIEW_FIELDS[type]).size).toBe(FULL_VIEW_FIELDS[type].length);
     });
 
@@ -293,7 +312,7 @@ describe('fullView', () => {
       // eslint-disable-next-line global-require
       const { decideDelete, isSharedSession } = require('./decideDelete');
       // eslint-disable-next-line global-require
-      const { isOwnerOrAdmin } = require('./checkWriteAccess');
+      const { isOwnerOrAdmin, mayActAsWriter } = require('./checkWriteAccess');
       expect(domain.mayReadInFull).toBe(mayReadInFull);
       expect(domain.toFullView).toBe(toFullView);
       expect(domain.FULL_VIEW_FIELDS).toBe(FULL_VIEW_FIELDS);
@@ -301,6 +320,8 @@ describe('fullView', () => {
       expect(domain.isSharedSession).toBe(isSharedSession);
       expect(domain.isOwnerOrAdmin).toBe(isOwnerOrAdmin);
       expect(typeof isOwnerOrAdmin).toBe('function');
+      expect(domain.mayActAsWriter).toBe(mayActAsWriter);
+      expect(typeof mayActAsWriter).toBe('function');
     });
   });
 });

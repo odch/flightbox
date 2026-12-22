@@ -3,13 +3,15 @@
 const { REASONS, CODES } = require('./reasons');
 const { ownValue, isPlainObject } = require('./normalize');
 
-// Mirrors the `.write` rule of `departures/$id` and `arrivals/$id`:
-//   auth !== null && ({movementLock}){movementOwnership}
-// as built by tasks/processFirebaseRules.js (processMovementLock,
-// processMovementOwnership).
+// Who may write which movement: an authenticated caller, outside the lock,
+// and where logins are personal the owner (or an admin; guest and kiosk
+// ownerless movements only). It began as a copy of the `.write` rule of
+// `departures/$id` and `arrivals/$id`, which the clients wrote under until
+// PR I3c; since then the API is the only writer and this is the gate.
 //
-// actor:    {uid, email, isAdmin} of the authenticated caller, or null.
-//           isAdmin is `/admins/<uid> === true`, resolved by the caller.
+// actor:    {uid, email, emailVerified, isAdmin} of the authenticated
+//           caller, or null. isAdmin is `/admins/<uid> === true`, resolved
+//           by the caller; emailVerified is the token's email_verified.
 // existing: the stored movement, or null for a create.
 // next:     the movement as it will be stored (prepareWrite), or null for a
 //           delete.
@@ -26,17 +28,30 @@ const deny = (code, reason) => Object.freeze({ ok: false, code, reason });
 const exists = value => value !== undefined && value !== null;
 
 // Movement fields are read as own properties only, like the stored children
-// the rules read.
+// of a movement.
 const hasOwner = movement => exists(ownValue(movement, 'createdBy'));
 
 // `auth.token.email` is null for tokens without an e-mail (guest, kiosk).
 const isOwnedBy = (movement, email) => hasOwner(movement) && ownValue(movement, 'createdBy') === email;
 
+// The address that owns movements where logins are personal: only a proven
+// one (the token's email_verified). Any account can
+// carry an address it never proved, e.g. one registered with a password
+// through the public API key, or the shared guest account after its session
+// set one; such an address owns nothing. Only a non-empty string is an
+// address (as prepareWrite takes it: no e-mail otherwise), so a verified
+// flag next to '' owns nothing
+// either, not even a movement stored with an empty createdBy.
+const isAddress = email => typeof email === 'string' && email !== '';
+
+const ownerEmailOf = actor =>
+  (actor.emailVerified === true && isAddress(actor.email) ? actor.email : null);
+
 function isOwnershipAllowed({ actor, existing, next }) {
   if (actor.isAdmin === true) {
     return true;
   }
-  const email = exists(actor.email) ? actor.email : null;
+  const email = ownerEmailOf(actor);
   const isGuestOrKiosk = GUEST_UIDS.includes(actor.uid);
   if (!existing) {
     // Pilots create movements they own; guest/kiosk only ownerless ones.
@@ -51,7 +66,7 @@ function isOwnershipAllowed({ actor, existing, next }) {
 }
 
 // `negativeTimestamp * -1 > lockDate + one day`; any non-number operand fails
-// the rule (an evaluation error denies the write).
+// the test (as an evaluation error denied the write in the former rule).
 function isOutsideNumericLock(movement, settings) {
   const negativeTimestamp = ownValue(movement, 'negativeTimestamp');
   const { lockDate } = settings;
@@ -95,8 +110,8 @@ function checkWriteAccess({ actor, existing = null, next = null, policy, setting
     return deny(CODES.PERMISSION_DENIED, REASONS.UNAUTHENTICATED);
   }
   if (!existing && !next) {
-    // Deleting a movement that does not exist. The rules would treat it as a
-    // no-op write; the domain reports it so the caller can answer 404.
+    // Deleting a movement that does not exist: reported so the caller can
+    // answer 404.
     return deny(CODES.FAILED_PRECONDITION, REASONS.NOT_FOUND);
   }
   const args = { actor, existing, next, policy, settings: settings || {} };
@@ -110,9 +125,10 @@ function checkWriteAccess({ actor, existing = null, next = null, policy, setting
 }
 
 /**
- * Pure. Whether `actor` ({uid, email, isAdmin}) may act on the stored
- * `movement` as its owner: anyone where access is shared, otherwise an admin
- * or the owner (createdBy === email, exact case, as the write rule).
+ * Pure. Whether `actor` ({uid, email, emailVerified, isAdmin}) may act on
+ * the stored `movement` as its owner: anyone where access is shared,
+ * otherwise an admin or the owner (createdBy === the verified e-mail, exact
+ * case, as the write rule).
  */
 function isOwnerOrAdmin({ actor, movement, policy }) {
   if (!isPlainObject(movement)) {
@@ -120,7 +136,17 @@ function isOwnerOrAdmin({ actor, movement, policy }) {
   }
   return !policy.personalAccess
     || actor.isAdmin === true
-    || isOwnedBy(movement, exists(actor.email) ? actor.email : null);
+    || isOwnedBy(movement, ownerEmailOf(actor));
 }
 
-module.exports = { checkWriteAccess, isOwnerOrAdmin, ONE_DAY_MS };
+/**
+ * Pure. Whether `actor` may act on the stored `movement` as a writer would:
+ * anyone where access is shared, otherwise whoever the ownership check of
+ * a write allows. Unlike isOwnerOrAdmin it lets the guest and the kiosk act
+ * on movements without an owner, as the write rule does.
+ */
+function mayActAsWriter({ actor, movement, policy }) {
+  return isPlainObject(movement) && (!policy.personalAccess || isOwnershipAllowed({ actor, existing: movement, next: movement }));
+}
+
+module.exports = { checkWriteAccess, isOwnerOrAdmin, mayActAsWriter, ONE_DAY_MS };

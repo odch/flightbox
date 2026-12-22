@@ -7,8 +7,9 @@ project.
 
 A project can extend another one with `"extends": "<project>"`: its top-level properties replace those of the
 base project as a whole, and each of its environments is merged into the base project's environment of the same
-name. This is meant for build variants of one Firebase project, such as `cypress-testing-api` (the Cypress run
-with `movementWritesViaApi`). The deploy workflows read `privacySettings` from the project file directly, so a
+name. This is meant for build variants of one Firebase project, such as `cypress-testing-api` (the second Cypress
+run, the same configuration under another title), and for `cypress-sessions` (the session run of Cypress on the
+emulators, see `cypress/CYPRESS_TESTING_SETUP.md`). The deploy workflows read `privacySettings` from the project file directly, so a
 deployed tenant should not use `extends`.
 
 ## Properties
@@ -34,9 +35,9 @@ deployed tenant should not use `extends`.
 * `departureCommitRequirements`
 * `confirmPassengerCountAbove`
 * `reportApiEnabled`
-* `movementWritesViaApi`
 * `centralLogin`
 * `centralLoginOnly`
+* `firebaseAuth`
 * `customsSelfDeclarationEnabled`
 * `ppr`
 * `movementDetectionEnabled`
@@ -89,7 +90,7 @@ Example: `[ { "name": "06", "type": "G" }, { "name": "24", "type": "G" } ]`
 
 With `true`, helicopters (aircraft category `Hubschrauber` or `Eigenbauhubschrauber`; a movement without category by
 its registration, `HBX…` or `HBZ…`) are asked for no runway: the movement wizards hide the field, the movement API
-requires none (see `movementWritesViaApi`), and the PPR request form, where it asks for the runway (see `runways`),
+requires none (README, «Movement writes»), and the PPR request form, where it asks for the runway (see `runways`),
 asks helicopters for none. Disabled by default.
 
 Example: `true`
@@ -237,12 +238,27 @@ generated config (`feeTables`, validated by `tasks/generateServerConfig.js`). Ea
 tariff. `default` without `landingFees` prices nothing (logged, like an unknown strategy). Arrivals stored before are
 priced at their next change.
 
+The payment of the landing fee uses the same computation (`functions/fees/serverFees.js`): a card or online payment
+charges only the fee the server computes, and completes the arrival only when the paid amount is that fee. With an
+unknown strategy, or a tariff without a fee for the arrival, no card or online payment is offered or can be started
+(`fee-not-computable`); the payment still shows the stored fee and cash and invoices can be chosen. A failing
+database read is not such a case: the request fails (500) and can be retried. Without the database strategy the amount is
+the fee the app stored, which clients can write; see Paying the landing fee in the README.
+
 ### `environments`
 
 Description of the environments. Each environment description consists of the following properties:
 * `firebaseProjectId`: The Firebase project. Required: the functions deploy fails without it.
 * `firebaseDatabaseUrl`: The URL of the Realtime Database.
 * `firebaseApiKey`: The Firebase web API key.
+* `functionsOrigin`: Where the app calls the Cloud Functions (`src/util/functionsUrl.ts`, the build constant
+  `__FUNCTIONS_ORIGIN__`). Leave it out: the app then calls
+  `https://europe-west1-<firebaseProjectId>.cloudfunctions.net`, as always. Only an emulator-only project
+  (`firebaseProjectId` `demo-*`) may set it, and only to the functions emulator on the same machine,
+  `http://127.0.0.1:<port>/<firebaseProjectId>/europe-west1` (or `localhost`), as `cypress-sessions` does (the
+  session run of Cypress). Any other value fails the build of the app and the functions deploy
+  (`buildFunctionsOrigin` of `tasks/generateServerConfig.js`), so the config of a deployed project can never point
+  the app elsewhere.
 * `appUrl`: The https origin the app is served from, e.g. `https://lspl-test.web.app` (no path, query or fragment).
   The production instances are served at `https://<project>.flightbox.aero`, e.g. `https://lspl.flightbox.aero`.
   The aerodrome's e-mail about an open PPR request links to the request in the admin area, and the pilot's PPR e-mails
@@ -260,8 +276,8 @@ Description of the test environment.
 Description of the production environment.
 
 A property set in an environment replaces the top-level property of the same name in the app's configuration
-and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaApi`, `memberManagement`,
-`movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
+and in the functions' generated configs (`reportApiEnabled`, `memberManagement`,
+`maskContactInformation`, `movementDetectionEnabled`, `movementDetection`, `aerodrome`, `centralLogin`, `themeColor`, `appUrl`,
 `departureCommitRequirements`; for PPR `ppr`, `themeColor`, `appUrl` and the aerodrome's
 `name`, `runways` and `noRunwayIfHelicopter`), e.g.
 `"reportApiEnabled": true` in `test` only. `movementDetectionEnabled` and `movementDetection` are only ever set in
@@ -269,10 +285,9 @@ and in the functions' generated configs (`reportApiEnabled`, `movementWritesViaA
 fees and `privacySettings` are
 always read from the top level.
 
-`enabledFlightTypes`, `loginForm` and `lockOnDateTime` must be set at the top level: the database rules are
-built from the top level only, and the functions apply the same movement rules, so the functions deploy fails
-when an environment sets one of them. For the same reason, while the movement API is on (`movementWritesViaApi` or
-`centralLogin`), an environment-level `aerodrome` may not change the `ICAO`, the runway names or the departure and arrival route
+`enabledFlightTypes`, `loginForm` and `lockOnDateTime` must be set at the top level: the movement API checks
+them with one value per project, for every environment, so the functions deploy fails when an environment
+sets one of them. For the same reason (the movement API runs on every project), an environment-level `aerodrome` may not change the `ICAO`, the runway names or the departure and arrival route
 names of the top-level one.
 
 ### `theme`
@@ -343,82 +358,83 @@ The functions get this flag and the aerodrome data they need from `functions/pro
 the deploy writes with `node tasks/generateServerConfig.js <project> <test|production> <file> [<Firebase project>]`
 (with the Firebase project given, a config for another project fails instead of being ignored at runtime).
 The generated config holds only whitelisted fields: the feature flags, `memberManagement`, `loginForm`,
-`lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, the payment methods, `homebasePayment`,
+`maskContactInformation`, `lockOnDateTime`, `enabledFlightTypes`, the aircraft category names, the payment methods, `homebasePayment`,
 `themeColor`, `appUrl`, the texts of `departureCommitRequirements`, `centralLogin` (if set), `movementDetection`
 (with its flag) and, of the `aerodrome`, the `ICAO`, `name`, time zone and reference point, the runways (name and
 type) and the names and labels of the departure and arrival routes. The functions use it whenever it was generated
 for their Firebase project, also without a feature flag: every instance answers `GET /api/app/config` from it.
+Where `maskContactInformation` is true, the movement list of the app (`GET /api/app/movements/list`, README
+«Movement list of the app») masks the e-mail address and phone of others' movements for everybody but admins, as
+the app's list shows them.
 
 Example: `true`
 
-### `movementWritesViaApi`
+### Movement writes through the API
 
-Moves the app's movement writes (creating and editing departures and arrivals, setting the payment method of an
-arrival) from direct Realtime Database writes to the API of the Cloud Functions. The functions check each write
-with the same rules as the database (required fields, formats, runways, routes, flight types, ownership,
-movement lock) and derive `negativeTimestamp`, `createdBy` and `createdBy_orderKey` themselves. On top of the
-database rules they check what the app's wizard requires (`functions/movements/domain/checkAppRules.js`), so that
-other API clients (the Open Digital MCP hub) cannot record movements the app would not: a runway, except for
-helicopters where `aerodrome.noRunwayIfHelicopter` is set, and a flight type that exists for the aircraft category
-(e.g. `glider_*` only for gliders; reason `not-for-aircraft-category`). A new movement is checked as a whole; a
-change only in what it writes, so movements stored before without a runway can still be changed. They write as
-the signed-in user, so the database rules still apply to every write. Reading one movement and deleting movements
-go through the API on every project (see README, «One movement and its delete»); listing movements still reads the
-database directly. Disabled by default; without it the app writes to the database as before.
-
-Both the app and the functions read it: the app from its configuration, the functions, like `reportApiEnabled`,
-from `functions/project-config.generated.json`. Set it in an environment to try it on test first
-(`"movementWritesViaApi": true` in `environments.test`). Enabled on `lsze` test and on `lspl`.
+Not a property: on every project the app saves every movement (creating and editing departures and arrivals, and
+the customs form link) through the API of the Cloud Functions (README, «Movement writes»). The functions check
+each write (`functions/movements/domain`: required fields, formats, runways, routes, flight types, ownership,
+movement lock) and derive `negativeTimestamp`, `createdBy` and `createdBy_orderKey` themselves. On top of
+these they check what the app's wizard requires (`functions/movements/domain/checkAppRules.js`),
+so that other API clients (the Open Digital MCP hub) cannot record movements the app would not: a runway, except
+for helicopters where `aerodrome.noRunwayIfHelicopter` is set, and a flight type that exists for the aircraft
+category (e.g. `glider_*` only for gliders; reason `not-for-aircraft-category`). A new movement is checked as a
+whole; a change only in what it writes, so movements stored before without a runway can still be changed. They
+write with the Admin SDK: these checks decide, as the database rules lock the database for every client.
 
 In the app (`src/modules/movements/remoteApi.ts`), the writes go to
 `https://europe-west1-<firebaseProjectId>.cloudfunctions.net/api/app/movements/...` with the user's ID token,
 like the app's other API calls, so they work the same from `npm start` (the webpack dev server has no proxy for
-`/api`) and from Firebase Hosting; with `npm start --project=lsze` they go to the functions of `lsze-test`. The
-customs form link of a movement is saved the same way. A rejected write shows the usual "Speichern
-fehlgeschlagen" dialog with the API's message (e.g. `Movement is locked`, or `Validation failed: runway`).
-Differences to direct database writes:
+`/api`) and from Firebase Hosting; with `npm start --project=lsze` they go to the functions of `lsze-test`. A
+rejected write shows the "Speichern fehlgeschlagen" dialog with what the failure means and the API's message
+below it (e.g. `Movement is locked`, or `Validation failed: runway`). Differences to direct database writes:
 
-* Offline or on a network error, saving fails right away; a database write waited and was sent once the
-  connection was back. Nothing is retried automatically.
-* A new movement is created with `POST`, which is not idempotent: if the connection drops after the request
-  reached the functions, the movement may be saved although the app reports a network error. The message says
-  so ("check the list before saving again"); saving again creates a second movement. While a save is running,
-  further clicks on "Speichern" are ignored.
-* Every save is an HTTP request to the `api` function: slower, and a cold start can take a few seconds. No
-  progress is shown meanwhile.
-* The payment method of an arrival is saved in the background: if that fails, it is only logged in the
-  browser console, the user is not told, and the arrival stays without payment method (for `checkout` it is
-  then not marked as paid). Before redirecting to the checkout page, the app waits until the write has
-  finished, so that leaving the page does not cancel it.
-* Updating a movement that does not exist (any more) fails with `404`; the database created it if the rules
-  allowed the write.
+* Offline nothing is sent ("Keine Verbindung: Die Bewegung wurde nicht gesendet. ...") and nothing is queued;
+  a database write waited and was sent once the connection was back. The entries stay in the wizard; saving
+  again sends them.
+* After 70 s without an answer the app gives up (the function itself times out after 60 s). A new movement is
+  created with `POST`, which is not idempotent: after a network error, a timeout or a server error the app says
+  that it is unknown whether the movement was saved and asks to check the list before saving again. Guest and
+  kiosk cannot open the list, so they are asked to save again instead; a duplicate this may cause is removed by
+  the aerodrome staff (creates have no idempotency key yet). An edit can safely be saved again, and the app
+  says so.
+* A "Wird gespeichert ..." notice is shown while saving, further clicks on "Speichern" are ignored, and the
+  wizard cannot be left until the save has ended (the back button and links do nothing; the browser asks before
+  a reload).
+* The customs form opens as soon as the customs service has answered; its link is stored on the movement
+  afterwards. If that fails it is logged and not queued.
+* The payment method of an arrival is not part of these writes: on every project the app chooses it through
+  the payment API (README, «Paying the landing fee»), which records it before it answers.
+* Updating a movement that does not exist (any more) fails with `404` ("Diese Bewegung gibt es nicht mehr");
+  the database created it if the rules allowed the write.
 * The server sets `negativeTimestamp`, `createdBy` and `createdBy_orderKey`; the values of the app are ignored.
+* A flight type that does not fit the aircraft category is refused; the wizard now shows it at the flight type
+  field.
+* A revoked or disabled account cannot save, even with an ID token that has not expired yet.
 
-Switching it on or off: the routes only exist in functions deployed with the flag or with `centralLogin`
-(`functions/api/index.js`),
-while the app has the flag built in, also in tabs and kiosks that stay open after a deployment. An app with the
-flag and functions without it means every save fails with `Request failed (HTTP 404)` (also if the functions
-reject the generated configuration, e.g. a `firebaseProjectId` mismatch). The test deployment
-(`.github/workflows/firebase-hosting-dev.yml`) deploys hosting and functions in parallel jobs, so:
-
-* On: deploy the functions with the flag first, the way the `build_and_deploy_functions` job does it
-  (generated configuration and `.env` file, then `firebase deploy --only functions`), then push the change.
-  Otherwise saves fail until the functions job has finished.
-* Off: first deploy the app without the flag (build and `firebase deploy --only hosting`) while the functions
-  keep it, wait until open tabs and kiosks have been reloaded, then push the change that removes the flag.
+**Deploy order:** the functions must serve the routes before an app that calls them. Both deploy workflows
+(`.github/workflows/firebase-hosting-dev.yml` and `firebase-hosting-prod.yml`) deploy the functions first, then
+build and deploy hosting and the rules, in the same job. A deploy whose functions config fails (e.g. a
+`firebaseProjectId` mismatch) stops before hosting. Functions without a valid generated configuration answer
+`500` to every save. The database rules lock the whole database for clients (`firebase-rules-template.json`:
+`.read` and `.write` `false` at the root, below it only indexes: those of the functions' queries and three kept
+from before, `/aircrafts` on `type`, `/aerodromes` on `name`, `/messages` on `negativeTimestamp`). Only an app
+that still reads or writes the database directly fails then: one loaded before the app went through the API for
+everything (PR I3a) and not reloaded since. The app reloads itself at local midnight (`src/app.tsx`), and its
+service worker takes a new version at once (`skipWaiting`), so after one night no open tab or kiosk runs such an
+app any more.
 
 The database triggers (fees, payment status, associated movements, lock date) run as before.
 
-Example: `true`
-
 ### `centralLogin`
 
-Offers the movement API (the routes of `movementWritesViaApi`) and lets it and the pilot's profile
-(`GET /api/app/profile`, see «Pilot app» in the README) accept access tokens of the central login (the Flightbox
-account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of the app. With `centralLogin` alone the routes exist for API clients, while the app keeps writing to the database
-directly. The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record
-departures and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login
-(token exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and `GET /api/app/movements?from=&to=` to list movements.
+Lets the movement API (README, «Movement writes») and the pilot's profile (`GET /api/app/profile`, and with
+`profileUrl` also `PUT /api/app/profile`, see «Pilot app» in the README) accept access tokens of the central login
+(the Flightbox account of the Flightbox pilot app, `odch/flightbox-app`), next to the Firebase ID tokens of the app.
+The pilot app (`app.flightbox.aero`) and its MCP endpoint for AI clients (Claude etc.) use them to record departures
+and arrivals for a pilot at every Flightbox aerodrome: the app exchanges the pilot's token at the login (token
+exchange, RFC 8693) for a token for exactly this instance and calls `POST/PATCH /api/app/movements/...` with it, and
+`GET /api/app/movements?from=&to=` to list movements.
 
 ```json
 "centralLogin": {
@@ -450,8 +466,8 @@ sign-in does (an address on the shared guest or kiosk user: below). Not for kios
 `t`, `guestOnly`), not offline, only on the origin of `appUrl`, and not after the pilot signed out of this web app
 (until their next sign-in here). Needs `loginForm` `email`. The login must register the client with this redirect
 URI (`FLIGHTBOX_WEB_CLIENTS` in `odch/flightbox-app`, services/login), e.g.
-`flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`; LSZE, LSZM, LSPL, LSZO and LSZT have it on test
-only.
+`flightbox-web-lsze-test=https://lsze-test.web.app/central-sign-in`; LSZE, LSZM, LSPL, LSZO and LSZT have it on test,
+LSPL in production too.
 
 An address that is set on the shared guest or kiosk user (their sessions can set one with the public API key) never
 signs in as that session: here or with an e-mail code it is moved off the shared user, which gets a random
@@ -461,7 +477,7 @@ Firebase may end its sessions as for any change of address. If the address canno
 (`401` here, like a wrong code with an e-mail code).
 
 While the guest or kiosk user carries an address (the one its sessions set, or the placeholder after a release), the
-database rules and the movement API take that address as the owner of the movements these sessions record: every
+movement API takes that address as the owner of the movements these sessions record: every
 guest (or kiosk) session can list, read, change and delete them, with the names, phones and e-mail addresses in
 them. Movements recorded under a parked address belong to its owner after the release. So after the warning
 `Moved an address off a shared session` (it names the uid, `guest` or `kiosk`), delete that user in Authentication
@@ -507,23 +523,39 @@ continue as the token's address (read from the token without checking it; the fu
 redeems the token, «Abbrechen» shows the login page without redeeming it. Like Google's «Continue as», this asks
 once per browser (and instance: each has its own origin) and again only for another account.
 
-With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to
-the ID token (which carries the verified address in that case), an access token for the pilot app's profile
-(5 minutes), and the function reads the profile at `profileUrl` with it: where the pilot has first and last name
-in the pilot app, it writes them, the phone and the pilot's aircraft (the app's favourites, up to 20) to
+With `profileUrl`, the request asks for `scope=openid email pilot-profile:read`. The login then answers, next to the
+ID token (which carries the verified address in that case), an access token for the pilot app's profile (5 minutes),
+and the function reads the profile at `profileUrl` with it: where the pilot has first and last name in the pilot app,
+it writes them, the phone, the pilot's aircraft (the app's favourites, up to 20) and the verified address to
 `profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the single-aircraft
-fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it; `/profiles` is locked
-for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app keeps theirs.
-Reading or writing the profile never fails the sign-in: the function logs a warning (`Central profile not taken over`,
-without token or profile) and signs the pilot in. LSZE and LSZM have it on test only
-(`https://app.dev.flightbox.aero/flightbox/profile`).
+fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it; `/profiles` is
+locked for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app gets
+one first (below) or keeps theirs. Reading or writing the profile never fails the sign-in: the function logs a warning
+(`Central profile not taken over`, without token or profile) and signs the pilot in. LSZE, LSZM, LSPL, LSZO and LSZT
+have it on test (`https://app.dev.flightbox.aero/flightbox/profile`), LSPL in production too
+(`https://app.flightbox.aero/flightbox/profile`).
 
-After that the pilot app keeps the profile the same: when the pilot changes name, phone or aircraft in the app, it
-sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the README) to each instance whose
-`GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with `profileUrl`). Only profiles with
-`centralProfileSyncedAt` follow; where that fails, the next silent sign-in or link of the pilot app (below) takes
-the profile over again. The login must allow the scope `profile:write` for this instance (`EXCHANGE_TARGETS` in
-`odch/flightbox-app`).
+The app's profile comes into being by itself: asked for the profile of a pilot who has none there, or none with first
+and last name, the pilot app makes it of what the pilot saved at the aerodromes (`GET /api/app/profile` of every
+instance it knows) and sends it to those where the pilot saved something (`PUT /api/app/profile`, below), to no other.
+So a pilot who saved name, phone and aircraft at one aerodrome has them at the next one they open, without doing
+anything, and from then on one profile for all. This first time takes some seconds longer; the function waits up to
+20 s for the app. The app makes none where no aerodrome has a name for the pilot or one of them does not answer; the
+next sign-in tries again.
+
+After that the pilot app keeps the profile the same: when the pilot completes its welcome step with a new profile or
+changes name, phone or aircraft in the app, it sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the
+README) to each instance whose `GET /api/app/config` answers `centralLogin.profileSync: true` (the instances with
+`profileUrl`; only they have the route, elsewhere the web app edits the profile itself and a `PUT` gets the HTML
+`404` of an unknown route, not a JSON error). The profile of the app user with the login's verified address follows
+(Firebase mode: the user with that address, if it is verified and the user neither disabled nor the guest or kiosk
+user; session mode: the address's key), also one the sign-in did not take over (kept here alone: entered after a
+sign-in with an e-mail code, or before the pilot had a profile in the pilot app): once the pilot has first and last
+name in the pilot app, the app's profile is the original, and the first request replaces name, phone and aircraft
+here with the app's and the e-mail address with the login's verified one, and sets `centralProfileSyncedAt`, as the
+sign-in does, without asking. A pilot without a profile here gets none. Where that fails, the next silent sign-in or
+link of the pilot app (below) takes the profile over again. The login must allow the scope `profile:write` for this
+instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`).
 
 A pilot the pilot app's link signs in (sign-in token, above) or finds signed in here has not passed the silent
 sign-in, so the link carries a profile token next to the sign-in token (`#signInToken=<jwt>&profileToken=<jwt>`)
@@ -541,25 +573,54 @@ does (`{applied: true}`; `{applied: false}` where the pilot has no profile in th
 loads the profile only after that. A link of one pilot thus never changes another's profile. The token is not redeemed once:
 within its 2 minutes it reads the same pilot's profile again, no more.
 
+A pilot who is signed in here already and comes without such a link passes neither. Where their profile here is empty
+(no name, phone or aircraft) and not the pilot app's, `GET /api/users/me/session` answers
+`centralProfileWanted: true` (only on an instance with `profileUrl`, never for guest and kiosk), and the web app asks
+for the pilot app's profile when it opens, before it shows anything. It checks that the login answers (its discovery
+document, at most 10 s), goes there as the silent sign-in does (`prompt=none`, the same client and scopes) and comes
+back to the same page with a code, which it sends with the session's token to `POST /api/auth/central/profile`
+(`{code, codeVerifier, nonce}`). The function redeems the code as at the sign-in but signs no one in: it takes the
+profile over, as with the profile token, only where the address of the account signed in at the login is the
+session's verified one (`403` otherwise), and only while the profile here is still empty (`{applied: false}`
+otherwise), so it never replaces what the pilot saved here. The page starts once that is done; it waits for the
+function at most 15 s, and starts as before when anything fails. A browser asks at most once a minute and three times
+a day, the silent sign-in's requests included, and not after the pilot signed out here. «Profil» asks in the same way
+before it shows the form, at most once a minute, for a pilot who saved their data at another aerodrome meanwhile.
+
+On an instance with `profileUrl` the e-mail address of a profile is the one the pilot signs in with, also of a profile
+kept here alone: the profile page shows it read-only, as the pilot app does. A pilot who wants another one for a
+movement or a message enters it there; the profile does not keep it. Only in a session without an address (sign-in
+with user name and password) it stays the pilot's to change.
+
 In the web app, for such a profile (`centralProfileSyncedAt` set, on an instance with `profileUrl`) «Profil» opens
-the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. The question after
-a departure or arrival whether to save the aircraft (or the pilot's details) in the profile is not asked, nor, after
-the sign-in, whether to add a passkey (`passkeysEnabled`): the pilot signs in with the pilot app's account, which has
-its passkeys. Passkeys added here before keep working at the login page here.
+the pilot app's profile page (`/profile` on the origin of `profileUrl`) in place of the one here. After a departure
+or arrival with an aircraft the profile lacks, it asks as for any profile («HBXYZ im Profil speichern?») but saves
+nothing here: «Speichern» opens the pilot app's aircraft page in a new tab, its add form filled with the movement's
+aircraft, each value only when the movement has it
+(`/profile/aircraft?immatriculation=HBXYZ&aircraftType=C172&mtow=1043&aircraftCategory=Flugzeug#add-aircraft`). The
+pilot adds it there, and the pilot app sends the profile to every instance that takes it (above). The web app reads
+the profile again each time the pilot comes back to its tab and says that the aircraft is saved once it is there. It
+also takes the profile it reads at the start of each departure or arrival, so a page opened before a change in the
+pilot app has it from then on. An aircraft the pilot app has but the profile here lacks (added through an MCP client,
+which sends nothing, or after a send that failed) comes here in the same way, or with the next change in the pilot
+app or the next sign-in here. Until the profile is loaded, the question is not asked at all, for any profile: the
+page does not know yet what it holds. Nor does the web app ask, after the sign-in, whether to add a passkey
+(`passkeysEnabled`): the pilot signs in with the pilot app's account, which has its passkeys. Passkeys added here
+before keep working at the login page here.
 
 Signing out here ends neither the session at the login nor the silent sign-in on other instances: a browser still
 signed in there (e.g. a shared computer where a pilot left the pilot app without signing out) signs in as that pilot
 here, admin rights included, on other instances and here through a link with `?signIn=central`. For the same reason, revoking a user's Firebase sessions does not lock them out while
 they are signed in to the login: disable their Firebase user (or their login account) instead.
 
-Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`,
-`email_verified`) and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to
-list) and `profile:read` (needed for the pilot's profile); a route answers `403` (`insufficient-scope`) to a token
-without the scope it needs, so a token with `profile:read` alone reaches no movement route. The
-caller is the pilot with that address: the movement domain and the database rules (`auth.token.email`, through
-`auth_variable_override`) check ownership exactly as for a pilot signed in to the app with the same address, so the
-pilot sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are
-never admins, guests or kiosks.
+Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`, `email_verified`)
+and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to list), `profile:read`
+(needed for the pilot's profile) and `profile:write` (needed to send the pilot app's profile, only to the pilot app
+itself); a route answers `403` (`insufficient-scope`) to a token without the scope it needs, so a token with
+`profile:read` alone reaches no movement route. The caller is the pilot with that address: for writes and reads the
+movement API itself checks ownership exactly as for a pilot signed in to the app with the same address, so the pilot
+sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are never
+admins, guests or kiosks.
 
 Listing (`GET /api/app/movements?from=<ISO>&to=<ISO>[&type=departure|arrival]`, at most 31 days and 200 movements
 per type, `truncated` when there are more): the caller gets what the app shows them. Pilots get their own movements;
@@ -568,10 +629,16 @@ with read access (a verified e-mail on the list of `/settings/readAccess`, see �
 them. Movements of others come
 without personal data, only their operational fields (`functions/movements/domain/readView.js`: aircraft, time,
 location, route, runway, counts, fees, payment method and status; not the pilot's name, e-mail, phone, member
-number, remarks, route description, customs form or invoice recipient). The API reads as the caller
-(`auth_variable_override`; for an admin as their app user), so the read rules apply as in the app.
+number, remarks, route description, customs form or invoice recipient). The server reads the movements (Admin SDK,
+whoever created them) and the use cases decide exactly what the caller may read
+(`functions/movements/application/listMovements.js`; the cases of `functions/movements/application/testing/apiReadCases.js`
+run against every deployed project in `test/rules/movementApiReadCases.rules.js`): all for admins and the logins with read access (and everyone where
+access is shared), else only the movements whose `createdBy` is exactly the caller's address (letter case counts;
+where logins are personal only a verified address owns movements). The own list is queried by the
+caller's order keys, and each row of it is checked, as other addresses can begin with the caller's.
 One movement by its key (`GET /api/app/movements/<departures|arrivals>/<key>`, scope `movements:read`) follows the
-same rules: `{movement}` as the list would give it, `404` when the caller may read none by that key.
+same rules: `{movement}` as the list would give it, `404` when there is none by that key or the caller may not
+read it: the same answer for both.
 
 Each movement has `homeBase`: whether its aircraft is a club or home-base aircraft of the aerodrome
 (`/settings/aircrafts/club`, `/homeBase`, which any signed-in user may read in the app; read once per list with
@@ -586,32 +653,41 @@ Each movement has `associatedMovement`, a view of what Flightbox stores for it i
 departure or the reverse), filtered by whether the caller may read that movement
 (`functions/movements/domain/associatedMovementView.js`): absent while not determined (nothing or something
 malformed stored); `{"type": "none"}` when there is none; `{"type", "key"}` as stored when the associated
-movement is readable by the rules above (the caller's own, or any for admins and the logins with read access);
+movement is readable by the caller as above (the caller's own, or any for admins and the logins with read access);
 `{"type"}` without the key when it is another pilot's. Both with `"position"`: `"before"` or `"after"`, where the
 associated movement lies in time (left out when a time is unknown or both are the same). Flightbox pairs a departure
 with the next arrival for circuits and for an aircraft based at the aerodrome (its flight), but a visiting aircraft's
 departure with the arrival before it and that arrival with the departure after it (its stay at the aerodrome, not a
 flight): clients that show flights take a departure's associated arrival as its flight's only when it lies `after`.
-The associations are read as the caller, per type one query of the key range of the listed movements (the few it
-does not return one by one). For a pilot, an associated movement not in the list itself is checked with one read of
-its `createdBy`, as the caller (at most 10 reads at once); a read the rules deny or that fails counts as not
-readable. The time of an associated movement not in the list is read by the server (its `negativeTimestamp`, at most
-10 reads at once), also for another pilot's: only `position` reaches the caller.
+The associations are read by the server (the node is locked for clients), per type one query of the key range of the
+listed movements (the few it does not return one by one). For a pilot, an associated movement not in the list
+itself is checked with one read of its `createdBy` by the server (at most 10 reads at once): its key is given only
+where that is exactly the caller's address; a read that fails counts as not readable. The time of an associated
+movement not in the list is read by the server (its `negativeTimestamp`, at most 10 reads at once), also for another
+pilot's: only `position` reaches the caller.
 
-Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`): the API
-offers exactly what the app's arrival wizard offers the caller (`functions/movements/domain/paymentOptions.js`,
-parity with `src/util/paymentMethods.ts` in `src/util/paymentOptions.parity.spec.js`): payment only when a fee is due
-and the aircraft is not a club or home-base aircraft unless `homebasePayment`; the `paymentMethods` whose
-`authCondition` holds (a caller of the central login is never a kiosk), the card terminal (`card`) only for local
-sign-ins, invoice once per recipient whose `emails` list the caller. `GET` answers `{due, amount, currency, options,
-state}` (`state`: `open`, `pending`, `paid`, `arranged`); `POST {method, invoiceRecipientName?}` records the method on
-the arrival like any change (ownership, lock), and for `checkout` also pushes the `/card-payments` entry the app writes
-(amount = the arrival's `feeTotalGross` in cents), waits up to 10 seconds for the payment service's checkout URL and
-answers `{method, checkoutUrl}` (`null` when the service did not answer in time). `updateArrivalPaymentStatus` marks
-the arrival paid as for the app. For a caller of the central login (the pilot app and its MCP) the entry carries
-`returnTo: 'app'` (the only value the rules accept): the payment service (odch/flightbox-stripe) then sends the pilot
-back from the checkout to the pilot app's page of the arrival (its `APP_RETURN_URL`) instead of this web app, where
-the pilot is mostly not signed in; without `APP_RETURN_URL` as before.
+Paying the landing fee (`GET`/`POST /api/app/movements/arrivals/<key>/payment`, scope `movements:write`; on
+every project): the server decides what the caller may
+choose (`functions/movements/domain/paymentOptions.js`, checked per project in
+`functions/movements/domain/paymentOptions.projects.spec.js`), and the app's arrival wizard shows exactly that:
+payment only when a fee is due and the aircraft is not a club or home-base aircraft unless `homebasePayment`; the
+`paymentMethods` whose `authCondition` holds (a caller of the central login is never a kiosk), the card terminal
+(`card`) only for local sign-ins (guest and kiosk), invoice once per recipient whose `emails` list the caller's
+verified address. `GET`
+answers `{due, amount, currency, options, state}` (`state`: `open`, also for a terminal payment not completed,
+`pending`, `paid`, `arranged`). `POST {method, invoiceRecipientName?}` records the method on the arrival in a
+transaction with the Admin SDK (ownership as for the movement writes: the owner, admins, guest and kiosk for arrivals
+without owner, everyone where access is shared; the movement lock). For `card` and `checkout` the server then
+writes the `/card-payments` entry itself with the Admin SDK (amount = the arrival's `feeTotalGross` in cents). The
+terminal (`card`, kiosk sessions) answers `{method, paymentId}` at once; the web app polls
+`GET .../payment/<paymentId>` for its status and may cancel it with `POST .../payment/<paymentId>/cancel` (both
+Firebase ID tokens only). For `checkout` the server waits up to 10 seconds for the payment service's checkout URL
+and answers `{method, checkoutUrl}` (`null` when the service did not answer in time; for Firebase ID tokens also
+`paymentId`). `updateArrivalPaymentStatus` marks the arrival paid with the method that was paid. For a caller of
+the central login (the pilot app and its MCP) the entry carries `returnTo: 'app'`: the payment service
+(odch/flightbox-stripe) then sends the pilot back from the checkout to the pilot app's page of the arrival (its
+`APP_RETURN_URL`) instead of this web app, where the pilot is mostly not signed in; without `APP_RETURN_URL` as
+before. `/card-payments` is closed to clients; only the functions and the payment service write it.
 
 Set it per environment. Only the functions read it (`functions/project-config.generated.json`, validated by
 `tasks/generateServerConfig.js`); without it, tokens of the login are rejected like any other unknown token.
@@ -623,9 +699,6 @@ Set on:
 
 No production environment sets it yet. There it would be the pilot app's production: issuer
 `https://app.flightbox.aero`, keys `https://app.flightbox.aero/oidc/jwks`, audience `flightbox-<project>-prod`.
-
-The app of these instances keeps writing movements to the database directly (it reads one movement and deletes
-through the API on every instance; `movementWritesViaApi` is on `lsze` test and on `lspl`).
 
 The login gives each of these audiences the scopes `movements:write movements:read profile:read`. For landing fees on
 arrivals recorded through the API, the instance also needs `/settings/landingFeesStrategy` (see
@@ -653,9 +726,244 @@ the footer of the pages after it.
 Set it per environment. Needs `centralLogin.webClientId` (the silent sign-in, so `loginForm` `email` too) and
 `passkeysEnabled` off: the login keeps the pilots' passkeys. The functions deploy and the build of the app fail
 otherwise (`tasks/generateServerConfig.js`). The functions keep answering the e-mail code and passkey sign-in of this
-instance; only the page no longer offers them. Disabled by default. Enabled on `lspl` test.
+instance; only the page no longer offers them. Disabled by default. Enabled on `lspl`, in test and production.
 
 Example: `true` (in `environments.test`)
+
+### `firebaseAuth`
+
+Whether the instance signs pilots in with Firebase Authentication. Firebase Authentication runs globally, not in
+Europe; an instance with `false` is meant to run without it, with the central login alone (`centralLoginOnly`).
+
+The functions get the switch as a boolean in their config (`tasks/generateServerConfig.js`), the app as a boolean in
+`__CONF__` and as the build constant `__FIREBASE_AUTH__` (`webpack.config.js`). Each function decides the mode once,
+when it loads (the API where its routes are put together, `functions/api/index.js`, and hands it to every route), and
+`functions/index.js` exports the functions of the mode. Where the generated config says `false`, every function runs
+without Firebase Authentication even when the file was generated for another project (it fails closed). With `false` the
+functions issue, verify, end and clean up the instance's own sessions (`functions/sessions`, see its README) and nothing
+they export calls Firebase Authentication.
+
+The sign-ins issue sessions instead of Firebase custom tokens. Each answers
+`{sessionToken, expiresAt, absoluteExpiresAt, kind}` (times in ms; no `token` key, so a client of Firebase
+Authentication cannot take it for a custom token), never cached:
+
+- The central login (`POST /auth/central`, `/auth/central/token`, also under `/api`): a personal session of the
+  login's verified address (and its account id `sub`, for information); no Firebase user is created or looked up.
+  The pilot app's profile is taken over into `/profiles/<e-mail key>`, after the session is issued.
+- The guests and kiosks (the `auth` function, `guest_token`, `kiosk_token`): a guest or kiosk session after the same
+  check of the access token, bound to that token (`/settings/guestAccessToken`, `/settings/kioskAccessToken`); a
+  wrong token gets 401 and no session, a missing one 400. `static` (the operator logins of
+  `AUTH_STATIC_CREDENTIALS`) is not available: it is refused with 400 before the credentials are looked at.
+- The Cypress test sign-in (`createTestEmailToken`, Cypress projects only): a personal session of its test address,
+  the pilot `cypress-pilot@example.com` without a body or with `{user: 'pilot'}`, the admin
+  `cypress-admin@example.com` with `{user: 'admin'}` (only with `false`; it is admin only where `/admins` says so);
+  anything else is refused with 400.
+- `POST /auth/session/sign-out` (also under `/api`; only with `false`) ends the session of its bearer and no other:
+  204, also for an unknown or expired one; 401 without a bearer or for a malformed one. A sign-out at the central login
+  ends no instance session.
+- Rotating (or removing) the guest or kiosk access token ends every session of that kind at once: such a session is
+  valid only while the token it was issued with is the current one, which every request checks (one database read).
+  The rotation trigger also removes the old sessions (with `true` it revokes the refresh tokens of the uid `guest` or
+  `kiosk`); whatever it does not remove is refused all the same and removed by the cleanup within 7 days.
+- The scheduled `cleanupExpiredSessions` (hourly) removes the expired sessions and prunes the limits of the pilot
+  app's counterpart check. The e-mail code and passkey functions (`generateSignInCode`, `verifySignInCode`,
+  `cleanupExpiredSignInCodes`, `generateWebauthnRegistrationOptions`, `verifyWebauthnRegistration`,
+  `generateWebauthnAuthenticationOptions`, `verifyWebauthnAuthentication`, `removeWebauthnCredential`,
+  `cleanupExpiredWebauthnChallenges`) are not exported: they sign in with Firebase Authentication.
+
+The API (`functions/api`, the routes of `appAuth` and the older ones of `fbAuth`: customs, API keys, reports, movement
+detections, PPR) authenticates with these sessions:
+
+- A bearer that is a session token of this instance is verified against `/sessions`; tokens of the central login
+  (`centralLogin`, e.g. the Open Digital MCP hub, the pilot app) keep working as with `true`. Anything else, also a
+  valid Firebase ID token, is refused (401). A database that cannot be read is answered 500, not 401.
+- A personal session is the pilot of its verified e-mail address: the uid is the address as a database key (as in
+  `/settings/readAccess`: `pilot@example.com` is `pilot@example%2Ecom`). `/admins/<key>`, `/logins/<key>`,
+  `/profiles/<key>` and the owners of card payments are keyed by it; movements and PPR requests stay owned by the
+  address itself (`createdBy`), as with `true`. The PPR limit of submissions per login keeps such a uid only as a
+  hash. The guest and kiosk sessions keep the uids `guest` and `kiosk`. The app user of a central login token is the
+  key of its address too, without a Firebase user.
+- The logs never name the address: the uid of a personal session is logged as a pseudonym (`email:` and the first 12
+  hex digits of the SHA-256 of its key, the same for every request of the address). Other uids are logged as with
+  `true`.
+- The service token of the movement detection job works as with `true`; a wrong one is answered 401
+  `invalid_token` as with `true`. Only a bearer of the shape of a session token goes to the admin check instead.
+- Admins are set by address: `/admins/pilot@example%2Ecom` `true`.
+
+`GET /users/me/session` (also under `/api`) tells a session who it is: with `false` it answers
+`{session, identity: {uid, email|null, emailVerified, kind, expiresAt, absoluteExpiresAt}}`, the identity of the
+verified session (times in ms, after this use), never from query or body; with `true` it answers `{session}` as
+before. Central login tokens are refused there in both modes.
+
+The app (`src/util/firebase.ts`, the one facade of the sign-in) picks its implementation by `__FIREBASE_AUTH__` at
+build time: with `false` the build holds no code of `firebase/app` and `firebase/auth` at all (no Identity Toolkit, no
+Secure Token API; `test/sessionBundle.spec.js` compiles the whole app to check it), with `true` it is the Firebase
+Authentication of before (`src/util/firebaseAuthClient.ts`). With `false` (`src/util/sessionAuthClient.ts`):
+
+- The guest, kiosk and central sign-ins (`src/util/auth.ts`, `src/util/centralSignIn.ts`; which field of the answer
+  carries the token is known in `src/util/authMode.ts` alone) and Cypress' test e-mail sign-in take the
+  `sessionToken` of the answer. The app asks `GET /users/me/session` who it is and keeps it with that identity (uid,
+  address, kind; no secret): a personal session in `localStorage`, a guest or kiosk session in `sessionStorage` (it
+  ends with the browser session, as their Firebase sessions). A new sign-in replaces the session kept before and ends
+  that one at the server (`POST /auth/session/sign-out`, best effort), as it does with a new session it could not
+  take because the server failed. The token is never in the URL, never logged and never in a Redux action that the
+  DevTools record (`src/util/devToolsSanitizer.ts`).
+- At every start the app shows the kept identity at once (as Firebase its persisted user) and asks the server in the
+  background who the kept session is; the flags of the same answer serve the start (one request). A sign-in or
+  sign-out of a personal session in another tab is followed.
+- The token is the bearer of every request to the API. A 401 to any of them (session expired, revoked, its guest or
+  kiosk token rotated) signs the app out: the token is forgotten and the login page shows. `src/util/appApi.ts`
+  reports it for its own requests, and every module that sends the token with a `fetch` of its own calls its
+  `noteRefusal`. A 5xx, a timeout, a network error or an answer without `identity` is an outage, no sign-out: the
+  token stays, the app runs with the kept identity (its requests fail as long as the outage lasts) and asks again
+  (after 5, 10, 20 s, then every 30 s, at once when the browser is back online).
+- Signing out sends `POST /auth/session/sign-out` and forgets the token, also when that request fails.
+- The e-mail code and the passkeys are not available (hidden by `centralLoginOnly` and `passkeysEnabled: false`, which
+  `firebaseAuth: false` requires; they reject if called).
+
+The Cypress specs run in this mode as well (FA6): `npm run cy:test:sessions` builds the app from
+`projects/cypress-sessions.json` (`firebaseAuth: false`) and runs them on the functions and database emulators, hermetic,
+in a CI job of its own (`cypress/CYPRESS_TESTING_SETUP.md`, «The session run»). There `createTestEmailToken` also
+signs in the admin test address (`{user: 'admin'}`, only with `false`), as the static logins are refused.
+
+`lspl` sets it in both environments (lspl test since FA7, production before its go-live with the central login
+alone); production needs its clients at the central login of `app.flightbox.aero` deployed first. The data of the Firebase uids is moved to the e-mail keys by
+`tasks/migrateToSessionKeys` (see its README and the runbook below).
+
+**Switching a project**, in this order: the CI's `firebase deploy --only functions` runs without `--force` and
+non-interactive, so it **aborts** (and changes no function) when it would have to delete functions that are no
+longer exported.
+1. Before the deploy that switches a project to `false`, delete the nine e-mail code and passkey functions listed
+   above: `firebase functions:delete generateSignInCode verifySignInCode cleanupExpiredSignInCodes
+   generateWebauthnRegistrationOptions verifyWebauthnRegistration generateWebauthnAuthenticationOptions
+   verifyWebauthnAuthentication removeWebauthnCredential cleanupExpiredWebauthnChallenges --region europe-west1
+   --project <firebase project> --force`.
+2. Then deploy the switch.
+
+Switching back to `true`: first `firebase functions:delete cleanupExpiredSessions --region europe-west1 --project
+<firebase project> --force`, then deploy.
+
+**The data of the Firebase uids** (`tasks/migrateToSessionKeys`, README there): in session mode `/admins/<key>`,
+`/logins/<key>`, `/profiles/<key>` and the owners of card payments are keyed by the e-mail key, so the entries of a
+Firebase uid are re-keyed to the key of the user's verified address (`copy`, before the deploy, additive and unseen by
+Firebase mode: it creates an e-mail-key entry only where there is none and marks what it copied; run again before the
+switch, it brings an entry still as copied up to date with its uid entry, `refresh`) and removed afterwards (`prune`,
+which also rewrites the card payment owners and removes a uid entry only while it is still what `copy` marked). Admin
+`true` wins only where it overrides nothing (a `true` under the uid next to a `false` under the key is a conflict);
+logins and profiles are never merged (a differing entry is a conflict, left as it is). `prune` drops the nodes of
+Firebase Authentication alone: the passkeys (`webauthnCredentials`, `webauthnCredentialOwners`, `webauthnChallenges`),
+the e-mail codes (`signInCodes`, `signInRateLimits`) and the static login's limits (`staticAuthRateLimits`). Kept as
+they are: `guest`, `kiosk`, the central login callers (`login:<sub>`), entries keyed by an address already, movements
+and PPR requests (owned by the address) and every other node. Disabled users (blocked in Firebase mode; session mode has
+no such flag, block them at the central login), unverified users, users without (valid) address, uids not in the export
+(static operator logins such as `admin`), two users of one address and conflicting entries are never guessed: they are
+reported and left untouched (a user disabled after a copy wrote their e-mail-key entries as `disabledAfterCopy`, naming
+those entries). The script runs only against the `firebaseDatabaseUrl` of a project environment with `firebaseAuth`
+`false` named on its command line, refuses `production` without `--allow-production`, is a dry run unless `--write` is
+given, refuses `copy` once the database holds instance sessions (except for users new since the first export,
+`--only-uids-not-in`) and `prune` before it holds a personal one (the switch deployed and verified).
+
+**Switching lspl test** (`lspl-test`), in this order. Steps 1 to 3 run in a checkout of the FA7 pull request's branch,
+at the commit that step 4 merges (as does the copy at the start of step 4; `tasks/migrateToSessionKeys` and the
+`firebaseAuth: false` of lspl test are not on `develop` before that merge, and the script refuses a configuration that
+does not say `false`; never edit `projects/lspl.json` locally to get past it); keep that pull request unmerged until
+step 3 is done. Steps 5 to 8 run in a checkout of `develop` after the merge. In each checkout first install its
+packages: `npm ci && (cd functions && npm ci)`. Run the commands at the root of the checkout, signed in with `firebase
+login` and `gcloud auth application-default login` (see the script's README for the scopes) as an account that may read
+the users and the database of `lspl-test`. The exports, the reports and the backups go to a directory of their own
+**outside** the repository (the script refuses paths inside it): they are personal data (addresses, uids; the exports
+also password hashes) and are deleted at the end. Every command below uses it:
+`MIG="$HOME/lspl-migration"; mkdir -m 700 -p "$MIG"`.
+
+1. Export the users: `firebase auth:export "$MIG/users-1.json" --format=json --project lspl-test`
+2. Export the database as a backup (Firebase console, Realtime Database, Export JSON, saved to `$MIG`; personal data as
+   well). Then copy, first as a dry run, then with `--write`:
+   `node tasks/migrateToSessionKeys/cli.js copy --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-1.json" --report "$MIG/copy-report.json"`
+   prints the counts (exit 1 if there are problems: look at them in `copy-report.json` and resolve what should be
+   resolved, see the README), then
+   `node tasks/migrateToSessionKeys/cli.js copy --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-1.json" --report "$MIG/copy-report.json" --write --accept-problems`
+   (leave out `--accept-problems` where there are none). Firebase mode keeps reading the uid entries: what pilots
+   change there after the copy (a central sign-in rewrites the profile) is brought over by the copy again just before
+   the merge (step 4); only what they change after that last copy stays under their uid (`prune` reports it as
+   `changedAfterCopy`). Its `pendingOwner` count is the number of pending card payments of pilots: between the deploy
+   and `prune` only an admin can read or cancel them (their owner is rewritten by `prune`); switch when it is 0 or
+   those pilots can wait.
+3. Delete the nine functions of Firebase Authentication (else the deploy aborts):
+   `firebase functions:delete generateSignInCode verifySignInCode cleanupExpiredSignInCodes generateWebauthnRegistrationOptions verifyWebauthnRegistration generateWebauthnAuthenticationOptions verifyWebauthnAuthentication removeWebauthnCredential cleanupExpiredWebauthnChallenges --region europe-west1 --project lspl-test --force`
+   (lspl test offers neither the e-mail code nor passkeys, so nobody misses them until the deploy).
+4. Just before merging, export the users again, over the first export (step 6 needs the export of the last copy
+   before the switch): `firebase auth:export "$MIG/users-1.json" --format=json --project lspl-test`, and run the copy
+   of step 2 again, the dry run and then with `--write`. It copies the users new since, brings the e-mail-key entries
+   that are still as copied up to date with what pilots changed under their uid since (`refresh`), and reports the
+   users disabled since a copy wrote their e-mail-key entries as `disabledAfterCopy`. Resolve every
+   `disabledAfterCopy` before merging: remove the entries its `target`s name in `copy-report.json` (`/admins/<key>`,
+   `/logins/<key>`, `/profiles/<key>`) and that user's marks (`/sessionKeyMigration/<node>/<uid>`) in the Firebase
+   console, block the address at the central login, and run the dry run again until it reports none (the user is
+   then a plain `disabled`). If the merge is delayed, repeat this step right before it.
+   Then deploy the switch: merge the FA7 pull request (with the change of `projects/lspl.json`, `firebaseAuth: false` in
+   `environments.test`) into `develop`. The push to `develop` runs `.github/workflows/firebase-hosting-dev.yml` (job
+   `lspl_test` among the other test projects): the functions first (`firebase deploy --only functions`, with the
+   config of `tasks/generateServerConfig.js` that says `firebaseAuth: false`), then the build of the app, the hosting
+   and the database rules. Check that the job succeeded. Between the functions and the hosting the old app's Firebase
+   sessions are refused; every pilot signs in once again after the switch.
+5. Verify on https://lspl-test.web.app: the central sign-in of a migrated pilot (their profile, login flags and
+   aircraft are there), an admin (the admin area shows for an address with `/admins/<key>` `true`), the kiosk (the
+   kiosk link reopened on the kiosk device signs in; its old session is gone; a card payment there) and a guest (the
+   guest link, a movement recorded). The function logs show no errors. The central sign-in leaves the personal
+   session that `prune` requires.
+6. Prune, after the switch is verified. First export the users again:
+   `firebase auth:export "$MIG/users-2.json" --format=json --project lspl-test`
+   (it adds those who signed up between step 1 and the switch) and copy only those, first as a dry run:
+   `node tasks/migrateToSessionKeys/cli.js copy --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-2.json" --only-uids-not-in "$MIG/users-1.json" --report "$MIG/copy-2-report.json"`
+   and, if it plans operations, the same with `--write` (and `--accept-problems` where needed). Never copy the users of
+   the first export again after the switch: their e-mail-key entries are session mode's now (the script refuses it).
+   A `disabledAfterCopy` here or in `prune` (a user disabled since step 4) gets its address's rights back in session
+   mode: remove the entries its `target`s name at once and block the address at the central login; its uid entries
+   and marks stay, remove them by hand once no longer needed.
+   Export the database as a backup again (as in step 2). Then the dry run
+   `node tasks/migrateToSessionKeys/cli.js prune --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-2.json" --report "$MIG/prune-report.json"`
+   and, when its counts and `prune-report.json` are as expected,
+   `node tasks/migrateToSessionKeys/cli.js prune --project lspl --env test --database-url https://lspl-test-default-rtdb.europe-west1.firebasedatabase.app --users "$MIG/users-2.json" --report "$MIG/prune-report.json" --write --accept-problems`.
+   A second run plans no operation.
+7. Delete the Firebase users of `lspl-test` (Firebase console, Authentication, Users: select all, delete; repeat
+   until none is left; `firebase auth:export "$MIG/check.json" --format=json --project lspl-test` then gives
+   `{"users": []}`).
+8. Disable Firebase Authentication's APIs:
+   `gcloud services disable identitytoolkit.googleapis.com securetoken.googleapis.com --project lspl-test`
+   (if gcloud names services that depend on them, stop and check before anything else; never add `--force` blindly).
+   Then delete the directory (`rm -r "$MIG"`: the exports, the reports, `check.json` and the backups) once the backups
+   are no longer needed: they are personal data.
+
+**The way back** for lspl test:
+
+- Before `prune` (step 6): switch back as documented above: `firebase functions:delete cleanupExpiredSessions
+  --region europe-west1 --project lspl-test --force`, remove `firebaseAuth: false` from `environments.test` of
+  `projects/lspl.json` and push that to `develop`. The uid entries are still there and Firebase mode reads them; the
+  e-mail-key entries and the marks stay unseen (what pilots changed in session mode is not carried back). The pilots
+  sign in again. Once that deploy has succeeded, remove `/sessions` in the Firebase console (session mode's records:
+  nothing reads them in Firebase mode, and `cleanupExpiredSessions` is gone, so they would stay for ever). The script
+  tells the phases by them: left there, a `prune` from the FA7 checkout would pass its check while Firebase mode reads
+  the uid entries again, and a new `copy` would be refused. A later switch starts again at step 1; its copy refreshes
+  the e-mail-key entries still as copied and reports those changed in session mode as `conflict` (to start clean,
+  first remove `/sessionKeyMigration` and the e-mail-key entries the copies wrote, the `target`s of the `copy` and
+  `refresh` decisions in the copy reports).
+- After `prune`: the uid entries, the passkeys and the sign-in codes are gone; there is no reverse migration. Restore
+  `/admins`, `/logins`, `/profiles` and the card payment owners from the backup of step 6 (the old uids only match
+  while their Firebase users exist, i.e. before step 7), then switch back as above (with the removal of `/sessions`).
+- After step 8: first `gcloud services enable identitytoolkit.googleapis.com securetoken.googleapis.com --project
+  lspl-test`. After step 7 the pilots get new Firebase users (new uids) when they sign in again: their data under
+  the e-mail keys is not theirs in Firebase mode any more and would have to be re-keyed by hand.
+
+Absent means `true` (today's behaviour); only the boolean `false` turns it off, any other value (also `null` or
+`"false"`) is a config error. Set it per environment (a top-level value applies to every environment that does not set
+its own, and each of them then needs `centralLoginOnly`). `false` needs `centralLoginOnly` `true` and therefore what
+that needs (`centralLogin.webClientId`, so `loginForm` `email`, and `passkeysEnabled` off): the e-mail code, the
+passkeys of this instance and the username/password login all sign in with Firebase Authentication. Guests (`?t=`, `guestOnly`,
+PPR requests without login) and kiosks stay possible. The functions deploy and the build of the app fail otherwise.
+Set in lspl test (`projects/lspl.json`, `environments.test`) and in `cypress-sessions` (the session run of Cypress,
+emulators only).
+
+Example: `false` (in `environments.test`, with `centralLoginOnly`)
 
 ### `customsSelfDeclarationEnabled`
 
@@ -797,18 +1105,23 @@ from the Open Glider Network) are compared with the movements recorded in Flight
 but unrecorded movements in the "Abgleich" tab of the admin area. With the flag on, the Cloud Functions get
 - `PUT /api/v1/movement-detections/<date>/<adsb|ogn>` (upload of the detection job with its service token, or an
   admin),
-- `POST /api/v1/movement-detections/<date>/actions` (operator actions, admins only),
+- `POST /api/v1/movement-detections/<date>/actions` (operator actions, admins with `movementDetectionVisible`),
+- the reads of the operator check `GET /api/app/movement-detections/days/<date>`, `.../days/<date>/version`,
+  `.../days/<date>/rows/<rowId>`, `.../days/<date>/link-candidates` and `/api/app/movement-detections/pilot-hints`
+  (see README, «Operator check»),
 - the triggers `movementDetectionsOnDepartureWrite` and `movementDetectionsOnArrivalWrite`, which recompute the
   matching of a day when a movement of that day is created, changed or deleted,
 - the daily cleanup `scheduledCleanupMovementDetections` (03:45 Zurich time),
 
-and the database rules get the admin-readable node `/movementDetections`. Requires `movementDetection`. Disabled by
-default. With the flag off nothing of the above exists: no functions, no routes, no rules node, no admin tab.
+and the database rules get the node `/movementDetections`, locked for clients (indexes for the functions only).
+Requires `movementDetection`. Disabled by default. With the flag off nothing of the above exists: no functions, no
+routes, no rules node, no admin tab.
 
 The "Abgleich" tab and the node are not for every admin: only admins whose login has
-`/logins/<uid>/movementDetectionVisible` set to `true` see the tab, and the rules let only them read the node. Set it
-by hand in the Firebase console of the database (`<uid>` is the user's UID in Authentication); remove it to hide the
-tab again. The app reads it through `GET /api/users/me/session`. Other admins notice nothing of the feature.
+`/logins/<uid>/movementDetectionVisible` set to `true` see the tab, and the API serves the operator check and its
+actions only to them (they must also be admins in `/admins`). Set it by hand in the Firebase console of the database
+(`<uid>` is the user's UID in Authentication); remove it to hide the tab again. The app reads it through
+`GET /api/users/me/session`. Other admins notice nothing of the feature.
 
 Set it, together with `movementDetection`, at the top level for test and production, or in `environments.test` to
 try it on test first. Currently enabled on LSZE and LSZT (top level: test and production; LSZT from its circuit,
@@ -948,44 +1261,63 @@ retractable gear, i.e. about 760 and 1060 ft above the field; joining via the ov
 Do not use `null` values in the block (the build cannot packinize them).
 
 The detections are uploaded by the GitHub workflow `Movement detection` (`.github/workflows/movement-detection.yml`).
-The job reads only this block and never sees Flightbox personal data.
-- ADS-B (daily 05:37 UTC, retried at 09:17 UTC): the job `adsb` downloads the adsb.lol archive of the previous day
-  **once** (`run.js --all --source adsb --out-dir payloads`) and writes the payload of every project/env that has
-  the flag and `adsb.enabled` on to `payloads/<project>_<env>.json`.
-- The job `upload` then runs per GitHub environment of the matrix (one Firebase project each). It uploads that
-  file (`run.js --project <p> --env <e> --source adsb --in payloads/<p>_<e>.json`), or, for OGN (daily 21:07 UTC),
-  fetches and uploads the flight book of the day.
-- A project/env that the `adsb` job finds enabled but that is missing from the matrix is detected and not
-  uploaded; a matrix entry without an enabled config logs "disabled" and exits successfully.
+The job reads only this block and never sees Flightbox personal data. GitHub starts scheduled runs late (hours,
+not minutes) or not at all, so the workflow runs every 6 hours (01:41, 07:41, 13:41 and 19:41 UTC) and each run
+works out what is due when it starts:
+- The job `plan` (`tasks/movementDetection/plan.js`) lists the project/envs that have the flag and the source on;
+  they are the matrix of the upload jobs, one Firebase project each. For ADS-B it takes the last 3 UTC days whose
+  adsb.lol archive is published and that are not marked done (artifact `movement-detection-adsb-done-<date>`,
+  kept 7 days).
+- The job `adsb` downloads the archive of each due day **once** (`run.js --all --source adsb --date <days>
+  --out-dir payloads`) and writes the payloads of every project/env to `payloads/<project>_<env>.json`.
+  `upload-adsb` uploads them per project/env (`run.js --project <p> --env <e> --source adsb --in
+  payloads/<p>_<e>.json`), then `adsb-done` marks the days done. A day that failed stays due while it is among the
+  last 3; an older day can still be uploaded by hand.
+- `upload-ogn` fetches and uploads the OGN flight book of yesterday and today per project/env on every run
+  (`run.js --project <p> --env <e> --source ogn`). The API replaces only the detections inside the time a fetch
+  covers (the 24 hours before it), so the fetches add up: a day is complete once a run fetched it within 24 hours
+  after its end. Only when GitHub starts no run for more than 24 hours do OGN flights of that gap go missing.
+- "Run workflow" takes the source (`both`, `adsb` or `ogn`) and optionally a date or (ADS-B) a range of up to 5
+  days, which is processed whether it is done or not.
 
 **Service token.** The upload authenticates with a service token, not with an API key or a user:
-- the token is the environment secret `MOVEMENT_DETECTION_TOKEN` of the GitHub environment (at least 32 characters);
-- each run first stores its SHA-256 at `/serviceTokens/movementDetection` (`{"sha256": "<hex>"}`) with
-  `firebase database:set`, so changing the secret takes effect on the next run, without a deploy;
-- the API compares the hash in constant time. The database rules give no client access to `/serviceTokens`;
-- the token can do nothing but upload detections. An environment without the secret is skipped with a notice.
+- each project/env has its own token, the secret `MOVEMENT_DETECTION_TOKEN_<PROJECT>_<TEST|PROD>` (e.g.
+  `MOVEMENT_DETECTION_TOKEN_LSZE_TEST`, at least 32 characters) of the GitHub environment `movement-detection`;
+- the database of that project/env holds only the token's SHA-256 at `/serviceTokens/movementDetection`
+  (`{"sha256": "<hex>"}`), set by hand; the API compares it in constant time. The database rules give no client
+  access to `/serviceTokens`;
+- the token can do nothing but upload detections, and the job has no Firebase credentials. So the environment
+  `movement-detection` needs no required reviewers, unlike the deploy environments, and the scheduled runs do not
+  wait for an approval. A project/env without its secret is skipped with a notice.
 
 Attribution: the operator check contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL). OGN data is
 never older than 24 hours when fetched or stored, and devices that are not tracked or not identified are dropped.
 
-**Maintainer TODO (setup)** per GitHub environment of the matrix (currently `lsze_test`, `lsze_prod`, `lszt_test`
-and `lszt_prod`):
-1. Generate a token, e.g. `openssl rand -base64 32`, and store it as environment secret `MOVEMENT_DETECTION_TOKEN`.
-   To rotate it, store a new value; the next run replaces the hash.
-2. Make sure the environment has the secret `FIREBASE_TOKEN` and the variables `PROJECT`, `FIREBASE_PROJECT` and
-   `FIREBASE_RTDB_NAME` (the deploy workflows use the same ones).
-3. Allow `develop` (the default branch, where the schedule runs) as a deployment branch of the environment.
-4. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections.
-5. Start the workflow once by hand ("Run workflow", source `adsb`) and check the "Abgleich" tab.
+**Maintainer TODO (setup)**, once: create the GitHub environment `movement-detection` without required reviewers,
+with `develop` (the default branch, where the schedule runs) as its only deployment branch, so that workflows of
+other branches cannot read its secrets. Then per project/env with the flag (currently `LSZE_TEST`, `LSZE_PROD`,
+`LSZT_TEST` and `LSZT_PROD`):
+1. Generate a token, e.g. `openssl rand -base64 32`, and store it as secret
+   `MOVEMENT_DETECTION_TOKEN_<PROJECT>_<TEST|PROD>` of the environment `movement-detection`.
+2. Store its SHA-256 in the database of that project/env: get the hash with
+   `read -rs TOKEN && printf '%s' "$TOKEN" | sha256sum` (paste the token, then Enter; it stays out of the shell
+   history) and set `/serviceTokens/movementDetection/sha256` to the 64 hex characters, in the Firebase console or
+   with `firebase database:set /serviceTokens/movementDetection --data '{"sha256":"<hex>"}' --project <firebase
+   project>`. To rotate the token, change the secret and the hash; until both are changed, the uploads fail with
+   401.
+3. Set `/logins/<uid>/movementDetectionVisible` to `true` for each admin who follows up on the detections, and
+   check that each of them is an admin (`/admins/<uid>`).
+4. Start the workflow once by hand ("Run workflow", source `both`) and check the "Abgleich" tab.
 
 **Teardown** (turning the flag off again), in this order:
-1. Remove the environment from the matrix of the workflow.
-2. Delete the secret `MOVEMENT_DETECTION_TOKEN` and remove `/serviceTokens/movementDetection` from the database.
-3. `firebase functions:delete movementDetectionsOnDepartureWrite movementDetectionsOnArrivalWrite
+1. Delete the secret `MOVEMENT_DETECTION_TOKEN_<PROJECT>_<TEST|PROD>` (the workflow then skips the project/env)
+   and remove `/serviceTokens/movementDetection` from the database.
+2. `firebase functions:delete movementDetectionsOnDepartureWrite movementDetectionsOnArrivalWrite
    scheduledCleanupMovementDetections --region europe-west1 --project <firebase project> --force` (the
    non-interactive `firebase deploy --only functions` aborts when it would have to delete functions).
-4. Remove `/movementDetections` from the database.
-5. Set the flag to false or remove it together with the block, and deploy.
+3. Remove `/movementDetections` from the database.
+4. Set the flag to false or remove it together with the block, and deploy; the workflow no longer lists the
+   project/env.
 
 ## Full example
 

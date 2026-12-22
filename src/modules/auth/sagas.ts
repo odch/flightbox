@@ -1,4 +1,4 @@
-import {all, call, fork, put, race, select, take, takeEvery} from 'redux-saga/effects'
+import {all, call, cancel, delay, fork, join, put, race, select, take, takeEvery, takeLeading} from 'redux-saga/effects'
 import * as actions from './actions';
 import {loadCredentialsToken, loadGuestToken, loadKioskToken} from '../../util/auth';
 import createChannel from '../../util/createChannel';
@@ -17,24 +17,33 @@ import {
   registerPasskey as fbRegisterPasskey,
   authenticateWithPasskey as fbAuthenticateWithPasskey,
   removePasskey as fbRemovePasskey,
+  isEmailNotVerifiedError,
 } from '../../util/webauthn';
 import {error as logError} from '../../util/log';
 import {getKioskAuthQueryToken} from '../../util/getAuthQueryToken'
 import {
   allowCentralSignIn,
   askCentralSignIn,
+  askForCentralProfile,
+  CentralSignInCode,
   CentralSignInResult,
   exchangeCentralSignInCode,
   isRememberedAccount,
   redeemCentralSignInToken,
   rememberSignedInAccount,
+  shouldAskForCentralProfile,
   shouldStartCentralSignIn,
   startCentralSignIn,
+  takeCentralProfileCallback,
   takeCentralSignInCallback,
   linkTokenEmail,
   takeCentralSignInToken,
-  turnOffCentralSignIn
+  takeOverCentralProfile,
+  turnOffCentralSignIn,
+  centralLoginOnly
 } from '../../util/centralSignIn'
+import {needsEmailConfirmation} from '../../util/emailConfirmation'
+import {updateEmail} from '../ui/loginPage/actions'
 import {scrubAuthParamsFromUrl} from '../../util/scrubAuthParams'
 import i18n from '../../i18n'
 
@@ -184,6 +193,9 @@ export function* doKioskTokenAuthentication(action: any) {
   }
 }
 
+// Signs in with the token of a sign-in's answer through util/firebase.ts:
+// Firebase Authentication, or in session mode (firebaseAuth: false) the
+// instance's session, which the server must know.
 export function* doFirebaseAuthentication(action: any) {
   const shared = !!action.payload.shared;
   try {
@@ -203,6 +215,8 @@ export function* doFirebaseAuthentication(action: any) {
 }
 
 export const authDataSelector = (state: any) => state.auth && state.auth.data;
+// Whether the page shows more than its loading state
+export const initializedSelector = (state: any) => Boolean(state.auth) && state.auth.initialized === true;
 
 export function* doLoginWithPasskey(action: any) {
   try {
@@ -212,7 +226,7 @@ export function* doLoginWithPasskey(action: any) {
     yield put(actions.requestFirebaseAuthentication(token, actions.loginWithPasskeyFailure()));
   } catch (e) {
     logError('Passkey login failed', e);
-    yield put(actions.loginWithPasskeyFailure());
+    yield put(actions.loginWithPasskeyFailure(isEmailNotVerifiedError(e)));
   }
 }
 
@@ -257,6 +271,60 @@ export function* doRemovePasskey(action: any) {
   }
 }
 
+const signedOut = (action: any) =>
+  action.type === actions.FIREBASE_AUTHENTICATION_EVENT && !action.payload.authData;
+
+export function* waitForSignOut() {
+  yield take(signedOut);
+}
+
+/**
+ * The notice of a session whose address is not verified where logins are
+ * personal (util/emailConfirmation): signs the pilot out and sends a code
+ * to the session's own address, so that the login page asks for it; the
+ * code sign-in verifies the address. Where the central login is the only
+ * one, its sign-in verifies it instead. Only the pilot's own personal
+ * session, on their request; never a shared one.
+ */
+export function* doConfirmEmailWithCode() {
+  const authData = yield select(authDataSelector);
+  if (!needsEmailConfirmation(authData)) {
+    return;
+  }
+  const email = authData.email;
+  const central = yield call(centralLoginOnly);
+  // Started before the sign-out: its event resets the login page
+  const signOut = yield fork(waitForSignOut);
+  try {
+    if (!central) {
+      // No silent sign-in through the central login while the login page
+      // waits for the code; the code sign-in allows it again.
+      yield call(turnOffCentralSignIn);
+    }
+    yield call(fbUnauth);
+  } catch (e) {
+    logError('Sign-out to confirm the address failed', e);
+    yield cancel(signOut);
+    return;
+  }
+  yield join(signOut);
+  if (central) {
+    return;
+  }
+  yield put(updateEmail(email));
+  yield call(sendAuthenticationEmail, actions.sendAuthenticationEmail(email, authData.local === true));
+}
+
+/**
+ * One confirmation at a time: the notice stays clickable until the
+ * sign-out event arrives, and a second click in that time would request a
+ * second code, which the cooldown of the sign-in codes refuses; that
+ * failure would hide the form for the code the pilot already has.
+ */
+export function* watchConfirmEmailWithCode() {
+  yield takeLeading(actions.CONFIRM_EMAIL_WITH_CODE, doConfirmEmailWithCode);
+}
+
 export function* doLogout() {
   // Signed out on purpose: no silent sign-in through the central login
   // until the next personal sign-in here.
@@ -277,9 +345,10 @@ const NOT_SIGNED_IN_ERRORS = [
 
 /**
  * The login's answer to the silent sign-in (util/centralSignIn): redeems its
- * code for a Firebase session (not on-site: no card terminal). Without a
- * code the login page shows as before; when anything else fails, too, with
- * the failure (shown where the central login is the only one).
+ * code for a session (Firebase, or the instance's own in session mode; not
+ * on-site: no card terminal). Without a code the login page shows as
+ * before; when anything else fails, too, with the failure (shown where the
+ * central login is the only one).
  */
 export function* doCompleteCentralSignIn(result: CentralSignInResult) {
   if (!('code' in result)) {
@@ -314,8 +383,9 @@ export function* doRequestCentralSignIn() {
 
 /**
  * The pilot app's sign-in token (util/centralSignIn): redeems it for a
- * Firebase session (not on-site). Whether it got a token to sign in with;
- * false when the function refused it or could not be reached.
+ * session, as doCompleteCentralSignIn (not on-site). Whether it got a token
+ * to sign in with; false when the function refused it or could not be
+ * reached.
  */
 export function* doSignInWithCentralToken(signInToken: string) {
   try {
@@ -393,13 +463,52 @@ export function* signInWithoutSession() {
   yield put(actions.markAuthenticationInitialized());
 }
 
+// The start of the page waits at most this long for the pilot app's
+// profile. It takes a second or two, longer the first time, when the pilot
+// app makes it of the pilot's profiles at the aerodromes.
+export const CENTRAL_PROFILE_TIMEOUT_MS = 15000;
+
+export function* takeOverAnsweredProfile(code: CentralSignInCode) {
+  const idToken = yield call(getIdToken);
+  yield call(takeOverCentralProfile, idToken, code);
+}
+
+/**
+ * A pilot signed in here whose profile is empty, before the page shows
+ * anything (util/centralSignIn askForCentralProfile): asks the login for
+ * the pilot app's profile, which leaves the page, or takes it over when the
+ * page is the login's answer. Whether it leaves. A failure is logged only,
+ * and the page starts with the profile as it is; the function, when it was
+ * not waited for, still takes the profile over only if it is empty by then.
+ */
+export function* bringCentralProfile() {
+  try {
+    const answer: CentralSignInResult | null = yield call(takeCentralProfileCallback);
+    if (answer === null) {
+      return (yield call(shouldAskForCentralProfile)) && (yield call(askForCentralProfile));
+    }
+    if ('code' in answer) {
+      const {late} = yield race({
+        taken: call(takeOverAnsweredProfile, answer),
+        late: delay(CENTRAL_PROFILE_TIMEOUT_MS),
+      });
+      if (late) {
+        logError('Taking the pilot app\'s profile over takes long: not waited for');
+      }
+    }
+  } catch (e) {
+    logError('Taking the pilot app\'s profile over failed', e);
+  }
+  return false;
+}
+
 export function* doListenFirebaseAuthentication(action: any) {
   const authenticated = !!action.payload.authData;
 
   let authData: any = null;
 
   if (authenticated) {
-    const { uid, expires, token, email } = action.payload.authData;
+    const { uid, expires, token, email, emailVerified } = action.payload.authData;
 
     const flags: SessionFlags | null = yield call(loadSessionFlags, uid)
     if (flags === null) {
@@ -409,6 +518,14 @@ export function* doListenFirebaseAuthentication(action: any) {
     }
     const guest = uid === 'guest'
     const kiosk = uid === 'kiosk'
+    if (flags.centralProfileWanted && !guest && !kiosk && !(yield select(initializedSelector))) {
+      // Before the auth event: the page then loads the profile taken over
+      const leaves = yield call(bringCentralProfile);
+      if (leaves || (yield call(currentUid)) !== uid) {
+        // Overtaken while it waited: as above
+        return
+      }
+    }
     const local = guest || kiosk || window.localStorage.getItem('isLocalSignIn') === 'true'
     authData = {
       uid,
@@ -424,7 +541,10 @@ export function* doListenFirebaseAuthentication(action: any) {
       links: flags.links,
       hintsDismissable: flags.hintsDismissable,
       movementDetectionVisible: flags.movementDetectionVisible,
-      email
+      email,
+      // Where logins are personal only a verified address owns movements
+      // (util/emailConfirmation)
+      emailVerified: emailVerified === true
     }
   }
 
@@ -488,6 +608,7 @@ export default function* sagas() {
     takeEvery(actions.LOAD_PASSKEYS, doLoadPasskeys),
     takeEvery(actions.REMOVE_PASSKEY, doRemovePasskey),
     takeEvery(actions.REQUEST_CENTRAL_SIGN_IN, doRequestCentralSignIn),
+    fork(watchConfirmEmailWithCode),
     fork(monitorFirebaseAuthentication, createFbAuthenticationChannel()),
   ])
 }

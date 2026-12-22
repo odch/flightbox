@@ -6,9 +6,8 @@ const { emailKey } = require('../../settings/domain/emailKey');
 const { mayReadInFull } = require('./fullView');
 const { readAccess } = require('./readAccess');
 
-// The read cases of the table shared with the emulator parity run
-// (test/rules/movementReadDeleteParity.rules.js); the delete cases run in
-// decideDelete.spec.js.
+// The read cases of the table (testing/readCases.js); the delete cases run
+// in decideDelete.spec.js.
 describe('movement domain', () => {
   describe.each(VARIANT_NAMES)('read and delete cases for %s', variantName => {
     const { policy } = loadVariant(variantName);
@@ -25,12 +24,6 @@ describe('movement domain', () => {
       cases.filter(testCase => testCase.op === 'delete').forEach(testCase =>
         expect([testCase.name, testCase.existing !== null && typeof testCase.existing === 'object'])
           .toEqual([testCase.name, true]));
-    });
-
-    it('marks only refused deletes as tightenings', () => {
-      cases.filter(testCase => testCase.tightening === true).forEach(testCase => {
-        expect([testCase.name, testCase.op, testCase.expected.ok]).toEqual([testCase.name, 'delete', false]);
-      });
     });
 
     it.each(reads.map(testCase => [testCase.name, testCase]))('%s', (name, testCase) => {

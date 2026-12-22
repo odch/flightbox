@@ -66,9 +66,12 @@ const ROUTES = [
 function registerReferenceDataRoutes(app, {
   auth = getAuth,
   db = getDatabase,
+  authMode,
+  sessions,
+  now,
   store = createCachedReferenceStore(createRtdbReferenceStore({ db })),
 } = {}) {
-  const authenticate = appAuth({ auth, db });
+  const authenticate = appAuth({ auth, db, authMode, sessions, now });
   for (const [paths, route] of ROUTES) {
     app.get(paths, requestId, authenticate, route(store));
   }

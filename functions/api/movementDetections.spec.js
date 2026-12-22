@@ -9,6 +9,7 @@ const { INGEST_PATHS, ACTION_PATHS, registerMovementDetectionRoutes } = require(
 const { parseIngestRequest } = require('../movementDetections/ingest');
 const { createFakeDb } = require('../movementDetections/testing/fakeDb');
 const { projectConfig, DISABLED_CONFIG, epochS } = require('../movementDetections/testing/fixtures');
+const { noStore } = require('./http/noStore');
 
 // Synthetic data only.
 const DATE = '2026-07-14';
@@ -48,7 +49,19 @@ const ognBody = (detections, extra = {}) => ({
   ...extra,
 });
 
-const response = () => ({ status: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis(), setHeader: jest.fn() });
+// noStore sets the header with res.set, the handler with res.setHeader;
+// both end up in `headers`.
+const response = () => {
+  const headers = {};
+  const res = {
+    headers,
+    status: jest.fn().mockReturnThis(),
+    send: jest.fn().mockReturnThis(),
+    set: jest.fn((name, value) => { headers[name] = value; return res; }),
+    setHeader: jest.fn((name, value) => { headers[name] = value; }),
+  };
+  return res;
+};
 const sent = res => res.send.mock.calls[0][0];
 
 const departure = (dateTime, extra = {}) => ({
@@ -184,17 +197,20 @@ describe('functions', () => {
       let config;
       const ingestAuth = jest.fn();
       const adminAuth = jest.fn();
+      const actionGate = jest.fn();
       let clock;
 
       const register = (cfg = projectConfig()) => {
         config = cfg;
         routes = {};
         const app = { put: jest.fn(), post: jest.fn() };
-        registerMovementDetectionRoutes(app, config, { ingestAuth, adminAuth, db: () => db, now: () => clock });
-        ['put', 'post'].forEach(method => {
-          const [paths, middleware, handler] = app[method].mock.calls[0];
-          routes[method] = { paths, middleware, handler };
+        registerMovementDetectionRoutes(app, config, {
+          ingestAuth, adminAuth, actionGate, db: () => db, now: () => clock,
         });
+        const [putPaths, middleware, putHandler] = app.put.mock.calls[0];
+        routes.put = { paths: putPaths, middleware, handler: putHandler };
+        const [postPaths, ...stack] = app.post.mock.calls[0];
+        routes.post = { paths: postPaths, stack, handler: stack[stack.length - 1] };
       };
 
       beforeEach(() => {
@@ -231,7 +247,129 @@ describe('functions', () => {
 
       it('registers both path forms with the given auth', () => {
         expect(routes.put).toMatchObject({ paths: INGEST_PATHS, middleware: ingestAuth });
-        expect(routes.post).toMatchObject({ paths: ACTION_PATHS, middleware: adminAuth });
+        expect(routes.post.paths).toEqual(ACTION_PATHS);
+        expect(routes.post.stack).toHaveLength(4);
+        expect(routes.post.stack.slice(0, 3)).toEqual([noStore, adminAuth, actionGate]);
+        expect(typeof routes.post.handler).toBe('function');
+        expect([noStore, adminAuth, actionGate]).not.toContain(routes.post.handler);
+      });
+
+      it('refuses to register the action route without the operator check gate', () => {
+        const app = { put: jest.fn(), post: jest.fn() };
+        const register = () => registerMovementDetectionRoutes(app, projectConfig(), {
+          ingestAuth, adminAuth, db: () => db, now: () => clock,
+        });
+        expect(register).toThrow(TypeError);
+        expect(register).toThrow('actionGate is required');
+        expect(app.post).not.toHaveBeenCalled();
+      });
+
+      describe('POST action stack', () => {
+        const T = '2026-07-14T10:00:00.000Z';
+        const tId = adsbId('T', T);
+        const body = { action: 'contact', detectionIds: [tId] };
+
+        // Runs the registered layers in order, as Express does: each layer
+        // either answers or calls next().
+        const runStack = async (req, res) => {
+          for (const layer of routes.post.stack) {
+            let passed = false;
+            await layer(req, res, () => { passed = true; });
+            if (!passed) {
+              return;
+            }
+          }
+        };
+        const postThroughStack = async (requestBody = body, params = { date: DATE }) => {
+          const res = response();
+          await runStack({ ...adminReq(), params, body: requestBody }, res);
+          return res;
+        };
+        const pass = (req, res, next) => next();
+
+        beforeEach(async () => {
+          await ingestAdsb([det('takeoff', T)]);
+          db.log.reads.length = 0;
+          db.log.queries.length = 0;
+          db.log.writes.length = 0;
+        });
+
+        it.each([
+          [401, 'Unauthorized'],
+          [403, 'Forbidden'],
+        ])('marks the plain-text %i of the admin auth as not cacheable', async (status, text) => {
+          adminAuth.mockImplementation((req, res) => res.status(status).send(text));
+          actionGate.mockImplementation(pass);
+          const before = day();
+          const res = await postThroughStack();
+          expect(res.status).toHaveBeenCalledWith(status);
+          expect(sent(res)).toBe(text);
+          expect(res.headers['Cache-Control']).toBe('no-store');
+          expect(actionGate).not.toHaveBeenCalled();
+          expect(day()).toEqual(before);
+        });
+
+        it('marks the gate refusal as not cacheable and stops before the action', async () => {
+          adminAuth.mockImplementation(pass);
+          actionGate.mockImplementation((req, res) => res.status(403).send({
+            error: 'forbidden', message: 'The operator check is not enabled for this login',
+          }));
+          const before = day();
+          db.log.reads.length = 0;
+          const res = await postThroughStack();
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(sent(res)).toEqual({ error: 'forbidden', message: 'The operator check is not enabled for this login' });
+          expect(res.headers['Cache-Control']).toBe('no-store');
+          expect(day()).toEqual(before);
+          expect(db.log.writes).toEqual([]);
+          expect(db.log.queries).toEqual([]);
+          // day() reads the fake directly and is not logged, so the stack
+          // must not have read the database at all.
+          expect(db.log.reads).toEqual([]);
+          expect(logger.info).not.toHaveBeenCalledWith('Movement detection action', expect.anything());
+        });
+
+        it('marks the gate failure as not cacheable and stops before the action', async () => {
+          adminAuth.mockImplementation(pass);
+          actionGate.mockImplementation((req, res) => res.status(500).send({ error: 'internal_error' }));
+          const before = day();
+          const res = await postThroughStack();
+          expect(res.status).toHaveBeenCalledWith(500);
+          expect(sent(res)).toEqual({ error: 'internal_error' });
+          expect(res.headers['Cache-Control']).toBe('no-store');
+          expect(day()).toEqual(before);
+          expect(db.log.writes).toEqual([]);
+        });
+
+        it('runs the action after admin auth and gate, not cacheable', async () => {
+          adminAuth.mockImplementation(pass);
+          actionGate.mockImplementation(pass);
+          const res = await postThroughStack();
+          expect(adminAuth).toHaveBeenCalledTimes(1);
+          expect(actionGate).toHaveBeenCalledTimes(1);
+          expect(res.status).toHaveBeenCalledWith(200);
+          expect(res.headers['Cache-Control']).toBe('no-store');
+          expect(day().detections[tId].review.status).toBe('in_clarification');
+        });
+
+        it('marks the validation answer as not cacheable', async () => {
+          adminAuth.mockImplementation(pass);
+          actionGate.mockImplementation(pass);
+          const res = await postThroughStack({ action: 'call', detectionIds: [tId] });
+          expect(res.status).toHaveBeenCalledWith(400);
+          expect(sent(res)).toMatchObject({ error: 'invalid_request', field: 'action' });
+          expect(res.headers['Cache-Control']).toBe('no-store');
+        });
+
+        it('marks the answer without detection config as not cacheable', async () => {
+          register(DISABLED_CONFIG);
+          adminAuth.mockImplementation(pass);
+          actionGate.mockImplementation(pass);
+          const res = await postThroughStack();
+          expect(res.status).toHaveBeenCalledWith(404);
+          expect(sent(res)).toEqual({ error: 'not_found' });
+          expect(res.headers['Cache-Control']).toBe('no-store');
+        });
       });
 
       describe('PUT ingest', () => {

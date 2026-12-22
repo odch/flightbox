@@ -3,10 +3,9 @@ jest.mock('../../util/firebase');
 import {getIdToken} from '../../util/firebase';
 import {
   MovementApiError,
-  hasPendingMovementWrites,
-  movementWritesSettled,
   movementsApiUrl,
   saveMovementViaApi,
+  SAVE_TIMEOUT_MS,
 } from './remoteApi';
 
 const API = 'https://europe-west1-flightbox-test.cloudfunctions.net/api/app/movements';
@@ -50,52 +49,12 @@ describe('modules', () => {
       global.fetch = originalFetch;
     });
 
-    describe('pending writes', () => {
-      const deferred = () => {
-        let resolve: (value: unknown) => void = () => undefined;
-        let reject: (reason: unknown) => void = () => undefined;
-        const promise = new Promise((res, rej) => {
-          resolve = res;
-          reject = rej;
-        });
-        return {promise, resolve, reject};
-      };
-
-      it('has none and settles at once without writes', async () => {
-        expect(hasPendingMovementWrites()).toBe(false);
-        await expect(movementWritesSettled()).resolves.toBeUndefined();
-      });
-
-      it('tracks a write until it has succeeded', async () => {
-        const response = deferred();
-        fetchMock.mockReturnValue(response.promise);
-        const settled = jest.fn();
-
-        const write = saveMovementViaApi('/arrivals', 'key', {paymentMethod: {method: 'checkout'}});
-        expect(hasPendingMovementWrites()).toBe(true);
-        movementWritesSettled().then(settled);
-        await Promise.resolve();
-        expect(settled).not.toHaveBeenCalled();
-
-        response.resolve(jsonResponse(200, {key: 'key'}));
-        await expect(write).resolves.toBe('key');
-        await movementWritesSettled();
-        expect(settled).toHaveBeenCalled();
-        expect(hasPendingMovementWrites()).toBe(false);
-      });
-
-      it('tracks a write until it has failed, and settles without rejecting', async () => {
-        const response = deferred();
-        fetchMock.mockReturnValue(response.promise);
-
-        const write = saveMovementViaApi('/arrivals', 'key', {});
-        const settled = movementWritesSettled();
-        response.reject(new TypeError('Failed to fetch'));
-
-        await expect(write).rejects.toBeInstanceOf(MovementApiError);
-        await expect(settled).resolves.toBeUndefined();
-        expect(hasPendingMovementWrites()).toBe(false);
-      });
+    // The payment method is recorded by the server before it answers the
+    // payment request, so nothing waits for movement writes any more.
+    it('no longer tracks pending movement writes', () => {
+      const api = require('./remoteApi');
+      expect(api.hasPendingMovementWrites).toBeUndefined();
+      expect(api.movementWritesSettled).toBeUndefined();
     });
 
     describe('movementsApiUrl', () => {
@@ -214,7 +173,7 @@ describe('modules', () => {
         const error = await rejection(saveMovementViaApi('/departures', null, {}));
 
         expect(error).toMatchObject({
-          message: 'Network error: it is unknown whether the movement was saved, check the list before saving again',
+          message: 'Network error: no answer from the server',
           status: 0,
           code: 'unavailable',
           reason: 'network-error',
@@ -277,6 +236,204 @@ describe('modules', () => {
         const error = await rejection(saveMovementViaApi('/arrivals', 'key', {}));
 
         expect(error).toMatchObject({status: 200, code: 'internal', reason: 'invalid-response'});
+      });
+    });
+
+    describe('when nothing or no answer arrives', () => {
+      // A fetch that never answers on its own and fails like the browser's
+      // fetch when its signal aborts.
+      const hangingFetch = (): jest.Mock => jest.fn((url: string, init: RequestInit) => new Promise((resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+      }));
+
+      // The settled state of a promise, without waiting for it.
+      const track = (promise: Promise<unknown>) => {
+        const state: {settled: boolean, error?: any} = {settled: false};
+        promise.then(
+          () => { state.settled = true; },
+          error => { state.settled = true; state.error = error; }
+        );
+        return state;
+      };
+
+      afterEach(() => {
+        jest.useRealTimers();
+        jest.restoreAllMocks();
+      });
+
+      it('gives up after 70 seconds, longer than the function may run', () => {
+        expect(SAVE_TIMEOUT_MS).toBe(70000);
+      });
+
+      it('does not send anything while the browser is offline', async () => {
+        jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+        const error = await rejection(saveMovementViaApi('/departures', null, {immatriculation: 'HBKOF'}));
+
+        expect(error).toBeInstanceOf(MovementApiError);
+        expect(error).toMatchObject({
+          message: 'Offline: the movement was not sent',
+          status: 0,
+          code: 'unavailable',
+          reason: 'offline',
+          sent: false,
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(getIdToken).not.toHaveBeenCalled();
+      });
+
+      it('gives up after the timeout with an unknown outcome', async () => {
+        jest.useFakeTimers();
+        global.fetch = fetchMock = hangingFetch();
+        const state = track(saveMovementViaApi('/departures', null, {immatriculation: 'HBKOF'}));
+
+        await jest.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1);
+        expect(state.settled).toBe(false);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(state.settled).toBe(true);
+        expect(state.error).toBeInstanceOf(MovementApiError);
+        expect(state.error).toMatchObject({status: 0, code: 'unavailable', reason: 'timeout', sent: true});
+        expect(state.error.message).toBe(
+          'Timeout: no answer within 70 s');
+      });
+
+      // The headers of a 201 arrived, so the movement was saved, but the
+      // deadline passed while the body was read: only the answer was lost.
+      it('gives up with an unknown outcome when the answer\'s body does not arrive in time', async () => {
+        jest.useFakeTimers();
+        const answerWithHangingBody: jest.Mock = jest.fn((url: string, init: RequestInit) => Promise.resolve({
+          ok: true,
+          status: 201,
+          json: () => new Promise((resolve, reject) => {
+            init.signal?.addEventListener('abort', () =>
+              reject(new DOMException('The operation was aborted.', 'AbortError')));
+          }),
+        }));
+        global.fetch = fetchMock = answerWithHangingBody;
+        const state = track(saveMovementViaApi('/departures', null, {immatriculation: 'HBKOF'}));
+
+        await jest.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1);
+        expect(state.settled).toBe(false);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(state.settled).toBe(true);
+        expect(state.error).toBeInstanceOf(MovementApiError);
+        expect(state.error).toMatchObject({status: 0, code: 'unavailable', reason: 'timeout', sent: true});
+        expect(state.error.message).toBe(
+          'Timeout: no answer within 70 s');
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('counts a sign-in token that does not arrive against the same deadline, and sends nothing', async () => {
+        jest.useFakeTimers();
+        (getIdToken as jest.Mock).mockReturnValue(new Promise(() => undefined));
+        const state = track(saveMovementViaApi('/arrivals', 'key', {remarks: 'x'}));
+
+        await jest.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1);
+        expect(state.settled).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(state.settled).toBe(true);
+        expect(state.error).toBeInstanceOf(MovementApiError);
+        expect(state.error).toMatchObject({
+          message: 'Timeout: the movement could not be sent',
+          status: 0,
+          code: 'unavailable',
+          reason: 'timeout',
+          sent: false,
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('starts the deadline before the sign-in token', async () => {
+        jest.useFakeTimers();
+        (getIdToken as jest.Mock).mockImplementation(() =>
+          new Promise(resolve => setTimeout(() => resolve('late-token'), SAVE_TIMEOUT_MS - 1000)));
+        global.fetch = fetchMock = hangingFetch();
+        const state = track(saveMovementViaApi('/departures', null, {}));
+
+        await jest.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(state.settled).toBe(false);
+        await jest.advanceTimersByTimeAsync(999);
+        expect(state.settled).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(state.settled).toBe(true);
+        expect(state.error).toMatchObject({status: 0, reason: 'timeout', sent: true});
+      });
+
+      it('clears the timeout once the answer arrived', async () => {
+        jest.useFakeTimers();
+        fetchMock.mockResolvedValue(jsonResponse(201, {key: 'new-key'}));
+
+        await expect(saveMovementViaApi('/departures', null, {})).resolves.toBe('new-key');
+
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('clears the timeout also after a failed answer', async () => {
+        jest.useFakeTimers();
+        fetchMock.mockResolvedValue(jsonResponse(409, envelope('failed-precondition', 'Movement is locked', {reason: 'movement-locked'})));
+
+        await rejection(saveMovementViaApi('/departures', 'key', {}));
+
+        expect(jest.getTimerCount()).toBe(0);
+      });
+    });
+
+    describe('whether anything was sent', () => {
+      it('marks failures of the sign-in token as not sent', async () => {
+        const failures = [
+          Object.assign(new Error('offline'), {code: 'auth/network-request-failed'}),
+          Object.assign(new Error('expired'), {code: 'auth/user-token-expired'}),
+          new TypeError('no current user'),
+        ];
+        const errors: any[] = [];
+        for (const failure of failures) {
+          (getIdToken as jest.Mock).mockRejectedValueOnce(failure);
+          errors.push(await rejection(saveMovementViaApi('/departures', null, {})));
+        }
+
+        expect(errors.map(error => [error.reason, error.sent])).toEqual([
+          ['network-error', false],
+          ['id-token-failed', false],
+          ['no-id-token', false],
+        ]);
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('marks network failures and HTTP errors as sent', async () => {
+        fetchMock
+          .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+          .mockResolvedValueOnce(jsonResponse(400, envelope('invalid-argument', 'Validation failed', {
+            reason: 'validation-failed', validationErrors: [{field: 'runway', reason: 'required'}],
+          })))
+          .mockResolvedValueOnce(htmlResponse(500))
+          .mockResolvedValueOnce(jsonResponse(200, {}));
+
+        const errors: any[] = [];
+        for (let i = 0; i < 4; i += 1) {
+          errors.push(await rejection(saveMovementViaApi('/departures', i === 3 ? 'key' : null, {})));
+        }
+
+        expect(errors.map(error => [error.status, error.reason, error.sent])).toEqual([
+          [0, 'network-error', true],
+          [400, 'validation-failed', true],
+          [500, null, true],
+          [200, 'invalid-response', true],
+        ]);
+      });
+
+      it('takes sent as true unless told otherwise', () => {
+        expect(new MovementApiError('x', {status: 500, code: 'internal'}).sent).toBe(true);
+        expect(new MovementApiError('x', {status: 0, code: 'unavailable', sent: false}).sent).toBe(false);
       });
     });
   });

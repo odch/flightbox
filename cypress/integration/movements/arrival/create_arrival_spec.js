@@ -23,9 +23,7 @@ describe('movements', () => {
 
       after(() => {
         if (createdArrivalKey) {
-          cy.window().then(win => {
-            win.firebase.getRef(`/arrivals/${createdArrivalKey}`).remove();
-          });
+          cy.removeMovement('arrival', createdArrivalKey);
         }
 
         cy.logout();
@@ -41,7 +39,7 @@ describe('movements', () => {
 
         cy.get(`[data-cy=lastname]`).type('Muster');
         cy.get(`[data-cy=firstname]`).type('Max');
-        cy.get(`[data-cy=email]`).type('max@example.com');
+        cy.get(`[data-cy=email]`).clear().type('max@example.com');
         cy.get(`[data-cy=phone]`).type('0791234567');
         cy.get(`[data-cy=next-button]`).click();
 
@@ -60,20 +58,38 @@ describe('movements', () => {
         cy.get(`[data-cy=runway-36]`).click();
         cy.get(`[data-cy=arrivalRoute-west]`).click();
         cy.get(`[data-cy=remarks]`).type('Testankunft');
+        // The app saves every movement through the API, never into the
+        // database directly
+        cy.intercept('POST', '**/api/app/movements/arrivals').as('create');
         cy.get(`[data-cy=next-button]`).click();
 
-        cy.get(`[data-cy=finish-button]`).click();
+        let apiKey;
+        cy.wait('@create').then(({response}) => {
+          expect(response.statusCode).to.equal(201);
+          expect(response.body.key).to.be.a('string');
+          expect(response.headers['cache-control']).to.include('no-store');
+          apiKey = response.body.key;
+        });
+
+        // The finish page asks the payment API first (a cold start and, for
+        // an arrival without a fee, up to 3 s of waiting for a fee the
+        // server computes)
+        cy.get(`[data-cy=finish-button]`, {timeout: 20000}).click();
         cy.hash().should('eq', '#/');
 
-        cy.window().then(win => win.firebase.getRef('/arrivals').once('value').then(snapshot => {
-          const arrivals = snapshot.val();
-
-          const keys = Object.keys(arrivals);
+        // Exactly one arrival is stored (the global before() removed all
+        // others): the one the API created. Listed and read through the API.
+        cy.listStoredMovements('arrival').then(arrivals => {
+          const keys = arrivals.map(movement => movement.key);
           expect(keys.length).to.equal(1);
 
           createdArrivalKey = keys[0];
+          expect(createdArrivalKey).to.equal(apiKey);
+        });
 
-          const movement = firebaseToLocal(arrivals[createdArrivalKey]);
+        cy.then(() => cy.readMovement('arrival', createdArrivalKey)).then(stored => {
+          expect(stored, 'the stored arrival').to.be.an('object');
+          const movement = firebaseToLocal(stored);
 
           expectLastOfMonth(movement.date);
           expectMinutes(movement.time, [1, 16, 31, 46]);
@@ -92,7 +108,7 @@ describe('movements', () => {
           expect(movement.email).to.equal('max@example.com');
           expect(movement.remarks).to.equal('Testankunft');
           expect(movement.runway).to.equal('36');
-        }));
+        });
       });
     });
   });

@@ -32,23 +32,14 @@ function lszeTestOnly() {
 }
 
 const EXPECTED_NODE = {
-  '.read': false,
-  '.write': false,
-  days: {
-    $date: {
-      '.read': "auth !== null && root.child('admins/' + auth.uid).val() === true"
-        + " && root.child('logins/' + auth.uid + '/movementDetectionVisible').val() === true",
-      detections: { '.indexOn': ['source'] }
-    }
-  },
+  days: { $date: { detections: { '.indexOn': ['source'] } } },
   aircraftAddresses: { '.indexOn': ['at'] }
 };
 
-// The rules without any movement detection handling.
-function plainRules(rulesModule, conf) {
-  const obj = JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'));
-  rulesModule.process(obj, conf);
-  return obj;
+// The rules without the movement detections: the template as it is (the
+// build changes nothing else).
+function plainRules() {
+  return JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'));
 }
 
 // Runs the template through the gulp stream like gulpfile.js does.
@@ -99,38 +90,47 @@ describe('tasks', () => {
         const keys = Object.keys(actual.rules);
         expect(keys[keys.length - 1]).toBe('movementDetections');
         const { movementDetections, ...rest } = actual.rules;
-        expect({ rules: rest }).toEqual(plainRules(rules, conf));
+        expect({ rules: rest }).toEqual(plainRules());
       } else {
         expect(actual.rules).not.toHaveProperty('movementDetections');
-        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, conf)));
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules()));
       }
     });
 
+    // The operator check reads the detections through the app API
+    // (functions/movementDetections): the node holds the functions'
+    // indexes only, the root locks it for clients like every other
+    // (test/rules/lockedRules.spec.js pins the shape of every built file).
+    it.each(DETECTION_TARGETS)('%s: grants clients nothing on the movement detections', target => {
+      const [project, env] = target.split('/');
+      const node = load().buildRules(projects.load(project), { env, project }).rules.movementDetections;
+      const grants = [];
+      const walk = (value, at) => Object.entries(value).forEach(([key, child]) => {
+        if (key === '.read' || key === '.write' || key === '.validate') {
+          grants.push([`${at}/${key}`, child]);
+        } else if (child && typeof child === 'object' && !Array.isArray(child)) {
+          walk(child, `${at}/${key}`);
+        }
+      });
+      walk(node, 'movementDetections');
+      expect(grants).toEqual([]);
+      expect(JSON.stringify(node)).not.toContain('auth');
+      expect(JSON.stringify(node)).not.toContain('movementDetectionVisible');
+    });
+
     // The hash of the detection job's service token (/serviceTokens) is for
-    // the functions only: no rule may open it, and nothing at the root may
-    // grant access to unlisted paths.
+    // the functions only: no rule may open it, and the root denies every
+    // client every path.
     it.each(CASES)('%s / %s: gives clients no access to /serviceTokens', (project, env) => {
       const actual = load().buildRules(projects.load(project), { env, project });
       expect(actual.rules).not.toHaveProperty('serviceTokens');
-      expect(actual.rules).not.toHaveProperty('.read');
-      expect(actual.rules).not.toHaveProperty('.write');
+      expect(actual.rules['.read']).toBe(false);
+      expect(actual.rules['.write']).toBe(false);
       expect(Object.keys(actual.rules).filter(key => key.startsWith('$'))).toEqual([]);
     });
 
-    // The logins, profiles, passkeys and the read access list go through
-    // the API (functions/account): no client reads or writes them, admins
-    // included.
-    it.each(CASES)('%s / %s: locks the account nodes for clients', (project, env) => {
-      const actual = load().buildRules(projects.load(project), { env, project });
-      expect(actual.rules.logins).toEqual({ '.read': false, '.write': false });
-      expect(actual.rules.profiles).toEqual({ '.read': false, '.write': false });
-      expect(actual.rules.webauthnCredentials).toEqual({ '.read': false, '.write': false });
-      expect(actual.rules.settings.readAccess).toEqual({ '.read': false, '.write': false });
-      const text = JSON.stringify(actual);
-      expect(text).not.toContain('readAccessEntryRead');
-      expect(text).not.toContain('$login_id');
-      expect(text).not.toContain('$profile_id');
-      expect(text).not.toContain('$email');
+    it('lspl no longer scopes card payments to their owner', () => {
+      expect(projects.load('lspl')).not.toHaveProperty('scopeCardPaymentsToOwner');
     });
 
     it('reads the env from ENV and the project from npm_config_project by default', () => {
@@ -170,7 +170,7 @@ describe('tasks', () => {
         process.env.ENV = 'production';
         const actual = await runStream(rules, lszeTestOnly());
         expect(actual.rules).not.toHaveProperty('movementDetections');
-        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, lszeTestOnly())));
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules()));
       });
 
       it('adds the node for lsze production with ENV=production (npm run build:prod)', async () => {
@@ -185,7 +185,7 @@ describe('tasks', () => {
         const rules = load();
         process.env.npm_config_project = project;
         const actual = await runStream(rules, projects.load(project));
-        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules(rules, projects.load(project))));
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(plainRules()));
       });
     });
   });

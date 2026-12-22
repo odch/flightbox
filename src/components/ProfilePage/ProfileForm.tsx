@@ -18,6 +18,10 @@ const StyledSection = styled.div`
   border: 1px solid #ddd;
   background-color: #fefefe;
   box-shadow: 0 -1px 0 rgba(0,0,0,.03), 0 0 2px rgba(0,0,0,.03), 0 2px 4px rgba(0,0,0,.06);
+
+  input[readonly] {
+    background-color: #eee;
+  }
 `
 
 const StyledSectionTitle = styled.h1`
@@ -99,6 +103,7 @@ function ProfileForm(props) {
                 type="email"
                 label={t('profile.email')}
                 component={renderInputField}
+                readOnly={props.emailLocked === true}
               />
               <Field
                 name="phone"
@@ -125,6 +130,8 @@ ProfileForm.propTypes = {
   profile: PropTypes.object,
   saving: PropTypes.bool,
   savedCount: PropTypes.number,
+  // The profile's address is the one of the sign-in: shown only
+  emailLocked: PropTypes.bool,
   saveProfile: PropTypes.func.isRequired
 }
 
