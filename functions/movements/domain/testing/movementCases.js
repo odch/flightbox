@@ -293,11 +293,12 @@ function validationCases(type, policy) {
   [
     'a.b+c@example.co',
     'pilot_1@sub.ex-ample.info',
+    'pilot@example.swiss',
+    'o\'neill@example.com',
     'x'.repeat(242) + '@example.com',
   ].forEach(email => create(`email ${email.length > 40 ? 'of 254 characters' : email}`, { email }, accepted()));
   [
     ['without domain', 'pilot@example'],
-    ['with a five-letter TLD', 'pilot@example.swiss'],
     ['with two @', 'pilot@@example.com'],
     ['with a space', 'pi lot@example.com'],
     ['with a trailing newline', 'pilot@example.com\n'],

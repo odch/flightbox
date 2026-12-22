@@ -1709,6 +1709,16 @@ describe('functions', () => {
         });
       });
 
+      it('creates a movement with the address the pilot signs in with, also under .swiss', async () => {
+        const email = 'pilot@verein.swiss';
+        const response = await sendWith(login, 'POST', '/api/app/movements/departures',
+          loginToken({ email }), departureInput(policy, { email }));
+
+        expect(response.status).toBe(201);
+        expect(repository.createMovement).toHaveBeenCalledWith(
+          'departure', expect.objectContaining({ email, createdBy: email }));
+      });
+
       it('updates the pilot\'s own movement, also one recorded in the app', async () => {
         storeArrival(KEY, { createdBy: 'pilot@example.com' });
 

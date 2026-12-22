@@ -1,5 +1,6 @@
 'use strict';
 
+const { EMAIL_PATTERN } = require('../../auth/signInEmail');
 const { REASONS } = require('./reasons');
 const { isPlainObject, hasOwn, ownValue, normalizeValue } = require('./normalize');
 
@@ -17,7 +18,6 @@ const { isPlainObject, hasOwn, ownValue, normalizeValue } = require('./normalize
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const DURATION = /^\d{2}:\d{2}$/;
-const EMAIL = /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,4}$/;
 
 const PAYMENT_METHODS = Object.freeze([
   'card', 'checkout', 'cash', 'card_external', 'twint_external', 'invoice',
@@ -201,7 +201,7 @@ function paymentMethodRemoval(schema, movement, written, context) {
 const COMMON_FIELDS = {
   aircraftType: string(20, { nonEmpty: true }),
   dateTime: matching(ISO_DATE_TIME),
-  email: matching(EMAIL, 254),
+  email: matching(EMAIL_PATTERN, 254),
   firstname: string(100, { nonEmpty: true }),
   flightType: oneOf(policy => policy.flightTypes),
   immatriculation: string(20, { nonEmpty: true }),

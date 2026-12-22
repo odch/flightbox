@@ -1,6 +1,11 @@
 // validate.js reads __CONF__ at module load time, so we use
 // jest.resetModules() + require() to control the global before each load.
 
+const {validateMovement} = require('../../../functions/movements/domain/validateMovement');
+const {
+  ACCEPTED_EMAILS, REFUSED_EMAILS, REFUSED_CHARACTERS, EMAILS_WITH_BLANKS, PROBED_EMAILS, LEFT_OPEN_EMAILS, inEveryPlace,
+} = require('../../../functions/auth/testing/emailCases');
+
 const makeConf = () => ({
   enabledFlightTypes: {0: 'private', 1: 'instruction'},
   aerodrome: {
@@ -147,6 +152,36 @@ describe('components', () => {
         const validateFn = validate(null, ['phone'], []);
         expect(validateFn({phone: 'abc'}).phone).toBeDefined();
         expect(validateFn({phone: '12'}).phone).toBeDefined();
+      });
+    });
+
+    // The form must neither stop a pilot with the address they sign in with
+    // nor let one through that the function then refuses
+    describe('email validation', () => {
+      const errorsOf = email => validate(null, ['email'], [])({email});
+      const refused = () => ({email: require('../../i18n').default.t('validate.email')});
+
+      it.each<string>(ACCEPTED_EMAILS)('accepts %s', email => {
+        expect(errorsOf(email)).toEqual({});
+      });
+
+      it.each([
+        ['that is missing', undefined], ['that is empty', ''], ['that is blank', ' '],
+        ...REFUSED_EMAILS, ...EMAILS_WITH_BLANKS,
+      ])('refuses one %s', (_, email) => {
+        expect(errorsOf(email)).toEqual(refused());
+      });
+
+      it.each<string>([' ', ...REFUSED_CHARACTERS])('refuses one with %j, wherever it stands', character => {
+        inEveryPlace(character).forEach(email =>
+          expect([email, errorsOf(email)]).toEqual([email, refused()]));
+      });
+
+      it('accepts what the function accepts, and nothing else', () => {
+        const accepts = email => Object.keys(errorsOf(email)).length === 0;
+        const functionAccepts = email => !validateMovement('departure', {email}, {}).some(({field}) => field === 'email');
+
+        expect([...PROBED_EMAILS, ...LEFT_OPEN_EMAILS].filter(email => accepts(email) !== functionAccepts(email))).toEqual([]);
       });
     });
 

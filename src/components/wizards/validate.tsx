@@ -1,6 +1,7 @@
 import validateUtil from '../../util/validate';
 import objectToArray from '../../util/objectToArray';
 import {categories as aircraftCategories} from '../../util/aircraftCategories';
+import {SENDABLE_EMAIL_PATTERN} from '../../util/emails';
 import {flightTypes, getEnabledFlightTypes} from '../../util/flightTypes';
 import i18n from '../../i18n';
 
@@ -47,7 +48,8 @@ const getConfig = () => ({
   email: {
     types: {
       required: true,
-      match: /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,4}$/
+      // Every address a pilot can sign in with, and no other, as the API
+      match: SENDABLE_EMAIL_PATTERN
     },
     message: i18n.t('validate.email'),
   },

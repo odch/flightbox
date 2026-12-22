@@ -16,6 +16,10 @@ const {
 } = require('./profile');
 const pilotApp = require('../../pilotApp/domain/profileView');
 const { CATEGORIES } = require('../../aircraftCategories');
+const {
+  ACCEPTED_EMAILS, REFUSED_EMAILS, REFUSED_CHARACTERS, EMAILS_WITH_BLANKS, PROBED_EMAILS, LONG_EMAILS, inEveryPlace,
+  isSignInEmail,
+} = require('../../auth/testing/emailCases');
 
 // The transforms must not change what they are given
 function deepFreeze(value) {
@@ -305,6 +309,35 @@ describe('functions', () => {
           expect(profileChangesOf({ email })).toEqual({ validationErrors: [{ field: 'email', reason: 'invalid' }] });
         },
       );
+
+      // The web app saves the address of a movement here, which takes every
+      // one a pilot can sign in with
+      describe('email', () => {
+        const INVALID = { validationErrors: [{ field: 'email', reason: 'invalid' }] };
+
+        it.each(ACCEPTED_EMAILS)('takes %s as it is', email => {
+          expect(profileChangesOf({ email })).toEqual({ changes: { email } });
+        });
+
+        it.each(EMAILS_WITH_BLANKS)('takes one %s, which it removes', (label, email) => {
+          expect(profileChangesOf({ email })).toEqual({ changes: { email: 'pilot@example.com' } });
+        });
+
+        it.each(REFUSED_EMAILS)('refuses one %s', (label, email) => {
+          expect(profileChangesOf({ email })).toEqual(INVALID);
+        });
+
+        it.each(REFUSED_CHARACTERS)('refuses one with %j, wherever it stands', character => {
+          inEveryPlace(character).forEach(email =>
+            expect([email, profileChangesOf({ email })]).toEqual([email, INVALID]));
+        });
+
+        it('takes what a pilot can sign in with, and nothing else', () => {
+          const takes = email => profileChangesOf({ email }).validationErrors === undefined;
+
+          expect([...PROBED_EMAILS, ...LONG_EMAILS].filter(email => takes(email) !== isSignInEmail(email))).toEqual([]);
+        });
+      });
 
       it.each([['fr'], ['DE'], [''], [' de '], [42], [true]])('refuses the language %p', language => {
         expect(profileChangesOf({ language })).toEqual({
