@@ -41,6 +41,9 @@ const TOKEN_CLAIMS = {
   'foo-uid': {},
   // a uid that is no database key
   'odd.uid': { email: 'odd@example.com', email_verified: true },
+  // an address neither the sign-in here nor the check of a PATCH takes,
+  // e.g. of an account added in the console
+  'juerg-uid': { email: 'jürg@example.com', email_verified: true },
 };
 
 // Firebase rejects everything else, also access tokens of the central login
@@ -211,6 +214,32 @@ const ROUTES = [
   ['GET', 'users/me/passkeys', undefined],
 ];
 const PROFILE_AND_PASSKEY_ROUTES = ROUTES.filter(([, path]) => path !== 'users/me/session');
+const PROFILE_ROUTES = ROUTES.filter(([, path]) => path.startsWith('users/me/profile'));
+
+// An instance with the central login that takes the pilot app's profile
+// over (POST /auth/central/profile), and what makes it take none over
+const CENTRAL_SIGN_IN = Object.freeze({
+  issuer: 'https://app.example.ch',
+  jwksUri: 'https://app.example.ch/oidc/jwks',
+  clientId: 'flightbox-web-lsxy-test',
+  redirectUri: 'https://lsxy-test.web.app/central-sign-in',
+  profileUrl: 'https://app.example.ch/flightbox/profile',
+});
+const CENTRAL_LOGIN = Object.freeze({
+  issuer: 'https://app.example.ch',
+  jwksUri: 'https://app.example.ch/oidc/jwks',
+  audience: 'flightbox-lsxy-test',
+});
+const TAKES_PROFILE = Object.freeze({
+  loginForm: 'email', centralSignIn: CENTRAL_SIGN_IN, centralLogin: CENTRAL_LOGIN,
+});
+const TAKES_NO_PROFILE = [
+  ['no central sign-in', { centralSignIn: undefined }],
+  ['a central sign-in without the pilot app\'s profile', { centralSignIn: { ...CENTRAL_SIGN_IN, profileUrl: undefined } }],
+  ['an incomplete central sign-in', { centralSignIn: { ...CENTRAL_SIGN_IN, clientId: '' } }],
+  ['no central login', { centralLogin: undefined }],
+  ['an invalid central login', { centralLogin: { ...CENTRAL_LOGIN, audience: 'X' } }],
+];
 
 describe('functions', () => {
   describe('account/http/accountRoutes', () => {
@@ -455,19 +484,6 @@ describe('functions', () => {
       // (POST /auth/central/profile), for a pilot whose profile is empty.
       // What a pilot saved here is not replaced without a word.
       describe('centralProfileWanted', () => {
-        const SIGN_IN = Object.freeze({
-          issuer: 'https://app.example.ch',
-          jwksUri: 'https://app.example.ch/oidc/jwks',
-          clientId: 'flightbox-web-lsxy-test',
-          redirectUri: 'https://lsxy-test.web.app/central-sign-in',
-          profileUrl: 'https://app.example.ch/flightbox/profile',
-        });
-        const LOGIN = Object.freeze({
-          issuer: 'https://app.example.ch',
-          jwksUri: 'https://app.example.ch/oidc/jwks',
-          audience: 'flightbox-lsxy-test',
-        });
-        const TAKES_PROFILE = Object.freeze({ loginForm: 'email', centralSignIn: SIGN_IN, centralLogin: LOGIN });
         const SYNCED_AT = '2026-12-13T10:00:00.000Z';
         let server;
         let db;
@@ -552,13 +568,7 @@ describe('functions', () => {
           expect(db.paths().filter(path => path.startsWith('profiles'))).toEqual([]);
         });
 
-        it.each([
-          ['no central sign-in', { centralSignIn: undefined }],
-          ['a central sign-in without the pilot app\'s profile', { centralSignIn: { ...SIGN_IN, profileUrl: undefined } }],
-          ['an incomplete central sign-in', { centralSignIn: { ...SIGN_IN, clientId: '' } }],
-          ['no central login', { centralLogin: undefined }],
-          ['an invalid central login', { centralLogin: { ...LOGIN, audience: 'X' } }],
-        ])('is not answered where the instance takes no profile over: %s', async (label, config) => {
+        it.each(TAKES_NO_PROFILE)('is not answered where the instance takes no profile over: %s', async (label, config) => {
           await start({}, { ...TAKES_PROFILE, ...config });
 
           expect(await sessionOf('bob-uid', server)).toEqual({ session: DEFAULT_SESSION });
@@ -1480,6 +1490,183 @@ describe('functions', () => {
         expect(stores.state.profiles['alice-uid']).toEqual(
           expect.objectContaining({ uid: 'alice-uid', notes: 'internal' }),
         );
+      });
+    });
+
+    // At an instance with the central login the profile's address is the one
+    // the pilot signs in with, as in the pilot app: another one would get
+    // lost when the pilot app's profile takes the place of the one here.
+    describe('the e-mail address with the central login', () => {
+      const PROFILE = '/users/me/profile';
+      // The session's address, one stored before, and one a PATCH brings
+      const { email: ADDRESS, ...WITHOUT_ADDRESS } = ALICE_PROFILE;
+      const OTHER = 'alice@club.example.org';
+      const BROUGHT = 'alice@work.example.org';
+      const WITH_OTHER = Object.freeze({ ...ALICE_PROFILE, email: OTHER });
+
+      // The answer to one request of `uid`, whose profile is `profile`, and
+      // what the database holds then
+      const ask = async (method, path, { uid = 'alice-uid', profile = WITH_OTHER, body, config = TAKES_PROFILE } = {}) => {
+        const db = createMemoryRtdb({ profiles: { [uid]: profile } });
+        const app = express();
+        registerAccountRoutes(app, config, { auth: () => authClient, db: () => db, now: () => NOW });
+        const server = await listen(app);
+        try {
+          const response = await request(method, path, { uid, body, prefix: '', server });
+          return {
+            status: response.status,
+            answer: await response.json(),
+            stored: db.read(`profiles/${uid}`),
+            touched: db.paths().filter(used => used.startsWith('profiles')),
+          };
+        } finally {
+          await server.close();
+        }
+      };
+
+      afterEach(() => {
+        expect(allLogs()).not.toMatch(/example\.(com|org)/);
+      });
+
+      // Without a profile PUT finds no aircraft to replace
+      const EVERY_ANSWER = PROFILE_ROUTES.flatMap(([method, path, body]) => ['/', '/api/'].flatMap(prefix => [
+        [method, `${prefix}${path}`, 'another address', WITH_OTHER, body],
+        [method, `${prefix}${path}`, 'no address', WITHOUT_ADDRESS, body],
+        ...(method === 'PUT' ? [] : [[method, `${prefix}${path}`, 'no profile', null, body]]),
+      ]));
+
+      it.each(EVERY_ANSWER)('is the session\'s in the answer to %s %s with %s stored; all else is as ever', async (
+        method, path, label, profile, body,
+      ) => {
+        const central = await ask(method, path, { profile, body });
+        const elsewhere = await ask(method, path, { profile, body, config: { loginForm: 'email' } });
+
+        expect([central.status, elsewhere.status]).toEqual([200, 200]);
+        expect(central.answer).toEqual({ profile: { ...elsewhere.answer.profile, email: ADDRESS } });
+        expect(central.stored).toEqual(elsewhere.stored);
+      });
+
+      it('is all that GET answers a pilot without a profile, and GET stores nothing', async () => {
+        const { answer, stored } = await ask('GET', PROFILE, { profile: null });
+
+        expect(answer).toEqual({ profile: { email: ADDRESS } });
+        expect(stored).toBeNull();
+      });
+
+      it.each([
+        ['an address that is not verified', 'unverified-uid', 'operator@example.com'],
+        ['a uid that is no database key', 'odd.uid', 'odd@example.com'],
+      ])('is the session\'s in a session with %s', async (label, uid, address) => {
+        expect((await ask('GET', PROFILE, { uid, profile: null })).answer).toEqual({ profile: { email: address } });
+      });
+
+      it('stays the pilot\'s to change in a session without an address', async () => {
+        const session = { uid: 'foo-uid', profile: { firstname: 'Foo', email: OTHER } };
+        const patch = email => ask('PATCH', PROFILE, { ...session, body: { email } });
+
+        expect((await ask('GET', PROFILE, session)).answer).toEqual({ profile: session.profile });
+        expect((await patch('a@b')).status).toBe(400);
+        expect((await patch(BROUGHT)).stored).toEqual({ firstname: 'Foo', email: BROUGHT });
+      });
+
+      it.each([
+        ['another address', BROUGHT],
+        ['one that is not valid', 'a@b'],
+        ['one that is too long', `${'a'.repeat(250)}@example.com`],
+        ['null', null],
+        ['an empty text', ''],
+        ['false', false],
+        ['a number', 42],
+        ['an object', { address: BROUGHT }],
+        ['a list', [BROUGHT]],
+      ])('is what PATCH stores in place of %s, with the other changes', async (label, email) => {
+        const { status, answer, stored } = await ask('PATCH', PROFILE, { body: { email, firstname: ' Alicia ' } });
+
+        expect(status).toBe(200);
+        expect(answer.profile).toEqual(expect.objectContaining({ firstname: 'Alicia', email: ADDRESS }));
+        expect(stored).toEqual({ ...ALICE_PROFILE, firstname: 'Alicia', email: ADDRESS });
+      });
+
+      it('is what PATCH stores for a pilot without a profile who sends another one', async () => {
+        const { answer, stored } = await ask('PATCH', PROFILE, { profile: null, body: { email: BROUGHT } });
+
+        expect(answer).toEqual({ profile: { email: ADDRESS } });
+        expect(stored).toEqual({ email: ADDRESS });
+      });
+
+      // The web app sends the address it shows with every change: a pilot
+      // with such an address could not save anything otherwise
+      it('is what PATCH stores, also where it would refuse it in a body', async () => {
+        const { status, stored } = await ask('PATCH', PROFILE, {
+          uid: 'juerg-uid', profile: null, body: { email: 'jürg@example.com', firstname: 'Jürg' },
+        });
+
+        expect(status).toBe(200);
+        expect(stored).toEqual({ email: 'jürg@example.com', firstname: 'Jürg' });
+      });
+
+      it('leaves the checks of the other fields and of the body as they are', async () => {
+        const fields = await ask('PATCH', PROFILE, {
+          body: { email: 'a@b', firstname: 'Alicia', language: 'fr', phone: 'x'.repeat(31), lastname: 42, admin: true },
+        });
+        expect(fields.status).toBe(400);
+        expect(fields.answer).toEqual(
+          validationFailed([
+            { field: 'language', reason: 'not-allowed' },
+            { field: 'phone', reason: 'too-long' },
+            { field: 'lastname', reason: 'not-a-string' },
+            { field: 'admin', reason: 'unknown-field' },
+          ]),
+        );
+        expect(fields.stored).toEqual(WITH_OTHER);
+
+        const list = await ask('PATCH', PROFILE, { body: [{ email: BROUGHT }] });
+        expect(list.status).toBe(400);
+        expect(list.answer).toEqual(INVALID_BODY_ERROR);
+      });
+
+      // Both carry an address here (TOKEN_CLAIMS)
+      it.each(PROFILE_ROUTES.flatMap(route => ['guest', 'kiosk'].map(uid => [uid, ...route])))(
+        'is answered to no %s session, whose profile is not touched: %s %s',
+        async (uid, method, path, body) => {
+          const { status, answer, touched } = await ask(method, `/${path}`, { uid, body });
+
+          expect(status).toBe(403);
+          expect(answer).toEqual(SHARED_SESSION_ERROR);
+          expect(touched).toEqual([]);
+        },
+      );
+
+      it.each([
+        ['with one', { phone: '079 999 88 77', email: BROUGHT }, ['email', 'phone']],
+        ['without one', { phone: '079 999 88 77' }, ['phone']],
+      ])('is never in the log, which names the fields of a PATCH %s', async (label, body, names) => {
+        await ask('PATCH', PROFILE, { body });
+
+        expect(logger.info.mock.calls).toEqual([
+          ['Profile changed', { requestId: expect.any(String), uid: 'alice-uid', fields: expect.any(Array) }],
+        ]);
+        expect([...logger.info.mock.calls[0][1].fields].sort()).toEqual(names);
+      });
+
+      it.each(TAKES_NO_PROFILE)('stays the pilot\'s to change where the instance takes no profile over: %s', async (label, change) => {
+        const config = { ...TAKES_PROFILE, ...change };
+        const patch = email => ask('PATCH', PROFILE, { config, body: { email } });
+
+        expect((await ask('GET', PROFILE, { config })).answer.profile.email).toBe(OTHER);
+        expect((await ask('GET', PROFILE, { config, profile: null })).answer).toEqual({ profile: {} });
+
+        const refused = await patch('a@b');
+        expect(refused.answer).toEqual(validationFailed([{ field: 'email', reason: 'invalid' }]));
+        expect(refused.stored).toEqual(WITH_OTHER);
+
+        const changed = await patch(BROUGHT);
+        expect(changed.answer.profile.email).toBe(BROUGHT);
+        expect(changed.stored).toEqual({ ...ALICE_PROFILE, email: BROUGHT });
+
+        const removed = await patch(null);
+        expect(removed.answer.profile).not.toHaveProperty('email');
+        expect(removed.stored).toEqual(WITHOUT_ADDRESS);
       });
     });
 

@@ -946,7 +946,9 @@ is set: `memberNr`, `email`, `firstname`, `lastname`, `phone` (as stored), `lang
 `privacyPolicyAcceptedAt`, `centralProfileSyncedAt` and `aircrafts`, a list of
 `{immatriculation, aircraftType, mtow, aircraftCategory}` (`null` for a value not set). A profile of the former
 form, with one aircraft in top-level fields, is shown as a list of that aircraft; the next aircraft change stores it
-so.
+so. On an instance that takes the pilot app's profile over (`centralLogin.profileUrl`), `email` is the address the
+pilot signs in with, whatever is stored, also without a profile: the profile page there shows it read-only, as the
+pilot app does. Only a session without an address has the stored one there too.
 
 ```
 {"profile": {"firstname": "Max", "lastname": "Muster", "email": "max@example.com", "language": "de",
@@ -962,7 +964,7 @@ Every change answers `200` with the profile after it, as `GET` does:
   | Field | Value |
   |---|---|
   | `memberNr` | text, trimmed, at most 50 characters |
-  | `email` | text, trimmed, at most 254 characters, an e-mail address |
+  | `email` | text, trimmed, at most 254 characters, an e-mail address; with `centralLogin.profileUrl` ignored, and the address of the session, if it has one, stored instead |
   | `firstname`, `lastname` | text, trimmed, at most 100 characters |
   | `phone` | text, trimmed, at most 30 characters |
   | `language` | `de` or `en` |

@@ -300,13 +300,13 @@ function createPilotBrowser() {
   browser.load = load => {
     browser.close();
     setAuthMode(browser.mode);
-    global.__CENTRAL_SIGN_IN__ = {
+    global.__CENTRAL_SIGN_IN__ = browser.centralSignIn ? {
       issuer: LOGIN,
       jwksUri: `${LOGIN}/oidc/jwks`,
       clientId: 'flightbox-web-lsze-test',
       redirectUri: `${window.location.origin}/central-sign-in`,
       ...(browser.profileUrl ? { profileUrl: browser.profileUrl } : {}),
-    };
+    } : null;
     const listeners = [];
     const add = window.addEventListener;
     window.addEventListener = function (type, listener, options) {
@@ -427,8 +427,12 @@ function createPilotBrowser() {
       // How often an error nobody caught ended the app's sagas, which then
       // all start anew, whatever they were at
       restarts: 0,
+      // Whether the instance has the silent sign-in, and whether that takes
+      // the pilot app's profile over (null: no)
+      centralSignIn: true,
       profileUrl: `${LOGIN}/flightbox/profile`,
-      // The profile stored here
+      // The profile stored here, answered as it is: with an address where
+      // the spec gives it one (functions/account answers the session's)
       profile: {},
       // Who is signed in at the login, and their profile in the pilot app
       login: { account: PILOT, profile: { ...PILOT_APP_PROFILE } },

@@ -196,6 +196,16 @@ const hasRegistration = (aircraft: unknown): boolean =>
   !isBlank((aircraft as { immatriculation?: unknown } | null)?.immatriculation)
 
 /**
+ * Whether the profile here has the address the pilot signs in with and no
+ * other, which nobody can change on the profile page: where the instance
+ * takes the pilot app's profile over and the session (state.auth.data) has
+ * an address (functions/account/domain/profile.js signInEmailOf).
+ */
+export function hasSignInEmail(session: unknown, config: CentralSignInConfig | null = centralSignInConfig()): boolean {
+  return Boolean(config && config.profileUrl) && !isBlank((session as { email?: unknown } | null | undefined)?.email)
+}
+
+/**
  * Whether the pilot app's profile is to take the place of the one here:
  * loaded and empty, so nothing the pilot saved here alone gets lost: no
  * name, phone or aircraft, and not the pilot app's already

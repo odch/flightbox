@@ -45,6 +45,22 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 const CONFIG = Object.freeze({ loginForm: 'email' });
+// The same with the central login, taking the pilot app's profile over
+const TAKES_PROFILE = Object.freeze({
+  ...CONFIG,
+  centralSignIn: {
+    issuer: 'https://app.example.ch',
+    jwksUri: 'https://app.example.ch/oidc/jwks',
+    clientId: 'flightbox-web-lsxy-test',
+    redirectUri: 'https://lsxy-test.web.app/central-sign-in',
+    profileUrl: 'https://app.example.ch/flightbox/profile',
+  },
+  centralLogin: {
+    issuer: 'https://app.example.ch',
+    jwksUri: 'https://app.example.ch/oidc/jwks',
+    audience: 'flightbox-lsxy-test',
+  },
+});
 
 const DEFAULT_SESSION = Object.freeze({
   admin: false,
@@ -191,21 +207,6 @@ describe('functions', () => {
     // Whether the web app asks for the pilot app's profile when it opens:
     // the profile is the one of the session's address.
     describe('centralProfileWanted, where the instance takes the pilot app\'s profile over', () => {
-      const TAKES_PROFILE = Object.freeze({
-        ...CONFIG,
-        centralSignIn: {
-          issuer: 'https://app.example.ch',
-          jwksUri: 'https://app.example.ch/oidc/jwks',
-          clientId: 'flightbox-web-lsxy-test',
-          redirectUri: 'https://lsxy-test.web.app/central-sign-in',
-          profileUrl: 'https://app.example.ch/flightbox/profile',
-        },
-        centralLogin: {
-          issuer: 'https://app.example.ch',
-          jwksUri: 'https://app.example.ch/oidc/jwks',
-          audience: 'flightbox-lsxy-test',
-        },
-      });
       let profileServer;
       let profileDb;
 
@@ -255,6 +256,89 @@ describe('functions', () => {
 
         expect(session).toEqual({ ...DEFAULT_SESSION, centralProfileWanted: false });
         expect(profileDb.paths().filter(path => path.startsWith('profiles'))).toEqual([]);
+      });
+    });
+
+    // The profile's address is the session's at an instance with the central
+    // login (accountRoutes.spec.js has all of its cases)
+    describe('the e-mail address of the profile, where the instance takes the pilot app\'s profile over', () => {
+      const PROFILE = '/users/me/profile';
+      const OTHER = 'pilot@club.example.org';
+      const STORED = Object.freeze({ firstname: 'Erika', email: OTHER, aircrafts: [{ immatriculation: 'HBKOF', mtow: 1043 }] });
+
+      // The answer to one request of the `kind` of session, whose profile
+      // is STORED, and what the database holds then
+      const ask = async (method, path, { kind = 'personal', body, config = TAKES_PROFILE } = {}) => {
+        const uid = kind === 'personal' ? PERSONAL_KEY : kind;
+        const profileDb = createMemoryRtdb({ profiles: { [uid]: STORED } });
+        const app = express();
+        registerAccountRoutes(app, config, {
+          auth: poisoned.auth, db: () => profileDb, authMode: 'session', sessions, now: () => now,
+        });
+        const profileServer = await listen(app);
+        try {
+          const response = await profileServer.request(path, {
+            method,
+            headers: { Authorization: `Bearer ${tokens[kind]}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+          return {
+            status: response.status,
+            answer: await response.json(),
+            stored: profileDb.read(`profiles/${uid}`),
+            touched: profileDb.paths().filter(used => used.startsWith('profiles')),
+          };
+        } finally {
+          await profileServer.close();
+        }
+      };
+
+      afterEach(() => {
+        expect(poisoned.touched).toEqual([]);
+        expect(allLogs().filter(text => /example(\.|%2E)(com|org)/.test(text))).toEqual([]);
+      });
+
+      it.each([
+        ['GET', PROFILE, undefined],
+        ['PATCH', PROFILE, { phone: '+41 79 000 00 00' }],
+        ['POST', `${PROFILE}/privacy-policy-acceptance`, undefined],
+        ['POST', `${PROFILE}/aircrafts`, { immatriculation: 'HBSGW' }],
+        ['PUT', `${PROFILE}/aircrafts/HBKOF`, { immatriculation: 'HBKOF', mtow: 1100 }],
+        ['DELETE', `${PROFILE}/aircrafts/HBKOF`, undefined],
+      ])('is the session\'s in the answer to %s %s, and the stored one stays', async (method, path, body) => {
+        const { status, answer, stored } = await ask(method, path, { body });
+
+        expect(status).toBe(200);
+        expect(answer.profile).toEqual(expect.objectContaining({ firstname: 'Erika', email: PERSONAL_EMAIL }));
+        expect(stored.email).toBe(OTHER);
+      });
+
+      it.each([
+        ['another address', 'pilot@work.example.org'],
+        ['one that is not valid', 'a@b'],
+        ['null', null],
+      ])('is what PATCH stores in place of %s', async (label, email) => {
+        const { status, answer, stored } = await ask('PATCH', PROFILE, { body: { email } });
+
+        expect(status).toBe(200);
+        expect(answer.profile.email).toBe(PERSONAL_EMAIL);
+        expect(stored).toEqual({ ...STORED, email: PERSONAL_EMAIL });
+      });
+
+      it.each(['guest', 'kiosk'])('is answered to no %s session, whose profile is not touched', async kind => {
+        const read = await ask('GET', PROFILE, { kind });
+        const change = await ask('PATCH', PROFILE, { kind, body: { email: 'pilot@work.example.org' } });
+
+        expect([read.status, change.status]).toEqual([403, 403]);
+        expect([...read.touched, ...change.touched]).toEqual([]);
+      });
+
+      it('stays the pilot\'s to change where the instance takes no profile over', async () => {
+        const patch = email => ask('PATCH', PROFILE, { config: CONFIG, body: { email } });
+
+        expect((await ask('GET', PROFILE, { config: CONFIG })).answer.profile.email).toBe(OTHER);
+        expect((await patch('a@b')).status).toBe(400);
+        expect((await patch('pilot@work.example.org')).stored).toEqual({ ...STORED, email: 'pilot@work.example.org' });
       });
     });
 

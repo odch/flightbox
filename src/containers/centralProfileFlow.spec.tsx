@@ -9,6 +9,8 @@
 // and the frame of the profile page are stand-ins.
 
 import React from 'react';
+import {isInaccessible} from '@testing-library/dom';
+import userEvent from '@testing-library/user-event';
 import {
   createPilotBrowser,
   respond,
@@ -137,6 +139,25 @@ const type = async (name: string, value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(name), value);
   field(name).dispatchEvent(new Event('input', {bubbles: true}));
   await browser.settle();
+};
+
+// The pilot's keys, in place of the whole text of a field. Unlike type(),
+// they change nothing in a field that is locked.
+const write = async (name: string, text: string) => {
+  const {length} = field(name).value;
+  await userEvent.setup({delay: null})
+    .type(field(name), text, {initialSelectionStart: 0, initialSelectionEnd: length});
+  await browser.settle();
+};
+
+// What the pilot sees behind the text of a field: its own colour, or what
+// shines through
+const backgroundOf = (name: string) => {
+  const colours: string[] = [];
+  for (let node: Element | null = field(name); node; node = node.parentElement) {
+    colours.push(getComputedStyle(node).backgroundColor);
+  }
+  return colours.find(colour => colour && colour !== 'transparent' && colour !== 'rgba(0, 0, 0, 0)');
 };
 
 // The start asked three times today already: only «Profil» may ask
@@ -394,6 +415,7 @@ describe('the pilot app\'s profile, as the pilot sees it', () => {
     });
 
     it('not once the form was shown, whatever the pilot saves', async () => {
+      (global as any).__CONF__.memberManagement = true;
       browser.profile = {firstname: 'Erik', memberNr: '42'};
       await open();
       await click('profile');
@@ -408,7 +430,7 @@ describe('the pilot app\'s profile, as the pilot sees it', () => {
       expect(browser.routes()).toEqual([SAVE]);
 
       // One that counts for nothing
-      await type('email', 'pilot@example.com');
+      await type('memberNr', '43');
       await click('profile-save');
       expect(browser.requestsTo(SAVE)).toHaveLength(2);
       await browser.wait(5 * MINUTE);
@@ -418,10 +440,11 @@ describe('the pilot app\'s profile, as the pilot sees it', () => {
     });
 
     it('once per opening, also when the profile saved then counts for nothing', async () => {
+      (global as any).__CONF__.memberManagement = true;
       await open();
       await click('profile');
       await browser.wait(5 * MINUTE);
-      await type('email', 'pilot@example.com');
+      await type('memberNr', '42');
       await click('profile-save');
       await browser.wait(5 * MINUTE);
 
@@ -505,6 +528,105 @@ describe('the pilot app\'s profile, as the pilot sees it', () => {
       expect(shown()).toBe('start-page');
       expectNotAsked();
       expect(browser.requestsTo(PROFILE)).toEqual([]);
+    });
+  });
+
+  // The profile here has the address the pilot signs in with, as the pilot
+  // app's has (functions/account): one entered here would get lost when
+  // that profile takes the place of this one.
+  describe('the e-mail address in «Profil»', () => {
+    const SAVED = {firstname: 'Erik', lastname: 'Meier', phone: '+41 79 000 00 00'};
+
+    beforeEach(() => {
+      askedAtStart();
+      browser.profile = {...SAVED, email: PILOT.email};
+    });
+
+    it.each([
+      ['with a name and a phone', SAVED],
+      ['who saved nothing yet', {}],
+    ])('is shown to a pilot %s, whose keys do not change it', async (_, saved) => {
+      browser.profile = {...saved, email: PILOT.email};
+      await open('/#/profile');
+      expect(field('email').value).toBe(PILOT.email);
+
+      await write('email', 'erik@example.org');
+      expect(field('email').value).toBe(PILOT.email);
+      expect(field('email').readOnly).toBe(true);
+      expect(element('profile-save')).toBeDisabled();
+    });
+
+    it('is locked too while it is not verified', async () => {
+      browser.signedInAs({...PILOT, emailVerified: false});
+      await open('/#/profile');
+      await write('email', 'erik@example.org');
+
+      expect(field('email').value).toBe(PILOT.email);
+      expect(field('email').readOnly).toBe(true);
+    });
+
+    it('can still be focused, and read by a screen reader', async () => {
+      await open('/#/profile');
+      field('email').focus();
+
+      expect(field('email')).toBeEnabled();
+      expect(field('email')).toHaveFocus();
+      expect(field('email').tabIndex).toBeGreaterThanOrEqual(0);
+      expect(isInaccessible(field('email'))).toBe(false);
+    });
+
+    it('looks locked: its background is not the one of the fields around it', async () => {
+      await open('/#/profile');
+      const around = ['lastname', 'firstname', 'phone'].map(backgroundOf);
+
+      expect(new Set(around).size).toBe(1);
+      expect(around).not.toContain(backgroundOf('email'));
+    });
+
+    // Without a profile here the function answers it alone
+    it('alone is nothing the pilot saved: the pilot app\'s profile is asked for as ever', async () => {
+      browser.profile = {email: PILOT.email};
+      await open();
+      await click('profile');
+      await browser.wait(MINUTE);
+
+      expectLeftForLogin();
+      expect(seen).toEqual(['common.loading', 'start-page', 'profile.loading']);
+    });
+
+    it.each([
+      ['last name', 'lastname', 'Muster'],
+      ['first name', 'firstname', 'Erika'],
+      ['phone', 'phone', '+41 79 765 43 21'],
+    ])('does not keep the pilot from saving another %s', async (_, name, value) => {
+      await open('/#/profile');
+      expect(element('profile-save')).toBeDisabled();
+      await write(name, value);
+      expect(element('profile-save')).toBeEnabled();
+      await click('profile-save');
+
+      expect(browser.profile).toMatchObject({...SAVED, [name]: value});
+      expect(field(name).value).toBe(value);
+      expect(element('profile-save')).toBeDisabled();
+    });
+
+    it.each([
+      ['at an instance that takes no profile over', () => { browser.profileUrl = null; }],
+      ['at an instance without a central sign-in', () => { browser.centralSignIn = false; }],
+      // The function answers and stores the profile's address for these two
+      ['in a session without an address', () => { browser.signedInAs({uid: 'foo-uid'}); }],
+      ['in a session whose address is blank', () => { browser.signedInAs({uid: 'foo-uid', email: ' '}); }],
+    ])('is as ever the pilot\'s to change %s', async (_, prepare) => {
+      prepare();
+      browser.profile = {...SAVED, email: 'erik@example.org'};
+      await open('/#/profile');
+      expect(field('email').value).toBe('erik@example.org');
+      expect(backgroundOf('email')).toBe(backgroundOf('lastname'));
+
+      await write('email', 'meier@example.org');
+      await click('profile-save');
+      expect(browser.profile).toEqual({...SAVED, email: 'meier@example.org'});
+      expect(field('email').value).toBe('meier@example.org');
     });
   });
 });

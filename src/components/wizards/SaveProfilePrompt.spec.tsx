@@ -14,7 +14,9 @@ jest.mock('react-i18next', () => ({
 jest.mock('../MaterialIcon', () => () => null);
 
 import SaveProfilePrompt from './SaveProfilePrompt';
-import { addAircraft, loadProfile, saveProfile } from '../../modules/profile';
+import { addAircraft, loadProfile, saveProfile, updateAircraft } from '../../modules/profile';
+import de from '../../locales/de.json';
+import en from '../../locales/en.json';
 
 const { profileChangesOf } = require('../../../functions/account/domain/profile');
 
@@ -145,6 +147,7 @@ describe('SaveProfilePrompt', () => {
     expect(screen.getByText('profile.saveAircraftPrompt')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'common.save' })).toHaveAttribute('href', SAVE_HBXYZ_URL);
     expect(screen.queryByText('profile.saveDetailsPrompt')).toBeNull();
+    expect(screen.queryByText('profile.saveNameAndPhonePrompt')).toBeNull();
     expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
   });
 
@@ -222,7 +225,7 @@ describe('SaveProfilePrompt', () => {
   });
 
   it.each([
-    ['the pilot\'s details', { aircrafts: PROFILE.aircrafts }, 'profile.saveDetailsPrompt'],
+    ['the pilot\'s name and phone', { aircrafts: PROFILE.aircrafts }, 'profile.saveNameAndPhonePrompt'],
     ['the aircraft\'s new details', { ...PROFILE, aircrafts: [{ ...HBXYZ, aircraftType: 'C182' }] },
       'profile.updateAircraftPrompt'],
   ])('offers to save %s where the profile is changed here', (label, profile, key) => {
@@ -246,7 +249,7 @@ describe('SaveProfilePrompt', () => {
     ['without an immatriculation', { values: { aircraftType: 'C172', mtow: 1043 } }, true],
   ])('shows nothing %s, also where the profile comes from the pilot app', (label, options, profileEnabled) => {
     (global as any).__CONF__ = { profileEnabled };
-    for (const profile of [PROFILE, LINKED]) {
+    for (const profile of [PROFILE, LINKED, {}]) {
       const { container, unmount } = renderWith(profile, options);
       expect(container.textContent).toBe('');
       unmount();
@@ -268,9 +271,66 @@ describe('SaveProfilePrompt', () => {
     expect(dispatched).toEqual([]);
   });
 
-  it('offers to save the pilot\'s details for a profile loaded with nothing in it yet', () => {
-    renderWith({});
-    expect(screen.getByText('profile.saveDetailsPrompt')).toBeTruthy();
+  // Where the profile has the address the pilot signs in with, one entered
+  // for the movement is not kept: the offer there names what it saves.
+  describe('for a profile without a first or last name', () => {
+    it.each([
+      ['nothing in it yet', {}],
+      ['no first name, the aircraft with other details',
+        { lastname: 'Muster', aircrafts: [{ ...HBXYZ, aircraftType: 'C182' }] }],
+      ['no last name, the aircraft as flown', { firstname: 'Erika', aircrafts: [HBXYZ] }],
+    ])('offers to save name, phone and aircraft: %s', (label, profile) => {
+      renderWith(profile);
+      expect(screen.getByText('profile.saveNameAndPhonePrompt')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'common.save' })).toBeTruthy();
+      expect(screen.queryByRole('link')).toBeNull();
+    });
+
+    it.each([
+      ['an address that is not verified', { auth: { ...AUTH, emailVerified: false } }],
+      ['the sign-in\'s address for the movement', { values: { ...VALUES, email: AUTH.email } }],
+      ['another address for the movement', { values: { ...VALUES, email: 'max@example.ch' } }],
+    ])('offers the same with %s', (label, options) => {
+      renderWith({}, options);
+      expect(screen.getByText('profile.saveNameAndPhonePrompt')).toBeTruthy();
+    });
+
+    it.each([
+      ['without the central login', undefined, AUTH],
+      ['where the instance takes no profile over', { ...CENTRAL_SIGN_IN, profileUrl: undefined }, AUTH],
+      ['in a session without an address', CENTRAL_SIGN_IN, { ...AUTH, email: null }],
+      ['in a session whose address is blank', CENTRAL_SIGN_IN, { ...AUTH, email: ' ' }],
+    ])('offers to save the pilot\'s details %s', (label, config, auth) => {
+      (global as any).__CENTRAL_SIGN_IN__ = config;
+      renderWith({}, { auth });
+      expect(screen.getByText('profile.saveDetailsPrompt')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'common.save' })).toBeTruthy();
+    });
+
+    it.each([
+      ['a new aircraft', [], [addAircraft(HBXYZ)]],
+      ['an aircraft with new details', [{ ...HBXYZ, aircraftType: 'C182' }], [updateAircraft(0, HBXYZ)]],
+      ['an aircraft the profile has', [HBXYZ], []],
+    ])('saves all the details of the movement, with %s', (label, aircrafts, aircraftActions) => {
+      const details = {
+        firstname: 'Max', lastname: 'Muster', email: 'max@example.ch', phone: '+41 79 123 45 67', memberNr: '42',
+      };
+      const { dispatched } = renderWithStore({ aircrafts }, { values: { ...VALUES, ...details } });
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+      expect(dispatched).toEqual([saveProfile(details), ...aircraftActions]);
+      expect(screen.getByText('common.saved')).toBeTruthy();
+    });
+
+    it.each([
+      ['German', de, 'Name, Telefon und Flugzeug speichern für das nächste Mal?',
+        'Pilotendaten und Flugzeug speichern für das nächste Mal?'],
+      ['English', en, 'Save name, phone and aircraft so they\'re prefilled next time?',
+        'Save pilot info and aircraft so they\'re prefilled next time?'],
+    ])('has a text of its own for both offers in %s', (language, locale: any, nameAndPhone, details) => {
+      expect(locale.profile.saveNameAndPhonePrompt).toBe(nameAndPhone);
+      expect(locale.profile.saveDetailsPrompt).toBe(details);
+    });
   });
 
   // Where the instance takes no profile over, the function checks the

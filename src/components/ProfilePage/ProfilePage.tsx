@@ -38,6 +38,8 @@ interface ProfilePageProps {
    * place before the form shows (useCentralProfile).
    */
   centralProfileWanted?: boolean;
+  /** The profile's address is the one the pilot signs in with: shown only */
+  emailLocked?: boolean;
   loadProfile: () => void;
   saveProfile: (values: Record<string, unknown>) => void;
   addAircraft: (aircraft: Aircraft) => void;
@@ -61,6 +63,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
   savedCount,
   centralEditUrl = null,
   centralProfileWanted = false,
+  emailLocked = false,
   loadProfile,
   saveProfile,
   addAircraft,
@@ -99,7 +102,13 @@ const ProfilePage: React.FC<ProfilePageProps> = ({
       <Content>
         <JumpNavigation/>
         <FormLayout>
-          <ProfileForm profile={profile} saveProfile={saveProfile} saving={saving} savedCount={savedCount}/>
+          <ProfileForm
+            profile={profile}
+            saveProfile={saveProfile}
+            saving={saving}
+            savedCount={savedCount}
+            emailLocked={emailLocked}
+          />
           <AircraftList
             aircrafts={(profile.aircrafts as Aircraft[]) || []}
             addAircraft={addAircraft}
