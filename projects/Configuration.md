@@ -529,10 +529,18 @@ and the function reads the profile at `profileUrl` with it: where the pilot has 
 it writes them, the phone, the pilot's aircraft (the app's favourites, up to 20) and the verified address to
 `profiles/<uid>`, replacing what was there (no phone or aircraft in the app: none here), drops the single-aircraft
 fields of old profiles and sets `centralProfileSyncedAt` (ISO time; only the functions write it; `/profiles` is
-locked for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app keeps
-theirs. Reading or writing the profile never fails the sign-in: the function logs a warning
+locked for clients and `PATCH /api/users/me/profile` does not accept it). A pilot without a profile in the app gets
+one first (below) or keeps theirs. Reading or writing the profile never fails the sign-in: the function logs a warning
 (`Central profile not taken over`, without token or profile) and signs the pilot in. LSZE, LSZM, LSPL, LSZO and LSZT
 have it on test only (`https://app.dev.flightbox.aero/flightbox/profile`).
+
+The app's profile comes into being by itself: asked for the profile of a pilot who has none there, or none with first
+and last name, the pilot app makes it of what the pilot saved at the aerodromes (`GET /api/app/profile` of every
+instance it knows) and sends it to those where the pilot saved something (`PUT /api/app/profile`, below), to no other.
+So a pilot who saved name, phone and aircraft at one aerodrome has them at the next one they open, without doing
+anything, and from then on one profile for all. This first time takes some seconds longer; the function waits up to
+20 s for the app. The app makes none where no aerodrome has a name for the pilot or one of them does not answer; the
+next sign-in tries again.
 
 After that the pilot app keeps the profile the same: when the pilot completes its welcome step with a new profile or
 changes name, phone or aircraft in the app, it sends the profile here (`PUT /api/app/profile`, see «Pilot app» in the
@@ -587,8 +595,8 @@ they are signed in to the login: disable their Firebase user (or their login acc
 
 Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`, `email_verified`)
 and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to list), `profile:read`
-(needed for the pilot's profile) and `profile:write` (needed to send the pilot app's profile, only to the pilot app's
-own sign-in); a route answers `403` (`insufficient-scope`) to a token without the scope it needs, so a token with
+(needed for the pilot's profile) and `profile:write` (needed to send the pilot app's profile, only to the pilot app
+itself); a route answers `403` (`insufficient-scope`) to a token without the scope it needs, so a token with
 `profile:read` alone reaches no movement route. The caller is the pilot with that address: for writes and reads the
 movement API itself checks ownership exactly as for a pilot signed in to the app with the same address, so the pilot
 sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are never

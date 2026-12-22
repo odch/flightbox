@@ -153,6 +153,25 @@ function profileView(stored) {
   return view;
 }
 
+const isBlank = value => typeof value !== 'string' || value.trim() === '';
+
+/**
+ * Pure. Whether the pilot app's profile may take the place of the stored
+ * one (anything that is no object counts as none) without the pilot doing
+ * anything: the web app then asks for it (the session flag
+ * centralProfileWanted, src/util/centralSignIn.ts askForCentralProfile),
+ * and POST /auth/central/profile writes it (functions/centralSignIn). The
+ * stored one is empty, so nothing the pilot saved here alone gets lost: no
+ * name, phone or aircraft, which the takeover replaces, and it is not the
+ * pilot app's copy (centralProfileSyncedAt).
+ */
+function wantsCentralProfile(stored) {
+  const profile = isObject(stored) ? stored : {};
+  return typeof profile.centralProfileSyncedAt !== 'string'
+    && [profile.firstname, profile.lastname, profile.phone].every(isBlank)
+    && !storedEntries(profile).some(hasRegistration);
+}
+
 // ---------------------------------------------------------------------------
 // Request bodies and parameters
 
@@ -499,6 +518,7 @@ module.exports = {
   LIMITS,
   REASONS,
   profileView,
+  wantsCentralProfile,
   profileChangesOf,
   aircraftOf,
   aircraftReplacementOf,

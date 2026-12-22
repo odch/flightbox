@@ -27,11 +27,14 @@ const { registerCentralSignInRoutes } = require('./http/centralSignInRoutes');
 const { createFakeLogin, REQUEST, SUB, ACCESS_TOKEN, PROFILE_SCOPE } = require('./testing/fakeLogin');
 const { listen } = require('../api/http/testing/listen');
 const { createMemoryRtdb } = require('../testing/memoryRtdb');
+const { racingDatabase } = require('../testing/racingDatabase');
 const { createRtdbSessionStore, PATH: SESSIONS } = require('../sessions/adapters/rtdbSessionStore');
 const { verifySession } = require('../sessions/application/verifySession');
 const { sessionKeyOf } = require('../sessions/domain/sessionToken');
 const { ABSOLUTE_LIFETIME_MS, IDLE_LIFETIME_MS } = require('../sessions/domain/session');
-const { poisonedAuth, leaksOf, loggedTexts } = require('../api/http/testing/sessionAuth');
+const {
+  poisonedAuth, leaksOf, loggedTexts, issueTestSession, personalRequest, GUEST_REQUEST, KIOSK_REQUEST, SHARED_TOKEN_SETTINGS,
+} = require('../api/http/testing/sessionAuth');
 
 const SIGN_IN = Object.freeze({
   issuer: 'https://app.example.ch',
@@ -78,7 +81,8 @@ describe('functions', () => {
     ];
 
     // mode 'session' | 'firebase'
-    async function start(mode, { scope = '' } = {}) {
+    // `databaseOf(db)`: the database as the routes see it
+    async function start(mode, { scope = '', databaseOf = db => db } = {}) {
       const db = createMemoryRtdb({ profiles: { [EMAIL_KEY]: { memberNr: '42' } } });
       const sessions = createRtdbSessionStore({ db: () => db });
       const login = createFakeLogin({ signInConfig: SIGN_IN, loginConfig: LOGIN });
@@ -95,12 +99,17 @@ describe('functions', () => {
       };
       const app = express();
       expect(registerCentralSignInRoutes(app, PROJECT_CONFIG, {
-        authMode: mode, sessions, auth, db: () => db, fetchImpl,
+        authMode: mode, sessions, auth, db: () => databaseOf(db), fetchImpl,
       })).toBe(true);
       server = await listen(app);
-      const post = async (path, body) => {
+      const post = async (path, body, sessionToken) => {
         const response = await server.request(path, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+          },
+          body: JSON.stringify(body),
         });
         const text = await response.text();
         return { status: response.status, cacheControl: response.headers.get('cache-control'), text, body: text ? JSON.parse(text) : null };
@@ -265,6 +274,128 @@ describe('functions', () => {
 
         expect((await post('/auth/central', REQUEST)).status).toBe(500);
         expect(db.read(`profiles/${EMAIL_KEY}`)).toEqual({ memberNr: '42' });
+      });
+    });
+
+    // POST /auth/central/profile with the login's code: the pilot's own
+    // session stays the one it is, the profile is the one of its address.
+    describe('the pilot app\'s profile for a pilot signed in already, under firebaseAuth: false', () => {
+      const PATHS = ['/auth/central/profile', '/api/auth/central/profile'];
+
+      async function startWithSession(request = personalRequest(EMAIL), options = {}) {
+        const context = await start('session', { scope: `openid email ${PROFILE_SCOPE}`, ...options });
+        await context.db.ref('settings').set(SHARED_TOKEN_SETTINGS);
+        const { token } = await issueTestSession({ store: context.sessions, now: Date.now, request });
+        return { ...context, token, before: context.stored() };
+      }
+
+      it.each(PATHS)('is taken over into /profiles/<e-mail key>, the session staying as it is (%s)', async path => {
+        const { db, login, poisoned, post, stored, token, before } = await startWithSession();
+
+        const answer = await post(path, REQUEST, token);
+
+        expect(answer.status).toBe(200);
+        expect(answer.cacheControl).toMatch(/no-store/);
+        expect(answer.body).toEqual({ applied: true });
+        expect(db.read('profiles')).toEqual({
+          [EMAIL_KEY]: {
+            memberNr: '42',
+            firstname: 'Roland',
+            lastname: 'Muster',
+            phone: '+41 79 123 45 67',
+            email: EMAIL,
+            centralProfileSyncedAt: expect.any(String),
+          },
+        });
+        expect(login.calls.filter(call => call === 'token')).toHaveLength(1);
+        expect(stored()).toEqual(before);
+        expect(poisoned.touched).toEqual([]);
+        expect(leaksOf(token, allLogged())).toEqual([]);
+        [REQUEST.code, REQUEST.codeVerifier, REQUEST.nonce, ACCESS_TOKEN, EMAIL, EMAIL_KEY, 'Muster'].forEach(secret => {
+          expect(allLogged().filter(text => text.includes(secret))).toEqual([]);
+        });
+      });
+
+      // What the pilot saves here meanwhile stays: only an empty profile is
+      // filled.
+      describe('leaves what the pilot saves', () => {
+        const PHONE = '+41 79 000 00 00';
+        const savePhone = db => db.ref(`profiles/${EMAIL_KEY}/phone`).set(PHONE);
+
+        const expectLeft = (answer, db) => {
+          expect(answer.status).toBe(200);
+          expect(answer.body).toEqual({ applied: false, reason: 'not-empty' });
+          expect(db.read('profiles')).toEqual({ [EMAIL_KEY]: { memberNr: '42', phone: PHONE } });
+          expect(allLogged().filter(text => text.includes(PHONE) || text.includes(EMAIL_KEY))).toEqual([]);
+        };
+
+        it('while the pilot app is asked', async () => {
+          const { db, login, post, token } = await startWithSession();
+          const { fetchImpl } = login;
+          login.fetchImpl = async (url, init) => {
+            if (url === SIGN_IN.profileUrl) {
+              await savePhone(db);
+            }
+            return fetchImpl(url, init);
+          };
+
+          expectLeft(await post(PATHS[0], REQUEST, token), db);
+        });
+
+        it('while the profile is written', async () => {
+          const { db, post, token } = await startWithSession(personalRequest(EMAIL), {
+            databaseOf: memory => racingDatabase(memory, (current, database, path) => {
+              if (path === `profiles/${EMAIL_KEY}` && current !== null && current.phone === undefined) {
+                savePhone(database);
+              }
+            }).db(),
+          });
+
+          expectLeft(await post(PATHS[0], REQUEST, token), db);
+        });
+      });
+
+      it('stays as it is when another account is signed in at the login (403), none of it coming into being', async () => {
+        const { db, login, poisoned, post, stored, token, before } = await startWithSession();
+        login.pilot = { sub: 'other-sub', email: 'other@example.com', emailVerified: true };
+
+        const answer = await post(PATHS[0], REQUEST, token);
+
+        expect(answer.status).toBe(403);
+        expect(answer.body.error.details).toEqual({ reason: 'profile-token-rejected' });
+        expect(login.calls).not.toContain('profile');
+        expect(db.read('profiles')).toEqual({ [EMAIL_KEY]: { memberNr: '42' } });
+        expect(stored()).toEqual(before);
+        expect(poisoned.touched).toEqual([]);
+        expect(allLogged().filter(text => text.includes('other@example.com') || text.includes(EMAIL))).toEqual([]);
+      });
+
+      it.each([
+        ['guest', GUEST_REQUEST],
+        ['kiosk', KIOSK_REQUEST],
+      ])('is no matter of the %s session (403): the code is not redeemed', async (kind, request) => {
+        const { db, login, post, token } = await startWithSession(request);
+
+        const answer = await post(PATHS[0], REQUEST, token);
+
+        expect(answer.status).toBe(403);
+        expect(answer.body.error.details).toEqual({ reason: 'personal-session-required' });
+        expect(login.calls).toEqual([]);
+        expect(db.read('profiles')).toEqual({ [EMAIL_KEY]: { memberNr: '42' } });
+      });
+
+      it('needs a session (401): the code signs no one in', async () => {
+        const { db, login, poisoned, post, stored, before } = await startWithSession();
+
+        for (const token of [undefined, 'A'.repeat(43)]) {
+          const answer = await post(PATHS[0], REQUEST, token);
+          expect(answer.status).toBe(401);
+          expect(answer.text).not.toContain('sessionToken');
+        }
+        expect(login.calls).toEqual([]);
+        expect(db.read('profiles')).toEqual({ [EMAIL_KEY]: { memberNr: '42' } });
+        expect(stored()).toEqual(before);
+        expect(poisoned.touched).toEqual([]);
       });
     });
 
