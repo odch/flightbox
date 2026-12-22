@@ -316,12 +316,12 @@ describe('tasks/generateServerConfig', () => {
   // with the flag (same Firebase project as cypress-testing).
   // Test with the dev environment of the pilot app, production with its
   // production; each instance under its own audience.
-  // With the pilot app: lsze and lszm in test and production, lspl, lszo
-  // and lszt in test only.
+  // With the pilot app: lspl in test and production, lsze, lszm, lszo and
+  // lszt in test only.
   const CENTRAL_LOGIN = {
     test: ['lsze', 'lszm', 'lspl', 'lszo', 'lszt'],
-    // Not on any production instance yet
-    production: [],
+    // The other aerodromes follow one after the other
+    production: ['lspl'],
   };
 
   it('accepts central login tokens where the pilot app is connected', () => {
@@ -751,9 +751,9 @@ describe('tasks/generateServerConfig', () => {
           .toThrow(/"lsxy".*"test".*centralLoginOnly.*must be a boolean/);
       });
 
-      it('is on for lspl test and the session run of Cypress only', () => {
+      it('is on for lspl and the session run of Cypress only', () => {
         CASES.forEach(([project, env]) => {
-          const expected = ['lspl/test', `${SESSION_RUN}/test`].includes(`${project}/${env}`);
+          const expected = ['lspl/test', 'lspl/production', `${SESSION_RUN}/test`].includes(`${project}/${env}`);
           expect(buildCentralLoginOnly(project, env, mergeEnvironment(project, projects.load(project), env)))
             .toBe(expected);
         });
@@ -923,15 +923,13 @@ describe('tasks/generateServerConfig', () => {
       });
 
       describe('the projects', () => {
-        // lspl test runs without Firebase Authentication (FA7), lspl
-        // production not yet (it needs the production clients of the
-        // central login first); the session run of Cypress (FA6) on the
-        // emulators. Every other instance and environment keeps Firebase
-        // Authentication.
-        const SESSION_MODE = Object.freeze(['lspl/test', `${SESSION_RUN}/test`]);
+        // lspl runs without Firebase Authentication, in test (FA7) and in
+        // production; the session run of Cypress (FA6) on the emulators.
+        // Every other instance keeps Firebase Authentication.
+        const SESSION_MODE = Object.freeze(['lspl/test', 'lspl/production', `${SESSION_RUN}/test`]);
         const sessionMode = (project, env) => SESSION_MODE.includes(`${project}/${env}`);
 
-        it('is off for lspl test and the session run of Cypress only', () => {
+        it('is off for lspl and the session run of Cypress only', () => {
           CASES.forEach(([project, env]) => {
             const expected = !sessionMode(project, env);
             expect([project, env, buildServerConfigFor(project, env).firebaseAuth]).toEqual([project, env, expected]);
@@ -942,7 +940,7 @@ describe('tasks/generateServerConfig', () => {
             .sort()).toEqual([...SESSION_MODE].sort());
         });
 
-        it('is set only in lspl\'s test environment and in the session run of Cypress', () => {
+        it('is set only in lspl\'s environments and in the session run of Cypress', () => {
           PROJECT_NAMES.filter(project => project !== SESSION_RUN).forEach(project => {
             const conf = projects.load(project);
             expect([project, Object.prototype.hasOwnProperty.call(conf, 'firebaseAuth')]).toEqual([project, false]);
@@ -955,10 +953,11 @@ describe('tasks/generateServerConfig', () => {
           expect(Object.prototype.hasOwnProperty.call(defaultConf, 'firebaseAuth')).toBe(false);
         });
 
-        it('keeps lspl production in Firebase mode, with its passkeys', () => {
+        it('offers the central login alone in lspl production, without passkeys', () => {
           const production = mergeEnvironment('lspl', projects.load('lspl'), 'production');
-          expect(buildServerConfigFor('lspl', 'production').firebaseAuth).toBe(true);
-          expect(production.passkeysEnabled).toBe(true);
+          expect(buildServerConfigFor('lspl', 'production').firebaseAuth).toBe(false);
+          expect(production.centralLoginOnly).toBe(true);
+          expect(production.passkeysEnabled).toBe(false);
         });
 
         it('is written by the deploy task as a boolean', () => {
@@ -1017,7 +1016,7 @@ describe('tasks/generateServerConfig', () => {
       expect(CENTRAL_SIGN_IN_PATH).toMatch(/^\/[a-z-]+$/);
     });
 
-    it('signs in silently on the test instances with the pilot app only', () => {
+    it('signs in silently on the instances with the pilot app only', () => {
       // Lommis test is the Firebase project mfgt-flights.
       const APP_URLS = { lszt: 'https://mfgt-flights.web.app' };
       CASES.forEach(([project, env]) => {
@@ -1033,6 +1032,14 @@ describe('tasks/generateServerConfig', () => {
             clientId: `flightbox-web-${project}-test`,
             redirectUri: `${APP_URLS[project] || `https://${project}-test.web.app`}/central-sign-in`,
             profileUrl: 'https://app.dev.flightbox.aero/flightbox/profile'
+          });
+        } else if (`${project}/${env}` === 'lspl/production') {
+          expect(centralSignIn).toEqual({
+            issuer: 'https://app.flightbox.aero',
+            jwksUri: 'https://app.flightbox.aero/oidc/jwks',
+            clientId: 'flightbox-web-lspl-prod',
+            redirectUri: 'https://lspl.flightbox.aero/central-sign-in',
+            profileUrl: 'https://app.flightbox.aero/flightbox/profile'
           });
         } else {
           expect(centralSignIn).toBeUndefined();
