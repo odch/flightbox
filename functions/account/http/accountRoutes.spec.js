@@ -706,6 +706,30 @@ describe('functions', () => {
         expect(logger.info).not.toHaveBeenCalled();
       });
 
+      describe('with the details of a movement, which the web app offers to save', () => {
+        const save = email => request('PATCH', 'users/me/profile', {
+          uid: 'operator-uid',
+          body: { firstname: 'Erin', lastname: 'O\'Neill', email, phone: '079 555 44 33', memberNr: null },
+        });
+
+        it('stores them, also with the address o\'neill@example.com', async () => {
+          const response = await save('o\'neill@example.com');
+
+          expect(response.status).toBe(200);
+          expect(stores.state.profiles['operator-uid']).toEqual({
+            firstname: 'Erin', lastname: 'O\'Neill', email: 'o\'neill@example.com', phone: '079 555 44 33',
+          });
+        });
+
+        it('stores none of them with an address nobody can sign in with', async () => {
+          const response = await save('o\'neill@example');
+
+          expect(response.status).toBe(400);
+          expect(await response.json()).toEqual(validationFailed([{ field: 'email', reason: 'invalid' }]));
+          expect(stores.state.profiles).not.toHaveProperty('operator-uid');
+        });
+      });
+
       it('refuses a body that is no JSON object', async () => {
         const text = await request('PATCH', 'users/me/profile', { body: 'firstname=Alicia', contentType: 'text/plain' });
         expect(text.status).toBe(400);

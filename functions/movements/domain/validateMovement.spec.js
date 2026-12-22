@@ -4,6 +4,10 @@ const { validateMovement, movementFieldNames } = require('./validateMovement');
 const { REASONS } = require('./reasons');
 const { loadVariant } = require('./testing/projectPolicies');
 const { departureInput, arrivalInput, withOwnProto } = require('./testing/movementCases');
+const {
+  ACCEPTED_EMAILS, REFUSED_EMAILS, REFUSED_CHARACTERS, EMAILS_WITH_BLANKS, PROBED_EMAILS, LONG_EMAILS, inEveryPlace,
+  isSignInEmail,
+} = require('../../auth/testing/emailCases');
 
 const { policy } = loadVariant('lsze');
 
@@ -143,6 +147,42 @@ describe('movement domain', () => {
         expect(validateMovement('arrival', emoji, policy, { existing: emoji })).toEqual([]);
         expect(validateMovement('arrival', overLimit, policy, { existing: overLimit }))
           .toEqual([{ field: 'paymentMethod', reason: REASONS.INVALID_KEY }]);
+      });
+    });
+
+    // Pilots record their movements with the address they sign in with
+    describe('email', () => {
+      const errorsOf = email => [
+        validateMovement('departure', departure({ email }), policy),
+        validateMovement('arrival', arrival({ email }), policy),
+      ];
+      const ACCEPTED = [[], []];
+      const REFUSED = [
+        [{ field: 'email', reason: REASONS.INVALID_FORMAT }],
+        [{ field: 'email', reason: REASONS.INVALID_FORMAT }],
+      ];
+
+      it.each(ACCEPTED_EMAILS)('accepts %s', email => {
+        expect(errorsOf(email)).toEqual(ACCEPTED);
+      });
+
+      it.each([
+        ['that is empty', ''], ['that is blank', ' '], ...REFUSED_EMAILS, ...EMAILS_WITH_BLANKS,
+      ])('refuses one %s', (label, email) => {
+        expect(errorsOf(email)).toEqual(REFUSED);
+      });
+
+      it.each([' ', ...REFUSED_CHARACTERS])('refuses one with %j, wherever it stands', character => {
+        inEveryPlace(character).forEach(email =>
+          expect([email, errorsOf(email)]).toEqual([email, REFUSED]));
+      });
+
+      it('accepts what a pilot can sign in with, and nothing else', () => {
+        const accepts = email => errorsOf(email).flat().length === 0;
+        // The sign-in also takes one with blanks around it
+        const expected = email => isSignInEmail(email) && email === email.trim();
+
+        expect([...PROBED_EMAILS, ...LONG_EMAILS].filter(email => accepts(email) !== expected(email))).toEqual([]);
       });
     });
 

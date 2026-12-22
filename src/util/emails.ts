@@ -14,11 +14,11 @@ export function isValidEmail(value: string): boolean {
   return value.length <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.test(value);
 }
 
-// The rule of the functions for the addresses they send to unconfirmed
-// (functions/auth/signInEmail.js): plain ASCII and a top-level domain of
-// letters. The server refuses e.g. a request without login whose address
-// breaks it.
-const SENDABLE_EMAIL_PATTERN = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@([a-z0-9-]+\.)+[a-z]{2,}$/;
+// The rule of the functions for the addresses they send to unconfirmed, and
+// so for those a pilot can sign in with (functions/auth/signInEmail.js):
+// plain ASCII and a top-level domain of letters. The server refuses e.g. a
+// request without login or a movement whose address breaks it.
+export const SENDABLE_EMAIL_PATTERN = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@([a-z0-9-]+\.)+[a-z]{2,}$/i;
 
 export function isSendableEmail(value: string): boolean {
   const email = normalizeEmail(value);

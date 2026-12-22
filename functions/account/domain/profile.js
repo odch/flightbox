@@ -1,6 +1,7 @@
 'use strict';
 
 const { CATEGORIES } = require('../../aircraftCategories');
+const { EMAIL_PATTERN } = require('../../auth/signInEmail');
 
 // The own profile of a login (/profiles/<uid>), as the web app reads and
 // changes it through the API (GET, PATCH /users/me/profile and the routes
@@ -49,10 +50,6 @@ const FIELD_REASONS = Object.freeze({
   notAllowed: 'not-allowed',
   required: 'required',
 });
-
-// The former database rule, with top-level domains of up to 63 letters
-// (e.g. .swiss) instead of 4
-const EMAIL_PATTERN = /^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$/;
 
 const LANGUAGES = Object.freeze(['de', 'en']);
 

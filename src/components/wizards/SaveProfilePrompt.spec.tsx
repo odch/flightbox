@@ -14,7 +14,9 @@ jest.mock('react-i18next', () => ({
 jest.mock('../MaterialIcon', () => () => null);
 
 import SaveProfilePrompt from './SaveProfilePrompt';
-import { addAircraft, loadProfile } from '../../modules/profile';
+import { addAircraft, loadProfile, saveProfile } from '../../modules/profile';
+
+const { profileChangesOf } = require('../../../functions/account/domain/profile');
 
 const CENTRAL_SIGN_IN = {
   issuer: 'https://app.dev.flightbox.aero',
@@ -269,6 +271,20 @@ describe('SaveProfilePrompt', () => {
   it('offers to save the pilot\'s details for a profile loaded with nothing in it yet', () => {
     renderWith({});
     expect(screen.getByText('profile.saveDetailsPrompt')).toBeTruthy();
+  });
+
+  // Where the instance takes no profile over, the function checks the
+  // address: refused for it, all the details would be lost
+  it('sends the movement\'s details, which the function takes, also with the address o\'neill@example.com', () => {
+    (global as any).__CENTRAL_SIGN_IN__ = { ...CENTRAL_SIGN_IN, profileUrl: undefined };
+    const details = {
+      firstname: 'Erin', lastname: 'O\'Neill', email: 'o\'neill@example.com', phone: '+41 79 123 45 67', memberNr: null,
+    };
+    const { store } = renderWith({}, { auth: { ...AUTH, email: details.email }, values: { ...VALUES, ...details } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+    expect(store.dispatch).toHaveBeenCalledWith(saveProfile(details));
+    expect(profileChangesOf(details)).toEqual({ changes: details });
   });
 
   it('follows the profile as it changes', () => {
