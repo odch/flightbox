@@ -141,7 +141,9 @@ describe('functions', () => {
         .resolves.toEqual({
           sub: SUB, email: 'pilot@example.com', scopes: ['movements:write', 'movements:read', 'profile:read'],
         });
-      expect(ACCEPTED_SCOPES).toEqual(['movements:write', 'movements:read', 'profile:read', 'profile:write']);
+      expect(ACCEPTED_SCOPES).toEqual([
+        'movements:write', 'movements:read', 'profile:read', 'profile:write', 'ppr:read', 'ppr:write',
+      ]);
     });
 
     it('accepts profile:write, the pilot app\'s own', async () => {

@@ -615,8 +615,8 @@ they are signed in to the login: disable their Firebase user (or their login acc
 
 Accepted are JWTs (`typ` `at+jwt`) signed with ES256 that carry a verified e-mail address (`email`, `email_verified`)
 and at least one of the scopes `movements:write` (needed to write), `movements:read` (needed to list), `profile:read`
-(needed for the pilot's profile) and `profile:write` (needed to send the pilot app's profile, only to the pilot app
-itself); a route answers `403` (`insufficient-scope`) to a token without the scope it needs, so a token with
+(needed for the pilot's profile), `profile:write` (needed to send the pilot app's profile, only to the pilot app
+itself), `ppr:read` and `ppr:write` (PPR requests, where `ppr` is on, only to the pilot app itself as well); a route answers `403` (`insufficient-scope`) to a token without the scope it needs, so a token with
 `profile:read` alone reaches no movement route. The caller is the pilot with that address: for writes and reads the
 movement API itself checks ownership exactly as for a pilot signed in to the app with the same address, so the pilot
 sees and edits the same movements either way. The uid is `login:<account id>`; for writes such callers are never
@@ -1042,6 +1042,13 @@ after the planned date requests are deleted (a whole number from 1 to 3650, stor
 As for movements and messages, nothing is deleted while no value is set.
 
 Example: `true` in `environments.test`, next to `appUrl`
+
+#### Requests in the pilot app
+
+Where `centralLogin` is set too, pilots also request PPR in the pilot app (`GET /api/app/config` then answers `ppr`,
+see «Pilot app» in the README) and see and withdraw their requests there. The login must allow the scopes `ppr:read`
+and `ppr:write` for this instance (`EXCHANGE_TARGETS` in `odch/flightbox-app`, services/login and its deploy
+workflows): add them there when switching `ppr` on for an aerodrome with `centralLogin`.
 
 #### Requests without login
 

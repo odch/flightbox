@@ -40,7 +40,7 @@ jest.mock('./http/loginTokens', () => {
     verify: async () => ({
       sub: 'sub-1',
       email: 'admin@example.com',
-      scopes: ['movements:write', 'movements:read', 'profile:read', 'profile:write'],
+      scopes: ['movements:write', 'movements:read', 'profile:read', 'profile:write', 'ppr:read', 'ppr:write'],
     }),
   };
   return { ...actual, createLoginTokenVerifier: jest.fn(config => (config ? verifier : null)) };
@@ -182,6 +182,11 @@ const ROUTES = Object.freeze({
   'GET /app/config': 'public',
   'GET /app/profile': 'session',
   'PUT /app/profile': 'session',
+  // functions/ppr/pilotAppRoutes.js
+  'GET /app/ppr/requests': 'session',
+  'GET /app/ppr/closures': 'session',
+  'POST /app/ppr/requests': 'session',
+  'DELETE /app/ppr/requests/:key': 'session',
   // functions/centralSignIn
   'POST /auth/central': 'issuer',
   'POST /auth/central/token': 'issuer',
