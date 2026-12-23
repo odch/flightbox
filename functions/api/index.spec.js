@@ -241,6 +241,18 @@ describe('functions', () => {
       expect(layer.match('/aerodrome/status')).toBe(false);
     });
 
+    it('serves the pilot app\'s PPR routes only with PPR and the central login', () => {
+      const centralLogin = {
+        issuer: 'https://app.example.ch', jwksUri: 'https://app.example.ch/oidc/jwks', audience: 'flightbox-lsxy-test',
+      };
+      const project = { reportApiEnabled: false, firebaseProjectId: 'lsxy-test' };
+      const has = (config, pprEnabled) => Boolean(findRoute(loadApi(config, { pprEnabled }).api, '/api/app/ppr/requests'));
+
+      expect(has({ ...project, centralLogin }, true)).toBe(true);
+      expect(has({ ...project, centralLogin }, false)).toBe(false);
+      expect(has(project, true)).toBe(false);
+    });
+
     it('serves the public aerodrome status on the v1 and the unversioned paths', async () => {
       const { api, getDatabase } = loadApi({ reportApiEnabled: false });
       const layer = findRoute(api, '/api/v1/aerodrome/status');
