@@ -35,14 +35,14 @@ const PROFILE_MESSAGES = Object.freeze({
 // Built per request (the settings may change): a config without the
 // fields must not break loading the api function, only this route (500,
 // logged), before the settings are read.
-function configHandler(config, settings) {
+function configHandler(config, settings, ppr) {
   return asyncRoute(async (req, res) => {
     appConfigOf(config); // a config without the fields fails as such
     const [privacyPolicyUrl, aerodromeStatus] = await Promise.all([
       settings.privacyPolicyUrl(),
       settings.aerodromeStatus(),
     ]);
-    const body = appConfigOf(config, { privacyPolicyUrl, aerodromeStatus });
+    const body = appConfigOf(config, { privacyPolicyUrl, aerodromeStatus, ppr });
     res.set('Cache-Control', CONFIG_CACHE_CONTROL);
     res.status(200).json(body);
   });
@@ -74,7 +74,9 @@ function updateProfileHandler(store, aircraftCategories) {
 /**
  * The routes of the pilot app (odch/flightbox-app), also under /api:
  *  - GET /app/config, public: the instance's configuration
- *    (domain/appConfig.js) with the aerodrome's privacy policy link;
+ *    (domain/appConfig.js) with the aerodrome's privacy policy link and
+ *    `ppr` (null, or its runway choice where the pilot app's PPR routes
+ *    exist, functions/ppr/pilotAppRoutes.js);
  *  - GET /app/profile: the caller's own profile, {profile} (null when
  *    there is none; domain/profileView.js), for the Firebase ID token of a
  *    signed-in user (not guest or kiosk: 403 shared-session) and, where the
@@ -105,10 +107,11 @@ function registerPilotAppRoutes(app, config, {
   profileStore = createRtdbProfileStore({ db, appUsers: createAppUsers({ authMode, auth }) }),
   settings = createRtdbSettings({ db }),
   loginTokens = createLoginTokenVerifier(config.centralLogin),
+  ppr = null,
 } = {}) {
   const aircraftCategories = Array.isArray(config.aircraftCategories) ? config.aircraftCategories : [];
   const authenticate = appAuth({ auth, db, loginTokens, authMode, sessions, now });
-  app.get(CONFIG_PATHS, requestId, configHandler(config, settings));
+  app.get(CONFIG_PATHS, requestId, configHandler(config, settings, ppr));
   app.get(PROFILE_PATHS, requestId, authenticate, requireScope(PROFILE_READ_SCOPE), profileHandler(profileStore));
   if (profileSyncOf(config)) {
     app.put(PROFILE_PATHS, requestId, authenticate, requireCentralLogin, requireScope(PROFILE_WRITE_SCOPE),

@@ -253,6 +253,10 @@ with it. All routes answer CORS requests from any origin.
 | `GET` | `/api/app/config` | anyone | The instance's configuration for the [pilot app](#pilot-app) |
 | `GET` | `/api/app/profile` | user, not guest or kiosk; central login | The caller's own profile for the [pilot app](#pilot-app) |
 | `PUT` | `/api/app/profile` | central login (`profile:write`), only with `centralLogin.profileUrl` | The pilot app's profile of the caller, taken over into the caller's profile here if there is one, which links it (see [pilot app](#pilot-app)) |
+| `GET` | `/api/app/ppr/requests` | central login only (`ppr:read`), only with `ppr` | The caller's own PPR requests for the [pilot app](#pilot-app) |
+| `POST` | `/api/app/ppr/requests` | central login only (`ppr:write`), only with `ppr` | Submits a PPR request from the [pilot app](#pilot-app) |
+| `DELETE` | `/api/app/ppr/requests/<key>` | central login only (`ppr:write`), only with `ppr` | Withdraws the caller's own pending PPR request |
+| `GET` | `/api/app/ppr/closures` | central login only (`ppr:read`), only with `ppr` | The days without PPR that have not ended |
 | `GET` | `/api/app/movements/counterpart` | central login only | Whether a counterpart of a flight is recorded, for the [pilot app](#pilot-app) |
 | `POST` | `/api/auth/central` | anyone with the login's code | The app's silent sign-in through the central login: `{code, codeVerifier, nonce}` → `{token}`, a Firebase custom token; with `centralLogin.profileUrl` it takes the pilot's profile over from the pilot app (`projects/Configuration.md`, `centralLogin.webClientId`) |
 | `POST` | `/api/auth/central/token` | anyone with a sign-in token of the pilot app | The app's sign-in from the pilot app's link: `{token}` (for this instance, scope `sign-in`, once) → `{token}`, a Firebase custom token (`projects/Configuration.md`, «Sign-in tokens of the pilot app») |
@@ -776,7 +780,8 @@ status (`aerodromeStatus`, below). Nothing secret and nothing personal.
   "departureCommitRequirements": [ { "de": "Meine Ausweise sind gültig.", "en": "My documents are valid." }, ... ],
   "centralLogin": { "audience": "flightbox-lsze-test", "profileSync": true, "signIn": true, "profileToken": true },
   "privacyPolicyUrl": "https://www.example.ch/datenschutz",
-  "aerodromeStatus": true
+  "aerodromeStatus": true,
+  "ppr": null
 }
 ```
 
@@ -804,7 +809,29 @@ status (`aerodromeStatus`, below). Nothing secret and nothing personal.
   page here; `false` until an admin switches it on. Where it is `false` the pilot app shows no status, not even the
   last one set; the public status API answers as before (a website showing it decides on its own).
 
+* `ppr`: `null`, or where pilots request PPR in the pilot app (`ppr` and `centralLogin` on, the routes below exist)
+  `{"runwayChoices": [{"surface": "A", "runways": ["05", "23"]}, ...]}`: the runways a request chooses from, one per
+  surface, `[]` where the runways have one surface.
+
 `500 internal` (JSON, as for the [movement writes](#movement-writes)) when the deployed config lacks these fields.
+
+PPR requests of the pilot app (`functions/ppr/pilotAppRoutes.js`), only where the project has `ppr` and
+`centralLogin`, and only for access tokens of the central login with the scope `ppr:read` or `ppr:write`, which the
+login gives the pilot app alone, not AI clients (`EXCHANGE_TARGETS` there names them for this instance). They run the
+use cases of the web app: the same rules, automatic answers, e-mails and limit of 10 requests per hour, and the
+requests are the same as under «Meine PPR-Anfragen», by the token's verified e-mail address.
+
+* `GET /api/app/ppr/requests`: `{"requests": [...]}`, each with `key`, `status` (`pending`, `approved`, `rejected`,
+  `revoked`), the flight as requested, `reviewRemarks`, `createdAt` (ms), `automatic` and `canWithdraw`; not who
+  answered it.
+* `GET /api/app/ppr/closures`: `{"closures": [{"from", "to", "reason"}]}`.
+* `POST /api/app/ppr/requests` with the fields of the request form (`runwayType` is a `surface` of `runwayChoices`,
+  `language` that of the e-mails): `201 {"key", "status", "reviewRemarks"?, "receiptInfo"?, "emailSent"}`. The address
+  is the token's; one in the body is ignored. `400` (`invalid-request`), `429` (`rate-limited`).
+* `DELETE /api/app/ppr/requests/<key>`: `{"deleted": true}`; `404` (`not-found`, also for another pilot's request),
+  `409` (`not-pending`).
+
+Errors are JSON as for the [movement writes](#movement-writes). Admins answer the requests in the web app.
 
 `GET /api/app/profile`: the caller's own Flightbox profile at this instance (`/profiles/<uid>`), so the pilot app can
 take it over. For an access token of the central login (scope `profile:read`) the profile of the app's user with the

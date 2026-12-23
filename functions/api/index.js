@@ -189,7 +189,18 @@ movements.registerMovementRoutes(api, projectConfig, {loginTokens, ...sessionOpt
 // The pilot app's routes (functions/pilotApp), on every instance with a
 // generated config: the instance's configuration and the caller's profile.
 if (typeof projectConfig.firebaseProjectId === 'string') {
-  require('../pilotApp').registerPilotAppRoutes(api, projectConfig, {loginTokens, ...sessionOptions})
+  // PPR requests in the pilot app: where the aerodrome has PPR and the
+  // central login, whose tokens alone these routes take. The configuration
+  // tells the pilot app.
+  const pilotAppPpr = pprEnabled && loginTokens !== null
+  require('../pilotApp').registerPilotAppRoutes(api, projectConfig, {
+    loginTokens,
+    ppr: pilotAppPpr ? {runwayChoices: require('../ppr/deployConfig').pprRunwayChoice().choices} : null,
+    ...sessionOptions,
+  })
+  if (pilotAppPpr) {
+    require('../ppr/pilotAppRoutes').registerPilotAppPprRoutes(api, {loginTokens, ...sessionOptions})
+  }
 }
 // The web app's silent sign-in through the central login, where the
 // environment names its client there (centralLogin.webClientId).

@@ -485,10 +485,10 @@ describe('tasks/generateServerConfig', () => {
     };
 
     it.each([
-      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
-      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false }],
-      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze.flightbox.aero', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }],
-      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm.flightbox.aero', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false }]
+      ['lsze', 'test', { ...LSZE, appUrl: 'https://lsze-test.web.app', centralLogin: { audience: 'flightbox-lsze-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false, ppr: null }],
+      ['lszm', 'test', { ...LSZM, appUrl: 'https://lszm-test.web.app', centralLogin: { audience: 'flightbox-lszm-test', profileSync: true, signIn: true, profileToken: true }, privacyPolicyUrl: null, aerodromeStatus: false, ppr: null }],
+      ['lsze', 'production', { ...LSZE, appUrl: 'https://lsze.flightbox.aero', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false, ppr: null }],
+      ['lszm', 'production', { ...LSZM, appUrl: 'https://lszm.flightbox.aero', centralLogin: null, privacyPolicyUrl: null, aerodromeStatus: false, ppr: null }]
     ])('is the expected one for %s / %s', (project, env, expected) => {
       expect(appConfigOf(buildServerConfigFor(project, env))).toStrictEqual(expected);
     });
@@ -517,7 +517,7 @@ describe('tasks/generateServerConfig', () => {
       expect(Object.keys(appConfig)).toEqual([
         'version', 'icao', 'name', 'timeZone', 'location', 'themeColor', 'appUrl', 'runways',
         'noRunwayIfHelicopter', 'departureRoutes', 'arrivalRoutes', 'flightTypes', 'aircraftCategories',
-        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl', 'aerodromeStatus'
+        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl', 'aerodromeStatus', 'ppr'
       ]);
       [merged.firebaseApiKey, merged.firebaseDatabaseUrl].filter(Boolean).forEach(secret => {
         expect(JSON.stringify(serverConfig)).not.toContain(secret);

@@ -72,6 +72,7 @@ describe('functions', () => {
         centralLogin: { audience: 'flightbox-lsxy-test', profileSync: false, signIn: false, profileToken: false },
         privacyPolicyUrl: null,
         aerodromeStatus: false,
+        ppr: null,
       });
       expect(VERSION).toBe(1);
     });
@@ -81,6 +82,16 @@ describe('functions', () => {
       [false, null, undefined, 'true', 1].forEach(value => {
         expect(appConfigOf(CONFIG, { aerodromeStatus: value }).aerodromeStatus).toBe(false);
       });
+    });
+
+    it('tells whether pilots request PPR in the pilot app, and the runways to choose from', () => {
+      expect(appConfigOf(CONFIG, { ppr: { runwayChoices: [] } }).ppr).toEqual({ runwayChoices: [] });
+      expect(appConfigOf(CONFIG, {
+        ppr: { runwayChoices: [{ type: 'A', runways: ['05', '23'] }, { type: 'G', runways: ['05R', '23L'] }] },
+      }).ppr).toEqual({
+        runwayChoices: [{ surface: 'A', runways: ['05', '23'] }, { surface: 'G', runways: ['05R', '23L'] }],
+      });
+      [null, undefined, true].forEach(ppr => expect(appConfigOf(CONFIG, { ppr }).ppr).toBeNull());
     });
 
     it('links the privacy policy the aerodrome set', () => {
@@ -123,7 +134,7 @@ describe('functions', () => {
       expect(Object.keys(appConfigOf(CONFIG))).toEqual([
         'version', 'icao', 'name', 'timeZone', 'location', 'themeColor', 'appUrl', 'runways',
         'noRunwayIfHelicopter', 'departureRoutes', 'arrivalRoutes', 'flightTypes', 'aircraftCategories',
-        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl', 'aerodromeStatus',
+        'paymentMethods', 'departureCommitRequirements', 'centralLogin', 'privacyPolicyUrl', 'aerodromeStatus', 'ppr',
       ]);
     });
 

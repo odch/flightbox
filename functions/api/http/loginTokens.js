@@ -15,8 +15,8 @@ const { validateCentralLogin } = require('./centralLoginConfig');
 // for exactly this instance: a JWT (RFC 9068, typ at+jwt) signed with ES256,
 // iss = issuer, aud = audience (e.g. "flightbox-lsze-test"), with the
 // pilot's verified e-mail and at least one of the scopes below
-// (movements:write, movements:read, profile:read, profile:write); each
-// route checks the one it needs (appAuth.js requireScope), so a token
+// (movements:write, movements:read, profile:read, profile:write, ppr:read,
+// ppr:write); each route checks the one it needs (appAuth.js requireScope), so a token
 // without it reaches none of them.
 
 const ALGORITHMS = ['ES256'];
@@ -28,7 +28,14 @@ const PROFILE_READ_SCOPE = 'profile:read';
 // (PUT /app/profile, functions/pilotApp); the login grants it to the pilot
 // app alone, never to an MCP client.
 const PROFILE_WRITE_SCOPE = 'profile:write';
-const ACCEPTED_SCOPES = Object.freeze([...MOVEMENT_SCOPES, PROFILE_READ_SCOPE, PROFILE_WRITE_SCOPE]);
+// The pilot's own PPR requests: list them with the closures, submit and
+// withdraw them (functions/ppr/pilotAppRoutes.js); granted to the pilot app
+// alone as well.
+const PPR_READ_SCOPE = 'ppr:read';
+const PPR_WRITE_SCOPE = 'ppr:write';
+const ACCEPTED_SCOPES = Object.freeze([
+  ...MOVEMENT_SCOPES, PROFILE_READ_SCOPE, PROFILE_WRITE_SCOPE, PPR_READ_SCOPE, PPR_WRITE_SCOPE,
+]);
 const CLOCK_TOLERANCE_SECONDS = 30;
 // The login issues these tokens for 5 minutes; anything longer lived is not
 // one of them.
@@ -235,6 +242,8 @@ module.exports = {
   MOVEMENT_SCOPES,
   PROFILE_READ_SCOPE,
   PROFILE_WRITE_SCOPE,
+  PPR_READ_SCOPE,
+  PPR_WRITE_SCOPE,
   ACCEPTED_SCOPES,
   createLoginTokenVerifier,
   validateCentralLogin,

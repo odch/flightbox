@@ -6,7 +6,8 @@
 // the aerodrome, its runways and routes, what a movement may hold, how the
 // landing fee can be paid, what a pilot confirms before a departure, which
 // audience the central login issues tokens for and whether the pilot app
-// sends the pilot's profile changes here; and what the aerodrome's admins
+// sends the pilot's profile changes here, whether pilots request PPR in the
+// pilot app; and what the aerodrome's admins
 // set in the settings: the link to its privacy policy
 // (/settings/privacyPolicyUrl) and whether pilots see the aerodrome status
 // (/settings/aerodromeStatusBannerEnabled). Public: nothing secret,
@@ -109,12 +110,28 @@ const profileSyncOf = config =>
   && typeof config.centralSignIn.profileUrl === 'string' && config.centralSignIn.profileUrl !== '';
 
 /**
+ * Pure. What a PPR request asks for besides the flight, where the pilot app
+ * can send them (`runwayChoices` of functions/ppr/deployConfig.js
+ * pprRunwayChoice): {runwayChoices: [{surface, runways}]}, one per type
+ * where the aerodrome has runways of more than one type, else []; the
+ * request names the surface as runwayType. null: no PPR in the pilot app.
+ */
+const pprOf = ppr => (isObject(ppr)
+  ? {
+    runwayChoices: list(ppr.runwayChoices, 'ppr.runwayChoices', ({ type, runways }, field) => ({
+      surface: string(type, `${field}.type`),
+      runways: list(runways, `${field}.runways`, string),
+    })),
+  }
+  : null);
+
+/**
  * Pure. The answer of GET /app/config for the generated project config and
  * the aerodrome's settings ({privacyPolicyUrl, aerodromeStatus}: the
- * stored values, any). Throws a TypeError when the config lacks a field
+ * stored values, any) and its PPR (`ppr`: see pprOf, null without). Throws a TypeError when the config lacks a field
  * (e.g. one generated before these fields existed).
  */
-function appConfigOf(config, { privacyPolicyUrl = null, aerodromeStatus = null } = {}) {
+function appConfigOf(config, { privacyPolicyUrl = null, aerodromeStatus = null, ppr = null } = {}) {
   if (!isObject(config) || !isObject(config.aerodrome)) {
     throw configError('aerodrome', 'must be an object');
   }
@@ -169,6 +186,7 @@ function appConfigOf(config, { privacyPolicyUrl = null, aerodromeStatus = null }
     // only where the admins switched it on, as for the banner on the start
     // page here. Off, the pilot app shows none, not even an old one.
     aerodromeStatus: aerodromeStatus === true,
+    ppr: pprOf(ppr),
   };
 }
 
