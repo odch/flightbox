@@ -96,7 +96,8 @@ const mapStateToProps = (state: RootState, ownProps: any) => {
     finish: ownProps.finish,
     isUpdate: ownProps.isUpdate,
     headingType: ownProps.headingType || HeadingType.NONE,
-    itemKey: wizardValues.key || (state.ui.wizard as any).itemKey,
+    // Named by the payment page, whose wizard may have no arrival loaded
+    itemKey: ownProps.itemKey || wizardValues.key || (state.ui.wizard as any).itemKey,
     // The wizard's fee breakdown
     fees: feesOf(wizardValues),
     payment: state.ui.arrivalPayment.payment,
