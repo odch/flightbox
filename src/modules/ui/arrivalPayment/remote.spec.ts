@@ -61,6 +61,19 @@ describe('modules', () => {
         expect(request).toHaveBeenCalledWith('GET', PAYMENT_PATH, 'id-token', undefined, {timeoutMs: 30000});
       });
 
+      it('keeps the payment methods an online payment is limited to, and of no other method', async () => {
+        request.mockResolvedValue({
+          ...ANSWER,
+          options: [
+            {method: 'checkout', paymentMethodTypes: ['twint', 7]},
+            {method: 'checkout', paymentMethodTypes: 'twint'},
+            {method: 'cash', paymentMethodTypes: ['twint']},
+          ],
+        });
+        expect((await loadPayment(KEY)).options)
+          .toEqual([{method: 'checkout', paymentMethodTypes: ['twint']}, {method: 'checkout'}, {method: 'cash'}]);
+      });
+
       it.each([
         ['a slash', 'a/b'],
         ['a dot', 'a.b'],
@@ -172,9 +185,17 @@ describe('modules', () => {
           {method: 'invoice', invoiceRecipientName: 'Club'}, {timeoutMs: 90000});
       });
 
+      it('posts the payment methods a chosen online payment is limited to', async () => {
+        request.mockResolvedValue({method: 'checkout', paymentId: ID, checkoutUrl: STRIPE_URL});
+
+        await choosePayment(KEY, {method: 'checkout', paymentMethodTypes: ['twint']});
+
+        expect(request.mock.calls[0][3]).toEqual({method: 'checkout', paymentMethodTypes: ['twint']});
+      });
+
       it('sends nothing but the method for other methods', async () => {
         request.mockResolvedValue({method: 'card', paymentId: ID});
-        await choosePayment(KEY, {method: 'card', invoiceRecipientName: 'Club', amount: 1} as any);
+        await choosePayment(KEY, {method: 'card', invoiceRecipientName: 'Club', paymentMethodTypes: ['twint'], amount: 1} as any);
         expect(request.mock.calls[0][3]).toEqual({method: 'card'});
       });
 

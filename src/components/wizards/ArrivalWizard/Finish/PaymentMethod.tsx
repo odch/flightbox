@@ -46,6 +46,13 @@ const StyledCancelButton = styled(CancelButton)`
 // The notices of the options step (locale keys arrival.payment.<notice>).
 const NOTICES = ['failure', 'noAnswer', 'cancelFailed', 'chooseFailed', 'locked', 'unknown', 'unknownChoice', 'feeNotComputable'];
 
+// An online payment limited to one payment method is named after it, where
+// the locales have a name for it (arrival.payment.checkoutTypes.<type>).
+const checkoutLabelKeys = ({paymentMethodTypes: types}: { paymentMethodTypes?: string[] }) => [
+  ...(types && types.length === 1 ? [`arrival.payment.checkoutTypes.${types[0]}`] : []),
+  'arrival.payment.checkoutCta',
+];
+
 // The landing fee payment of an arrival: the options the server offers
 // (GET .../payment, in `payment`), the choice (POST, through the
 // arrivalPayment sagas) and, for a terminal payment, the wait for the
@@ -182,7 +189,7 @@ const PaymentMethod = (props: any) => {
   const items = options.map((option: any, index: number) => ({
     value: String(index),
     label: option.method === 'checkout'
-      ? t('arrival.payment.checkoutCta')
+      ? t(checkoutLabelKeys(option))
       : option.method === 'invoice'
         ? t('arrival.payment.invoice', {recipient: option.invoiceRecipientName})
         : t(`paymentMethods.${option.method}`),
@@ -237,6 +244,7 @@ const PaymentMethod = (props: any) => {
   payment: PropTypes.shape({
     options: PropTypes.arrayOf(PropTypes.shape({
       method: PropTypes.string.isRequired,
+      paymentMethodTypes: PropTypes.arrayOf(PropTypes.string),
       invoiceRecipientName: PropTypes.string,
     })),
     state: PropTypes.string,

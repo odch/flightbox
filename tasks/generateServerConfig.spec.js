@@ -266,7 +266,9 @@ describe('tasks/generateServerConfig', () => {
       },
       paymentMethods: objectToArray(client.paymentMethods).map(method => (typeof method === 'string'
         ? { name: method }
-        : { name: method.name, ...(method.authCondition ? { authCondition: method.authCondition } : {}) })),
+        : { name: method.name, 
+            ...(method.authCondition ? { authCondition: method.authCondition } : {}),
+            ...(method.paymentMethodTypes ? { paymentMethodTypes: objectToArray(method.paymentMethodTypes) } : {}) })),
       homebasePayment: client.homebasePayment === true,
       themeColor: client.themeColor === undefined ? null : client.themeColor,
       appUrl: client.appUrl || `https://${client.firebaseProjectId}.web.app`,
@@ -568,6 +570,39 @@ describe('tasks/generateServerConfig', () => {
   });
 
   describe('merge', () => {
+    describe('online payments limited to some payment methods', () => {
+      const methodsOf = paymentMethods => buildServerConfig('lszt', makeConf({ paymentMethods }), 'test').paymentMethods;
+
+      it('takes several over, for the kiosk and for everyone else', () => {
+        const paymentMethods = [
+          { name: 'checkout', authCondition: 'notKiosk' },
+          { name: 'checkout', authCondition: 'kiosk', paymentMethodTypes: ['twint'] },
+          { name: 'checkout', authCondition: 'kiosk', paymentMethodTypes: ['paypal', 'card'] },
+          { name: 'cash' }
+        ];
+        expect(methodsOf(paymentMethods)).toEqual(paymentMethods);
+      });
+
+      it.each([
+        ['no list', { name: 'checkout', paymentMethodTypes: 'twint' }],
+        ['an empty list', { name: 'checkout', paymentMethodTypes: [] }],
+        ['a type twice', { name: 'checkout', paymentMethodTypes: ['twint', 'twint'] }],
+        ['a type that is no name', { name: 'checkout', paymentMethodTypes: ['TWINT'] }],
+        ['a type that is no string', { name: 'checkout', paymentMethodTypes: [1] }],
+        ['another method than checkout', { name: 'card', paymentMethodTypes: ['twint'] }]
+      ])('refuses %s', (label, method) => {
+        expect(() => methodsOf([method])).toThrow(/"lszt".*"test".*paymentMethods.*invalid paymentMethodTypes/);
+      });
+
+      it.each([
+        ['a method', ['cash', 'cash']],
+        ['a method for the kiosk and for everyone', ['checkout', { name: 'checkout', authCondition: 'kiosk' }]],
+        ['the same limit', [{ name: 'checkout', paymentMethodTypes: ['a', 'b'] }, { name: 'checkout', paymentMethodTypes: ['b', 'a'] }]]
+      ])('refuses to offer %s twice', (label, paymentMethods) => {
+        expect(() => methodsOf(paymentMethods)).toThrow(/"lszt".*"test".*paymentMethods.*offers a method twice/);
+      });
+    });
+
     it('lets an environment override reportApiEnabled', () => {
       const conf = makeConf({ reportApiEnabled: false }, {
         test: { firebaseProjectId: 'flightbox-test', reportApiEnabled: true },

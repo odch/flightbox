@@ -2,7 +2,7 @@
 
 const {
   paymentOptions, paymentState, paymentCaller, checkoutReturn, cardPaymentEntry, amountInCents, centsOf, feeMatches,
-  withoutChargedMethods,
+  withoutChargedMethods, isChosen,
 } = require('./paymentOptions');
 
 const POLICY = {
@@ -33,11 +33,49 @@ describe('movement domain', () => {
       expect(options({ caller: kiosk }).options).toEqual([{ method: 'card' }, { method: 'card_external' }]);
     });
 
+    it('offers the online payments the project limits to some payment methods, each as its own option', () => {
+      const policy = {
+        ...POLICY,
+        paymentMethods: [
+          { name: 'checkout', authCondition: 'notKiosk' },
+          { name: 'checkout', authCondition: 'kiosk', paymentMethodTypes: ['twint'] },
+          { name: 'checkout', authCondition: 'kiosk', paymentMethodTypes: ['paypal'] },
+          { name: 'card', authCondition: 'kiosk' },
+        ],
+      };
+      const kiosk = paymentCaller({ uid: 'kiosk', isKiosk: true });
+      expect(options({ policy, caller: kiosk }).options).toEqual([
+        { method: 'card' },
+        { method: 'checkout', paymentMethodTypes: ['twint'] },
+        { method: 'checkout', paymentMethodTypes: ['paypal'] },
+      ]);
+      expect(options({ policy, caller: PILOT }).options).toEqual([{ method: 'checkout' }]);
+    });
+
     it('asks nothing without a fee or for home-base aircraft, unless homebasePayment', () => {
       expect(options({ arrival: { feeTotalGross: 0 } }).due).toBe(false);
       expect(options({ arrival: {} })).toEqual({ due: false, amount: null, currency: 'CHF', options: [], state: 'open' });
       expect(options({ isHomeBase: true }).due).toBe(false);
       expect(options({ isHomeBase: true, policy: { ...POLICY, homebasePayment: true } }).due).toBe(true);
+    });
+  });
+
+  describe('isChosen', () => {
+    const twint = { method: 'checkout', paymentMethodTypes: ['twint'] };
+
+    it.each([
+      ['the same method', { method: 'cash' }, { method: 'cash' }, true],
+      ['another method', { method: 'cash' }, { method: 'card' }, false],
+      ['the same recipient', { method: 'invoice', invoiceRecipientName: 'A' }, { method: 'invoice', invoiceRecipientName: 'A' }, true],
+      ['another recipient', { method: 'invoice', invoiceRecipientName: 'A' }, { method: 'invoice', invoiceRecipientName: 'B' }, false],
+      ['the same limit', twint, { method: 'checkout', paymentMethodTypes: ['twint'] }, true],
+      ['the same limit in another order', { method: 'checkout', paymentMethodTypes: ['a', 'b'] }, { method: 'checkout', paymentMethodTypes: ['b', 'a'] }, true],
+      ['another limit', twint, { method: 'checkout', paymentMethodTypes: ['card'] }, false],
+      ['a wider limit', twint, { method: 'checkout', paymentMethodTypes: ['twint', 'card'] }, false],
+      ['no limit for a limited payment', twint, { method: 'checkout' }, false],
+      ['a limit for a payment without', { method: 'checkout' }, twint, false],
+    ])('compares %s', (label, option, choice, expected) => {
+      expect(isChosen(option, choice)).toBe(expected);
     });
   });
 
@@ -107,6 +145,15 @@ describe('movement domain', () => {
       expect(checkout('k', arrival, { now: 1, kiosk: true })).toMatchObject({ kiosk: true });
       expect(checkout('k', arrival, { now: 1, kiosk: false })).not.toHaveProperty('kiosk');
       expect(cardPaymentEntry('k', arrival, { method: 'card', now: 1, kiosk: true })).not.toHaveProperty('kiosk');
+    });
+
+    it('names the payment methods of the checkout page as a set, for an online payment alone', () => {
+      const arrival = { feeTotalGross: 30, email: 'pilot@example.com', immatriculation: 'HBPIV', landingCount: 1 };
+      expect(checkout('k', arrival, { now: 1, paymentMethodTypes: ['twint', 'paypal'] }))
+        .toMatchObject({ method: 'checkout', paymentMethodTypes: { twint: true, paypal: true } });
+      expect(checkout('k', arrival, { now: 1 })).not.toHaveProperty('paymentMethodTypes');
+      expect(cardPaymentEntry('k', arrival, { method: 'card', now: 1, paymentMethodTypes: ['twint'] }))
+        .not.toHaveProperty('paymentMethodTypes');
     });
 
     it('compares with the central login\'s uid prefix only', () => {

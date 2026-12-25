@@ -112,6 +112,7 @@ async function payArrival({
   const entry = cardPaymentEntry(key, recorded.arrival, {
     method, owner: actor.uid, now: now(), returnTo: method === 'checkout' ? checkoutReturn(actor) : undefined,
     kiosk: actor.isKiosk === true,
+    paymentMethodTypes: recorded.paymentMethodTypes,
   });
   const paymentId = await cardPayments.create(entry);
   if (method === 'card') return { ok: true, method: 'card', paymentId };
