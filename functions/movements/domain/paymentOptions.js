@@ -141,9 +141,10 @@ function feeMatches(arrival, expectedFee) {
  * only on a new entry and answers in it with the checkout URL (`data`) and
  * the status. The amount is the arrival's fee in cents, which
  * updateArrivalPaymentStatus.js checks before it marks the arrival paid.
- * `returnTo` is kept for online payments only.
+ * `returnTo` and `kiosk` (started at the kiosk: the payment service clears
+ * its terminal and closes the page early) are kept for online payments only.
  */
-function cardPaymentEntry(key, arrival, { method, owner, now, returnTo }) {
+function cardPaymentEntry(key, arrival, { method, owner, now, returnTo, kiosk }) {
   if (method !== 'card' && method !== 'checkout') {
     throw new TypeError('Not a card payment method');
   }
@@ -166,6 +167,9 @@ function cardPaymentEntry(key, arrival, { method, owner, now, returnTo }) {
   }
   if (returnTo && method === 'checkout') {
     payment.returnTo = returnTo;
+  }
+  if (kiosk && method === 'checkout') {
+    payment.kiosk = true;
   }
   if (arrival.landingFeeCode) {
     payment.landingFeeCode = arrival.landingFeeCode;

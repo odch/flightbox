@@ -715,8 +715,9 @@ On every project, for the app's arrival wizard (Firebase ID tokens) and the pilo
   `checkoutUrl` while an online payment is pending. Never the amount, e-mail or owner.
 * `POST /api/app/movements/arrivals/<key>/payment/<paymentId>/cancel` (Firebase ID tokens only): turns a
   pending payment into `cancelled` and answers its status as above; a payment completed or failed meanwhile
-  stays as it is. The reader action at Stripe is not cancelled: a terminal payment the pilot still completes
-  marks the arrival paid.
+  stays as it is. The reader action at Stripe is not cancelled (only a following online payment of the kiosk
+  clears the terminal): a terminal payment the pilot still completes marks the arrival paid, unless it was settled
+  another way meanwhile.
 
 Who may pay: a central-login pilot its own arrivals (`createdBy` its address) or any as an app admin; other
 callers what they may write (owner, admin, guest and kiosk for arrivals without owner, everyone where access

@@ -102,6 +102,13 @@ describe('movement domain', () => {
       expect(checkoutReturn({})).toBeUndefined();
     });
 
+    it('marks an online payment of the kiosk, no terminal payment', () => {
+      const arrival = { feeTotalGross: 30, email: 'pilot@example.com', immatriculation: 'HBPIV', landingCount: 1 };
+      expect(checkout('k', arrival, { now: 1, kiosk: true })).toMatchObject({ kiosk: true });
+      expect(checkout('k', arrival, { now: 1, kiosk: false })).not.toHaveProperty('kiosk');
+      expect(cardPaymentEntry('k', arrival, { method: 'card', now: 1, kiosk: true })).not.toHaveProperty('kiosk');
+    });
+
     it('compares with the central login\'s uid prefix only', () => {
       expect(checkoutReturn({ uid: 'login:' })).toBe('app');
       expect(checkoutReturn({ uid: 'Login:s1' })).toBeUndefined();

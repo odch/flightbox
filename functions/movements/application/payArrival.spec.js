@@ -247,6 +247,19 @@ describe('functions', () => {
         expect(cardPayments.waitForCheckout).not.toHaveBeenCalled();
       });
 
+      it('marks an online payment started at the kiosk, and no other', async () => {
+        const kioskOnline = loadVariant('lszo').policy;
+        const entryOf = async (actor, stored) => {
+          const cardPayments = cardPaymentsWith();
+          await run(payArrival, repositoryWith({ arrival: stored }), { cardPayments, actor, policy: kioskOnline, choice: { method: 'checkout' } });
+          return cardPayments.create.mock.calls[0][0];
+        };
+
+        expect(await entryOf(KIOSK, ownerless({}, kioskOnline))).toMatchObject({ method: 'checkout', owner: 'kiosk', kiosk: true });
+        expect(await entryOf(GUEST, ownerless({}, kioskOnline))).not.toHaveProperty('kiosk');
+        expect(await entryOf(WEB_PILOT, arrival({}, kioskOnline))).not.toHaveProperty('kiosk');
+      });
+
       it('refuses the kiosk an owned arrival and lets the guest pay an ownerless one online', async () => {
         const owned = repositoryWith({ arrival: arrival({}, kioskCard) });
         const cardPayments = cardPaymentsWith();
