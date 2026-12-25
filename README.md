@@ -703,12 +703,13 @@ On every project, for the app's arrival wizard (Firebase ID tokens) and the pilo
 
 * `GET /api/app/movements/arrivals/<key>/payment`: `200 {due, amount, currency, options, state}`. `amount` is
   the arrival's `feeTotalGross` in CHF (or `null`), `options` the methods the caller may choose
-  (`[{method}]`, an invoice once per recipient as `{method: 'invoice', invoiceRecipientName}`; `[]` when nothing
-  is due), `state` `open` (no method chosen, or a terminal payment not completed), `pending` (online payment
-  started), `paid` or `arranged` (another method chosen).
-* `POST /api/app/movements/arrivals/<key>/payment` with `{method, invoiceRecipientName?}`: records the method
-  and answers `200 {method}`, with `invoiceRecipientName` for an invoice, `paymentId` for the terminal
-  (`card`, kiosk sessions only), `checkoutUrl` (and, for Firebase ID tokens, `paymentId`) for an online
+  (`[{method}]`, an invoice once per recipient as `{method: 'invoice', invoiceRecipientName}`, an online
+  payment limited to some payment methods as `{method: 'checkout', paymentMethodTypes: ['twint']}`; `[]`
+  when nothing is due), `state` `open` (no method chosen, or a terminal payment not completed), `pending` (online
+  payment started), `paid` or `arranged` (another method chosen).
+* `POST /api/app/movements/arrivals/<key>/payment` with `{method, invoiceRecipientName?, paymentMethodTypes?}`,
+  one of the `options` as they were answered: records the method and answers `200 {method}`, with
+  `invoiceRecipientName` for an invoice, `paymentId` for the terminal (`card`, kiosk sessions only), `checkoutUrl` (and, for Firebase ID tokens, `paymentId`) for an online
   payment. `checkoutUrl` is `null` when the payment service is slow or its URL is not plain https.
 * `GET /api/app/movements/arrivals/<key>/payment/<paymentId>` (Firebase ID tokens only): `200 {status,
   method}`, `status` `pending`, `success`, `failure` or `cancelled`, `method` `card` or `checkout`, and
@@ -797,7 +798,8 @@ status (`aerodromeStatus`, below). Nothing secret and nothing personal.
 * `departureRoutes`, `arrivalRoutes`: `{name, label}`; a movement stores the `name`.
 * `flightTypes`: `enabledFlightTypes` in the configured order.
 * `aircraftCategories`: the category names movements are stored with (`src/util/aircraftCategoriesData.js`).
-* `paymentMethods`: a name, or `{name, authCondition}` with `authCondition` `kiosk` or `notKiosk`.
+* `paymentMethods`: a name, or `{name, authCondition}` with `authCondition` `kiosk` or `notKiosk`; without the online
+  payments limited to some payment methods (`paymentMethodTypes` in `projects/Configuration.md`).
 * `departureCommitRequirements`: what a pilot confirms before a departure, `{de, en?}` each, `[]` when there are none.
 * `centralLogin`: `{audience, profileSync, signIn, profileToken}`: `audience` of the environment's `centralLogin`
   (the name of this instance at the login); `profileSync` whether the silent sign-in takes the pilot's profile over

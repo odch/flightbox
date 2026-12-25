@@ -172,6 +172,7 @@ const paymentShape = PropTypes.shape({
   currency: PropTypes.string,
   options: PropTypes.arrayOf(PropTypes.shape({
     method: PropTypes.string.isRequired,
+    paymentMethodTypes: PropTypes.arrayOf(PropTypes.string),
     invoiceRecipientName: PropTypes.string,
   })),
   state: PropTypes.string,

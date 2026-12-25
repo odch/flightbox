@@ -12,6 +12,8 @@ export type PaymentState = 'open' | 'pending' | 'paid' | 'arranged';
 
 export interface PaymentOption {
   method: string;
+  // The payment methods (by Stripe's names) an online payment is limited to
+  paymentMethodTypes?: string[];
   invoiceRecipientName?: string;
 }
 
@@ -104,6 +106,9 @@ function optionOf(value: unknown): PaymentOption | null {
   if (!isPlainObject(value) || typeof value.method !== 'string') {
     return null;
   }
+  if (value.method === 'checkout' && Array.isArray(value.paymentMethodTypes)) {
+    return {method: 'checkout', paymentMethodTypes: value.paymentMethodTypes.filter(type => typeof type === 'string')};
+  }
   if (value.method !== 'invoice') {
     return {method: value.method};
   }
@@ -167,14 +172,18 @@ export async function loadPayment(key: string): Promise<ArrivalPayment> {
   return paymentOf(await appApiRequest('GET', path, token, undefined, {timeoutMs: LOAD_TIMEOUT_MS}));
 }
 
-// Chooses one of the offered options. Only the method (and an invoice's
-// recipient) is sent: the server takes the amount from the arrival.
+// Chooses one of the offered options. Only what names the option is sent (the
+// method, an invoice's recipient, the payment methods an online payment is
+// limited to): the server takes the amount from the arrival.
 export async function choosePayment(key: string, option: PaymentOption): Promise<PaymentChoice> {
   const path = paymentPath(key);
   const token = await getIdToken();
-  const body: PaymentOption = option.method === 'invoice'
-    ? {method: option.method, invoiceRecipientName: option.invoiceRecipientName}
-    : {method: option.method};
+  const body: PaymentOption = {method: option.method};
+  if (option.method === 'invoice') {
+    body.invoiceRecipientName = option.invoiceRecipientName;
+  } else if (option.method === 'checkout' && option.paymentMethodTypes) {
+    body.paymentMethodTypes = option.paymentMethodTypes;
+  }
   return choiceOf(await appApiRequest('POST', path, token, body, {timeoutMs: CHOOSE_TIMEOUT_MS}));
 }
 

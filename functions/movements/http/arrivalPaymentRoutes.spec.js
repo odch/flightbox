@@ -566,6 +566,27 @@ describe('functions', () => {
         expect(cardPayments.create).not.toHaveBeenCalled();
       });
 
+      it.each([['a string', 'twint'], ['null', null], ['a list with a number', ['twint', 1]]])(
+        'answers 400 for paymentMethodTypes as %s', async (label, paymentMethodTypes) => {
+          storeOwn();
+          await expectError(await send('POST', paymentPath(), { body: { method: 'checkout', paymentMethodTypes } }), 400, {
+            code: 'invalid-argument',
+            message: 'Validation failed',
+            details: { reason: 'validation-failed', validationErrors: [{ field: 'paymentMethodTypes', reason: 'not-a-list-of-strings' }] },
+          });
+          expect(repository.recordPaymentMethodIf).not.toHaveBeenCalled();
+        });
+
+      it('refuses a limit of the online payment that is not offered', async () => {
+        storeOwn();
+        await expectError(await send('POST', paymentPath(), { body: { method: 'checkout', paymentMethodTypes: ['twint'] } }), 400, {
+          code: 'invalid-argument',
+          message: 'This payment method is not offered for this arrival',
+          details: { reason: 'method-not-offered' },
+        });
+        expect(cardPayments.create).not.toHaveBeenCalled();
+      });
+
       it('answers 400 for a body without method, a recipient that is no string and a body that is no object', async () => {
         storeOwn();
         await expectError(await send('POST', paymentPath(), { body: { foo: 1 } }), 400, {

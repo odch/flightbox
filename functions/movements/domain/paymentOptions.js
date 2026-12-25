@@ -16,7 +16,9 @@ const { getFromItemKey: referenceNumber } = require('../../reports/airstat/refer
 //  - which methods: the aerodrome's paymentMethods whose authCondition holds
 //    for the caller, the card terminal only for local sign-ins (guest and
 //    kiosk), invoice only to recipients the caller's e-mail is listed for,
-//    in the configured order, invoice once per recipient.
+//    in the configured order, invoice once per recipient;
+//  - an online payment (checkout) may be limited to some payment methods
+//    (paymentMethodTypes, by Stripe's names), and there may be several.
 
 const AUTH_CONDITIONS = Object.freeze({
   kiosk: caller => caller.kiosk === true,
@@ -33,14 +35,13 @@ function paymentCaller(actor) {
   return { kiosk, local: kiosk || actor.isGuest === true };
 }
 
-/** The method names the caller may choose. */
+/** The configured methods the caller may choose. */
 function enabledPaymentMethods(paymentMethods, caller, invoiceRecipientNames) {
   return paymentMethods
     .filter(method => !method.authCondition || (hasOwn(AUTH_CONDITIONS, method.authCondition)
       && AUTH_CONDITIONS[method.authCondition](caller)))
-    .map(method => method.name)
-    .filter(name => (name === 'card' ? caller.local === true : true))
-    .filter(name => (name === 'invoice' ? invoiceRecipientNames.length > 0 : true));
+    .filter(({ name }) => (name === 'card' ? caller.local === true : true))
+    .filter(({ name }) => (name === 'invoice' ? invoiceRecipientNames.length > 0 : true));
 }
 
 /**
@@ -78,8 +79,8 @@ function landingFeePayable(policy, isHomeBase) {
 }
 
 /**
- * Pure. {due, amount, currency, options: [{method, invoiceRecipientName?}],
- * state}; options are empty when nothing is due.
+ * Pure. {due, amount, currency, options: [{method, paymentMethodTypes?,
+ * invoiceRecipientName?}], state}; options are empty when nothing is due.
  */
 function paymentOptions({ arrival, policy, caller, isHomeBase, invoiceRecipientNames }) {
   const amount = typeof arrival.feeTotalGross === 'number' ? arrival.feeTotalGross : null;
@@ -90,12 +91,27 @@ function paymentOptions({ arrival, policy, caller, isHomeBase, invoiceRecipientN
   }
   const enabled = enabledPaymentMethods(policy.paymentMethods, caller, invoiceRecipientNames);
   const options = PAYMENT_METHODS
-    .filter(method => enabled.includes(method) && method !== 'invoice')
-    .map(method => ({ method }));
-  if (enabled.includes('invoice')) {
+    .filter(method => method !== 'invoice')
+    .flatMap(method => enabled
+      .filter(({ name }) => name === method)
+      .map(({ paymentMethodTypes }) => (paymentMethodTypes ? { method, paymentMethodTypes } : { method })));
+  if (enabled.some(({ name }) => name === 'invoice')) {
     invoiceRecipientNames.forEach(name => options.push({ method: 'invoice', invoiceRecipientName: name }));
   }
   return { due: true, amount, currency: 'CHF', options, state };
+}
+
+const typesKey = types => (types || []).slice().sort().join(' ');
+
+/**
+ * Pure. Whether the caller's `choice` is the offered `option`: the same
+ * method, for an invoice to the same recipient, for an online payment
+ * limited to the same payment methods.
+ */
+function isChosen(option, choice) {
+  return option.method === choice.method
+    && (option.method !== 'invoice' || option.invoiceRecipientName === choice.invoiceRecipientName)
+    && typesKey(option.paymentMethodTypes) === typesKey(choice.paymentMethodTypes);
 }
 
 /**
@@ -142,9 +158,11 @@ function feeMatches(arrival, expectedFee) {
  * the status. The amount is the arrival's fee in cents, which
  * updateArrivalPaymentStatus.js checks before it marks the arrival paid.
  * `returnTo` and `kiosk` (started at the kiosk: the payment service clears
- * its terminal and closes the page early) are kept for online payments only.
+ * its terminal and closes the page early) are kept for online payments only,
+ * and so are `paymentMethodTypes`, stored as a set (type -> true): the
+ * payment methods the checkout page offers, all active ones without it.
  */
-function cardPaymentEntry(key, arrival, { method, owner, now, returnTo, kiosk }) {
+function cardPaymentEntry(key, arrival, { method, owner, now, returnTo, kiosk, paymentMethodTypes }) {
   if (method !== 'card' && method !== 'checkout') {
     throw new TypeError('Not a card payment method');
   }
@@ -171,6 +189,9 @@ function cardPaymentEntry(key, arrival, { method, owner, now, returnTo, kiosk })
   if (kiosk && method === 'checkout') {
     payment.kiosk = true;
   }
+  if (paymentMethodTypes && method === 'checkout') {
+    payment.paymentMethodTypes = Object.fromEntries(paymentMethodTypes.map(type => [type, true]));
+  }
   if (arrival.landingFeeCode) {
     payment.landingFeeCode = arrival.landingFeeCode;
   }
@@ -185,5 +206,5 @@ function cardPaymentEntry(key, arrival, { method, owner, now, returnTo, kiosk })
 
 module.exports = {
   paymentOptions, paymentState, paymentCaller, enabledPaymentMethods, checkoutReturn, referenceNumber,
-  landingFeePayable, cardPaymentEntry, amountInCents, centsOf, feeMatches, withoutChargedMethods,
+  landingFeePayable, cardPaymentEntry, amountInCents, centsOf, feeMatches, withoutChargedMethods, isChosen,
 };

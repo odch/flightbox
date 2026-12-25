@@ -56,10 +56,14 @@ function paymentChoiceOf(req) {
   if (body.invoiceRecipientName !== undefined && typeof body.invoiceRecipientName !== 'string') {
     errors.push({ field: 'invoiceRecipientName', reason: 'not-a-string' });
   }
-  Object.keys(body).filter(field => !['method', 'invoiceRecipientName'].includes(field))
+  if (body.paymentMethodTypes !== undefined
+    && !(Array.isArray(body.paymentMethodTypes) && body.paymentMethodTypes.every(type => typeof type === 'string'))) {
+    errors.push({ field: 'paymentMethodTypes', reason: 'not-a-list-of-strings' });
+  }
+  Object.keys(body).filter(field => !['method', 'invoiceRecipientName', 'paymentMethodTypes'].includes(field))
     .forEach(field => errors.push({ field, reason: 'unknown-field' }));
   if (errors.length > 0) throw validationError(errors);
-  return { method: body.method, invoiceRecipientName: body.invoiceRecipientName };
+  return { method: body.method, invoiceRecipientName: body.invoiceRecipientName, paymentMethodTypes: body.paymentMethodTypes };
 }
 
 function paymentRefOf(req) {

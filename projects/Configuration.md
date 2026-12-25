@@ -32,6 +32,7 @@ deployed tenant should not use `extends`.
 * `themeColor`
 * `title`
 * `enabledFlightTypes`
+* `paymentMethods`
 * `departureCommitRequirements`
 * `confirmPassengerCountAbove`
 * `reportApiEnabled`
@@ -322,6 +323,31 @@ Enabled by default (`projects/default.json`): `private`, `instruction`.
 The pilot app gets them in the configured order (`GET /api/app/config`); the web app shows them in its own order.
 
 Example: `["private", "commercial"]`
+
+### `paymentMethods`
+
+How a landing fee can be paid: a list of `card` (card terminal), `checkout` (online payment through Stripe), `cash`,
+`card_external`, `twint_external` and `invoice`. An entry is a name, or an object with the `name` and an
+`authCondition`: `kiosk` offers the method at the kiosk only, `notKiosk` everywhere else.
+
+An online payment (`checkout`) offers every payment method that is active in the aerodrome's Stripe account. An entry
+of `paymentMethods` may limit it with `paymentMethodTypes`, a list of Stripe's names, and there may be several, each a
+button of its own:
+
+```json
+"paymentMethods": [
+  { "name": "checkout", "authCondition": "notKiosk" },
+  { "name": "checkout", "authCondition": "kiosk", "paymentMethodTypes": ["twint"] }
+]
+```
+
+- The types have to be active in the Stripe account, else the payment fails at once.
+- An entry with one type is named by `arrival.payment.checkoutTypes.<type>` in `src/locales/`. Without that text, or
+  with several types, it is named like the unlimited online payment («Direkt zahlen»).
+- No caller may be offered the same method twice; `tasks/generateServerConfig.js` refuses such a configuration.
+- `options` of the payment API names the limit (`{method: 'checkout', paymentMethodTypes: ['twint']}`), and the choice
+  sends it back; only what is configured is accepted. The `/card-payments` entry carries it as a set
+  (`paymentMethodTypes: {twint: true}`). A payment service that does not know the field offers every method.
 
 ### `departureCommitRequirements`
 
@@ -675,8 +701,8 @@ payment only when a fee is due and the aircraft is not a club or home-base aircr
 (`card`) only for local sign-ins (guest and kiosk), invoice once per recipient whose `emails` list the caller's
 verified address. `GET`
 answers `{due, amount, currency, options, state}` (`state`: `open`, also for a terminal payment not completed,
-`pending`, `paid`, `arranged`). `POST {method, invoiceRecipientName?}` records the method on the arrival in a
-transaction with the Admin SDK (ownership as for the movement writes: the owner, admins, guest and kiosk for arrivals
+`pending`, `paid`, `arranged`). `POST {method, invoiceRecipientName?, paymentMethodTypes?}` records the method on the
+arrival in a transaction with the Admin SDK (ownership as for the movement writes: the owner, admins, guest and kiosk for arrivals
 without owner, everyone where access is shared; the movement lock). For `card` and `checkout` the server then
 writes the `/card-payments` entry itself with the Admin SDK (amount = the arrival's `feeTotalGross` in cents). The
 terminal (`card`, kiosk sessions) answers `{method, paymentId}` at once; the web app polls
