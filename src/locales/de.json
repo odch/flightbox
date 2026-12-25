@@ -300,6 +300,9 @@
       "next": "Weiter",
       "invoice": "Rechnung ({{recipient}})",
       "checkoutCta": "Direkt zahlen",
+      "checkoutTypes": {
+        "twint": "TWINT"
+      },
       "twintMessage": "Bitte überweisen Sie die fällige Landetaxe über den ausliegenden TWINT QR-Code.",
       "cardExternalMessage": "Bitte bezahlen Sie die fällige Landetaxe über das Kartenlesegerät.",
       "cashMessage": "Bitte deponieren Sie die fällige Landetaxe im Briefkasten vor dem C-Büro und kennzeichnen Sie den Umschlag mit der Referenznummer {{referenceNumber}}.",

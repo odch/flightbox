@@ -13,7 +13,7 @@ jest.mock('react-i18next', () => ({
   },
   Trans: ({i18nKey}: {i18nKey: string}) => <>{i18nKey}</>,
   useTranslation: () => ({
-    t: (key: string, opts?: any) => opts ? `${key}:${JSON.stringify(opts)}` : key,
+    t: (key: string | string[], opts?: any) => opts ? `${key}:${JSON.stringify(opts)}` : ([] as string[]).concat(key).join('|'),
   }),
   initReactI18next: {type: '3rdParty', init: () => {}},
 }));
@@ -115,6 +115,28 @@ describe('components', () => {
             .toBe(`arrival.payment.invoice:${JSON.stringify({recipient: 'Club'})}`);
           expect(cy('payment-method-3')!.textContent).toBe('paymentMethods.twint_external');
           expect(cy('payment-method-4')).toBeNull();
+        });
+
+        // With several keys t takes the first that has a text
+        it.each([
+          ['one payment method', ['twint'], ['arrival.payment.checkoutTypes.twint', 'arrival.payment.checkoutCta']],
+          ['several payment methods', ['twint', 'paypal'], ['arrival.payment.checkoutCta']],
+        ])('names an online payment limited to %s', (label, paymentMethodTypes, keys) => {
+          renderPaymentMethod({payment: payment({options: [{method: 'card'}, {method: 'checkout', paymentMethodTypes}]})});
+
+          expect(cy('payment-method-1')!.textContent).toBe(keys.join('|'));
+        });
+
+        it('chooses the online payment that was selected among several', () => {
+          const options = [
+            {method: 'checkout', paymentMethodTypes: ['twint']},
+            {method: 'checkout', paymentMethodTypes: ['paypal']},
+          ];
+          const {choosePayment} = renderPaymentMethod({payment: payment({options}), selected: '1'});
+
+          fireEvent.click(cy('next-button')!);
+
+          expect(choosePayment).toHaveBeenCalledWith(KEY, options[1]);
         });
 
         it('selects an option by its index', () => {

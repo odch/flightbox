@@ -169,13 +169,18 @@ function appConfigOf(config, { privacyPolicyUrl = null, aerodromeStatus = null, 
     arrivalRoutes: list(aerodrome.arrivalRoutes, 'aerodrome.arrivalRoutes', route),
     flightTypes: list(config.enabledFlightTypes, 'enabledFlightTypes', string),
     aircraftCategories: list(config.aircraftCategories, 'aircraftCategories', string),
-    // A name, or {name, authCondition} where the method has a condition
+    // A name, or {name, authCondition} where the method has a condition. An
+    // online payment limited to some payment methods is left out: what a
+    // pilot may choose for an arrival is up to its payment API.
     paymentMethods: list(config.paymentMethods, 'paymentMethods', (method, field) => {
       const name = string(method.name, `${field}.name`);
+      if (method.paymentMethodTypes !== undefined) {
+        return null;
+      }
       return method.authCondition === undefined
         ? name
         : { name, authCondition: string(method.authCondition, `${field}.authCondition`) };
-    }),
+    }).filter(method => method !== null),
     departureCommitRequirements: list(config.departureCommitRequirements, 'departureCommitRequirements',
       (requirement, field) => (requirement.en === undefined
         ? { de: string(requirement.de, `${field}.de`) }

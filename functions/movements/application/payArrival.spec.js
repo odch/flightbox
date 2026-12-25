@@ -247,6 +247,51 @@ describe('functions', () => {
         expect(cardPayments.waitForCheckout).not.toHaveBeenCalled();
       });
 
+      it('marks an online payment started at the kiosk, and no other', async () => {
+        const kioskOnline = loadVariant('lszo').policy;
+        const entryOf = async (actor, stored) => {
+          const cardPayments = cardPaymentsWith();
+          await run(payArrival, repositoryWith({ arrival: stored }), { cardPayments, actor, policy: kioskOnline, choice: { method: 'checkout' } });
+          return cardPayments.create.mock.calls[0][0];
+        };
+
+        expect(await entryOf(KIOSK, ownerless({}, kioskOnline))).toMatchObject({ method: 'checkout', owner: 'kiosk', kiosk: true });
+        expect(await entryOf(GUEST, ownerless({}, kioskOnline))).not.toHaveProperty('kiosk');
+        expect(await entryOf(WEB_PILOT, arrival({}, kioskOnline))).not.toHaveProperty('kiosk');
+      });
+
+      it('starts the online payment the kiosk chose among those limited to some payment methods', async () => {
+        const limited = {
+          ...kioskCard,
+          paymentMethods: [
+            { name: 'card' },
+            { name: 'checkout', authCondition: 'kiosk', paymentMethodTypes: ['twint'] },
+            { name: 'checkout', authCondition: 'kiosk', paymentMethodTypes: ['paypal'] },
+          ],
+        };
+        const pay = async paymentMethodTypes => {
+          const repository = repositoryWith({ arrival: ownerless() });
+          const cardPayments = cardPaymentsWith();
+          const result = await run(payArrival, repository, {
+            cardPayments, actor: KIOSK, policy: limited, choice: { method: 'checkout', paymentMethodTypes },
+          });
+          return { result, stored: repository.stored.paymentMethod, entries: cardPayments.create.mock.calls.map(([entry]) => entry) };
+        };
+
+        const paypal = await pay(['paypal']);
+        expect(paypal.result).toEqual({ ok: true, method: 'checkout', checkoutUrl: 'https://pay.example.com/c/1', paymentId: PAYMENT_ID });
+        expect(paypal.stored).toEqual({ method: 'checkout', status: 'pending' });
+        expect(paypal.entries).toEqual([expect.objectContaining({ method: 'checkout', paymentMethodTypes: { paypal: true }, kiosk: true })]);
+
+        // Only what the project offers: never every method, nor another one.
+        for (const types of [undefined, [], ['card'], ['twint', 'paypal']]) {
+          const refused = await pay(types);
+          expect(refused.result).toEqual({ ok: false, code: 'invalid-argument', reason: 'method-not-offered' });
+          expect(refused.stored).toBeUndefined();
+          expect(refused.entries).toEqual([]);
+        }
+      });
+
       it('refuses the kiosk an owned arrival and lets the guest pay an ownerless one online', async () => {
         const owned = repositoryWith({ arrival: arrival({}, kioskCard) });
         const cardPayments = cardPaymentsWith();

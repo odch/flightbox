@@ -37,7 +37,7 @@ const EXPECTED = {
   lspl: {
     methods: {
       pilot: ['checkout', 'cash', 'invoice'],
-      kiosk: ['card', 'cash', 'invoice'],
+      kiosk: ['card', 'twint', 'cash', 'invoice'],
       guest: ['checkout', 'cash', 'invoice'],
       central: ['checkout', 'cash', 'invoice'],
     },
@@ -62,7 +62,11 @@ const EXPECTED = {
   },
 };
 
-const toOption = method => (method === 'invoice' ? { method, invoiceRecipientName: RECIPIENT } : { method });
+// 'twint': the online payment limited to TWINT.
+const toOption = method => {
+  if (method === 'twint') return { method: 'checkout', paymentMethodTypes: ['twint'] };
+  return method === 'invoice' ? { method, invoiceRecipientName: RECIPIENT } : { method };
+};
 
 // The environments a project defines (cypress-testing and lszi have no
 // production).

@@ -138,6 +138,17 @@ describe('functions', () => {
       ]);
     });
 
+    it('leaves out an online payment limited to some payment methods', () => {
+      const { paymentMethods } = appConfigOf(withConfig({
+        paymentMethods: [
+          { name: 'checkout', authCondition: 'notKiosk' },
+          { name: 'checkout', authCondition: 'kiosk', paymentMethodTypes: ['twint'] },
+          { name: 'cash' },
+        ],
+      }));
+      expect(paymentMethods).toEqual([{ name: 'checkout', authCondition: 'notKiosk' }, 'cash']);
+    });
+
     it('gives nothing else of the config away, of centralLogin only the audience', () => {
       const json = JSON.stringify(appConfigOf(withConfig({
         centralSignIn: {

@@ -143,16 +143,21 @@ function buildFlightTypes(project, env, merged) {
 // conditions of getEnabledPaymentMethods.
 const PAYMENT_METHOD_NAMES = ['card', 'checkout', 'cash', 'card_external', 'twint_external', 'invoice'];
 const PAYMENT_AUTH_CONDITIONS = ['kiosk', 'notKiosk'];
+// A payment method type of Stripe (twint, paypal, ...). Also a key in the
+// database and in the locales.
+const PAYMENT_METHOD_TYPE = /^[a-z0-9_]+$/;
 
 // paymentMethods as the client reads them (objectToArray of the packinized
-// list): a name, or {name, authCondition}. The movement API offers a pilot
-// the same methods as the app's arrival wizard.
+// list): a name, or {name, authCondition, paymentMethodTypes}. The movement
+// API offers a pilot the same methods as the app's arrival wizard. An online
+// payment (checkout) may be limited to payment method types, and there may
+// be several; no caller may get the same one twice.
 function buildPaymentMethods(project, env, merged) {
   const methods = hasOwn(merged, 'paymentMethods') ? merged.paymentMethods : defaultConf.paymentMethods;
   if (!Array.isArray(methods)) {
     throw configError(project, env, 'paymentMethods', 'must be an array');
   }
-  return clientOrder(methods).map(method => {
+  const entries = clientOrder(methods).map(method => {
     const entry = typeof method === 'string' ? { name: method } : method;
     if (!isPlainObject(entry) || !PAYMENT_METHOD_NAMES.includes(entry.name)) {
       throw configError(project, env, 'paymentMethods', `contains an unknown method: ${JSON.stringify(method)}`);
@@ -160,8 +165,28 @@ function buildPaymentMethods(project, env, merged) {
     if (hasOwn(entry, 'authCondition') && !PAYMENT_AUTH_CONDITIONS.includes(entry.authCondition)) {
       throw configError(project, env, 'paymentMethods', `contains an unknown authCondition: ${JSON.stringify(method)}`);
     }
-    return hasOwn(entry, 'authCondition') ? { name: entry.name, authCondition: entry.authCondition } : { name: entry.name };
+    if (hasOwn(entry, 'paymentMethodTypes')) {
+      const types = entry.paymentMethodTypes;
+      if (entry.name !== 'checkout' || !Array.isArray(types) || types.length === 0 || new Set(types).size !== types.length
+        || !types.every(type => typeof type === 'string' && PAYMENT_METHOD_TYPE.test(type))) {
+        throw configError(project, env, 'paymentMethods', `contains invalid paymentMethodTypes: ${JSON.stringify(method)}`);
+      }
+    }
+    return {
+      name: entry.name,
+      ...(hasOwn(entry, 'authCondition') ? { authCondition: entry.authCondition } : {}),
+      ...(hasOwn(entry, 'paymentMethodTypes') ? { paymentMethodTypes: entry.paymentMethodTypes } : {})
+    };
   });
+  PAYMENT_AUTH_CONDITIONS.forEach(condition => {
+    const offered = entries
+      .filter(entry => entry.authCondition === undefined || entry.authCondition === condition)
+      .map(entry => [entry.name, ...(entry.paymentMethodTypes || []).slice().sort()].join(' '));
+    if (new Set(offered).size !== offered.length) {
+      throw configError(project, env, 'paymentMethods', `offers a method twice (${condition}): ${JSON.stringify(methods)}`);
+    }
+  });
+  return entries;
 }
 
 function buildLoginForm(project, env, merged) {

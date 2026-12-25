@@ -10,7 +10,7 @@ const { isPlainObject } = require('./normalize');
 const { mayActAsWriter, checkWriteAccess } = require('./checkWriteAccess');
 const { isOwnMovement } = require('./readView');
 const { CENTRAL_LOGIN_UID_PREFIX } = require('./fullView');
-const { paymentOptions, paymentCaller, amountInCents, feeMatches } = require('./paymentOptions');
+const { paymentOptions, paymentCaller, amountInCents, feeMatches, isChosen } = require('./paymentOptions');
 const { hasOwn } = require('./normalize');
 
 /** Whether the actor signed in through the central login (its uid has the login prefix). */
@@ -67,8 +67,7 @@ function decidePaymentRecord({ actor, policy, settings, arrival, facts, choice }
   });
   if (payment.state !== 'open' && payment.state !== 'pending') return reject(CODES.FAILED_PRECONDITION, REASONS.ALREADY_PAID);
   if (!payment.due) return reject(CODES.FAILED_PRECONDITION, REASONS.NO_PAYMENT_DUE);
-  const offered = payment.options.find(option => option.method === choice.method
-    && (option.method !== 'invoice' || option.invoiceRecipientName === choice.invoiceRecipientName));
+  const offered = payment.options.find(option => isChosen(option, choice));
   if (!offered) return reject(CODES.INVALID_ARGUMENT, REASONS.METHOD_NOT_OFFERED);
   const paymentMethod = { method: offered.method };
   if (offered.method === 'invoice') {
@@ -89,6 +88,7 @@ function decidePaymentRecord({ actor, policy, settings, arrival, facts, choice }
   return {
     ok: true, paymentMethod, method: offered.method,
     ...(offered.method === 'invoice' ? { invoiceRecipientName: offered.invoiceRecipientName } : {}),
+    ...(offered.paymentMethodTypes ? { paymentMethodTypes: offered.paymentMethodTypes } : {}),
     payment,
   };
 }
