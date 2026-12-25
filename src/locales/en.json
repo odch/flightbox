@@ -300,6 +300,9 @@
       "next": "Next",
       "invoice": "Invoice ({{recipient}})",
       "checkoutCta": "Pay now",
+      "checkoutTypes": {
+        "twint": "TWINT"
+      },
       "twintMessage": "Please transfer the landing fee due via the displayed TWINT QR code.",
       "cardExternalMessage": "Please pay the landing fee due via the card reader.",
       "cashMessage": "Please deposit the landing fee due in the letterbox in front of the office and label the envelope with the reference number {{referenceNumber}}.",
