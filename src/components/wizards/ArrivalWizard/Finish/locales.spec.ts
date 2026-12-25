@@ -1,3 +1,4 @@
+import i18n from '../../../../i18n';
 import de from '../../../../locales/de.json';
 import en from '../../../../locales/en.json';
 
@@ -60,6 +61,13 @@ describe('arrival payment translations', () => {
   it('keeps the texts the payment already had and has the same keys in both languages', () => {
     expect(Object.keys(paymentOf(en)).sort()).toEqual(Object.keys(paymentOf(de)).sort());
     expect(Object.keys(paymentOf(de))).toEqual(expect.arrayContaining(['failure', 'checkoutCta', 'invoice']));
+  });
+
+  it.each([['de', 'Direkt zahlen'], ['en', 'Pay now']])('names an online payment for TWINT only, others as before (%s)', (lng, other) => {
+    const t = i18n.getFixedT(lng) as unknown as (keys: string[]) => string;
+    const nameOf = (type: string) => t([`arrival.payment.checkoutTypes.${type}`, 'arrival.payment.checkoutCta']);
+    expect(nameOf('twint')).toBe('TWINT');
+    expect(nameOf('without_a_text')).toBe(other);
   });
 
   it('uses Swiss German spelling (no sharp s)', () => {

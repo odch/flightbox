@@ -98,6 +98,11 @@
       "name": "checkout",
       "authCondition": "notKiosk"
     },
+    {
+      "name": "checkout",
+      "authCondition": "kiosk",
+      "paymentMethodTypes": ["twint"]
+    },
     "cash",
     "invoice"
   ],
