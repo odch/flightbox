@@ -907,7 +907,19 @@
     "privacyPolicyUrl": "Privacy policy link",
     "privacyPolicyUrlHelp": "Displayed on the login page and in the footer.",
     "movementRetentionDays": "Movement retention period (days)",
-    "movementRetentionDaysHelp": "After expiry, personal data is anonymised. Statistical data is retained.",
+    "movementRetentionDaysHelp": "After expiry, movements are anonymised, not deleted.",
+    "movementRetentionRemoved": "Removed: {{fields}}.",
+    "movementRetentionFields": {
+      "name": "name",
+      "email": "email",
+      "phone": "phone",
+      "memberNr": "member number",
+      "immatriculation": "registration",
+      "remarks": "remarks",
+      "invoiceRecipient": "invoice recipient",
+      "customsLink": "link to the customs declaration"
+    },
+    "movementRetentionKept": "Kept: date, time and flight duration, aircraft type, category and weight (MTOW), place of departure or destination, route, runway, flight type, carriage voucher, number of passengers, landings and go-arounds, fees and payment method.",
     "messageRetentionDays": "Message retention period (days)",
     "messageRetentionDaysHelp": "After expiry, messages are deleted.",
     "pprRetentionDays": "PPR request retention period (days)",
@@ -915,7 +927,9 @@
     "pprRetentionDaysInvalid": "Enter a whole number from 1 to 3650.",
     "pprRetentionDaysSaveFailed": "The retention period of PPR requests could not be saved.",
     "save": "Save",
-    "saved": "Saved"
+    "saved": "Saved",
+    "retentionIntro": "Without a period, Flightbox keeps the data indefinitely. Therefore set one for each. Older data is removed for good in the night after you save.",
+    "retentionRequired": "Enter at least 1 day."
   },
   "ppr": {
     "title": "PPR request",
