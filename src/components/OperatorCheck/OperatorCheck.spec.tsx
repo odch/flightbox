@@ -217,7 +217,7 @@ describe('OperatorCheck', () => {
       fireEvent.click(screen.getByRole('button', {name: /Verknüpfung lösen/}));
 
       expect(screen.getByText('Soll die Verknüpfung mit der Flightbox-Bewegung gelöst werden?')).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', {name: /link_off Lösen/}));
+      fireEvent.click(screen.getByRole('button', {name: /close Lösen/}));
 
       expect(props.performAction).toHaveBeenCalledWith({
         action: 'unlink',

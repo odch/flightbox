@@ -125,7 +125,7 @@ const RowActions = (props: RowActionsProps) => {
           <Menu>
             <Button
               label={t('operatorCheck.actions.unlink')}
-              icon="link_off"
+              icon="close"
               flat
               disabled={pending}
               loading={pending}

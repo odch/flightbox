@@ -331,7 +331,7 @@ const DetectionRow = ({row, pending, pilots, onLoadPilots, ...handlers}: Detecti
           <>
             <Button
               label={t('operatorCheck.actions.pilots')}
-              icon={showPilots ? 'expand_less' : 'person_search'}
+              icon={showPilots ? 'expand_less' : 'people'}
               flat
               onClick={togglePilots}
               dataCy="operator-check-pilots"
