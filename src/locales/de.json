@@ -903,7 +903,7 @@
     "privacyConsent": "Mit der Anmeldung akzeptieren Sie die <1>Datenschutzerklärung</1>."
   },
   "privacy": {
-    "title": "Datenschutz-Einstellungen",
+    "title": "Aufbewahrungsdauer",
     "privacyPolicyUrl": "Link zur Datenschutzerklärung",
     "privacyPolicyUrlHelp": "Wird auf der Anmeldeseite und im Footer angezeigt.",
     "movementRetentionDays": "Aufbewahrungsdauer Bewegungen (Tage)",
@@ -930,6 +930,46 @@
     "saved": "Gespeichert",
     "retentionIntro": "Ohne Angabe bewahrt Flightbox die Daten unbegrenzt auf. Legen Sie deshalb für alle eine Dauer fest. Ältere Daten werden in der Nacht nach dem Speichern endgültig entfernt.",
     "retentionRequired": "Geben Sie mindestens 1 Tag ein."
+  },
+  "privacyPolicy": {
+    "title": "Datenschutzerklärung",
+    "loadFailed": "Die Datenschutzerklärung konnte nicht geladen werden. Bitte laden Sie die Seite neu.",
+    "notPublished": "Der Flugplatz hat noch keine Datenschutzerklärung veröffentlicht.",
+    "elsewhere": "Zur Datenschutzerklärung des Flugplatzes",
+    "germanOnly": "Diese Datenschutzerklärung gibt es nur auf Deutsch.",
+    "openPage": "Seite ansehen",
+    "status": {
+      "none": "Zurzeit ist keine Datenschutzerklärung verlinkt. Erstellen Sie hier in wenigen Minuten eine passende.",
+      "own": "Zurzeit verlinkt:",
+      "flightbox": "Ihre Datenschutzerklärung ist veröffentlicht und verlinkt."
+    },
+    "source": {
+      "flightbox": "Von Flightbox erstellen lassen (empfohlen)",
+      "flightboxDescription": "Passt zu Ihren Einstellungen und bleibt aktuell. Sie ergänzen nur wenige Angaben.",
+      "own": "Eigene Datenschutzerklärung verlinken",
+      "ownDescription": "Wenn Sie selbst einen Text für Flightbox geschrieben haben."
+    },
+    "operator": "Betreiber des Flugplatzes",
+    "operatorHelp": "Wer für den Datenschutz verantwortlich ist, z. B. der Verein oder die Genossenschaft.",
+    "address": "Adresse",
+    "email": "E-Mail für Datenschutzfragen",
+    "emailHelp": "Wird veröffentlicht.",
+    "customs": "Nutzen Sie Customs für Zollanmeldungen?",
+    "additions": "Ergänzungen (optional)",
+    "additionsHelp": "Falls Sie Daten aus Flightbox auch anderweitig verwenden. Erscheint als eigener Abschnitt.",
+    "showPreview": "Vorschau anzeigen",
+    "hidePreview": "Vorschau schliessen",
+    "publish": "Veröffentlichen",
+    "published": "Veröffentlicht!",
+    "publishFailed": "Die Datenschutzerklärung konnte nicht veröffentlicht werden. Bitte versuchen Sie es erneut.",
+    "retentionMissing": "Legen Sie zuerst oben die Aufbewahrungsdauer fest und speichern Sie sie.",
+    "outdated": "Der Standardtext wurde angepasst. Bitte prüfen Sie die Vorschau und veröffentlichen Sie die neue Fassung. Bis dahin gilt die bisherige.",
+    "ownConfirmation": "Diese Datenschutzerklärung beschreibt die Datenbearbeitung in Flightbox und, falls genutzt, in Customs.",
+    "errors": {
+      "required": "Bitte ausfüllen",
+      "email": "Geben Sie eine gültige E-Mail-Adresse ein",
+      "url": "Geben Sie einen vollständigen Link ein, z. B. https://www.example.ch/datenschutz"
+    }
   },
   "ppr": {
     "title": "PPR-Anfrage",
