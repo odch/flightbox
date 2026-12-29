@@ -4,6 +4,7 @@ import {setMovementRetentionDays} from '../modules/settings/movementRetentionDay
 import {setMessageRetentionDays} from '../modules/settings/messageRetentionDays';
 import {loadPprSettings, savePprSettings} from '../modules/ppr';
 import PrivacySettingsForm from '../components/PrivacySettingsForm';
+import {privacyPolicyFacts} from '../components/PrivacyPolicy/facts';
 import {RootState} from '../modules';
 
 const mapStateToProps = (state: RootState) => ({
@@ -11,6 +12,8 @@ const mapStateToProps = (state: RootState) => ({
   movementRetentionDays: state.settings.movementRetentionDays,
   messageRetentionDays: state.settings.messageRetentionDays,
   pprSettings: state.ppr.settings,
+  facts: privacyPolicyFacts(),
+  customsAvailable: state.customs.available,
 });
 
 const mapActionCreators = {

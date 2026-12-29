@@ -1066,7 +1066,8 @@ rejected. Admins can revoke an approval with a reason; the pilot gets it by e-ma
 blocked days, the address) until an admin clicks "Bearbeiten".
 In the privacy tab ("Datenschutz"), which is shown when `privacySettings` or `ppr` is on, admins set how many days
 after the planned date requests are deleted (a whole number from 1 to 3650, stored at `/settings/ppr/retentionDays`).
-As for movements and messages, nothing is deleted while no value is set.
+As for movements and messages, nothing is deleted while no value is set. Where `privacySettings` is on, the form
+is saved only with a value for each of them.
 
 Example: `true` in `environments.test`, next to `appUrl`
 

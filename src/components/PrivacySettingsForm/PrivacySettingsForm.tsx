@@ -6,6 +6,8 @@ import FieldSet from '../wizards/FieldSet';
 import LabeledBox from '../LabeledBox';
 import Button from '../Button';
 import styled from 'styled-components';
+import type { PrivacyPolicyFacts } from '../PrivacyPolicy/facts';
+import KeepFocus from '../KeepFocus';
 
 const FieldGroup = styled.div`
   margin-bottom: 1.5em;
@@ -19,9 +21,15 @@ const FieldGroup = styled.div`
   }
 `;
 
+const Intro = styled.p`
+  line-height: 1.4;
+  margin-bottom: 1.5em;
+`;
+
 const HelpText = styled.p`
   color: #666;
   font-size: 0.9em;
+  line-height: 1.4;
   margin: 0.25em 0 0 0;
 `;
 
@@ -59,13 +67,17 @@ interface PrivacySettingsFormProps {
   privacyEnabled?: boolean;
   pprEnabled?: boolean;
   pprSettings?: PprSettingsProps;
+  facts?: Pick<PrivacyPolicyFacts, 'members' | 'invoices'>;
+  customsAvailable?: boolean;
   loadPprSettings?: () => void;
   savePprSettings?: (settings: { retentionDays: number | null }) => void;
 }
 
+// Nothing is deleted while a retention period is not set, so with the privacy
+// settings all of them are required
 function PrivacySettingsForm(props: PrivacySettingsFormProps) {
   const { t } = useTranslation();
-  const { privacyEnabled = true, pprEnabled = false, pprSettings } = props;
+  const { privacyEnabled = true, pprEnabled = false, pprSettings, facts, customsAvailable } = props;
   // Only once loaded, so a failed load can't overwrite the stored value
   const pprReady = !!(pprEnabled && pprSettings && pprSettings.loaded);
 
@@ -75,6 +87,18 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // What functions/anonymizeMovements.js removes, as far as the aerodrome has it
+  const removedFields = [
+    'name',
+    'email',
+    'phone',
+    ...(facts?.members ? ['memberNr'] : []),
+    'immatriculation',
+    'remarks',
+    ...(facts?.invoices ? ['invoiceRecipient'] : []),
+    ...(customsAvailable ? ['customsLink'] : []),
+  ].map(field => t(`privacy.movementRetentionFields.${field}`)).join(', ');
 
   const initialValues = {
     privacyPolicyUrl: props.privacyPolicyUrl.url || '',
@@ -90,12 +114,22 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
   )) || (pprReady && pprSettings!.saving);
 
   const validate = (values: any) => {
-    const days = values.pprRetentionDays;
-    if (pprReady && days !== '' && days != null &&
-      !(Number.isInteger(days) && days >= 1 && days <= MAX_PPR_RETENTION_DAYS)) {
-      return { pprRetentionDays: t('privacy.pprRetentionDaysInvalid') };
+    const errors: Record<string, string> = {};
+    const isEmpty = (days: unknown) => days === '' || days == null;
+    if (privacyEnabled) {
+      ['movementRetentionDays', 'messageRetentionDays'].forEach(name => {
+        if (isEmpty(values[name]) || values[name] < 1) {
+          errors[name] = t('privacy.retentionRequired');
+        }
+      });
     }
-    return {};
+    const days = values.pprRetentionDays;
+    if (pprReady && (isEmpty(days)
+      ? privacyEnabled
+      : !(Number.isInteger(days) && days >= 1 && days <= MAX_PPR_RETENTION_DAYS))) {
+      errors.pprRetentionDays = t('privacy.pprRetentionDaysInvalid');
+    }
+    return errors;
   };
 
   const savePprRetention = (values: any) => {
@@ -147,6 +181,7 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
                 <HelpText>{t('privacy.privacyPolicyUrlHelp')}</HelpText>
               </FieldGroup>
 
+              <Intro>{t('privacy.retentionIntro')}</Intro>
               <FieldGroup>
                 <FieldSet gutter={false}>
                   <Field
@@ -158,6 +193,8 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
                   />
                 </FieldSet>
                 <HelpText>{t('privacy.movementRetentionDaysHelp')}</HelpText>
+                <HelpText>{t('privacy.movementRetentionRemoved', { fields: removedFields })}</HelpText>
+                <HelpText>{t('privacy.movementRetentionKept')}</HelpText>
               </FieldGroup>
 
               <FieldGroup>
@@ -193,14 +230,16 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
               </FieldGroup>
             )}
 
-            <Button
-              type="submit"
-              label={t('privacy.save')}
-              icon="save"
-              disabled={!dirty || saving}
-              loading={saving}
-              primary
-            />
+            <KeepFocus as="span">
+              <Button
+                type="submit"
+                label={t('privacy.save')}
+                icon="save"
+                disabled={!dirty || saving}
+                loading={saving}
+                primary
+              />
+            </KeepFocus>
           </form>
         )}
       </Form>
