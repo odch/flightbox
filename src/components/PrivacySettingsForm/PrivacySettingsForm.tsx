@@ -56,10 +56,8 @@ interface PprSettingsProps {
 }
 
 interface PrivacySettingsFormProps {
-  privacyPolicyUrl: { url: string | null; saving: boolean };
   movementRetentionDays: { days: number | null; saving: boolean };
   messageRetentionDays: { days: number | null; saving: boolean };
-  setPrivacyPolicyUrl: (url: string | null) => void;
   setMovementRetentionDays: (days: number | null) => void;
   setMessageRetentionDays: (days: number | null) => void;
   // The privacy settings (privacySettings) and the PPR retention (ppr) are
@@ -73,8 +71,8 @@ interface PrivacySettingsFormProps {
   savePprSettings?: (settings: { retentionDays: number | null }) => void;
 }
 
-// Nothing is deleted while a retention period is not set, so with the privacy
-// settings all of them are required
+// How long personal data is kept: nothing is deleted while a period is not
+// set, so with the privacy settings all of them are required
 function PrivacySettingsForm(props: PrivacySettingsFormProps) {
   const { t } = useTranslation();
   const { privacyEnabled = true, pprEnabled = false, pprSettings, facts, customsAvailable } = props;
@@ -101,14 +99,12 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
   ].map(field => t(`privacy.movementRetentionFields.${field}`)).join(', ');
 
   const initialValues = {
-    privacyPolicyUrl: props.privacyPolicyUrl.url || '',
     movementRetentionDays: props.movementRetentionDays.days != null ? props.movementRetentionDays.days : '',
     messageRetentionDays: props.messageRetentionDays.days != null ? props.messageRetentionDays.days : '',
     pprRetentionDays: pprReady && pprSettings!.retentionDays != null ? pprSettings!.retentionDays : '',
   };
 
   const saving = (privacyEnabled && (
-    props.privacyPolicyUrl.saving ||
     props.movementRetentionDays.saving ||
     props.messageRetentionDays.saving
   )) || (pprReady && pprSettings!.saving);
@@ -140,9 +136,6 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
   };
 
   const savePrivacySettings = (values: any) => {
-    const url = values.privacyPolicyUrl ? values.privacyPolicyUrl.trim() : null;
-    props.setPrivacyPolicyUrl(url || null);
-
     const movementDays = values.movementRetentionDays !== '' && values.movementRetentionDays != null
       ? parseInt(values.movementRetentionDays, 10)
       : null;
@@ -169,18 +162,6 @@ function PrivacySettingsForm(props: PrivacySettingsFormProps) {
         {({ handleSubmit, dirty }) => (
           <form onSubmit={handleSubmit}>
             {privacyEnabled && (<>
-              <FieldGroup>
-                <FieldSet gutter={false}>
-                  <Field
-                    name="privacyPolicyUrl"
-                    type="url"
-                    label={t('privacy.privacyPolicyUrl')}
-                    component={renderInputField}
-                  />
-                </FieldSet>
-                <HelpText>{t('privacy.privacyPolicyUrlHelp')}</HelpText>
-              </FieldGroup>
-
               <Intro>{t('privacy.retentionIntro')}</Intro>
               <FieldGroup>
                 <FieldSet gutter={false}>

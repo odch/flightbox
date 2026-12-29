@@ -4,6 +4,8 @@
 // lists, which change entry by entry and answer the whole list.
 import { noteRefusal } from '../../util/appApi';
 import {functionsUrl} from '../../util/functionsUrl';
+import type {PolicyDetailsAnswer, VisiblePrivacyPolicy} from './privacyPolicy/actions';
+import type {PrivacyPolicyDetails} from './privacyPolicy/types';
 
 const settingsUrl = (path: string) =>
   functionsUrl(`api/settings/${path}`);
@@ -78,4 +80,23 @@ export async function loadSettingList(path: string, field: string, token: string
 export async function changeSettingList(method: 'PUT' | 'DELETE', path: string, field: string, token: string): Promise<unknown[]> {
   const list = (await request(method, path, token))[field];
   return Array.isArray(list) ? list : [];
+}
+
+const PRIVACY_POLICY = 'privacy-policy';
+
+// The privacy policy Flightbox builds, as visitors get it: null unless it is
+// published and the aerodrome's link leads to it
+export async function loadVisiblePolicy(): Promise<VisiblePrivacyPolicy | null> {
+  return (await request('GET', PRIVACY_POLICY, null)).policy || null;
+}
+
+// The entries last published and the address of the page, admins only
+export async function loadPolicyDetails(token: string): Promise<PolicyDetailsAnswer> {
+  const { policy, url } = await request('GET', `${PRIVACY_POLICY}/details`, token);
+  return { policy: policy || null, url };
+}
+
+export async function publishPolicy(details: PrivacyPolicyDetails, token: string): Promise<PolicyDetailsAnswer> {
+  const { policy, url } = await request('PUT', PRIVACY_POLICY, token, details);
+  return { policy, url };
 }

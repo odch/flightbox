@@ -903,7 +903,7 @@
     "privacyConsent": "By logging in you accept the <1>privacy policy</1>."
   },
   "privacy": {
-    "title": "Privacy settings",
+    "title": "Retention periods",
     "privacyPolicyUrl": "Privacy policy link",
     "privacyPolicyUrlHelp": "Displayed on the login page and in the footer.",
     "movementRetentionDays": "Movement retention period (days)",
@@ -930,6 +930,46 @@
     "saved": "Saved",
     "retentionIntro": "Without a period, Flightbox keeps the data indefinitely. Therefore set one for each. Older data is removed for good in the night after you save.",
     "retentionRequired": "Enter at least 1 day."
+  },
+  "privacyPolicy": {
+    "title": "Privacy policy",
+    "loadFailed": "The privacy policy could not be loaded. Please reload the page.",
+    "notPublished": "The aerodrome has not published a privacy policy yet.",
+    "elsewhere": "Go to the aerodrome's privacy policy",
+    "germanOnly": "This privacy policy is available in German only.",
+    "openPage": "View page",
+    "status": {
+      "none": "No privacy policy is linked at the moment. Create a suitable one here in a few minutes.",
+      "own": "Currently linked:",
+      "flightbox": "Your privacy policy is published and linked."
+    },
+    "source": {
+      "flightbox": "Created by Flightbox (recommended)",
+      "flightboxDescription": "Matches your settings and stays up to date. You only add a few details.",
+      "own": "Link your own privacy policy",
+      "ownDescription": "If you have written a text for Flightbox yourself."
+    },
+    "operator": "Operator of the aerodrome",
+    "operatorHelp": "Who is responsible for data protection, e.g. the club or cooperative.",
+    "address": "Address",
+    "email": "Email for privacy questions",
+    "emailHelp": "Will be published.",
+    "customs": "Do you use Customs for customs declarations?",
+    "additions": "Additions (optional)",
+    "additionsHelp": "If you also use data from Flightbox elsewhere. Shown as a separate section, in German like the rest.",
+    "showPreview": "Show preview",
+    "hidePreview": "Close preview",
+    "publish": "Publish",
+    "published": "Published!",
+    "publishFailed": "The privacy policy could not be published. Please try again.",
+    "retentionMissing": "First set the retention periods above and save them.",
+    "outdated": "The standard text has changed. Please check the preview and publish the new version. The previous one applies until then.",
+    "ownConfirmation": "This privacy policy describes the data processing in Flightbox and, if used, in Customs.",
+    "errors": {
+      "required": "Please fill in",
+      "email": "Enter a valid email address",
+      "url": "Enter a complete link, e.g. https://www.example.ch/privacy"
+    }
   },
   "ppr": {
     "title": "PPR request",

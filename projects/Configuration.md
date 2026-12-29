@@ -1104,8 +1104,8 @@ counted in the database under hashes of the addresses (`/pprGuestRateLimits`), a
 Before setting the guest access token where `ppr` is on:
 
 * Set the SMTP settings (`/settings/emailSmtp`), as for the e-mail code login.
-* Set the link to the privacy policy in the privacy tab (shown with `privacySettings`): the login page links it, also
-  for the guest session.
+* Publish the privacy policy or set the link to an own one in the privacy tab (shown with `privacySettings`): the
+  login page links it, also for the guest session.
 * Set up the guest access (the guest access token) for the link with «Als Gast fortfahren». Renewing the token ends
   all guest sessions; links with the old token still show «Als Gast fortfahren», which then fails, so update the
   published links and QR codes right away.
