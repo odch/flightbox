@@ -116,6 +116,45 @@ describe('anonymizeMovements', () => {
     expect(arrivalUpdates['mov1/location']).toBeUndefined();
   });
 
+  it('removes the person from card payments older than the retention, not the payment', async () => {
+    mockRefData['/settings/movementRetentionDays'] = createValueSnapshot(730);
+    const old = Date.parse('2023-01-15T10:00:00.000Z');
+    const payment = {
+      amount: 2000,
+      currency: 'CHF',
+      method: 'checkout',
+      status: 'success',
+      refNr: '12345',
+      arrivalReference: 'mov1',
+      email: 'hans@example.com',
+      immatriculation: 'HBABC',
+      owner: 'uid1',
+      timestamp: old,
+    };
+    mockRefData['/card-payments'] = createSnapshot({
+      'pay1': payment,
+      'pay2': { amount: 1600, method: 'card', timestamp: old },
+      'recent': { ...payment, timestamp: Date.now() },
+      'done': { ...payment, anonymized: true },
+      'undated': { ...payment, timestamp: undefined },
+    });
+
+    const { scheduledAnonymizeMovements } = require('./anonymizeMovements');
+    await scheduledAnonymizeMovements();
+
+    expect(mockOrderByChild).toHaveBeenLastCalledWith('timestamp');
+    expect(typeof mockEndAt.mock.calls.at(-1)[0]).toBe('number');
+    expect(mockRef).toHaveBeenLastCalledWith('/card-payments');
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUpdate).toHaveBeenCalledWith({
+      'pay1/email': null,
+      'pay1/immatriculation': null,
+      'pay1/owner': null,
+      'pay1/anonymized': true,
+      'pay2/anonymized': true,
+    });
+  });
+
   it('should only null out PII fields that are present on the record', async () => {
     mockRefData['/settings/movementRetentionDays'] = createValueSnapshot(730);
 
