@@ -748,7 +748,9 @@ failed-precondition` (`already-paid`, `no-payment-due`, `fee-pending`, `fee-not-
 `checkout-failed`). Logs carry only the request id, uid, key, payment id, method, status and reason.
 
 `/card-payments` is closed to every client (`.read`/`.write` false); only the functions and the payment
-service write it, with the Admin SDK.
+service write it, with the Admin SDK. After `/settings/movementRetentionDays`, counted from the payment, the
+nightly job (`functions/anonymizeMovements.js`) removes the e-mail address, the registration and the owner of an
+entry; amount, references, method and status stay.
 
 #### Pilot app ####
 
