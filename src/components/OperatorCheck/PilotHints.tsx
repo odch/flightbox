@@ -11,7 +11,8 @@ const Wrapper = styled.div`
 
 const List = styled.ul`
   margin: 0;
-  padding: 0 0 0 1.2em;
+  padding: 0;
+  list-style: none;
 `;
 
 const Muted = styled.div`

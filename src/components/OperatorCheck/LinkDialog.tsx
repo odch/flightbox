@@ -31,7 +31,7 @@ export const candidateLabel = (t: Translate, candidate: LinkCandidate): string =
     immatriculation: candidate.immatriculation,
     type: t(movementTypeLabelKey(candidate.type)),
   });
-  return candidate.runway ? `${text} · ${t('operatorCheck.columns.runway')} ${candidate.runway}` : text;
+  return candidate.runway ? `${text} · ${t('operatorCheck.row.runway', {runway: candidate.runway})}` : text;
 };
 
 export const compatibleCandidates = (row: MatchRow, candidates: LinkCandidate[]): LinkCandidate[] => {

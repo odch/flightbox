@@ -48,7 +48,6 @@ describe('modules', () => {
     it('registers the movementDetections slice with its default state', () => {
       const state: any = createRootReducer()(undefined, {type: '@@INIT'});
       expect(state.movementDetections).toEqual(expect.objectContaining({
-        filter: 'open',
         day: {loading: false, data: null},
         returnTo: null,
         pendingRecord: null,

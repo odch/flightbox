@@ -590,7 +590,7 @@
   },
   "operatorCheck": {
     "title": "Abgleich mit Tracking-Daten",
-    "description": "Vergleicht die in Flightbox erfassten Bewegungen mit Starts und Landungen, die aus öffentlichen Tracking-Daten (ADS-B, FLARM/OGN) erkannt wurden.",
+    "description": "Vergleicht die per ADS-B und FLARM/OGN erkannten Starts und Landungen mit den Einträgen in Flightbox.",
     "previousDay": "Vorheriger Tag",
     "nextDay": "Nächster Tag",
     "chooseDay": "Tag wählen",
@@ -598,28 +598,39 @@
       "adsb": "ADS-B",
       "ogn": "OGN",
       "both": "ADS-B · OGN",
-      "window": "{{source}}: {{count}} erkannt · {{from}}–{{to}}",
-      "purged": "{{source}}: Daten gelöscht",
-      "missing": "{{source}}: keine Daten"
+      "purged": "Die {{source}}-Daten dieses Tages wurden gelöscht: Der Abgleich ist unvollständig.",
+      "missing": "Keine {{source}}-Daten für diesen Tag: Der Abgleich ist unvollständig.",
+      "windows": "Ausgewerteter Zeitraum: {{windows}}"
     },
-    "summary": "{{detected}} erkannt · {{matched}} übereinstimmend · {{missing}} fehlend · Abdeckung {{withDetection}} von {{recorded}} Flightbox-Bewegungen",
-    "filter": {
-      "open": "Offen",
-      "inClarification": "In Abklärung",
-      "done": "Erledigt",
-      "matching": "Übereinstimmend",
-      "all": "Alle",
-      "withCount": "{{label}} ({{count}})"
+    "nothingToCheck": "Nichts zu prüfen",
+    "section": {
+      "todo": {
+        "title": "Zu prüfen",
+        "hint": "Erkannt, aber in Flightbox nicht oder anders erfasst"
+      },
+      "waiting": {
+        "title": "In Abklärung",
+        "hint": "Pilot kontaktiert, noch nicht erledigt"
+      },
+      "matching": {
+        "title": "Stimmt überein",
+        "hint": "Erkannt und in Flightbox erfasst, Abweichungen sind markiert"
+      },
+      "closed": {
+        "title": "Kein Eintrag nötig",
+        "hint": "Von Hand geschlossen oder automatisch ausgenommen, z. B. Segelflug im Schlepp"
+      },
+      "notDetected": {
+        "title": "Nur in Flightbox",
+        "hint": "Erfasst, aber nicht erkannt: nicht jedes Flugzeug sendet ein Signal"
+      }
     },
     "columns": {
-      "kind": "Art",
-      "registration": "Immatrikulation",
-      "aircraftType": "Typ",
       "time": "Zeit",
-      "runway": "Piste",
-      "sector": "Sektor",
-      "source": "Quelle",
-      "status": "Status"
+      "aircraft": "Flugzeug",
+      "detected": "Erkannt",
+      "flightbox": "In Flightbox",
+      "actions": "Aktionen"
     },
     "kind": {
       "takeoff": "Abflug",
@@ -630,22 +641,19 @@
       "arrival": "Ankunft"
     },
     "row": {
-      "missing": "Nicht in Flightbox",
-      "countDiffers": "Flightbox: {{recorded}} Landungen · erkannt: {{detected}}",
-      "towMissing": "Schleppflugzeug: {{detected}} Landungen erkannt, keine in Flightbox",
+      "missing": "Fehlt",
       "notDetected": "Nicht erkannt",
-      "matched": "Erfasst: {{time}} · {{type}}",
       "linkLost": "Verknüpfte Bewegung nicht mehr gefunden",
       "reviewedBy": "{{email}} am {{date}} {{time}}",
       "reviewedAt": "am {{date}} {{time}}",
       "manualLink": "manuell verknüpft",
-      "recorded": "erfasst",
-      "superseded": "Nicht mehr erkannt (bereits bearbeitet)"
+      "superseded": "Nicht mehr erkannt",
+      "unknownAircraft": "Unbekannt",
+      "runway": "Piste {{runway}}",
+      "landings_one": "{{count}} Landung",
+      "landings_other": "{{count}} Landungen"
     },
     "deviation": {
-      "runway": "Flightbox: Piste {{recorded}} · erkannt: {{detected}}",
-      "route": "Flightbox: Route {{recorded}} · erkannt: {{detected}}",
-      "time": "Zeitdifferenz: {{minutes}} min",
       "partialTakeoff": "Start nicht erfasst",
       "partialLanding": "Landung nicht erfasst"
     },
@@ -676,7 +684,7 @@
     },
     "actions": {
       "record": "Erfassen",
-      "edit": "Bewegung bearbeiten",
+      "edit": "Bearbeiten",
       "link": "Verknüpfen",
       "contact": "Pilot kontaktiert",
       "addNote": "Notiz ergänzen",
@@ -726,7 +734,7 @@
       "linkAfterSave": "Die Bewegung wurde gespeichert, konnte aber nicht verknüpft werden. Bitte manuell verknüpfen."
     },
     "noData": "Für diesen Tag liegen keine Tracking-Daten vor.",
-    "empty": "Keine Einträge für diesen Filter.",
+    "empty": "Keine Starts oder Landungen an diesem Tag.",
     "attribution": "Enthält Daten von adsb.lol (ODbL) und dem Open Glider Network (ODbL)."
   },
   "csvImport": {

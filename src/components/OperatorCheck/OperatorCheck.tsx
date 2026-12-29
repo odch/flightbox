@@ -3,16 +3,16 @@ import styled from 'styled-components';
 import {useTranslation} from 'react-i18next';
 import LabeledBox from '../LabeledBox';
 import DeleteDialog from '../DeleteDialog';
+import MaterialIcon from '../MaterialIcon';
 import DescriptionText from '../AdminPage/DescriptionText';
 import DayNavigator from './DayNavigator';
-import SourcesLine from './SourcesLine';
-import SummaryLine from './SummaryLine';
-import FilterBar from './FilterBar';
+import {SourceWarnings, SourceWindows, hasSourceData} from './Sources';
+import Section from './Section';
+import {SECTIONS, rowsBySection} from './sections';
 import RowList from './RowList';
 import ContactDialog from './ContactDialog';
 import CloseDialog from './CloseDialog';
 import LinkDialog from './LinkDialog';
-import {filterCounts, filterRows} from './filterRows';
 import {detectionIdsOf} from './labels';
 import {
   ActionError,
@@ -20,7 +20,6 @@ import {
   LinkCandidatesState,
   PerformActionPayload,
   PilotsEntry,
-  RowFilter,
 } from '../../modules/movementDetections/types';
 
 const ErrorText = styled.p`
@@ -31,22 +30,28 @@ const Empty = styled.p`
   font-style: italic;
 `;
 
+const NothingToCheck = styled.p`
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0 0 1em 0;
+  font-weight: bold;
+`;
+
 const Attribution = styled.p`
-  margin: 1.5em 0 0 0;
+  margin: 0.75em 0 0 0;
   color: #888;
   font-size: 0.8em;
 `;
 
 export interface OperatorCheckProps {
   date: string;
-  filter: RowFilter;
   day: {loading: boolean; data: DayData | null};
   pendingActions: Record<string, true>;
   actionError: ActionError | null;
   pilots: Record<string, PilotsEntry>;
   linkCandidates: LinkCandidatesState;
   setDate: (date: string) => void;
-  setFilter: (filter: RowFilter) => void;
   performAction: (payload: PerformActionPayload) => void;
   loadPilots: (registration: string) => void;
   loadLinkCandidates: (date: string) => void;
@@ -62,7 +67,7 @@ const OperatorCheck = (props: OperatorCheckProps) => {
   const {t} = useTranslation();
   const [dialog, setDialog] = useState<{type: DialogType; rowId: string} | null>(null);
 
-  const {day, filter} = props;
+  const {day} = props;
   const data = day.data;
   const rows = data && data.match ? data.match.rows : undefined;
   const dialogRow = dialog && rows ? rows[dialog.rowId] : undefined;
@@ -91,12 +96,11 @@ const OperatorCheck = (props: OperatorCheckProps) => {
         ? <p>{t('common.loading')}</p>
         : <Empty>{t('operatorCheck.noData')}</Empty>;
     }
-    const entries = filterRows(rows, filter);
+    const sections = rowsBySection(rows);
+    const isEmpty = SECTIONS.every(name => sections[name].length === 0);
     return (
       <>
-        <SourcesLine sources={data.sources}/>
-        {data.match && data.match.summary && <SummaryLine summary={data.match.summary}/>}
-        <FilterBar filter={filter} counts={filterCounts(rows)} onChange={props.setFilter}/>
+        <SourceWarnings sources={data.sources}/>
         {props.actionError && (
           <ErrorText role="alert">
             {props.actionError.origin === 'linkAfterSave'
@@ -104,23 +108,31 @@ const OperatorCheck = (props: OperatorCheckProps) => {
               : t(`operatorCheck.errors.${props.actionError.code}`)}
           </ErrorText>
         )}
-        {entries.length === 0 ? (
-          <Empty>{t('operatorCheck.empty')}</Empty>
-        ) : (
-          <RowList
-            entries={entries}
-            pendingActions={props.pendingActions}
-            pilots={props.pilots}
-            onRecord={props.recordFromRow}
-            onEdit={props.editFromRow}
-            onLink={open('link')}
-            onContact={open('contact')}
-            onClose={open('close')}
-            onReopen={rowId => perform(rowId, {action: 'reopen'})}
-            onUnlink={open('unlink')}
-            onLoadPilots={props.loadPilots}
-          />
+        {isEmpty && <Empty>{t('operatorCheck.empty')}</Empty>}
+        {!isEmpty && sections.todo.length === 0 && hasSourceData(data.sources) && (
+          <NothingToCheck>
+            <MaterialIcon icon="done" size={20}/>
+            {t('operatorCheck.nothingToCheck')}
+          </NothingToCheck>
         )}
+        {SECTIONS.filter(name => sections[name].length > 0).map(name => (
+          <Section key={name} name={name} count={sections[name].length}>
+            <RowList
+              entries={sections[name]}
+              pendingActions={props.pendingActions}
+              pilots={props.pilots}
+              onRecord={props.recordFromRow}
+              onEdit={props.editFromRow}
+              onLink={open('link')}
+              onContact={open('contact')}
+              onClose={open('close')}
+              onReopen={rowId => perform(rowId, {action: 'reopen'})}
+              onUnlink={open('unlink')}
+              onLoadPilots={props.loadPilots}
+            />
+          </Section>
+        ))}
+        <SourceWindows sources={data.sources}/>
       </>
     );
   };
