@@ -1,6 +1,6 @@
 import React from 'react';
 import '../../i18n';
-import {renderWithTheme, screen, fireEvent} from '../../../test/renderWithTheme';
+import {renderWithTheme, screen, fireEvent, within} from '../../../test/renderWithTheme';
 import DayNavigator from './DayNavigator';
 
 describe('OperatorCheck', () => {
@@ -22,10 +22,23 @@ describe('OperatorCheck', () => {
       expect(screen.getByRole('button', {name: /Vorheriger Tag/})).not.toBeDisabled();
     });
 
-    it('shows the date', () => {
+    it('shows the date with its weekday', () => {
       renderWithTheme(<DayNavigator date="2026-07-13" onChange={jest.fn()} today="2026-07-14"/>);
-      expect(screen.getByText('13.07.2026')).toBeInTheDocument();
+      expect(screen.getByText('Mo, 13.07.2026')).toBeInTheDocument();
       expect(screen.getByRole('button', {name: /Nächster Tag/})).not.toBeDisabled();
+    });
+
+    it('chooses a day in the calendar', () => {
+      const onChange = jest.fn();
+      renderWithTheme(<DayNavigator date="2026-07-13" onChange={onChange} today="2026-07-14"/>);
+      expect(screen.queryByRole('grid')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', {name: /13\.07\.2026/}));
+      fireEvent.click(within(screen.getByRole('grid')).getByText('8'));
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith('2026-07-08');
+      expect(screen.queryByRole('grid')).toBeNull();
     });
   });
 });

@@ -593,6 +593,7 @@
     "description": "Compares the movements recorded in Flightbox with take-offs and landings detected from public tracking data (ADS-B, FLARM/OGN).",
     "previousDay": "Previous day",
     "nextDay": "Next day",
+    "chooseDay": "Choose day",
     "sources": {
       "adsb": "ADS-B",
       "ogn": "OGN",
