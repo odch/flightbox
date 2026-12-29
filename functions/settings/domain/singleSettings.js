@@ -150,4 +150,5 @@ module.exports = {
   MAX_RETENTION_DAYS,
   SINGLE_SETTINGS,
   settingValueOf,
+  retentionDaysFromStore,
 };

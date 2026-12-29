@@ -218,6 +218,9 @@ with it. All routes answer CORS requests from any origin.
 | `PUT`, `DELETE` | `/api/settings/read-access/<email>` | admin | Grants or revokes [read access](#read-access) |
 | `GET` | `/api/settings/<name>` | anyone, user or admin, by setting | A [setting with one value](#settings-with-one-value) |
 | `PUT` | `/api/settings/<name>` | admin | Changes a [setting with one value](#settings-with-one-value) |
+| `GET` | `/api/settings/privacy-policy` | anyone | The [privacy policy](#privacy-policy) Flightbox builds, while it is published |
+| `GET` | `/api/settings/privacy-policy/details` | admin | Its entries, also while an own policy is linked |
+| `PUT` | `/api/settings/privacy-policy` | admin | Publishes the [privacy policy](#privacy-policy) |
 | `GET` | `/api/settings/customs-self-declaration-emails` | admin | The [customs self-declaration](#customs) logins, see [setting lists](#setting-lists) |
 | `PUT`, `DELETE` | `/api/settings/customs-self-declaration-emails/<email>` | admin | Adds or removes one, see [setting lists](#setting-lists) |
 | `GET` | `/api/settings/invoice-recipients` | admin | The [invoice recipients](#invoice-recipients), see [setting lists](#setting-lists) |
@@ -1127,6 +1130,26 @@ changes them here. The movement API reads `/settings/lockDate` for the movement 
 Errors as for the [help text](#help-text): `400 invalid-argument` (`details.validationErrors` with the reason
 `required` or `invalid` for the field `value`, or `details.reason` `invalid-body`, `malformed-body` or
 `body-too-large`), `401 unauthenticated`, `403 permission-denied` (reason `admin-required`) and `500 internal`.
+
+#### Privacy policy ####
+
+Admins can have Flightbox build the aerodrome's privacy policy (privacy tab, shown with `privacySettings`). They enter
+what Flightbox cannot know; the text (`src/components/PrivacyPolicy`, German only) follows the project's configuration
+and the retention periods. It is shown on the public page `#/privacy` of the app. The entries are stored in
+`/settings/privacyPolicy`; publishing also sets `/settings/privacyPolicyUrl` to that page. An own link set there later
+(`privacy-policy-url` above) replaces the page and keeps the entries.
+
+A change of the standard text gets a new version (`TextV2.tsx` and so on): a published policy keeps the version it was
+published with until an admin publishes the new one.
+
+* `GET /api/settings/privacy-policy` (anyone): `200 {"policy": {...}}` with the entries and `retention` (the current
+  periods in days, `{"movements", "messages", "ppr"}`); `{"policy": null}` unless it is published and linked.
+* `GET /api/settings/privacy-policy/details` (admin): `200 {"policy", "linked", "url"}`; `url` is the address of the page.
+* `PUT /api/settings/privacy-policy` (admin) with `{"operator", "address", "email", "customs", "additions",
+  "textVersion"}`: publishes. `200` as the details; `409 failed-precondition` (reason `retention-required`, with the
+  `missing` ones) while a retention period is not set.
+
+Other errors as for the [help text](#help-text). The routes exist only where the generated project config has `appUrl`.
 
 #### Setting lists ####
 

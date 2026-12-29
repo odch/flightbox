@@ -15,6 +15,7 @@ const { createRtdbSettingStore } = require('../adapters/rtdbSettingStore');
 const { registerReadAccessRoutes } = require('./readAccessRoutes');
 const { registerSingleSettingRoutes } = require('./singleSettingRoutes');
 const { registerSettingListRoutes } = require('./settingListRoutes');
+const { registerPrivacyPolicyRoutes } = require('./privacyPolicyRoutes');
 const { loggableUid } = require('../../api/sessionIdentity');
 
 const HELP_TEXT_PATHS = ['/settings/help-text', '/api/settings/help-text'];
@@ -57,8 +58,9 @@ function putHelpText(store) {
  * text (at most 2000 characters, trimmed) or remove it (null or an empty
  * text); the answer is the stored text, as GET gives it. Also the list of
  * the logins with read access (readAccessRoutes.js), the settings with one
- * value (singleSettingRoutes.js) and the lists among the settings
- * (settingListRoutes.js). Firebase ID tokens only. Errors in the envelope
+ * value (singleSettingRoutes.js), the lists among the settings
+ * (settingListRoutes.js) and, where the app's address is known (`appUrl`),
+ * the privacy policy Flightbox builds (privacyPolicyRoutes.js). Firebase ID tokens only. Errors in the envelope
  * of functions/api/http/errors.js.
  */
 function registerSettingsRoutes(app, {
@@ -67,6 +69,8 @@ function registerSettingsRoutes(app, {
   authMode,
   sessions,
   now,
+  appUrl,
+  pprEnabled = false,
   helpTextStore = createRtdbHelpTextStore({ db }),
   readAccessStore = createRtdbReadAccessStore({ db }),
   settingStore = createRtdbSettingStore({ db }),
@@ -78,6 +82,9 @@ function registerSettingsRoutes(app, {
   registerReadAccessRoutes(app, { authenticate, requestId, store: readAccessStore });
   registerSingleSettingRoutes(app, { authenticate, requestId, store: settingStore });
   registerSettingListRoutes(app, { authenticate, requestId, store: settingStore });
+  if (typeof appUrl === 'string') {
+    registerPrivacyPolicyRoutes(app, { authenticate, requestId, store: settingStore, appUrl, pprEnabled, now });
+  }
 }
 
 module.exports = { registerSettingsRoutes, HELP_TEXT_PATHS };

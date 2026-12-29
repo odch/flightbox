@@ -28,6 +28,15 @@ describe('functions', () => {
       expect(db.ref).toHaveBeenCalledWith('/settings/lockDate');
     });
 
+    it('saves several values together', async () => {
+      const update = jest.fn(async () => undefined);
+      const store = createRtdbSettingStore({ db: () => ({ ref: () => ({ update }) }) });
+
+      await store.saveAll({ lockDate: 5, 'ppr/retentionDays': null });
+      expect(update).toHaveBeenCalledWith({ '/settings/lockDate': 5, '/settings/ppr/retentionDays': null });
+      await expect(store.saveAll({ '../admins': true })).rejects.toThrow();
+    });
+
     it('saves a value, null removing it', async () => {
       const db = fakeDb(5);
       const store = createRtdbSettingStore({ db: () => db });

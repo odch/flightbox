@@ -140,7 +140,7 @@ api.get(['/customs/availability', '/api/customs/availability'], fbAuth, async (r
 
 // Settings the web app reads and admins change through the API; their
 // database nodes are locked for clients (functions/settings).
-registerSettingsRoutes(api, sessionOptions)
+registerSettingsRoutes(api, {...sessionOptions, appUrl: projectConfig.appUrl, pprEnabled})
 
 // The aircraft register and the aerodromes the web app reads through the
 // API; their database nodes are locked for clients (functions/referenceData).
