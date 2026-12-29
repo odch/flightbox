@@ -151,7 +151,7 @@ const OperatorCheck = (props: OperatorCheckProps) => {
         <DeleteDialog
           question={t('operatorCheck.unlink.question')}
           confirmLabel={t('operatorCheck.unlink.confirm')}
-          confirmIcon="link_off"
+          confirmIcon="close"
           onConfirm={() => confirm(dialogRow.movement
             ? {action: 'unlink', movement: {type: dialogRow.movement.type, key: dialogRow.movement.key}}
             : {action: 'unlink'})}
