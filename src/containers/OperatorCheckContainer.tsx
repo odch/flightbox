@@ -7,7 +7,6 @@ import {
   performAction,
   recordFromRow,
   setDate,
-  setFilter,
   watchDayStart,
   watchDayStop,
 } from '../modules/movementDetections';
@@ -28,7 +27,6 @@ const OperatorCheckContainer = (props: OperatorCheckProps) => {
 
 const mapStateToProps = (state: RootState) => ({
   date: state.movementDetections.date,
-  filter: state.movementDetections.filter,
   day: state.movementDetections.day,
   pendingActions: state.movementDetections.pendingActions,
   actionError: state.movementDetections.actionError,
@@ -38,7 +36,6 @@ const mapStateToProps = (state: RootState) => ({
 
 const mapActionCreators = {
   setDate,
-  setFilter,
   performAction,
   loadPilots,
   loadLinkCandidates,

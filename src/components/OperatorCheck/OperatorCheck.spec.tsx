@@ -3,19 +3,18 @@ import '../../i18n';
 import {renderWithTheme, screen, fireEvent, within} from '../../../test/renderWithTheme';
 import OperatorCheck, {OperatorCheckProps} from './OperatorCheck';
 import {DATE, dayData, rows} from '../../modules/movementDetections/testFixtures';
+import {DayData} from '../../modules/movementDetections/types';
 
 jest.mock('scroll-into-view', () => jest.fn());
 
 const makeProps = (overrides: Partial<OperatorCheckProps> = {}): OperatorCheckProps => ({
   date: DATE,
-  filter: 'open',
   day: {loading: false, data: dayData},
   pendingActions: {},
   actionError: null,
   pilots: {},
   linkCandidates: {date: null, loading: false, data: []},
   setDate: jest.fn(),
-  setFilter: jest.fn(),
   performAction: jest.fn(),
   loadPilots: jest.fn(),
   loadLinkCandidates: jest.fn(),
@@ -26,7 +25,15 @@ const makeProps = (overrides: Partial<OperatorCheckProps> = {}): OperatorCheckPr
   ...overrides,
 });
 
-const rowCount = () => screen.queryAllByTestId('operator-check-row').length;
+const toggleSection = (name: RegExp) => fireEvent.click(screen.getByRole('button', {name}));
+
+const sectionTexts = () => screen.getAllByRole('heading', {level: 3})
+  .map(heading => heading.textContent);
+
+const withRows = (names: string[], sources = dayData.sources): DayData => ({
+  sources,
+  match: {rows: Object.fromEntries(names.map(name => [name, rows[name]]))},
+});
 
 describe('OperatorCheck', () => {
   describe('OperatorCheck', () => {
@@ -41,7 +48,7 @@ describe('OperatorCheck', () => {
     it('shows title, description and attribution', () => {
       renderWithTheme(<OperatorCheck {...makeProps()}/>);
       expect(screen.getByText('Abgleich mit Tracking-Daten')).toBeInTheDocument();
-      expect(screen.getByText(/Vergleicht die in Flightbox erfassten Bewegungen/)).toBeInTheDocument();
+      expect(screen.getByText(/Vergleicht die per ADS-B und FLARM\/OGN erkannten Starts und Landungen/)).toBeInTheDocument();
       expect(screen.getByText('Enthält Daten von adsb.lol (ODbL) und dem Open Glider Network (ODbL).')).toBeInTheDocument();
     });
 
@@ -57,71 +64,53 @@ describe('OperatorCheck', () => {
       expect(screen.getByText(/Enthält Daten von adsb.lol/)).toBeInTheDocument();
     });
 
-    it('shows the summary in German', () => {
+    it('shows the rows in sections, whose counts add up', () => {
       renderWithTheme(<OperatorCheck {...makeProps()}/>);
-      expect(screen.getByTestId('operator-check-summary')).toHaveTextContent(
-        '9 erkannt · 3 übereinstimmend · 4 fehlend · Abdeckung 3 von 4 Flightbox-Bewegungen'
-      );
+      const texts = sectionTexts();
+      expect(texts).toHaveLength(5);
+      expect(texts[0]).toMatch(/^4Zu prüfen/);
+      expect(texts[1]).toMatch(/^1In Abklärung/);
+      expect(texts[2]).toMatch(/^2Stimmt überein/);
+      expect(texts[3]).toMatch(/^3Kein Eintrag nötig/);
+      expect(texts[4]).toMatch(/^1Nur in Flightbox/);
+      expect(texts.reduce((sum, text) => sum + parseInt(text!, 10), 0)).toBe(Object.keys(rows).length);
     });
 
-    it('shows the sources line', () => {
+    it('opens only the sections that need work, their rows sorted by time', () => {
       renderWithTheme(<OperatorCheck {...makeProps()}/>);
-      const items = within(screen.getByTestId('operator-check-sources')).getAllByRole('listitem')
-        .map(item => item.textContent);
-      expect(items).toEqual(['ADS-B: 47 erkannt · 02:00–24:00', 'OGN: keine Daten']);
+      const kindsIn = (name: string) => within(screen.getByTestId(`operator-check-section-${name}`))
+        .queryAllByTestId('operator-check-row').map(row => row.getAttribute('data-kind'));
+      expect(kindsIn('todo')).toEqual(['missing', 'missing', 'count_differs', 'missing']);
+      expect(kindsIn('waiting')).toEqual(['missing']);
+      ['matching', 'closed', 'notDetected'].forEach(name => expect(kindsIn(name)).toEqual([]));
+
+      const toggle = screen.getByRole('button', {name: /Nur in Flightbox/});
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(kindsIn('notDetected')).toEqual(['not_detected']);
+      fireEvent.click(toggle);
+      expect(kindsIn('notDetected')).toEqual([]);
     });
 
-    it('shows purged sources and partial OGN windows', () => {
-      const data = {
-        ...dayData,
-        sources: {
-          adsb: {count: 3, purgedAt: 1},
-          ogn: {
-            count: 5,
-            coverage: {startAt: '2026-07-13T21:31:05.000Z', endAt: '2026-07-14T19:31:05.000Z'},
-          },
-        },
-      };
+    it('says when there is nothing to check and leaves out empty sections', () => {
+      const data = withRows(['m_departure_-Ndep2']);
       renderWithTheme(<OperatorCheck {...makeProps({day: {loading: false, data}})}/>);
-      const items = within(screen.getByTestId('operator-check-sources')).getAllByRole('listitem')
-        .map(item => item.textContent);
-      expect(items).toEqual(['ADS-B: Daten gelöscht', 'OGN: 5 erkannt · 23:31–21:31']);
+      expect(screen.getByText('Nichts zu prüfen')).toBeInTheDocument();
+      expect(sectionTexts()).toHaveLength(1);
     });
 
-    it('lists the rows of the filter, sorted by time', () => {
-      renderWithTheme(<OperatorCheck {...makeProps()}/>);
-      expect(screen.getAllByTestId('operator-check-row').map(row => row.getAttribute('data-kind')))
-        .toEqual(['missing', 'missing', 'count_differs', 'missing']);
-    });
-
-    it('shows the filter counts and changes the filter', () => {
-      const props = makeProps();
-      renderWithTheme(<OperatorCheck {...props}/>);
-      expect(screen.getByText('Offen (4)')).toBeInTheDocument();
-      expect(screen.getByText('In Abklärung (1)')).toBeInTheDocument();
-      expect(screen.getByText('Erledigt (2)')).toBeInTheDocument();
-      expect(screen.getByText('Übereinstimmend (2)')).toBeInTheDocument();
-      fireEvent.click(screen.getByText('Alle'));
-      expect(props.setFilter).toHaveBeenCalledWith('all');
-    });
-
-    it('shows not detected and superseded rows in "Alle" only', () => {
-      renderWithTheme(<OperatorCheck {...makeProps({filter: 'all'})}/>);
-      expect(rowCount()).toBe(11);
-      expect(screen.getByText('Nicht erkannt')).toBeInTheDocument();
-      expect(screen.getByText('Nicht mehr erkannt (bereits bearbeitet)')).toBeInTheDocument();
-    });
-
-    it('says when no row matches the filter', () => {
-      const data = {...dayData, match: {...dayData.match, rows: {'m_departure_-Ndep2': rows['m_departure_-Ndep2']}}};
+    it('does not say so without any tracking data', () => {
+      const data = withRows(['n_arrival_-Narr4'], {adsb: {purgedAt: 1}});
       renderWithTheme(<OperatorCheck {...makeProps({day: {loading: false, data}})}/>);
-      expect(screen.getByText('Keine Einträge für diesen Filter.')).toBeInTheDocument();
+      expect(screen.queryByText('Nichts zu prüfen')).toBeNull();
+      expect(screen.getAllByTestId('operator-check-source-warning')).toHaveLength(2);
     });
 
     it('renders a day without match and rows', () => {
       renderWithTheme(<OperatorCheck {...makeProps({day: {loading: false, data: {sources: dayData.sources}}})}/>);
-      expect(screen.getByText('Keine Einträge für diesen Filter.')).toBeInTheDocument();
-      expect(screen.queryByTestId('operator-check-summary')).toBeNull();
+      expect(screen.getByText('Keine Starts oder Landungen an diesem Tag.')).toBeInTheDocument();
+      expect(screen.queryByText('Nichts zu prüfen')).toBeNull();
     });
 
     it('shows an action error', () => {
@@ -155,14 +144,15 @@ describe('OperatorCheck', () => {
     it('edits the movement of a count differs row', () => {
       const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getByRole('button', {name: /Bewegung bearbeiten/}));
+      fireEvent.click(screen.getByRole('button', {name: /Bearbeiten/}));
       expect(props.editFromRow).toHaveBeenCalledWith('c_arrival_-Narr1');
     });
 
     it('contacts the pilot through the dialog', () => {
       const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getAllByRole('button', {name: /Pilot kontaktiert/})[0]);
+      fireEvent.click(screen.getAllByRole('button', {name: 'Weitere Aktionen'})[0]);
+      fireEvent.click(screen.getByRole('button', {name: /phone Pilot kontaktiert/}));
       fireEvent.change(screen.getByLabelText('Notiz'), {target: {value: 'Angerufen'}});
       fireEvent.click(screen.getByRole('button', {name: /Speichern/}));
 
@@ -177,7 +167,8 @@ describe('OperatorCheck', () => {
     it('closes a row through the dialog', () => {
       const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getAllByRole('button', {name: /expand_more Schliessen/})[1]);
+      fireEvent.click(screen.getAllByRole('button', {name: 'Weitere Aktionen'})[1]);
+      fireEvent.click(screen.getByRole('button', {name: /done Schliessen/}));
       fireEvent.click(screen.getByText('Fehlalarm'));
       fireEvent.click(screen.getByText('Falsches Flugzeug'));
       fireEvent.click(screen.getByRole('button', {name: /^done Schliessen$/}));
@@ -193,7 +184,8 @@ describe('OperatorCheck', () => {
     it('opens the link dialog, which loads the candidates', () => {
       const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getAllByRole('button', {name: /link Verknüpfen/})[0]);
+      fireEvent.click(screen.getAllByRole('button', {name: 'Weitere Aktionen'})[0]);
+      fireEvent.click(screen.getByRole('button', {name: /link Verknüpfen/}));
       expect(props.loadLinkCandidates).toHaveBeenCalledWith(DATE);
       expect(screen.getByText('Mit Bewegung verknüpfen')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', {name: 'Abbrechen'}));
@@ -201,9 +193,11 @@ describe('OperatorCheck', () => {
     });
 
     it('reopens a closed row', () => {
-      const props = makeProps({filter: 'done'});
+      const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getAllByRole('button', {name: /Wieder öffnen/})[0]);
+      toggleSection(/Kein Eintrag nötig/);
+      fireEvent.click(within(screen.getByTestId('operator-check-section-closed')).getAllByRole('button', {name: 'Weitere Aktionen'})[0]);
+      fireEvent.click(screen.getByRole('button', {name: /Wieder öffnen/}));
       expect(props.performAction).toHaveBeenCalledWith({
         action: 'reopen',
         detectionIds: ['ogn_flarm_dd0002_L_29712800'],
@@ -211,9 +205,10 @@ describe('OperatorCheck', () => {
     });
 
     it('unlinks a matched row after confirmation', () => {
-      const props = makeProps({filter: 'matching'});
+      const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getByRole('button', {name: 'Weitere Aktionen'}));
+      toggleSection(/Stimmt überein/);
+      fireEvent.click(within(screen.getByTestId('operator-check-section-matching')).getByRole('button', {name: 'Weitere Aktionen'}));
       fireEvent.click(screen.getByRole('button', {name: /Verknüpfung lösen/}));
 
       expect(screen.getByText('Soll die Verknüpfung mit der Flightbox-Bewegung gelöst werden?')).toBeInTheDocument();
@@ -227,9 +222,10 @@ describe('OperatorCheck', () => {
     });
 
     it('does not unlink when the confirmation is cancelled', () => {
-      const props = makeProps({filter: 'matching'});
+      const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getByRole('button', {name: 'Weitere Aktionen'}));
+      toggleSection(/Stimmt überein/);
+      fireEvent.click(within(screen.getByTestId('operator-check-section-matching')).getByRole('button', {name: 'Weitere Aktionen'}));
       fireEvent.click(screen.getByRole('button', {name: /Verknüpfung lösen/}));
       fireEvent.click(screen.getByRole('button', {name: 'Abbrechen'}));
       expect(props.performAction).not.toHaveBeenCalled();
@@ -238,7 +234,8 @@ describe('OperatorCheck', () => {
     it('loads the pilots of a registration', () => {
       const props = makeProps();
       renderWithTheme(<OperatorCheck {...props}/>);
-      fireEvent.click(screen.getAllByRole('button', {name: /Letzte Piloten/})[0]);
+      fireEvent.click(screen.getAllByRole('button', {name: 'Weitere Aktionen'})[0]);
+      fireEvent.click(screen.getByRole('button', {name: /Letzte Piloten/}));
       expect(props.loadPilots).toHaveBeenCalledWith('HBXYZ');
     });
 
