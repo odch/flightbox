@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 import LabeledBox from '../LabeledBox';
 import SingleSelect from '../SingleSelect';
+import CustomsSyncStatus from '../CustomsSyncStatus';
 import type { PrivacyPolicyFacts } from '../PrivacyPolicy/facts';
+import type { CustomsSyncStatus as SyncStatus } from '../../modules/settings/customsSyncStatus';
 import type { PrivacyPolicyState } from '../../modules/settings/privacyPolicy/reducer';
 import type { PrivacyPolicyDetails, RetentionPeriods } from '../../modules/settings/privacyPolicy/types';
 import GeneratedPolicyForm from './GeneratedPolicyForm';
@@ -39,6 +41,8 @@ export interface PrivacyPolicyFormProps {
   retention: RetentionPeriods;
   facts: PrivacyPolicyFacts;
   customsAvailable?: boolean;
+  // Of the last push of the link to the customs app, if there was one
+  customsSyncStatus?: SyncStatus;
   loadPrivacyPolicyDetails: () => void;
   publishPrivacyPolicy: (details: PrivacyPolicyDetails) => void;
   setPrivacyPolicyUrl: (url: string | null) => void;
@@ -97,6 +101,9 @@ const PrivacyPolicyForm = (props: PrivacyPolicyFormProps) => {
         {linked === 'own' && <p>{t('privacyPolicy.status.own')} {link}</p>}
         {linked === 'flightbox' && <p>{t('privacyPolicy.status.flightbox')} {link}</p>}
       </Status>
+
+      {/* Only a failure needs the admin */}
+      {props.customsSyncStatus?.status === 'error' && <CustomsSyncStatus status={props.customsSyncStatus}/>}
 
       <Choice>
         <SingleSelect

@@ -2,7 +2,7 @@ import React from 'react';
 import { renderWithTheme, fireEvent } from '../../../test/renderWithTheme';
 
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: key => key }),
+  useTranslation: () => ({ t: key => key, i18n: { language: 'de' } }),
   initReactI18next: { type: '3rdParty', init: () => undefined },
 }));
 
@@ -103,5 +103,16 @@ describe('PrivacyPolicyForm', () => {
     type('privacyPolicyUrl', '');
     fireEvent.click(cy('own-privacy-policy-save'));
     expect(props.setPrivacyPolicyUrl).toHaveBeenCalledWith(null);
+  });
+
+  it('tells only when the link could not be pushed to Customs', () => {
+    const timestamp = '2026-12-30T10:00:00.000Z';
+    const shown = () => !!document.querySelector('[role=alert]');
+
+    renderForm({ url: PAGE, stored: policy, customsSyncStatus: { status: 'ok', timestamp } });
+    expect(shown()).toBe(false);
+
+    renderForm({ url: PAGE, stored: policy, customsSyncStatus: { status: 'error', timestamp, httpStatus: 500 } });
+    expect(shown()).toBe(true);
   });
 });

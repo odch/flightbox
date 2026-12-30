@@ -2,8 +2,8 @@ export const CUSTOMS_SYNC_STATUS_LOADED = 'CUSTOMS_SYNC_STATUS_LOADED' as const;
 export const RELOAD_CUSTOMS_SYNC_STATUS = 'RELOAD_CUSTOMS_SYNC_STATUS' as const;
 
 // Written by the Cloud Functions that push data to the customs declaration
-// app (see functions/customs/syncToCustoms.js), one entry per pushed list.
-export type CustomsSyncStatusKey = 'selfDeclarationEmails' | 'invoiceRecipients';
+// app (see functions/customs/syncToCustoms.js), one entry per pushed list or value.
+export type CustomsSyncStatusKey = 'selfDeclarationEmails' | 'invoiceRecipients' | 'privacyPolicyUrl';
 
 export interface CustomsSyncStatus {
   status: 'ok' | 'error';

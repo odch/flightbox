@@ -538,8 +538,8 @@ Errors are JSON with an `error` message.
 * `GET /api/customs/availability` (user): `{"available": true}` when the customs settings are complete (access
   token, base URL and aerodrome), else `false`.
 
-Cloud Functions push lists maintained in the admin area to the customs app whenever they are written (`PUT`, the
-full list each time):
+Cloud Functions push what is maintained in the admin area to the customs app whenever it is written (`PUT`, a list in
+full each time):
 
 * `/settings/invoiceRecipients` → `/api/invoice-recipients`
 * `/settings/customsSelfDeclarationEmails` (tab "Zoll-Selbstdeklaration", shown when the project enables
@@ -547,10 +547,14 @@ full list each time):
   `/api/self-declaration-emails`: the logins whose declarations the customs app forwards without review by
   the aerodrome (only for aeroplanes below 2250 kg MTOW; the customs app decides this per declaration).
 * `/settings/aircrafts` → `/api/homebased-aircraft`
+* `/settings/privacyPolicyUrl` → `/api/privacy-policy-url` (`{"url": "..."}`, `null` removes it), where
+  `privacySettings` is on: the link the customs app shows before a declaration is submitted. Also pushed each time the
+  [privacy policy](#privacy-policy) built by Flightbox is published.
 
-For the first two, the outcome is stored in `/settings/customsSyncStatus/<invoiceRecipients|selfDeclarationEmails>`
-(`status` `ok` or `error`, `timestamp`, `rejected` entries, `httpStatus`) and shown on their admin tabs. A failed
-push is not retried automatically; the next change of the list pushes the whole list again.
+The outcome is stored in `/settings/customsSyncStatus/<invoiceRecipients|selfDeclarationEmails|privacyPolicyUrl>`
+(`status` `ok` or `error`, `timestamp`, `rejected` entries, `httpStatus`), not for the aircraft, and shown on their
+admin tabs (for the link only a failure). A failed push is not retried automatically; the next change of the list
+pushes the whole list again, and publishing the privacy policy again pushes the link again.
 
 #### Movement writes ####
 

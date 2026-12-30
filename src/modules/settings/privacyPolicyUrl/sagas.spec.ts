@@ -3,6 +3,7 @@ import * as actions from './actions';
 import * as sagas from './sagas';
 import {loadSettingValue} from '../settingsApi';
 import {saveSetting} from '../saveSetting';
+import {reloadCustomsSyncStatus} from '../customsSyncStatus/actions';
 import {error} from '../../../util/log';
 
 jest.mock('../../../util/firebase');
@@ -62,6 +63,7 @@ describe('modules', () => {
             expect(saved).toBe(actions.setPrivacyPolicyUrlSuccess);
             expect(loaded(URL)).toEqual(actions.privacyPolicyUrlLoaded(URL));
             expect(loaded(undefined)).toEqual(actions.privacyPolicyUrlLoaded(null));
+            expect(generator.next().value).toEqual(put(reloadCustomsSyncStatus()));
             expect(generator.next().done).toEqual(true);
           });
         });

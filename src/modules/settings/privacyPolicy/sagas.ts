@@ -7,6 +7,7 @@ import {
   publishPolicy,
 } from '../settingsApi';
 import {privacyPolicyUrlLoaded} from '../privacyPolicyUrl/actions';
+import {reloadCustomsSyncStatus} from '../customsSyncStatus/actions';
 import * as actions from './actions';
 
 // Public: visitors read it before they sign in
@@ -38,6 +39,8 @@ export function* publishPrivacyPolicy(action: ReturnType<typeof actions.publishP
     // Publishing makes the page the link of the aerodrome
     yield put(privacyPolicyUrlLoaded(answer.url));
     yield put(actions.publishPrivacyPolicySuccess(answer));
+    // The link is pushed to the customs app (functions/customs)
+    yield put(reloadCustomsSyncStatus());
   } catch (e) {
     error('Failed to publish the privacy policy', e);
     yield put(actions.publishPrivacyPolicyFailure());
