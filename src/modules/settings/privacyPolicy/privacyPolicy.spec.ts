@@ -2,6 +2,7 @@ import { call, put } from 'redux-saga/effects';
 import { getIdToken } from '../../../util/firebase';
 import { loadVisiblePolicy, publishPolicy } from '../settingsApi';
 import { privacyPolicyUrlLoaded } from '../privacyPolicyUrl/actions';
+import { reloadCustomsSyncStatus } from '../customsSyncStatus/actions';
 import * as actions from './actions';
 import reducer from './reducer';
 import * as sagas from './sagas';
@@ -33,6 +34,7 @@ describe('modules/settings/privacyPolicy', () => {
     expect(saga.next('token' as any).value).toEqual(call(publishPolicy, details, 'token'));
     expect(saga.next(answer as any).value).toEqual(put(privacyPolicyUrlLoaded(answer.url)));
     expect(saga.next().value).toEqual(put(actions.publishPrivacyPolicySuccess(answer)));
+    expect(saga.next().value).toEqual(put(reloadCustomsSyncStatus()));
   });
 
   it('keeps the entries and reports it when publishing fails', () => {

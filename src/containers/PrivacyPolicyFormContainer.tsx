@@ -15,6 +15,7 @@ const mapStateToProps = (state: RootState) => ({
   },
   facts: privacyPolicyFacts(),
   customsAvailable: state.customs.available,
+  customsSyncStatus: state.settings.customsSyncStatus.statuses.privacyPolicyUrl,
 });
 
 const mapActionCreators = {
