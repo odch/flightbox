@@ -5,7 +5,6 @@ import {MovementDetectionsState, OPERATOR_CHECK_PATH} from './types';
 
 export const initialState = (): MovementDetectionsState => ({
   date: defaultDate(),
-  filter: 'open',
   day: {loading: false, data: null},
   pendingActions: {},
   actionError: null,
@@ -54,8 +53,6 @@ export default function reducer(
         actionError: null,
         linkCandidates: {date: null, loading: false, data: []},
       };
-    case actions.SET_FILTER:
-      return {...state, filter: action.payload.filter};
     case actions.DAY_LOADED:
       return {...state, day: {loading: false, data: action.payload.data || null}};
     case actions.PERFORM_ACTION: {

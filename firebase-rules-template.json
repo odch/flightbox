@@ -38,6 +38,9 @@
         "timestamp"
       ]
     },
+    "card-payments": {
+      ".indexOn": ["timestamp"]
+    },
     "signInCodes": {
       ".indexOn": ["email"]
     },

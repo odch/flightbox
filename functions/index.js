@@ -120,8 +120,12 @@ try {
 if (privacyFunctionsEnabled) {
   const { scheduledAnonymizeMovements } = require('./anonymizeMovements');
   const { scheduledCleanupMessages } = require('./cleanupMessages');
+  const privacyPolicyUrlTrigger = require('./customs/privacyPolicyUrlTrigger');
   exports.scheduledAnonymizeMovements = scheduledAnonymizeMovements;
   exports.scheduledCleanupMessages = scheduledCleanupMessages;
+  // Admins set the link in the privacy settings
+  exports.updateCustomsPrivacyPolicyUrlOnUpdate = privacyPolicyUrlTrigger.updateCustomsPrivacyPolicyUrlOnUpdate;
+  exports.updateCustomsPrivacyPolicyUrlOnPublish = privacyPolicyUrlTrigger.updateCustomsPrivacyPolicyUrlOnPublish;
 }
 
 // Movement detection ("Abgleich"): only tenants whose generated config has

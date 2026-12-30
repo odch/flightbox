@@ -6,13 +6,11 @@ import {
   PendingRecord,
   PerformActionPayload,
   PilotHint,
-  RowFilter,
 } from './types';
 
 export const WATCH_DAY_START = 'MOVEMENT_DETECTIONS_WATCH_DAY_START' as const;
 export const WATCH_DAY_STOP = 'MOVEMENT_DETECTIONS_WATCH_DAY_STOP' as const;
 export const SET_DATE = 'MOVEMENT_DETECTIONS_SET_DATE' as const;
-export const SET_FILTER = 'MOVEMENT_DETECTIONS_SET_FILTER' as const;
 export const DAY_LOADED = 'MOVEMENT_DETECTIONS_DAY_LOADED' as const;
 export const PERFORM_ACTION = 'MOVEMENT_DETECTIONS_PERFORM_ACTION' as const;
 export const ACTION_SUCCEEDED = 'MOVEMENT_DETECTIONS_ACTION_SUCCEEDED' as const;
@@ -43,10 +41,6 @@ export function watchDayStop() {
 
 export function setDate(date: string) {
   return {type: SET_DATE, payload: {date}};
-}
-
-export function setFilter(filter: RowFilter) {
-  return {type: SET_FILTER, payload: {filter}};
 }
 
 export function dayLoaded(data: DayData | null) {
@@ -117,7 +111,6 @@ export type MovementDetectionsAction =
   | ReturnType<typeof watchDayStart>
   | ReturnType<typeof watchDayStop>
   | ReturnType<typeof setDate>
-  | ReturnType<typeof setFilter>
   | ReturnType<typeof dayLoaded>
   | ReturnType<typeof performAction>
   | ReturnType<typeof actionSucceeded>

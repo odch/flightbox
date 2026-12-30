@@ -29,6 +29,12 @@ function createRtdbSettingStore({ db = getDatabase } = {}) {
     async save(node, value) {
       await ref(node).set(value);
     },
+    // Several values at once ({<node>: value}), all or none
+    async saveAll(values) {
+      const updates = Object.fromEntries(Object.entries(values)
+        .map(([node, value]) => [pathOf(node), value]));
+      await db().ref().update(updates);
+    },
     // Applies `change(current)` in a transaction; `change` must be total
     // (it may first be called with a stale or empty value). Resolves with
     // the value stored afterwards.

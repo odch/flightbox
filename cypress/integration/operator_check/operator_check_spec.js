@@ -54,6 +54,9 @@ describe('operator check', () => {
     cy.logout();
     cy.login();
     expectDayRefused();
+    // Else the next test starts as the pilot: its visit of the admin area can
+    // come before the admin's flags are loaded, and leads to the start page
+    cy.logout();
   });
 
   it('shows no operator check tab and asks for no detections', () => {

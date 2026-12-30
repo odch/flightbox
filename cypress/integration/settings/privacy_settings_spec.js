@@ -37,11 +37,18 @@ describe('settings', () => {
 
       cy.visit('#/admin?tab=privacy');
 
-      cy.get('[data-cy=privacyPolicyUrl]').clear().type(POLICY_URL);
       cy.get('[data-cy=movementRetentionDays]').clear().type('365');
       cy.get('[data-cy=messageRetentionDays]').clear().type('90');
-      cy.get('form button[type=submit]').click();
-      cy.wait(['@saveUrl', '@saveMovementDays', '@saveMessageDays']);
+      cy.get('form button[type=submit]').first().click();
+      cy.wait(['@saveMovementDays', '@saveMessageDays']);
+
+      // An own policy instead of the one Flightbox builds
+      cy.get('[data-cy=privacyPolicySource-own]').click();
+      cy.get('[data-cy=privacyPolicyUrl]').clear().type(POLICY_URL);
+      cy.get('[data-cy=own-privacy-policy-save]').should('be.disabled');
+      cy.get('[data-cy=ownPolicyConfirmed]').check();
+      cy.get('[data-cy=own-privacy-policy-save]').click();
+      cy.wait('@saveUrl');
 
       cy.window().then(win => win.firebase.loadSetting('privacy-policy-url')).should('eq', POLICY_URL);
       cy.window().then(win => win.firebase.loadSetting('movement-retention-days')).should('eq', 365);

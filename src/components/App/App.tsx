@@ -15,6 +15,7 @@ import AdminPage from "../../containers/AdminPageContainer";
 import ArrivalPage from "../../containers/ArrivalPageContainer";
 import ArrivalPaymentPage from "../../containers/ArrivalPaymentPageContainer";
 import AerodromeStatusPage from '../../containers/AerodromeStatusPageContainer';
+import PrivacyPolicyPage from '../../containers/PrivacyPolicyPageContainer';
 import ProfilePage from '../../containers/ProfilePageContainer';
 import PprRequestPage from '../../containers/PprRequestPageContainer';
 import PprStatusList from '../../containers/PprStatusListContainer';
@@ -31,6 +32,8 @@ import type {PprAccess} from '../../modules/ppr/access';
 // guest access token (LoginPage).
 const publicPaths = () => [
   '/aerodrome-status',
+  // Linked on the login page, the footer and in the pilot app
+  '/privacy',
   // The status links in the pilots' emails
   ...(pprEnabled() ? ['/ppr/status/:key/:token'] : []),
 ];
@@ -132,6 +135,7 @@ const App = (props: any) => {
       <Route path="/message" element={<MessagePage/>}/>
       <Route path="/help" element={<HelpPage/>}/>
       <Route path="/aerodrome-status" element={<AerodromeStatusPage/>}/>
+      <Route path="/privacy" element={<PrivacyPolicyPage/>}/>
       {(typeof __CONF__ === 'undefined' || __CONF__.profileEnabled !== false) && <Route path="/profile" element={profilePage(props.auth)}/>}
       {pprEnabled() && <Route path="/ppr/new" element={pprRequestPage(pprAccess)}/>}
       {pprEnabled() && <Route path="/ppr" element={pprListPage(pprAccess)}/>}

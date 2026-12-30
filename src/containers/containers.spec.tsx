@@ -1062,7 +1062,6 @@ describe('movement changes of logins with read access', () => {
 describe('movement detection containers', () => {
   const mdState = {
     date: '2026-07-14',
-    filter: 'open',
     day: { loading: false, data: null },
     pendingActions: { a: true },
     actionError: null,
@@ -1098,7 +1097,6 @@ describe('movement detection containers', () => {
 
     const props = propsOf(Component);
     expect(props.date).toBe('2026-07-14');
-    expect(props.filter).toBe('open');
     expect(props.day).toBe(mdState.day);
     expect(props.pendingActions).toBe(mdState.pendingActions);
     expect(props.actionError).toBeNull();
@@ -1107,7 +1105,6 @@ describe('movement detection containers', () => {
 
     store.actions.length = 0;
     props.setDate('2026-07-13');
-    props.setFilter('all');
     props.performAction({ action: 'reopen', detectionIds: ['a'] });
     props.loadPilots('HBXYZ');
     props.loadLinkCandidates('2026-07-14');
@@ -1115,7 +1112,6 @@ describe('movement detection containers', () => {
     props.editFromRow('c_x');
     expect(store.actions.map(a => a.type)).toEqual([
       'MOVEMENT_DETECTIONS_SET_DATE',
-      'MOVEMENT_DETECTIONS_SET_FILTER',
       'MOVEMENT_DETECTIONS_PERFORM_ACTION',
       'MOVEMENT_DETECTIONS_LOAD_PILOTS',
       'MOVEMENT_DETECTIONS_LOAD_LINK_CANDIDATES',

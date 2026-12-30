@@ -47,6 +47,7 @@ const INDEXES = Object.freeze({
   aerodromes: ['name'],
   messages: ['negativeTimestamp'],
   status: ['timestamp'],
+  'card-payments': ['timestamp'],
   signInCodes: ['email'],
   centralSignInTokens: ['expiry'],
   webauthnChallenges: ['expiry'],

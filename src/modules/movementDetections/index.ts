@@ -5,7 +5,6 @@ export {
   watchDayStart,
   watchDayStop,
   setDate,
-  setFilter,
   performAction,
   loadPilots,
   loadLinkCandidates,
@@ -35,7 +34,6 @@ export type {
   PilotHint,
   PilotsEntry,
   Prefill,
-  RowFilter,
   SourceMeta,
 } from './types';
 

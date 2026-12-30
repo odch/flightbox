@@ -590,35 +590,47 @@
   },
   "operatorCheck": {
     "title": "Abgleich mit Tracking-Daten",
-    "description": "Vergleicht die in Flightbox erfassten Bewegungen mit Starts und Landungen, die aus öffentlichen Tracking-Daten (ADS-B, FLARM/OGN) erkannt wurden.",
+    "description": "Vergleicht die per ADS-B und FLARM/OGN erkannten Starts und Landungen mit den Einträgen in Flightbox.",
     "previousDay": "Vorheriger Tag",
     "nextDay": "Nächster Tag",
+    "chooseDay": "Tag wählen",
     "sources": {
       "adsb": "ADS-B",
       "ogn": "OGN",
       "both": "ADS-B · OGN",
-      "window": "{{source}}: {{count}} erkannt · {{from}}–{{to}}",
-      "purged": "{{source}}: Daten gelöscht",
-      "missing": "{{source}}: keine Daten"
+      "purged": "Die {{source}}-Daten dieses Tages wurden gelöscht: Der Abgleich ist unvollständig.",
+      "missing": "Keine {{source}}-Daten für diesen Tag: Der Abgleich ist unvollständig.",
+      "windows": "Ausgewerteter Zeitraum: {{windows}}"
     },
-    "summary": "{{detected}} erkannt · {{matched}} übereinstimmend · {{missing}} fehlend · Abdeckung {{withDetection}} von {{recorded}} Flightbox-Bewegungen",
-    "filter": {
-      "open": "Offen",
-      "inClarification": "In Abklärung",
-      "done": "Erledigt",
-      "matching": "Übereinstimmend",
-      "all": "Alle",
-      "withCount": "{{label}} ({{count}})"
+    "nothingToCheck": "Nichts zu prüfen",
+    "section": {
+      "todo": {
+        "title": "Zu prüfen",
+        "hint": "Erkannt, aber in Flightbox nicht oder anders erfasst"
+      },
+      "waiting": {
+        "title": "In Abklärung",
+        "hint": "Pilot kontaktiert, noch nicht erledigt"
+      },
+      "matching": {
+        "title": "Stimmt überein",
+        "hint": "Erkannt und in Flightbox erfasst, Abweichungen sind markiert"
+      },
+      "closed": {
+        "title": "Kein Eintrag nötig",
+        "hint": "Von Hand geschlossen oder automatisch ausgenommen, z. B. Segelflug im Schlepp"
+      },
+      "notDetected": {
+        "title": "Nur in Flightbox",
+        "hint": "Erfasst, aber nicht erkannt: nicht jedes Flugzeug sendet ein Signal"
+      }
     },
     "columns": {
-      "kind": "Art",
-      "registration": "Immatrikulation",
-      "aircraftType": "Typ",
       "time": "Zeit",
-      "runway": "Piste",
-      "sector": "Sektor",
-      "source": "Quelle",
-      "status": "Status"
+      "aircraft": "Flugzeug",
+      "detected": "Erkannt",
+      "flightbox": "In Flightbox",
+      "actions": "Aktionen"
     },
     "kind": {
       "takeoff": "Abflug",
@@ -629,22 +641,19 @@
       "arrival": "Ankunft"
     },
     "row": {
-      "missing": "Nicht in Flightbox",
-      "countDiffers": "Flightbox: {{recorded}} Landungen · erkannt: {{detected}}",
-      "towMissing": "Schleppflugzeug: {{detected}} Landungen erkannt, keine in Flightbox",
+      "missing": "Fehlt",
       "notDetected": "Nicht erkannt",
-      "matched": "Erfasst: {{time}} · {{type}}",
       "linkLost": "Verknüpfte Bewegung nicht mehr gefunden",
       "reviewedBy": "{{email}} am {{date}} {{time}}",
       "reviewedAt": "am {{date}} {{time}}",
       "manualLink": "manuell verknüpft",
-      "recorded": "erfasst",
-      "superseded": "Nicht mehr erkannt (bereits bearbeitet)"
+      "superseded": "Nicht mehr erkannt",
+      "unknownAircraft": "Unbekannt",
+      "runway": "Piste {{runway}}",
+      "landings_one": "{{count}} Landung",
+      "landings_other": "{{count}} Landungen"
     },
     "deviation": {
-      "runway": "Flightbox: Piste {{recorded}} · erkannt: {{detected}}",
-      "route": "Flightbox: Route {{recorded}} · erkannt: {{detected}}",
-      "time": "Zeitdifferenz: {{minutes}} min",
       "partialTakeoff": "Start nicht erfasst",
       "partialLanding": "Landung nicht erfasst"
     },
@@ -675,7 +684,7 @@
     },
     "actions": {
       "record": "Erfassen",
-      "edit": "Bewegung bearbeiten",
+      "edit": "Bearbeiten",
       "link": "Verknüpfen",
       "contact": "Pilot kontaktiert",
       "addNote": "Notiz ergänzen",
@@ -725,7 +734,7 @@
       "linkAfterSave": "Die Bewegung wurde gespeichert, konnte aber nicht verknüpft werden. Bitte manuell verknüpfen."
     },
     "noData": "Für diesen Tag liegen keine Tracking-Daten vor.",
-    "empty": "Keine Einträge für diesen Filter.",
+    "empty": "Keine Starts oder Landungen an diesem Tag.",
     "attribution": "Enthält Daten von adsb.lol (ODbL) und dem Open Glider Network (ODbL)."
   },
   "csvImport": {
@@ -894,11 +903,23 @@
     "privacyConsent": "Mit der Anmeldung akzeptieren Sie die <1>Datenschutzerklärung</1>."
   },
   "privacy": {
-    "title": "Datenschutz-Einstellungen",
+    "title": "Aufbewahrungsdauer",
     "privacyPolicyUrl": "Link zur Datenschutzerklärung",
     "privacyPolicyUrlHelp": "Wird auf der Anmeldeseite und im Footer angezeigt.",
     "movementRetentionDays": "Aufbewahrungsdauer Bewegungen (Tage)",
-    "movementRetentionDaysHelp": "Nach Ablauf werden personenbezogene Daten anonymisiert. Statistische Daten bleiben erhalten.",
+    "movementRetentionDaysHelp": "Nach Ablauf werden Bewegungen anonymisiert, nicht gelöscht.",
+    "movementRetentionRemoved": "Entfernt werden: {{fields}}.",
+    "movementRetentionFields": {
+      "name": "Name",
+      "email": "E-Mail",
+      "phone": "Telefon",
+      "memberNr": "Mitgliedernummer",
+      "immatriculation": "Immatrikulation",
+      "remarks": "Bemerkungen",
+      "invoiceRecipient": "Rechnungsempfänger",
+      "customsLink": "Verknüpfung zur Zollanmeldung"
+    },
+    "movementRetentionKept": "Erhalten bleiben: Datum, Zeit und Flugdauer, Flugzeugtyp, Kategorie und Gewicht (MTOW), Start- oder Zielort, Route, Piste, Flugart, Beförderungsschein, Anzahl Passagiere, Landungen und Durchstarts, Taxen und Zahlungsart.",
     "messageRetentionDays": "Aufbewahrungsdauer Nachrichten (Tage)",
     "messageRetentionDaysHelp": "Nach Ablauf werden Nachrichten gelöscht.",
     "pprRetentionDays": "Aufbewahrungsdauer PPR-Anfragen (Tage)",
@@ -906,7 +927,49 @@
     "pprRetentionDaysInvalid": "Geben Sie eine ganze Zahl von 1 bis 3650 ein.",
     "pprRetentionDaysSaveFailed": "Die Aufbewahrungsdauer der PPR-Anfragen konnte nicht gespeichert werden.",
     "save": "Speichern",
-    "saved": "Gespeichert"
+    "saved": "Gespeichert",
+    "retentionIntro": "Ohne Angabe bewahrt Flightbox die Daten unbegrenzt auf. Legen Sie deshalb für alle eine Dauer fest. Ältere Daten werden in der Nacht nach dem Speichern endgültig entfernt.",
+    "retentionRequired": "Geben Sie mindestens 1 Tag ein."
+  },
+  "privacyPolicy": {
+    "title": "Datenschutzerklärung",
+    "loadFailed": "Die Datenschutzerklärung konnte nicht geladen werden. Bitte laden Sie die Seite neu.",
+    "notPublished": "Der Flugplatz hat noch keine Datenschutzerklärung veröffentlicht.",
+    "elsewhere": "Zur Datenschutzerklärung des Flugplatzes",
+    "germanOnly": "Diese Datenschutzerklärung gibt es nur auf Deutsch.",
+    "openPage": "Seite ansehen",
+    "status": {
+      "none": "Zurzeit ist keine Datenschutzerklärung verlinkt. Erstellen Sie hier in wenigen Minuten eine passende.",
+      "own": "Zurzeit verlinkt:",
+      "flightbox": "Ihre Datenschutzerklärung ist veröffentlicht und verlinkt."
+    },
+    "source": {
+      "flightbox": "Von Flightbox erstellen lassen (empfohlen)",
+      "flightboxDescription": "Passt zu Ihren Einstellungen und bleibt aktuell. Sie ergänzen nur wenige Angaben.",
+      "own": "Eigene Datenschutzerklärung verlinken",
+      "ownDescription": "Wenn Sie selbst einen Text für Flightbox geschrieben haben."
+    },
+    "operator": "Betreiber des Flugplatzes",
+    "operatorHelp": "Wer für den Datenschutz verantwortlich ist, z. B. der Verein oder die Genossenschaft.",
+    "address": "Adresse",
+    "email": "E-Mail für Datenschutzfragen",
+    "emailHelp": "Wird veröffentlicht.",
+    "customs": "Nutzen Sie Customs für Zollanmeldungen?",
+    "additions": "Ergänzungen (optional)",
+    "additionsHelp": "Falls Sie Daten aus Flightbox auch anderweitig verwenden. Erscheint als eigener Abschnitt.",
+    "showPreview": "Vorschau anzeigen",
+    "hidePreview": "Vorschau schliessen",
+    "publish": "Veröffentlichen",
+    "published": "Veröffentlicht!",
+    "publishFailed": "Die Datenschutzerklärung konnte nicht veröffentlicht werden. Bitte versuchen Sie es erneut.",
+    "retentionMissing": "Legen Sie zuerst oben die Aufbewahrungsdauer fest und speichern Sie sie.",
+    "outdated": "Der Standardtext wurde angepasst. Bitte prüfen Sie die Vorschau und veröffentlichen Sie die neue Fassung. Bis dahin gilt die bisherige.",
+    "ownConfirmation": "Diese Datenschutzerklärung beschreibt die Datenbearbeitung in Flightbox und, falls genutzt, in Customs.",
+    "errors": {
+      "required": "Bitte ausfüllen",
+      "email": "Geben Sie eine gültige E-Mail-Adresse ein",
+      "url": "Geben Sie einen vollständigen Link ein, z. B. https://www.example.ch/datenschutz"
+    }
   },
   "ppr": {
     "title": "PPR-Anfrage",

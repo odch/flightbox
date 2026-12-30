@@ -26,7 +26,6 @@ describe('modules', () => {
       it('has an inert default state with yesterday as date', () => {
         expect(reducer(undefined, {type: '@@INIT'})).toEqual({
           date: addDays(dates.localDate(), -1),
-          filter: 'open',
           day: {loading: false, data: null},
           pendingActions: {},
           actionError: null,
@@ -86,10 +85,6 @@ describe('modules', () => {
           actionError: null,
           linkCandidates: {date: null, loading: false, data: []},
         });
-      });
-
-      it('SET_FILTER sets the filter', () => {
-        expect(reducer(withDay(), actions.setFilter('all')).filter).toBe('all');
       });
 
       it('DAY_LOADED stores the data', () => {

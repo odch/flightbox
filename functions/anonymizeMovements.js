@@ -21,6 +21,15 @@ const PII_FIELDS = [
   'privacyPolicyAcceptedAt',
 ];
 
+// Of a /card-payments entry (movements/domain/paymentOptions.js): with its
+// arrivalReference they would tell whose the anonymized arrival was. Amount,
+// references, method and status stay for the accounts.
+const CARD_PAYMENT_PII_FIELDS = [
+  'email',
+  'immatriculation',
+  'owner',
+];
+
 function getAnonymizationUpdates(snapshot, cutoffIso) {
   const updates = {};
 
@@ -36,6 +45,27 @@ function getAnonymizationUpdates(snapshot, cutoffIso) {
       if (val.paymentMethod && val.paymentMethod.invoiceRecipientName !== undefined) {
         updates[`${child.key}/paymentMethod/invoiceRecipientName`] = null;
       }
+      updates[`${child.key}/anonymized`] = true;
+    }
+  });
+
+  return updates;
+}
+
+// By the time of the payment, in milliseconds. Entries without one come first
+// in the query; their age is unknown, so they stay as they are.
+function getCardPaymentUpdates(snapshot, cutoffMs) {
+  const updates = {};
+
+  snapshot.forEach(child => {
+    const val = child.val();
+
+    if (typeof val.timestamp === 'number' && val.timestamp <= cutoffMs && !val.anonymized) {
+      CARD_PAYMENT_PII_FIELDS.forEach(field => {
+        if (val[field] !== undefined) {
+          updates[`${child.key}/${field}`] = null;
+        }
+      });
       updates[`${child.key}/anonymized`] = true;
     }
   });
@@ -92,6 +122,18 @@ exports.scheduledAnonymizeMovements = onSchedule(
 
     if (Object.keys(departureUpdates).length === 0 && Object.keys(arrivalUpdates).length === 0) {
       console.log('No movements to anonymize');
+    }
+
+    const cardPaymentsSnap = await db.ref('/card-payments')
+      .orderByChild('timestamp')
+      .endAt(cutoff.getTime())
+      .once('value');
+
+    const cardPaymentUpdates = getCardPaymentUpdates(cardPaymentsSnap, cutoff.getTime());
+
+    if (Object.keys(cardPaymentUpdates).length > 0) {
+      await db.ref('/card-payments').update(cardPaymentUpdates);
+      console.log(`Anonymized ${Object.keys(cardPaymentUpdates).filter(k => k.endsWith('/anonymized')).length} card payments`);
     }
   }
 );

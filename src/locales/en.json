@@ -590,35 +590,47 @@
   },
   "operatorCheck": {
     "title": "Check against tracking data",
-    "description": "Compares the movements recorded in Flightbox with take-offs and landings detected from public tracking data (ADS-B, FLARM/OGN).",
+    "description": "Compares the take-offs and landings detected by ADS-B and FLARM/OGN with the entries in Flightbox.",
     "previousDay": "Previous day",
     "nextDay": "Next day",
+    "chooseDay": "Choose day",
     "sources": {
       "adsb": "ADS-B",
       "ogn": "OGN",
       "both": "ADS-B · OGN",
-      "window": "{{source}}: {{count}} detected · {{from}}–{{to}}",
-      "purged": "{{source}}: data deleted",
-      "missing": "{{source}}: no data"
+      "purged": "The {{source}} data of this day has been deleted: the comparison is incomplete.",
+      "missing": "No {{source}} data for this day: the comparison is incomplete.",
+      "windows": "Period covered: {{windows}}"
     },
-    "summary": "{{detected}} detected · {{matched}} matching · {{missing}} missing · coverage {{withDetection}} of {{recorded}} Flightbox movements",
-    "filter": {
-      "open": "Open",
-      "inClarification": "In clarification",
-      "done": "Done",
-      "matching": "Matching",
-      "all": "All",
-      "withCount": "{{label}} ({{count}})"
+    "nothingToCheck": "Nothing to check",
+    "section": {
+      "todo": {
+        "title": "To check",
+        "hint": "Detected, but missing or different in Flightbox"
+      },
+      "waiting": {
+        "title": "In clarification",
+        "hint": "Pilot contacted, not settled yet"
+      },
+      "matching": {
+        "title": "Matching",
+        "hint": "Detected and recorded in Flightbox, differences are marked"
+      },
+      "closed": {
+        "title": "No entry needed",
+        "hint": "Closed by hand or exempt automatically, e.g. aerotowed gliders"
+      },
+      "notDetected": {
+        "title": "Only in Flightbox",
+        "hint": "Recorded, but not detected: not every aircraft sends a signal"
+      }
     },
     "columns": {
-      "kind": "Kind",
-      "registration": "Registration",
-      "aircraftType": "Type",
       "time": "Time",
-      "runway": "Runway",
-      "sector": "Sector",
-      "source": "Source",
-      "status": "Status"
+      "aircraft": "Aircraft",
+      "detected": "Detected",
+      "flightbox": "In Flightbox",
+      "actions": "Actions"
     },
     "kind": {
       "takeoff": "Departure",
@@ -629,22 +641,19 @@
       "arrival": "Arrival"
     },
     "row": {
-      "missing": "Not in Flightbox",
-      "countDiffers": "Flightbox: {{recorded}} landings · detected: {{detected}}",
-      "towMissing": "Tow plane: {{detected}} landings detected, none in Flightbox",
+      "missing": "Missing",
       "notDetected": "Not detected",
-      "matched": "Recorded: {{time}} · {{type}}",
       "linkLost": "Linked movement no longer found",
       "reviewedBy": "{{email}} on {{date}} {{time}}",
       "reviewedAt": "on {{date}} {{time}}",
       "manualLink": "linked manually",
-      "recorded": "recorded",
-      "superseded": "No longer detected (already handled)"
+      "superseded": "No longer detected",
+      "unknownAircraft": "Unknown",
+      "runway": "Runway {{runway}}",
+      "landings_one": "{{count}} landing",
+      "landings_other": "{{count}} landings"
     },
     "deviation": {
-      "runway": "Flightbox: runway {{recorded}} · detected: {{detected}}",
-      "route": "Flightbox: route {{recorded}} · detected: {{detected}}",
-      "time": "Time difference: {{minutes}} min",
       "partialTakeoff": "Take-off not recorded",
       "partialLanding": "Landing not recorded"
     },
@@ -675,7 +684,7 @@
     },
     "actions": {
       "record": "Record",
-      "edit": "Edit movement",
+      "edit": "Edit",
       "link": "Link",
       "contact": "Pilot contacted",
       "addNote": "Add note",
@@ -725,7 +734,7 @@
       "linkAfterSave": "The movement was saved but could not be linked. Please link it manually."
     },
     "noData": "There is no tracking data for this day.",
-    "empty": "No entries for this filter.",
+    "empty": "No take-offs or landings on this day.",
     "attribution": "Contains data from adsb.lol (ODbL) and the Open Glider Network (ODbL)."
   },
   "csvImport": {
@@ -894,11 +903,23 @@
     "privacyConsent": "By logging in you accept the <1>privacy policy</1>."
   },
   "privacy": {
-    "title": "Privacy settings",
+    "title": "Retention periods",
     "privacyPolicyUrl": "Privacy policy link",
     "privacyPolicyUrlHelp": "Displayed on the login page and in the footer.",
     "movementRetentionDays": "Movement retention period (days)",
-    "movementRetentionDaysHelp": "After expiry, personal data is anonymised. Statistical data is retained.",
+    "movementRetentionDaysHelp": "After expiry, movements are anonymised, not deleted.",
+    "movementRetentionRemoved": "Removed: {{fields}}.",
+    "movementRetentionFields": {
+      "name": "name",
+      "email": "email",
+      "phone": "phone",
+      "memberNr": "member number",
+      "immatriculation": "registration",
+      "remarks": "remarks",
+      "invoiceRecipient": "invoice recipient",
+      "customsLink": "link to the customs declaration"
+    },
+    "movementRetentionKept": "Kept: date, time and flight duration, aircraft type, category and weight (MTOW), place of departure or destination, route, runway, flight type, carriage voucher, number of passengers, landings and go-arounds, fees and payment method.",
     "messageRetentionDays": "Message retention period (days)",
     "messageRetentionDaysHelp": "After expiry, messages are deleted.",
     "pprRetentionDays": "PPR request retention period (days)",
@@ -906,7 +927,49 @@
     "pprRetentionDaysInvalid": "Enter a whole number from 1 to 3650.",
     "pprRetentionDaysSaveFailed": "The retention period of PPR requests could not be saved.",
     "save": "Save",
-    "saved": "Saved"
+    "saved": "Saved",
+    "retentionIntro": "Without a period, Flightbox keeps the data indefinitely. Therefore set one for each. Older data is removed for good in the night after you save.",
+    "retentionRequired": "Enter at least 1 day."
+  },
+  "privacyPolicy": {
+    "title": "Privacy policy",
+    "loadFailed": "The privacy policy could not be loaded. Please reload the page.",
+    "notPublished": "The aerodrome has not published a privacy policy yet.",
+    "elsewhere": "Go to the aerodrome's privacy policy",
+    "germanOnly": "This privacy policy is available in German only.",
+    "openPage": "View page",
+    "status": {
+      "none": "No privacy policy is linked at the moment. Create a suitable one here in a few minutes.",
+      "own": "Currently linked:",
+      "flightbox": "Your privacy policy is published and linked."
+    },
+    "source": {
+      "flightbox": "Created by Flightbox (recommended)",
+      "flightboxDescription": "Matches your settings and stays up to date. You only add a few details.",
+      "own": "Link your own privacy policy",
+      "ownDescription": "If you have written a text for Flightbox yourself."
+    },
+    "operator": "Operator of the aerodrome",
+    "operatorHelp": "Who is responsible for data protection, e.g. the club or cooperative.",
+    "address": "Address",
+    "email": "Email for privacy questions",
+    "emailHelp": "Will be published.",
+    "customs": "Do you use Customs for customs declarations?",
+    "additions": "Additions (optional)",
+    "additionsHelp": "If you also use data from Flightbox elsewhere. Shown as a separate section, in German like the rest.",
+    "showPreview": "Show preview",
+    "hidePreview": "Close preview",
+    "publish": "Publish",
+    "published": "Published!",
+    "publishFailed": "The privacy policy could not be published. Please try again.",
+    "retentionMissing": "First set the retention periods above and save them.",
+    "outdated": "The standard text has changed. Please check the preview and publish the new version. The previous one applies until then.",
+    "ownConfirmation": "This privacy policy describes the data processing in Flightbox and, if used, in Customs.",
+    "errors": {
+      "required": "Please fill in",
+      "email": "Enter a valid email address",
+      "url": "Enter a complete link, e.g. https://www.example.ch/privacy"
+    }
   },
   "ppr": {
     "title": "PPR request",

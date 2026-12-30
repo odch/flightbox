@@ -7,7 +7,6 @@ describe('modules', () => {
         expect(actions.watchDayStart()).toEqual({type: actions.WATCH_DAY_START});
         expect(actions.watchDayStop()).toEqual({type: actions.WATCH_DAY_STOP});
         expect(actions.setDate('2026-07-14')).toEqual({type: actions.SET_DATE, payload: {date: '2026-07-14'}});
-        expect(actions.setFilter('done')).toEqual({type: actions.SET_FILTER, payload: {filter: 'done'}});
         expect(actions.dayLoaded(null)).toEqual({type: actions.DAY_LOADED, payload: {data: null}});
         expect(actions.dayLoaded({sources: {}})).toEqual({type: actions.DAY_LOADED, payload: {data: {sources: {}}}});
       });
@@ -66,7 +65,7 @@ describe('modules', () => {
           .filter(([name, value]) => /^[A-Z_]+$/.test(name) && typeof value === 'string')
           .map(([, value]) => value);
         expect(new Set(types).size).toBe(types.length);
-        expect(types.length).toBe(19);
+        expect(types.length).toBe(18);
       });
     });
   });

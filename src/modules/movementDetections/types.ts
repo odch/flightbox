@@ -150,8 +150,6 @@ export interface RowPrefill {
   prefill?: Prefill;
 }
 
-export type RowFilter = 'open' | 'in_clarification' | 'done' | 'matching' | 'all';
-
 export type OperatorAction = 'contact' | 'close' | 'reopen' | 'link' | 'recorded' | 'unlink';
 
 export interface PerformActionPayload {
@@ -224,7 +222,6 @@ export interface ReturnTo {
 
 export interface MovementDetectionsState {
   date: string;
-  filter: RowFilter;
   day: { loading: boolean; data: DayData | null };
   pendingActions: Record<string, true>;
   actionError: ActionError | null;

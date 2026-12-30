@@ -1,11 +1,12 @@
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useTranslation} from 'react-i18next';
-import Button from '../Button';
+import Button from './CompactButton';
 import MaterialIcon from '../MaterialIcon';
 import {MatchRow} from '../../modules/movementDetections/types';
 import {editTargetOf} from '../../modules/movementDetections/selectors';
 import {detectionIdsOf} from './labels';
+import {CARDS} from './cardLayout';
 
 export type RowActionName = 'record' | 'edit' | 'link' | 'contact' | 'close' | 'reopen' | 'unlink';
 
@@ -47,16 +48,29 @@ export const availableActions = (row: MatchRow): RowActionName[] => {
   return list;
 };
 
-const Buttons = styled.div`
+// The action shown as a button; all others are in the menu.
+const PRIMARY_ACTIONS: RowActionName[] = ['record', 'edit'];
+
+const Wrapper = styled.div`
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25em 0.5em;
-  margin-top: 0.4em;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25em;
+
+  ${CARDS} {
+    position: relative;
+    justify-content: flex-start;
+  }
 `;
 
 const MenuWrapper = styled.div`
   position: relative;
-  display: inline-block;
+
+  /* The menu of a card starts at the card, not at the toggle, so that it
+     fits on small screens */
+  ${CARDS} {
+    position: static;
+  }
 `;
 
 const MenuToggle = styled.button`
@@ -64,22 +78,47 @@ const MenuToggle = styled.button`
   background: none;
   cursor: pointer;
   color: #666;
-  padding: 0.2em;
+  padding: 4px;
+  border-radius: 2px;
+
+  &:hover:not(:disabled), &[aria-expanded='true'] {
+    background-color: #eee;
+  }
 
   &:disabled {
     cursor: default;
     opacity: 0.5;
   }
+
+  @media (max-width: 768px) {
+    padding: 9px;
+  }
 `;
 
 const Menu = styled.div`
   position: absolute;
+  top: 100%;
   right: 0;
   z-index: 10;
+  display: flex;
+  flex-direction: column;
   background-color: #fff;
   border: 1px solid #ddd;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, .1);
-  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
+
+  > button {
+    padding: 2px 6px;
+    text-align: left;
+  }
+
+  > button:hover {
+    background-color: ${props => props.theme.colors.background};
+  }
+
+  ${CARDS} {
+    right: auto;
+    left: 0;
+  }
 `;
 
 export interface RowActionHandlers {
@@ -95,61 +134,62 @@ export interface RowActionHandlers {
 interface RowActionsProps extends RowActionHandlers {
   row: MatchRow;
   pending: boolean;
+  // The recent pilots of the row, for a row that can show them
+  pilots?: {shown: boolean; id: string; onToggle: () => void};
 }
 
 const RowActions = (props: RowActionsProps) => {
   const {t} = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
-  const {row, pending} = props;
+  const menuRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const {row, pending, pilots} = props;
   const actions = availableActions(row);
 
-  if (actions.length === 0) {
+  useEffect(() => {
+    if (!menuOpen) {
+      return undefined;
+    }
+    const onMouseDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const primary = actions.find(name => PRIMARY_ACTIONS.includes(name));
+  const others = actions.filter(name => name !== primary);
+
+  if (actions.length === 0 && !pilots) {
     return null;
   }
 
-  if (actions.length === 1 && actions[0] === 'unlink') {
-    return (
-      <MenuWrapper>
-        <MenuToggle
-          type="button"
-          aria-label={t('operatorCheck.actions.more')}
-          title={t('operatorCheck.actions.more')}
-          aria-expanded={menuOpen}
-          disabled={pending}
-          onClick={() => setMenuOpen(!menuOpen)}
-          data-cy="operator-check-more"
-        >
-          <MaterialIcon icon="more_vert"/>
-        </MenuToggle>
-        {menuOpen && (
-          <Menu>
-            <Button
-              label={t('operatorCheck.actions.unlink')}
-              icon="link_off"
-              flat
-              disabled={pending}
-              loading={pending}
-              onClick={() => {
-                setMenuOpen(false);
-                props.onUnlink();
-              }}
-              dataCy="operator-check-unlink"
-            />
-          </Menu>
-        )}
-      </MenuWrapper>
-    );
-  }
+  const inMenu = (onClick: () => void) => () => {
+    setMenuOpen(false);
+    onClick();
+  };
 
   const button = (name: RowActionName) => {
-    const common = {disabled: pending, loading: pending, dataCy: `operator-check-${name}`};
+    const common = {disabled: pending, dataCy: `operator-check-${name}`};
     switch (name) {
       case 'record':
-        return <Button key={name} label={t('operatorCheck.actions.record')} icon="add" primary onClick={props.onRecord} {...common}/>;
+        return <Button key={name} label={t('operatorCheck.actions.record')} icon="add" primary loading={pending} onClick={props.onRecord} {...common}/>;
       case 'edit':
-        return <Button key={name} label={t('operatorCheck.actions.edit')} icon="edit" onClick={props.onEdit} {...common}/>;
+        return <Button key={name} label={t('operatorCheck.actions.edit')} icon="edit" loading={pending} onClick={props.onEdit} {...common}/>;
       case 'link':
-        return <Button key={name} label={t('operatorCheck.actions.link')} icon="link" flat onClick={props.onLink} {...common}/>;
+        return <Button key={name} label={t('operatorCheck.actions.link')} icon="link" flat onClick={inMenu(props.onLink)} {...common}/>;
       case 'contact':
         return (
           <Button
@@ -157,20 +197,58 @@ const RowActions = (props: RowActionsProps) => {
             label={t(row.status === 'in_clarification' ? 'operatorCheck.actions.addNote' : 'operatorCheck.actions.contact')}
             icon="phone"
             flat
-            onClick={props.onContact}
+            onClick={inMenu(props.onContact)}
             {...common}
           />
         );
       case 'close':
-        return <Button key={name} label={t('operatorCheck.actions.close')} icon="expand_more" flat onClick={props.onClose} {...common}/>;
+        return <Button key={name} label={t('operatorCheck.actions.close')} icon="done" flat onClick={inMenu(props.onClose)} {...common}/>;
       case 'reopen':
-        return <Button key={name} label={t('operatorCheck.actions.reopen')} icon="undo" flat onClick={props.onReopen} {...common}/>;
+        return <Button key={name} label={t('operatorCheck.actions.reopen')} icon="undo" flat onClick={inMenu(props.onReopen)} {...common}/>;
+      case 'unlink':
+        return <Button key={name} label={t('operatorCheck.actions.unlink')} icon="close" flat onClick={inMenu(props.onUnlink)} {...common}/>;
       default:
         return null;
     }
   };
 
-  return <Buttons>{actions.map(button)}</Buttons>;
+  return (
+    <Wrapper>
+      {primary && button(primary)}
+      {(others.length > 0 || pilots) && (
+        <MenuWrapper ref={menuRef}>
+          <MenuToggle
+            ref={toggleRef}
+            type="button"
+            aria-label={t('operatorCheck.actions.more')}
+            title={t('operatorCheck.actions.more')}
+            aria-expanded={menuOpen}
+            disabled={pending}
+            onClick={() => setMenuOpen(!menuOpen)}
+            data-cy="operator-check-more"
+          >
+            {pending && !primary ? <MaterialIcon icon="sync" rotate="left"/> : <MaterialIcon icon="more_vert"/>}
+          </MenuToggle>
+          {menuOpen && !pending && (
+            <Menu>
+              {pilots && (
+                <Button
+                  label={t('operatorCheck.actions.pilots')}
+                  icon={pilots.shown ? 'expand_less' : 'people'}
+                  flat
+                  onClick={inMenu(pilots.onToggle)}
+                  dataCy="operator-check-pilots"
+                  ariaExpanded={pilots.shown}
+                  ariaControls={pilots.id}
+                />
+              )}
+              {others.map(button)}
+            </Menu>
+          )}
+        </MenuWrapper>
+      )}
+    </Wrapper>
+  );
 };
 
 export default RowActions;

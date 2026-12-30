@@ -1066,7 +1066,8 @@ rejected. Admins can revoke an approval with a reason; the pilot gets it by e-ma
 blocked days, the address) until an admin clicks "Bearbeiten".
 In the privacy tab ("Datenschutz"), which is shown when `privacySettings` or `ppr` is on, admins set how many days
 after the planned date requests are deleted (a whole number from 1 to 3650, stored at `/settings/ppr/retentionDays`).
-As for movements and messages, nothing is deleted while no value is set.
+As for movements and messages, nothing is deleted while no value is set. Where `privacySettings` is on, the form
+is saved only with a value for each of them.
 
 Example: `true` in `environments.test`, next to `appUrl`
 
@@ -1103,8 +1104,8 @@ counted in the database under hashes of the addresses (`/pprGuestRateLimits`), a
 Before setting the guest access token where `ppr` is on:
 
 * Set the SMTP settings (`/settings/emailSmtp`), as for the e-mail code login.
-* Set the link to the privacy policy in the privacy tab (shown with `privacySettings`): the login page links it, also
-  for the guest session.
+* Publish the privacy policy or set the link to an own one in the privacy tab (shown with `privacySettings`): the
+  login page links it, also for the guest session.
 * Set up the guest access (the guest access token) for the link with «Als Gast fortfahren». Renewing the token ends
   all guest sessions; links with the old token still show «Als Gast fortfahren», which then fails, so update the
   published links and QR codes right away.
