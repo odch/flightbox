@@ -35,6 +35,7 @@ import GlobalStyle from './style/global-style';
 import * as Sentry from "@sentry/react";
 
 import ErrorFallback from './components/ErrorFallback';
+import StatusBarFill from './components/StatusBarFill';
 import { getMidnightDelayMs } from './util/getMidnightDelay';
 import { shouldReloadOnControllerChange, markReload } from './util/shouldReloadOnControllerChange';
 import { redactBreadcrumb, redactEvent } from './util/sentryRedaction';
@@ -99,6 +100,7 @@ createRoot(document.getElementById('app')!).render(
         <HistoryRouter history={history as any}>
           <App/>
         </HistoryRouter>
+        <StatusBarFill/>
       </ThemeProvider>
     </Sentry.ErrorBoundary>
   </Provider>
