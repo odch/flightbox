@@ -5,7 +5,7 @@ const Content = styled.div`
   padding: 2em;
   
   @media (max-width: 768px) {
-    padding: 0.5em;
+    padding: 12px 0.5em 0.5em; /* starts below the StatusBarFill */
   }
 `;
 

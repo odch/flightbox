@@ -5,7 +5,7 @@ import Logo from '../Logo';
 
 const Wrapper = styled.header`
   background-color: ${props => props.theme.colors.background};
-  padding: 10px;
+  padding: 12px 10px 10px; /* the logo starts below the StatusBarFill */
   width: 40%;
 
   @media screen and (max-width: 520px) {
