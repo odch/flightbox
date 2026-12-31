@@ -4,6 +4,8 @@ import {Link} from 'react-router-dom';
 import Logo from '../Logo';
 
 const Wrapper = styled.header`
+  position: relative;
+  z-index: 1; /* above the page's white StatusBarFill */
   background-color: ${props => props.theme.colors.background};
   padding: 12px 10px 10px; /* the logo starts below the StatusBarFill */
   width: 40%;
